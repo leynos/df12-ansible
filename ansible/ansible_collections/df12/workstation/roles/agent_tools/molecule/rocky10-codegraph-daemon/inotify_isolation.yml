@@ -1,0 +1,100 @@
+---
+# The reason the engine has its own UID: inotify watches are charged per UID, so
+# the codegraph account exhausting its budget must leave the owner's user
+# manager, scopes and sessions working. The helper lowers the ceiling, makes
+# `codegraph` hit ENOSPC, and checks the owner while those watches are held.
+- name: Skip the inotify isolation check without a lowerable ceiling
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED inotify isolation check: no writable inotify ceiling was found
+      that would stay inside this container (a host-global sysctl is never
+      lowered), or the codegraph UID cannot be used. Probe results:
+      knob='{{ agent_tools_fixture_inotify_knob }}' second_uid={{ agent_tools_fixture_can_second_uid }}.
+  when: >-
+    agent_tools_fixture_inotify_knob == '' or not agent_tools_fixture_can_second_uid | bool
+
+- name: Exhaust the codegraph UID's watches and check the owner
+  when:
+    - agent_tools_fixture_inotify_knob != ''
+    - agent_tools_fixture_can_second_uid | bool
+  block:
+    - name: Record the ceiling before lowering it
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_inotify_knob }}"
+      register: agent_tools_fixture_inotify_original
+
+    - name: Run the isolation helper
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - /usr/local/bin/codegraph_fixture_inotify.py
+          - isolate
+          - --knob
+          - "{{ agent_tools_fixture_inotify_knob }}"
+          - --limit
+          - "{{ agent_tools_codegraph_engine_inotify_watch_probe }}"
+      register: agent_tools_fixture_isolation
+      changed_when: false
+
+    - name: Report the isolation evidence
+      ansible.builtin.debug:
+        msg: "{{ agent_tools_fixture_isolation.stdout | from_json }}"
+
+    - name: Assert the codegraph UID exhausted only its own budget
+      vars:
+        agent_tools_fixture_evidence: "{{ agent_tools_fixture_isolation.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_evidence.quota.ok
+          - agent_tools_fixture_evidence.codegraph_holder.name == 'ENOSPC'
+          - agent_tools_fixture_evidence.owner.manager_state in ['running', 'degraded']
+          - agent_tools_fixture_evidence.owner.owner_watch.errno == 0
+          - agent_tools_fixture_evidence.owner.scope_collected_after_seconds is number
+          - agent_tools_fixture_evidence.engine_state == 'active'
+          # The owner's half only means anything while the watches are held.
+          # `hold` gives up after its own bound, so a slow owner half can
+          # finish after the quota was released and pass on a freed budget.
+          - agent_tools_fixture_evidence.holder_alive_after_evidence
+          # The generic scope above proves the owner's manager still works.
+          # This one proves the path compiler work actually takes -- a
+          # build-limits scope inside the compiler slice -- still works.
+          # `get` rather than attribute access: a scope that failed to start
+          # leaves the property keys absent, and an absent key must fail this
+          # assertion with the evidence below rather than raise while the
+          # condition is being evaluated.
+          - >-
+            agent_tools_fixture_evidence.owner.build_limits.get('unit', '')
+            is match('buildlimits-[0-9]+-g1\.scope')
+          - agent_tools_fixture_evidence.owner.build_limits.get('ActiveState')
+            == 'active'
+          - agent_tools_fixture_evidence.owner.build_limits.get('Slice')
+            == 'buildlimits-compilers.slice'
+          - >-
+            'buildlimits-compilers.slice/'
+            in agent_tools_fixture_evidence.owner.build_limits.get('ControlGroup', '')
+          - >-
+            agent_tools_fixture_evidence.owner.build_limits.get('collected_after_seconds')
+            is number
+        fail_msg: >-
+          The owner was not unharmed while codegraph's inotify quota was full.
+          Evidence: {{ agent_tools_fixture_evidence }}
+  always:
+    # The helper restores the ceiling itself; this repeats it so an interrupted
+    # helper cannot leave the container's ceiling lowered.
+    - name: Restore the inotify ceiling
+      ansible.builtin.command:
+        expand_argument_vars: false
+        argv:
+          - sh
+          - -c
+          - printf '%s\n' "$1" > "$2"
+          - _
+          - "{{ agent_tools_fixture_inotify_original.content | b64decode | trim }}"
+          - "{{ agent_tools_fixture_inotify_knob }}"
+      changed_when: false
+      when: agent_tools_fixture_inotify_original is defined and agent_tools_fixture_inotify_original.content is defined
+
+    - name: Remove any leftover holder report
+      ansible.builtin.file:
+        path: /var/lib/codegraph/inotify-ready.json
+        state: absent

@@ -1,0 +1,15 @@
+---
+# Profile for `make ansible-lint`, the public lint gate. The target puts the
+# in-tree collection, library and module-utils paths on the environment, so the
+# shipped modules resolve and their arguments are validated for real. This
+# profile therefore omits the `mock_modules` that `.ansible-lint` declares for a
+# bare, env-less `ansible-lint` invocation.
+#
+# No paths are excluded. ansible-lint has no `include_paths`, so the file set is
+# version-controlled in the `ansible-lint` Make target rather than here:
+#   - examples/site.yml, which names the df12.workstation roles; and
+#   - every Molecule scenario playbook under the df12.workstation roles
+#     (converge.yml, prepare.yml, verify.yml), each linted with
+#     MOLECULE_PROJECT_DIRECTORY pointing at its role so the converge
+#     `role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"` resolves.
+exclude_paths: []

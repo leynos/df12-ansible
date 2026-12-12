@@ -1,0 +1,51 @@
+---
+argument_specs:
+  main:
+    short_description: Hand compiler-wrapper settings over to admission and back
+    description:
+      - Plans the handover with df12.buildlimits.compiler_wrappers, which
+        records each setting's earlier value once and refuses unknown
+        wrappers, then applies the edits with df12.agent_configs.toml_file
+        and df12.agent_configs.json_file.
+      - With state absent, restores the recorded values and removes the record
+        and the role-owned environment files.
+    options:
+      handover_state:
+        type: str
+        choices: [present, absent]
+        default: present
+        description: Take the settings over, or give them back.
+      handover_record:
+        type: path
+        description: The file recording values from before the takeover.
+      handover_settings:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Settings in existing files; each has path, format, key, value and
+            optionally replaceable, as compiler_wrappers takes them.
+      handover_environment:
+        type: dict
+        default: {}
+        description: Variables written to the role-owned environment files.
+      handover_environment_files:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Role-owned files; each has path and format, environment_d or
+            shell.
+      handover_systemctl:
+        type: str
+        default: systemctl
+        description:
+          - The systemctl run as C(systemctl --user daemon-reload) after an
+            environment_d file is written or removed.
+      handover_reload_marker:
+        type: path
+        description:
+          - A file marking a user-manager reload that is owed but has not yet
+            succeeded. It is written before an environment_d file changes and
+            removed only after a successful reload, so a later run retries a
+            failed write or reload.

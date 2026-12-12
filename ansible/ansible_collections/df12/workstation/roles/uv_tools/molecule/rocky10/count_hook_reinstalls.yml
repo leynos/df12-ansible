@@ -1,0 +1,22 @@
+---
+# Count the forced hook reinstalls recorded in the fake uv command log and
+# leave the total in `uv_tools_hook_reinstall_count`.
+- name: Count hook reinstalls in the fake uv command log
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - >-
+        import json, pathlib, sys;
+        path = pathlib.Path(sys.argv[1]);
+        expected = json.loads(sys.argv[2]);
+        print(sum(json.loads(line)['argv'] == expected
+        for line in path.read_text().splitlines() if line))
+      - "{{ fake_uv_log_dir }}/uv-commands.jsonl"
+      - "{{ uv_tools_hook_reinstall_argv | to_json }}"
+  changed_when: false
+  register: uv_tools_hook_reinstall_count_result
+
+- name: Record the hook reinstall count
+  ansible.builtin.set_fact:
+    uv_tools_hook_reinstall_count: "{{ uv_tools_hook_reinstall_count_result.stdout | int }}"

@@ -1,0 +1,12 @@
+# serializer version: 1
+# name: TestCommand.test_the_measurement_reaches_stdout_and_the_step_summary[retained-image-identities]
+  dict({
+    'images': dict({
+      'quay.io/rockylinux/rockylinux:10': dict({
+        'digest': 'sha256:0000000000000000000000000000000000000000000000000000000000000001',
+        'id': '0000000000000000000000000000000000000000000000000000000000000001',
+      }),
+    }),
+    'schema_version': 1,
+  })
+# ---

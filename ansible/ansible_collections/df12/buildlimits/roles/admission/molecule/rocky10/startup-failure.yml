@@ -1,0 +1,66 @@
+---
+- name: Inject an admission supervisor startup failure
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+  become: true
+  become_user: builder
+
+  tasks:
+    # A synchronous start of a Type=notify unit fails before verification when
+    # startup exits without READY=1. Configure the real role, queue its
+    # Restart=always unit, then run the production verification tasks so the
+    # bounded status failure and its diagnostics are the playbook outcome.
+    - name: Configure admission with a missing device
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_activate: false
+        admission_device: /run/guild-missing
+        admission_nofile_limit: 32768
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_status_retries: 5
+        admission_status_delay: 2
+
+    - name: Read the owner's user id for the user-service commands
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: admission_startup_uid
+      changed_when: false
+
+    - name: Set the owner id expected by the verification task file
+      ansible.builtin.set_fact:
+        admission_uid: "{{ admission_startup_uid }}"
+      changed_when: false
+
+    - name: Reload the owner's configured service units
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_startup_uid.stdout }}"
+
+    - name: Queue the restarting supervisor without waiting for READY=1
+      ansible.builtin.systemd_service:
+        name: buildlimits-supervisor.service
+        state: started
+        scope: user
+        no_block: true
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_startup_uid.stdout }}"
+      changed_when: false
+
+    - name: Run the production admission verification tasks
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        tasks_from: verify.yml
+      vars:
+        admission_activate: true
+        admission_device: /run/guild-missing
+        admission_nofile_limit: 32768
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_status_retries: 5
+        admission_status_delay: 2

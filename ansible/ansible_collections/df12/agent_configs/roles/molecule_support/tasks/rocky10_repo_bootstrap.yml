@@ -1,0 +1,22 @@
+---
+# This support role is exclusively for Molecule fixtures. Production roles
+# must leave repository sources unchanged.
+- name: Find Rocky Linux repository files
+  ansible.builtin.find:
+    paths: /etc/yum.repos.d
+    patterns: rocky*.repo
+  register: molecule_support_rocky_repo_files
+
+- name: Disable Rocky Linux mirrorlists
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: '^mirrorlist='
+    replace: '#mirrorlist='
+  loop: "{{ molecule_support_rocky_repo_files.files }}"
+
+- name: Enable Rocky Linux direct baseurls
+  ansible.builtin.replace:
+    path: "{{ item.path }}"
+    regexp: '^#baseurl='
+    replace: 'baseurl='
+  loop: "{{ molecule_support_rocky_repo_files.files }}"

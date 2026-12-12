@@ -1,0 +1,18 @@
+---
+sccache_user_env_vars:
+  - key: RUSTC_WRAPPER
+    value: "{{ ansible_env.HOME }}/.local/bin/notdeadyet"
+  - key: RUSTC_HEARTBEAT_SECS
+    value: "45"
+  - key: SCCACHE_DIR
+    value: "{{ ansible_env.HOME }}/.cache/sccache"
+  - key: SCCACHE_CACHE_SIZE
+    value: "120G"
+
+# Whether this role writes RUSTC_WRAPPER. Set false while another writer, such
+# as a compile-admission hand-over, owns that key, so each key has one writer.
+sccache_user_manages_rustc_wrapper: true
+
+sccache_user_claude_extra_env_vars:
+  - key: PATH
+    value: "{{ ansible_env.HOME }}/.cargo/bin:{{ ansible_env.HOME }}/.local/bin:{{ ansible_env.HOME }}/.bun/bin:/usr/local/bin:/usr/bin:/usr/sbin"

@@ -1,0 +1,109 @@
+---
+# Prove the storage parent's filesystem can carry what the migration needs.
+#
+# This is the capability probe, not the plan: it installs the ACL and transfer
+# helpers and touches one temporary file on the parent, so it runs only after
+# `lody_storage_plan.yml` has accepted the host.
+
+- name: Install the ACL and transfer helpers
+  ansible.builtin.package:
+    name:
+      - acl
+      - rsync
+    state: present
+
+# Only created when missing: the parent is usually an operator-provided
+# filesystem such as `/data`, and an existing parent's ownership and mode
+# are the operator's, not this role's.
+- name: Check the shared storage parent directory
+  ansible.builtin.stat:
+    path: "{{ lody_storage_parent }}"
+  register: agent_tools_lody_storage_parent
+
+- name: Create the missing shared storage parent directory
+  ansible.builtin.file:
+    path: "{{ lody_storage_parent }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  when: not agent_tools_lody_storage_parent.stat.exists
+
+# Probed in a temporary file on the parent's filesystem rather than on the
+# storage root, which may not exist yet. A failure here has to name the
+# filesystem the operator must move, so the probe's message is quoted.
+#
+# `check_mode: false` is deliberate and is the one write a dry run makes:
+# `setfacl` against a nonexistent file proves nothing, so a check-mode run
+# has to create a real inode on the real filesystem to learn whether that
+# filesystem carries ACLs. The alternative -- assume support in check mode
+# -- would report a plan the real run then refuses.
+#
+# The cost is that an interrupted run leaves a `.lody-acl-probe*` file in
+# the storage parent. Nothing sweeps it: the next run makes its own file
+# and removes only that one, so a leftover from a `SIGKILL` or a dropped
+# connection stays until an operator removes it. It is a zero-byte file
+# directly under the parent, which is root-owned and not the migration's
+# data, so it cannot be mistaken for a Lody entry; the refusal message on
+# a later ACL failure names the parent, and the leftover is visible there.
+- name: Create an ACL probe file on the storage parent
+  ansible.builtin.tempfile:
+    path: "{{ lody_storage_parent }}"
+    state: file
+    prefix: .lody-acl-probe
+  register: agent_tools_lody_acl_probe
+  check_mode: false
+  changed_when: false
+  # A dry run on a fresh host only pretends to create the parent, so there
+  # is nowhere to put the probe; the real run probes before any copy.
+  when: >-
+    not (ansible_check_mode
+    and not agent_tools_lody_storage_parent.stat.exists)
+
+- name: Probe POSIX ACL support on the storage parent filesystem
+  ansible.posix.acl:
+    path: "{{ agent_tools_lody_acl_probe.path }}"
+    etype: group
+    entity: "{{ lody_engine_group }}"
+    permissions: r
+    state: present
+  register: agent_tools_lody_acl_probe_result
+  check_mode: false
+  changed_when: false
+  when: agent_tools_lody_acl_probe.path is defined
+  # `ignore_errors` rather than `failed_when: false`: the latter records
+  # the result as not failed, so the `is failed` test below could never
+  # fire and an ACL-less parent would only fail mid-migration, after the
+  # storage root already held a partial copy.
+  ignore_errors: true
+
+# Internal to the probe, like the temporary file it removes: reporting it
+# as a change would make every converge look non-idempotent. Removed before
+# the failure below, so a refused parent is left as the operator had it.
+- name: Remove the ACL probe file
+  ansible.builtin.file:
+    path: "{{ agent_tools_lody_acl_probe.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false
+  when: agent_tools_lody_acl_probe.path is defined
+
+- name: Fail when the storage parent cannot carry the required ACL
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-acl-unsupported] {{ lody_storage_parent }} is on a
+      filesystem that cannot hold the POSIX ACL the dedicated CodeGraph
+      engine needs: {{ agent_tools_lody_acl_probe_result.msg
+      | default('no detail reported') }}. Move
+      agent_tools_lody_shared_storage_root onto a filesystem mounted with
+      ACL support (ext4, xfs and btrfs all support it), then converge again.
+  when: agent_tools_lody_acl_probe_result is failed
+
+- name: Report the ACL probe outcome
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage acl probe: parent={{ lody_storage_parent }}
+      rc={{ agent_tools_lody_acl_probe_result.rc | default('n/a') }}
+      changed={{ agent_tools_lody_acl_probe_result.changed | default(false) }}
+      failed={{ agent_tools_lody_acl_probe_result is failed }}

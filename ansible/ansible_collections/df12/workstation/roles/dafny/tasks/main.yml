@@ -1,0 +1,208 @@
+---
+- name: Check whether the Dafny global-tool executable exists
+  ansible.builtin.stat:
+    path: "{{ dafny_executable_path }}"
+  register: dafny_executable_check
+
+- name: Query installed Dafny version
+  ansible.builtin.command:
+    argv:
+      - "{{ dafny_executable_path }}"
+      - --version
+  changed_when: false
+  failed_when: false
+  register: dafny_version_check
+  check_mode: false
+  when:
+    - dafny_executable_check.stat.exists | default(false)
+    - dafny_executable_check.stat.isreg | default(false)
+    - dafny_executable_check.stat.executable | default(false)
+
+- name: Extract the installed Dafny version token
+  ansible.builtin.set_fact:
+    # `dafny --version` may print the bare version, a "Dafny <version>" prefix,
+    # or a four-part assembly version such as "4.11.0.60312"; pull the leading
+    # dotted-version token so the comparison never depends on surrounding text.
+    dafny_installed_version: >-
+      {{
+        (dafny_version_check.stdout | default(''))
+        | regex_search('[0-9]+[.][0-9]+[.][0-9]+(?:[.][0-9]+)?')
+        | default('', true)
+      }}
+
+- name: Decide whether Dafny installation is required
+  ansible.builtin.set_fact:
+    dafny_should_install: >-
+      {{
+        not (
+          dafny_executable_check.stat.exists | default(false) and
+          dafny_executable_check.stat.isreg | default(false) and
+          dafny_executable_check.stat.executable | default(false)
+        )
+      }}
+    # Update when the version query failed, produced no recognisable version,
+    # or reports a version that is neither an exact match nor the pinned
+    # version followed by a build-metadata component. An exact/boundary match
+    # avoids the substring trap where "4.1.0" appears inside "14.1.0".
+    dafny_should_update: >-
+      {{
+        (dafny_version_check.rc | default(1) != 0)
+        or (dafny_installed_version == '')
+        or (
+          dafny_installed_version != dafny_version
+          and not dafny_installed_version.startswith(dafny_version ~ '.')
+        )
+      }}
+
+- name: Report Dafny installation state
+  ansible.builtin.debug:
+    msg:
+      executable: "{{ dafny_executable_path }}"
+      installed_version: "{{ dafny_installed_version }}"
+      expected_version: "{{ dafny_version }}"
+      version_check_rc: "{{ dafny_version_check.rc | default('n/a') }}"
+      version_check_stderr: "{{ dafny_version_check.stderr | default('') }}"
+      will_install: "{{ dafny_should_install }}"
+      will_update: "{{ dafny_should_update }}"
+  register: dafny_installation_state
+  changed_when: >-
+    ansible_check_mode and
+    ((dafny_should_install | bool) or (dafny_should_update | bool))
+
+- name: Ensure the pinned Dafny global tool is installed
+  when: dafny_should_install | bool
+  block:
+    - name: Install Dafny as a pinned .NET global tool
+      ansible.builtin.command:
+        argv:
+          - "{{ dafny_dotnet_path }}"
+          - tool
+          - install
+          - --global
+          - "{{ dafny_package_name }}"
+          - --version
+          - "{{ dafny_version }}"
+      environment: "{{ dafny_dotnet_environment }}"
+      changed_when: true
+      register: dafny_install_result
+  rescue:
+    - name: Fail unless dotnet reports Dafny is already installed
+      ansible.builtin.assert:
+        that:
+          - "'already installed' in (dafny_install_result.stderr | default(''))"
+        fail_msg: >-
+          dotnet tool install failed for {{ dafny_package_name }} and the error
+          was not a recoverable 'already installed' condition:
+          {{ dafny_install_result.stderr | default('no stderr captured') }}
+        success_msg: >-
+          dotnet reports {{ dafny_package_name }} is already installed;
+          repairing it to the pinned version with dotnet tool update.
+    - name: Repair Dafny by updating the already-registered global tool
+      ansible.builtin.command:
+        argv:
+          - "{{ dafny_dotnet_path }}"
+          - tool
+          - update
+          - --global
+          - "{{ dafny_package_name }}"
+          - --version
+          - "{{ dafny_version }}"
+      environment: "{{ dafny_dotnet_environment }}"
+      changed_when: true
+
+- name: Update Dafny to the pinned .NET global-tool version
+  ansible.builtin.command:
+    argv:
+      - "{{ dafny_dotnet_path }}"
+      - tool
+      - update
+      - --global
+      - "{{ dafny_package_name }}"
+      - --version
+      - "{{ dafny_version }}"
+  environment: "{{ dafny_dotnet_environment }}"
+  changed_when: true
+  failed_when: false
+  register: dafny_update_result
+  when:
+    - not (dafny_should_install | bool)
+    - dafny_should_update | bool
+
+- name: Assert the Dafny version repair succeeded
+  # Installation commands are skipped in check mode, so no repair has run.
+  ansible.builtin.assert:
+    that:
+      - dafny_update_result.rc | default(1) == 0
+    fail_msg: >-
+      dotnet tool update failed to repair {{ dafny_package_name }} to
+      {{ dafny_version }}:
+      {{ dafny_update_result.stderr | default('no stderr captured') }}
+  when:
+    - not ansible_check_mode
+    - not (dafny_should_install | bool)
+    - dafny_should_update | bool
+
+- name: Check installed Dafny executable
+  ansible.builtin.stat:
+    path: "{{ dafny_executable_path }}"
+  register: dafny_installed_executable_check
+
+- name: Assert Dafny global tool is executable
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - dafny_installed_executable_check.stat.exists
+      - dafny_installed_executable_check.stat.isreg
+      - dafny_installed_executable_check.stat.executable
+    fail_msg: >-
+      dotnet did not install an executable Dafny global tool at
+      {{ dafny_executable_path }}.
+
+- name: Confirm the installed Dafny reports its version
+  ansible.builtin.command:
+    argv:
+      - "{{ dafny_executable_path }}"
+      - --version
+  changed_when: false
+  failed_when: false
+  register: dafny_installed_version_check
+
+- name: Extract the post-install Dafny version token
+  ansible.builtin.set_fact:
+    dafny_confirmed_version: >-
+      {{
+        (dafny_installed_version_check.stdout | default(''))
+        | regex_search('[0-9]+[.][0-9]+[.][0-9]+(?:[.][0-9]+)?')
+        | default('', true)
+      }}
+
+- name: Assert the installed Dafny matches the pinned version
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - dafny_installed_version_check.rc == 0
+      - >-
+        dafny_confirmed_version == dafny_version
+        or dafny_confirmed_version.startswith(dafny_version ~ '.')
+    fail_msg: >-
+      Dafny at {{ dafny_executable_path }} reported
+      '{{ dafny_confirmed_version | default('') }}'
+      (rc={{ dafny_installed_version_check.rc }},
+      stderr={{ dafny_installed_version_check.stderr | default('') }}),
+      which is not the pinned {{ dafny_version }} release family.
+    success_msg: >-
+      Dafny reports {{ dafny_confirmed_version }}, within the pinned
+      {{ dafny_version }} release family.
+
+- name: Ensure local bin directory exists for the managed Dafny link
+  ansible.builtin.file:
+    path: "{{ dafny_managed_link_path | dirname }}"
+    state: directory
+    mode: '0755'
+
+- name: Link Dafny into the managed user PATH
+  ansible.builtin.file:
+    src: "{{ dafny_executable_path }}"
+    dest: "{{ dafny_managed_link_path }}"
+    state: link
+    force: true

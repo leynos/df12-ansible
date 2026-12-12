@@ -1,0 +1,172 @@
+---
+# Mirrors the ordering of `ansible/site.yml`: identities, then shared storage,
+# then the owner's tasks, then the engine. Each root-only entry point runs in
+# its own root play and the owner's tasks run as the owner, so the scenario
+# exercises the same privilege boundaries as production.
+
+- name: Create the CodeGraph service identities
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  vars:
+    agent_tools_user: "{{ agent_tools_fixture_owner_user }}"
+
+  tasks:
+    - name: Gather root facts
+      ansible.builtin.setup:
+
+    - name: Create the lody group and the codegraph account
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: service_identities
+      vars:
+        agent_tools_manage_codegraph_daemon: true
+
+    # In production the `user` role adds this through
+    # `user_supplementary_groups`. The owner's user manager started without it
+    # and the storage entry point restarts that manager once to pick it up.
+    - name: Add the owner to the shared lody group
+      ansible.builtin.user:
+        name: "{{ agent_tools_user }}"
+        groups: lody
+        append: true
+
+- name: Provision and migrate shared Lody storage
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  vars:
+    agent_tools_user: "{{ agent_tools_fixture_owner_user }}"
+    agent_tools_home: "{{ agent_tools_fixture_owner_home }}"
+    agent_tools_systemd_user_environment:
+      XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
+  tasks:
+    - name: Gather root facts
+      ansible.builtin.setup:
+
+    # The migration opt-in stays set on every run: it must be a no-op once the
+    # bind mount is in place, which the idempotence stage proves.
+    #
+    # The scenario installs no compile admission, so it takes the manager
+    # refresh without the quiet-admission probe. The switch exists for exactly
+    # that: with it left on, the first converge would probe a status command
+    # this host does not have and refuse `[lody-storage-manager-refresh-required]`.
+    - name: Apply the shared Lody storage entry point
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: lody_storage
+      vars:
+        agent_tools_lody_shared_storage_enabled: true
+        agent_tools_lody_storage_migrate: true
+        agent_tools_lody_owner_manager_refresh: false
+
+- name: Apply the owner's CodeGraph and Lody tasks
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  vars:
+    agent_tools_user: "{{ agent_tools_fixture_owner_user }}"
+    agent_tools_home: "{{ agent_tools_fixture_owner_home }}"
+    agent_tools_enable_lody: true
+    agent_tools_lody_auth_token: molecule-token
+    agent_tools_lody_shared_storage_enabled: true
+    agent_tools_manage_codegraph_daemon: true
+
+  # Every task here runs as the owner, with that account's real environment.
+  # The `su` become method comes from the inventory: the image has no `sudo`.
+  become: true
+  become_user: "{{ agent_tools_fixture_owner_user }}"
+
+  tasks:
+    - name: Gather the owner's environment
+      ansible.builtin.setup:
+        gather_subset: [env]
+
+    - name: Deploy the shared guarded CodeGraph MCP launcher
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: codegraph_launcher.yml
+
+    - name: Apply the Lody daemon with the shared-storage mount guard
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: lody_daemon.yml
+      vars:
+        agent_tools_systemd_user_environment:
+          XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
+    - name: Retire the user-scoped CodeGraph daemon
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: codegraph_daemon.yml
+      vars:
+        agent_tools_systemd_user_environment:
+          XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
+- name: Stage and supervise the dedicated CodeGraph engine
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  vars:
+    agent_tools_user: "{{ agent_tools_fixture_owner_user }}"
+    agent_tools_home: "{{ agent_tools_fixture_owner_home }}"
+    agent_tools_fixture_package_bin: >-
+      {{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin
+
+  tasks:
+    - name: Gather root facts
+      ansible.builtin.setup:
+
+    # The stand-in is a script, not the published binary, so the role's pinned
+    # checksum cannot match it. Pin the stand-in's own checksum instead, through
+    # task variables that outrank the role's fixed ones; the role's checksum
+    # gate still runs against the fixture, on both the package and staged copy.
+    - name: Read the stand-in engine checksum
+      ansible.builtin.stat:
+        # Both stand-ins are the same script, so either name yields the pin;
+        # the role reads the one for the host's architecture.
+        path: "{{ agent_tools_fixture_package_bin }}/codegraph-server-linux-x64"
+        checksum_algorithm: sha256
+      register: agent_tools_fixture_engine_checksum
+
+    - name: Apply the dedicated CodeGraph engine entry point
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: codegraph_engine
+      vars:
+        agent_tools_manage_codegraph_daemon: true
+        agent_tools_lody_shared_storage_enabled: true
+        # The container reports the runner's memory (8-16 GB in CI) while the
+        # scenario must assert the production default ceiling, so it takes the
+        # documented explicit exception.
+        agent_tools_codegraph_daemon_memory_max_above_host_allowed: true
+        agent_tools_codegraph_engine_sha256:
+          x64: "{{ agent_tools_fixture_engine_checksum.stat.checksum }}"
+          arm64: "{{ agent_tools_fixture_engine_checksum.stat.checksum }}"
+        # Seconds-long runs for the verifier, which starts every run itself;
+        # verify also stops the timer while it drives them, so a timer run
+        # cannot add its own outcome line. The timer first fires one interval
+        # after the container boots, and verify requires that it never fired:
+        # the interval must outlast the whole scenario, which takes more than
+        # an hour to reach verify on a loaded host.
+        agent_tools_codegraph_liveness_interval: 24h
+        agent_tools_codegraph_liveness_timeout_seconds: 2
+        agent_tools_codegraph_liveness_attempts: 2
+        agent_tools_codegraph_liveness_retry_delay_seconds: 1
+        agent_tools_codegraph_liveness_startup_grace_seconds: 0

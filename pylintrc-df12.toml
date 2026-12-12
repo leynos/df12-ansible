@@ -1,0 +1,32 @@
+[tool.pylint.main]
+# Run the DF12 plugin with the CPython 3.14 tool tier declared in the Makefile.
+load-plugins = ["df12_python_lints"]
+# Analyse the repository's Python 3.12 source baseline while running the
+# plugin under the requested CPython 3.14 interpreter. The source baseline is
+# 3.12 so the tree runs on the Rocky Linux 10 system interpreter; declaring a
+# newer py-version here would let Pylint accept constructs that baseline
+# cannot execute.
+py-version = "3.12"
+recursive = true
+# Align with the existing PyPy tier: test contracts may stay cohesive while
+# the DF12 rules enforce their local design constraints.
+max-module-lines = 400
+
+[tool.pylint."messages control"]
+disable = ["all"]
+enable = [
+    "assert-missing-message",
+    "lint-suppression-without-explanation",
+    "prefer-match-over-constant-chain",
+    "prefer-slots-for-dataclass",
+    "prefer-snapshot-assertion",
+    "prefer-snapshot-substring",
+    "prefer-structural-pattern-matching",
+    "prefer-type-statement",
+    "redundant-future-annotations",
+    "reexport-by-assignment",
+    "trivial-alias-wrapper",
+    "trivial-attribute-wrapper",
+    "too-many-lines",
+    "typecheck-suppression-without-explanation",
+]

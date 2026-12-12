@@ -1,0 +1,18 @@
+---
+# The vendored package installed a tool environment named `build-limits` and
+# staged its source under `~/.local/src/build-limits`. Both are retired here.
+#
+# The environment is removed as a directory, never through uv's own tool
+# removal: that command deletes the console scripts by the paths in the old
+# receipt, and those are six of the seven paths that the `buildlimits` tool
+# now owns. By the time this runs the install has taken the links over (`--force`)
+# and the supervisor has been restarted onto the new code, so nothing still
+# imports from the old environment. `state: absent` on a link removes the link
+# and leaves its target alone.
+- name: Remove the retired vendored-package paths
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ admission_uv_tool_dir.stdout }}/build-limits"
+    - "{{ admission_home }}/.local/src/build-limits"

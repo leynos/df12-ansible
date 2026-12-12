@@ -1,0 +1,240 @@
+---
+- name: Add OpenTofu repository
+  ansible.builtin.yum_repository:
+    name: opentofu
+    description: opentofu
+    baseurl: https://packages.opentofu.org/opentofu/tofu/rpm_any/rpm_any/$basearch
+    gpgcheck: true
+    gpgkey:
+      - https://get.opentofu.org/opentofu.gpg
+      - https://packages.opentofu.org/opentofu/tofu/gpgkey
+    sslverify: true
+    sslcacert: /etc/pki/tls/certs/ca-bundle.crt
+    metadata_expire: 300
+    state: present
+  become: true
+  register: infra_tools_opentofu_repository
+
+- name: Add OpenTofu source repository
+  ansible.builtin.yum_repository:
+    name: opentofu-source
+    description: opentofu-source
+    baseurl: https://packages.opentofu.org/opentofu/tofu/rpm_any/rpm_any/SRPMS
+    gpgcheck: true
+    gpgkey:
+      - https://get.opentofu.org/opentofu.gpg
+      - https://packages.opentofu.org/opentofu/tofu/gpgkey
+    sslverify: true
+    sslcacert: /etc/pki/tls/certs/ca-bundle.crt
+    metadata_expire: 300
+    state: present
+  become: true
+  register: infra_tools_opentofu_source_repository
+
+- name: Install OpenTofu
+  ansible.builtin.dnf:
+    name: tofu
+    state: present
+  become: true
+  when: >
+    (not ansible_check_mode)
+    or (
+      not infra_tools_opentofu_repository.changed
+      and not infra_tools_opentofu_source_repository.changed
+    )
+
+# Distinguish an absent binary from a failed version probe before deciding
+# whether a check-mode run can safely describe the required change.
+- name: Check whether the TFLint executable is present
+  ansible.builtin.stat:
+    path: /usr/local/bin/tflint
+    get_checksum: false
+    get_mime: false
+  register: infra_tools_tflint_binary
+
+# Read the installed version (rather than mere presence) so bumping
+# infra_tools_tflint_version reinstalls over an older binary. A missing binary
+# fails the probe, leaving an empty stdout that also triggers the install.
+- name: Check the installed TFLint version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/tflint --version
+  register: infra_tools_tflint_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse an unreadable TFLint version during a dry run
+  ansible.builtin.fail:
+    msg: >-
+      Cannot determine the installed TFLint version at /usr/local/bin/tflint:
+      rc={{ infra_tools_tflint_check.rc | default('unknown') }},
+      stderr={{ infra_tools_tflint_check.stderr | default('') | to_json }},
+      msg={{ infra_tools_tflint_check.msg | default('') | to_json }}.
+  when:
+    - ansible_check_mode
+    - infra_tools_tflint_binary.stat.exists
+    - (infra_tools_tflint_check.rc | default(1)) != 0
+
+# Validate the release pins before either mode reports or performs an
+# installation, so a dry-run plan never promises an installation the selected
+# architecture cannot satisfy.
+- name: Assert a pinned TFLint build exists for this architecture
+  ansible.builtin.assert:
+    that:
+      - infra_tools_tflint_arch | length > 0
+      - infra_tools_tflint_checksum | length > 0
+    fail_msg: >-
+      No pinned TFLint build or checksum for architecture
+      '{{ ansible_architecture }}'. Add it to infra_tools_tflint_arch_map
+      and infra_tools_tflint_checksums in the infra_tools role defaults.
+  when:
+    - infra_tools_tflint_version not in (infra_tools_tflint_check.stdout | default(''))
+
+- name: Report the planned TFLint installation
+  ansible.builtin.debug:
+    msg: "Would install TFLint {{ infra_tools_tflint_version }}"
+  changed_when: true
+  register: infra_tools_tflint_plan
+  when:
+    - ansible_check_mode
+    - infra_tools_tflint_version not in (infra_tools_tflint_check.stdout | default(''))
+
+- name: Install TFLint from a pinned, checksummed release
+  become: true
+  # tempfile cannot create the staging directory during a dry run.
+  when:
+    - not ansible_check_mode
+    - infra_tools_tflint_version not in (infra_tools_tflint_check.stdout | default(''))
+  block:
+    - name: Ensure unzip is available for TFLint extraction
+      ansible.builtin.package:
+        name: unzip
+        state: present
+
+    - name: Create a temporary directory for the TFLint download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: tflint
+      register: infra_tools_tflint_tmp
+
+    - name: Download and verify the pinned TFLint archive
+      ansible.builtin.get_url:
+        url: "{{ infra_tools_tflint_download_url }}"
+        dest: "{{ infra_tools_tflint_tmp.path }}/tflint_linux_{{ infra_tools_tflint_arch }}.zip"
+        checksum: "{{ infra_tools_tflint_checksum }}"
+        mode: '0644'
+        timeout: "{{ infra_tools_download_timeout }}"
+      register: infra_tools_tflint_download
+      until: infra_tools_tflint_download is succeeded
+      retries: "{{ infra_tools_download_retries }}"
+      delay: "{{ infra_tools_download_delay }}"
+
+    - name: Install the TFLint binary
+      ansible.builtin.unarchive:
+        src: "{{ infra_tools_tflint_tmp.path }}/tflint_linux_{{ infra_tools_tflint_arch }}.zip"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - tflint
+        mode: '0755'
+  always:
+    - name: Remove the TFLint download directory
+      ansible.builtin.file:
+        path: "{{ infra_tools_tflint_tmp.path }}"
+        state: absent
+      when: infra_tools_tflint_tmp.path is defined
+
+# Distinguish an absent binary from a failed version probe before deciding
+# whether a check-mode run can safely describe the required change.
+- name: Check whether the Conftest executable is present
+  ansible.builtin.stat:
+    path: /usr/local/bin/conftest
+    get_checksum: false
+    get_mime: false
+  register: infra_tools_conftest_binary
+
+# Read the installed version (rather than mere presence) so bumping
+# infra_tools_conftest_version reinstalls over an older binary. A missing binary
+# fails the probe, leaving an empty stdout that also triggers the install.
+- name: Check the installed Conftest version
+  ansible.builtin.command:
+    cmd: /usr/local/bin/conftest --version
+  register: infra_tools_conftest_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse an unreadable Conftest version during a dry run
+  ansible.builtin.fail:
+    msg: >-
+      Cannot determine the installed Conftest version at /usr/local/bin/conftest:
+      rc={{ infra_tools_conftest_check.rc | default('unknown') }},
+      stderr={{ infra_tools_conftest_check.stderr | default('') | to_json }},
+      msg={{ infra_tools_conftest_check.msg | default('') | to_json }}.
+  when:
+    - ansible_check_mode
+    - infra_tools_conftest_binary.stat.exists
+    - (infra_tools_conftest_check.rc | default(1)) != 0
+
+# Validate the release pins before either mode reports or performs an
+# installation, so a dry-run plan never promises an installation the selected
+# architecture cannot satisfy.
+- name: Assert a pinned Conftest build exists for this architecture
+  ansible.builtin.assert:
+    that:
+      - infra_tools_conftest_arch | length > 0
+      - infra_tools_conftest_checksum | length > 0
+    fail_msg: >-
+      No pinned Conftest build or checksum for architecture
+      '{{ ansible_architecture }}'. Add it to infra_tools_conftest_arch_map
+      and infra_tools_conftest_checksums in the infra_tools role defaults.
+  when:
+    - infra_tools_conftest_version not in (infra_tools_conftest_check.stdout | default(''))
+
+- name: Report the planned Conftest installation
+  ansible.builtin.debug:
+    msg: "Would install Conftest {{ infra_tools_conftest_version }}"
+  changed_when: true
+  register: infra_tools_conftest_plan
+  when:
+    - ansible_check_mode
+    - infra_tools_conftest_version not in (infra_tools_conftest_check.stdout | default(''))
+
+- name: Install Conftest from a pinned, checksummed release
+  become: true
+  when:
+    - not ansible_check_mode
+    - infra_tools_conftest_version not in (infra_tools_conftest_check.stdout | default(''))
+  block:
+    - name: Create a temporary directory for the Conftest download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: conftest
+      register: infra_tools_conftest_tmp
+
+    - name: Download and verify the pinned Conftest archive
+      ansible.builtin.get_url:
+        url: "{{ infra_tools_conftest_download_url }}"
+        dest: "{{ infra_tools_conftest_tmp.path }}/{{ infra_tools_conftest_archive }}"
+        checksum: "{{ infra_tools_conftest_checksum }}"
+        mode: '0644'
+        timeout: "{{ infra_tools_download_timeout }}"
+      register: infra_tools_conftest_download
+      until: infra_tools_conftest_download is succeeded
+      retries: "{{ infra_tools_download_retries }}"
+      delay: "{{ infra_tools_download_delay }}"
+
+    - name: Install the Conftest binary
+      ansible.builtin.unarchive:
+        src: "{{ infra_tools_conftest_tmp.path }}/{{ infra_tools_conftest_archive }}"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - conftest
+        mode: '0755'
+  always:
+    - name: Remove the Conftest download directory
+      ansible.builtin.file:
+        path: "{{ infra_tools_conftest_tmp.path }}"
+        state: absent
+      when: infra_tools_conftest_tmp.path is defined

@@ -1,0 +1,33 @@
+---
+- name: Verify ShellCheck link publication
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  tasks:
+    - name: Inspect the published ShellCheck link
+      ansible.builtin.stat:
+        path: "{{ shellcheck_bin_dir }}/shellcheck"
+      register: shellcheck_link
+
+    - name: Require the PATH link to target the pinned binary
+      ansible.builtin.assert:
+        that:
+          - shellcheck_link.stat.exists
+          - shellcheck_link.stat.islnk
+          - >-
+            shellcheck_link.stat.lnk_target
+            == shellcheck_install_root ~ '/' ~ shellcheck_version ~ '/shellcheck'
+
+    - name: Run the published ShellCheck executable
+      ansible.builtin.command:
+        cmd: "{{ shellcheck_bin_dir }}/shellcheck --version"
+      changed_when: false
+      register: shellcheck_version_check
+
+    - name: Require the pinned ShellCheck version
+      ansible.builtin.assert:
+        that:
+          - "('version: ' ~ shellcheck_version) in shellcheck_version_check.stdout"

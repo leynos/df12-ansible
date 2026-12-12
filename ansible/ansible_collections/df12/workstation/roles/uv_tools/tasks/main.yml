@@ -1,0 +1,313 @@
+---
+# A branch, a tag or an abbreviated SHA would move under the host, and an
+# upper-case SHA would never match the receipt that uv writes, so every run
+# would reinstall the hook. `\Z` rather than `$`: `$` also accepts a trailing
+# newline, which would corrupt the requirement handed to uv.
+- name: Require a pinned post-turn quality hook source
+  ansible.builtin.assert:
+    that:
+      - uv_tools_post_turn_hook_rev is match('^[0-9a-f]{40}\\Z')
+      - uv_tools_post_turn_hook_repository is match('^https://[^@?#\\s]+\\Z')
+    fail_msg: >-
+      uv_tools_post_turn_hook_rev must be the full 40-digit lower-case commit
+      of uv_tools_post_turn_hook_repository, an https URL without credentials.
+    quiet: true
+
+- name: Check whether the configured uv binary exists
+  ansible.builtin.stat:
+    path: "{{ uv_tools_uv_path }}"
+  register: uv_tools_uv_check
+
+- name: Decide whether uv installation is required
+  ansible.builtin.set_fact:
+    uv_tools_uv_should_install: >-
+      {{
+        not (
+          uv_tools_uv_check.stat.exists | default(false) and
+          uv_tools_uv_check.stat.isreg | default(false) and
+          uv_tools_uv_check.stat.executable | default(false)
+        )
+      }}
+
+- name: Report uv binary detection result
+  ansible.builtin.debug:
+    msg:
+      uv_path: "{{ uv_tools_uv_path }}"
+      exists: "{{ uv_tools_uv_check.stat.exists | default(false) }}"
+      is_regular_file: "{{ uv_tools_uv_check.stat.isreg | default(false) }}"
+      is_executable: "{{ uv_tools_uv_check.stat.executable | default(false) }}"
+      will_install: "{{ uv_tools_uv_should_install }}"
+    verbosity: 1
+
+- name: Install uv from a pinned, checksummed release
+  when: uv_tools_uv_should_install | bool
+  block:
+    - name: Reset uv installation diagnostics
+      ansible.builtin.set_fact:
+        uv_tools_uv_download: {}
+        uv_tools_uv_extract: {}
+        uv_tools_uv_installed_check: {}
+
+    - name: Assert a pinned uv build exists for this architecture
+      ansible.builtin.assert:
+        that:
+          - uv_tools_uv_path | basename == 'uv'
+          - uv_tools_uv_target | length > 0
+          - uv_tools_uv_checksum | length > 0
+        fail_msg: >-
+          uv_tools_uv_path must end with 'uv', and a pinned uv build and
+          checksum must exist for architecture
+          '{{ ansible_facts["architecture"] | default("unknown") }}'.
+          Add missing architectures to uv_tools_uv_target_map and
+          uv_tools_uv_checksums in the uv_tools role defaults.
+
+    - name: Create a temporary directory for the uv download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: uv
+      register: uv_tools_uv_tmp
+
+    - name: Download and verify the pinned uv archive
+      ansible.builtin.get_url:
+        url: "{{ uv_tools_uv_download_url }}"
+        dest: "{{ uv_tools_uv_tmp.path }}/{{ uv_tools_uv_archive }}"
+        checksum: "{{ uv_tools_uv_checksum }}"
+        mode: '0644'
+        timeout: "{{ uv_tools_download_timeout }}"
+      register: uv_tools_uv_download
+      until: uv_tools_uv_download is succeeded
+      retries: "{{ uv_tools_download_retries }}"
+      delay: "{{ uv_tools_download_delay }}"
+
+    - name: Ensure the configured uv binary directory exists
+      ansible.builtin.file:
+        path: "{{ uv_tools_uv_path | dirname }}"
+        state: directory
+        mode: '0755'
+
+    - name: Remove corrupt non-file uv path before extraction
+      ansible.builtin.file:
+        path: "{{ uv_tools_uv_path }}"
+        state: absent
+      when:
+        - uv_tools_uv_check.stat.exists | default(false)
+        - not (uv_tools_uv_check.stat.isreg | default(false))
+
+    - name: Install the uv and uvx binaries
+      ansible.builtin.unarchive:
+        src: "{{ uv_tools_uv_tmp.path }}/{{ uv_tools_uv_archive }}"
+        dest: "{{ uv_tools_uv_path | dirname }}"
+        remote_src: true
+        extra_opts:
+          - --strip-components=1
+        mode: '0755'
+      register: uv_tools_uv_extract
+
+    - name: Check extracted uv binary path
+      ansible.builtin.stat:
+        path: "{{ uv_tools_uv_path }}"
+      register: uv_tools_uv_installed_check
+
+    - name: Assert uv archive installed the configured executable
+      ansible.builtin.assert:
+        that:
+          - uv_tools_uv_installed_check.stat.exists
+          - uv_tools_uv_installed_check.stat.isreg
+          - uv_tools_uv_installed_check.stat.executable
+        fail_msg: >-
+          The uv archive did not install an executable regular file at
+          {{ uv_tools_uv_path }}. Ensure uv_tools_uv_path ends with 'uv' and
+          matches the archive layout.
+  rescue:
+    - name: Report uv installation failure diagnostics
+      ansible.builtin.debug:
+        msg:
+          uv_path: "{{ uv_tools_uv_path }}"
+          download_url: "{{ uv_tools_uv_download_url }}"
+          checksum: "{{ uv_tools_uv_checksum }}"
+          download_result: "{{ uv_tools_uv_download | default({}) }}"
+          extract_result: "{{ uv_tools_uv_extract | default({}) }}"
+          installed_check: "{{ uv_tools_uv_installed_check | default({}) }}"
+
+    - name: Fail uv installation after diagnostics
+      ansible.builtin.fail:
+        msg: "Failed to install uv from {{ uv_tools_uv_download_url }}"
+  always:
+    - name: Remove the uv download directory
+      ansible.builtin.file:
+        path: "{{ uv_tools_uv_tmp.path }}"
+        state: absent
+      when: uv_tools_uv_tmp.path is defined
+
+- name: Discover the uv tool directory
+  ansible.builtin.command:
+    argv:
+      - "{{ uv_tools_uv_path }}"
+      - tool
+      - dir
+  changed_when: false
+  check_mode: "{{ ansible_check_mode and uv_tools_uv_should_install }}"
+  register: uv_tools_directory
+  when: not (ansible_check_mode and uv_tools_uv_should_install)
+
+# One module run reads every receipt: the stat and slurp loops cost a remote
+# dispatch per tool on every converge.
+- name: Read legacy uv tool receipts
+  df12.packaging.uv_tool_receipt_info:
+    tool_dir: "{{ uv_tools_directory.stdout }}"
+    tools: "{{ uv_tools_legacy_receipt_names }}"
+  register: uv_tools_legacy_receipts
+  when:
+    - not (ansible_check_mode and uv_tools_uv_should_install)
+    - uv_tools_legacy_receipt_names | length > 0
+
+# Only a Git-sourced receipt, or the superseded nixie package, is removed. The
+# removal is one batched call, and none at all when nothing needs removing.
+- name: Remove legacy Git-sourced uv tools
+  df12.packaging.uv_tool:
+    state: absent
+    uv_path: "{{ uv_tools_uv_path }}"
+    names: "{{ uv_tools_legacy_removals }}"
+  vars:
+    uv_tools_legacy_receipt_list: >-
+      {{ uv_tools_legacy_receipts.receipts | default([]) | selectattr('exists') | list }}
+    uv_tools_legacy_removals: >-
+      {{
+        (
+          (uv_tools_legacy_receipt_list | selectattr('name', 'equalto', 'nixie'))
+          + (uv_tools_legacy_receipt_list | selectattr('content', 'search', 'git = '))
+        )
+        | map(attribute='name') | unique | list
+      }}
+  when:
+    - not (ansible_check_mode and uv_tools_uv_should_install)
+    - uv_tools_legacy_removals | length > 0
+
+# One module run converges every tool: it reads the uv inventory once and
+# installs only what is missing, where a per-tool loop dispatched a module (and
+# listed the inventory) for each of the tools on every converge.
+- name: Install Python tools via uv
+  df12.packaging.uv_tool:
+    uv_path: "{{ uv_tools_uv_path }}"
+    tools: "{{ uv_tools_tools }}"
+  register: uv_tools_tool_results
+  when:
+    - not (ansible_check_mode and uv_tools_uv_should_install)
+    - uv_tools_tools | length > 0
+
+# uv records the requirement it installed in the tool environment's receipt:
+# `git = "<repository>?rev=<commit>"`. The receipt, not a separate marker,
+# therefore says whether the pinned commit is the installed one. uv_tool alone
+# cannot tell: with no version it treats any installed tool as current, and the
+# hook's package version is the same before and after a commit bump.
+- name: Check whether the post-turn quality hook has a receipt
+  ansible.builtin.stat:
+    path: "{{ uv_tools_directory.stdout }}/post-turn-quality-stop-hook/uv-receipt.toml"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: uv_tools_hook_receipt_stat
+  when: not (ansible_check_mode and uv_tools_uv_should_install)
+
+# A missing receipt calls for an install. A receipt that exists but cannot be
+# read is a host error, which a replacement would conceal.
+- name: Read the post-turn quality hook receipt
+  ansible.builtin.slurp:
+    src: "{{ uv_tools_directory.stdout }}/post-turn-quality-stop-hook/uv-receipt.toml"
+  register: uv_tools_hook_receipt
+  when:
+    - not (ansible_check_mode and uv_tools_uv_should_install)
+    - uv_tools_hook_receipt_stat.stat.exists
+
+# The receipt names where uv linked the console script, wherever uv's
+# executable directory is configured to be.
+- name: Locate the console script recorded in the receipt
+  ansible.builtin.set_fact:
+    uv_tools_hook_receipt_text: "{{ uv_tools_hook_receipt.content | default('') | b64decode }}"
+    uv_tools_hook_script_path: >-
+      {{
+        (uv_tools_hook_receipt.content | default('') | b64decode)
+        | regex_findall('install-path = "([^"]+)"')
+        | select('match', '^.*/post-turn-quality-stop-hook$')
+        | first
+        | default('')
+      }}
+  when: not (ansible_check_mode and uv_tools_uv_should_install)
+
+# Follow the link: a script that lost its execute bit, or a link that dangles,
+# would leave the Stop hook failing on every turn.
+- name: Inspect the post-turn quality hook console script
+  ansible.builtin.stat:
+    path: "{{ uv_tools_hook_script_path }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: uv_tools_hook_script
+  when:
+    - not (ansible_check_mode and uv_tools_uv_should_install)
+    - uv_tools_hook_script_path | length > 0
+
+- name: Decide whether the post-turn quality hook needs installing
+  ansible.builtin.set_fact:
+    uv_tools_hook_needs_install: >-
+      {{
+        not (
+          uv_tools_hook_receipt_text
+          is search('git = "' ~ (uv_tools_post_turn_hook_repository | regex_escape)
+                    ~ '[?]rev=' ~ uv_tools_post_turn_hook_rev ~ '"')
+        )
+        or uv_tools_hook_script_path | length == 0
+        or not (uv_tools_hook_script.stat.isreg | default(false))
+        or not (uv_tools_hook_script.stat.xusr | default(false))
+      }}
+  when: not (ansible_check_mode and uv_tools_uv_should_install)
+
+# `uv tool install --force --reinstall` is not atomic: uv can remove the old
+# executable, or recreate the tool environment, before writing the new one, so
+# the hook can be briefly absent while it reinstalls. The task runs on every
+# converge, but the role reinstalls only for a stale receipt or a missing or
+# non-executable script. Check mode reports the pending reinstall through the
+# module.
+- name: Install the pinned post-turn quality hook
+  df12.packaging.uv_tool:
+    name: post-turn-quality-stop-hook
+    spec: >-
+      post-turn-quality-stop-hook @
+      git+{{ uv_tools_post_turn_hook_repository }}@{{ uv_tools_post_turn_hook_rev }}
+    reinstall: "{{ uv_tools_hook_needs_install }}"
+    uv_path: "{{ uv_tools_uv_path }}"
+  register: uv_tools_hook_result
+  when: not (ansible_check_mode and uv_tools_uv_should_install)
+
+- name: Report uv tool install results
+  ansible.builtin.debug:
+    msg: "{{ uv_tools_tool_results.results | default([]) }}"
+    verbosity: 1
+
+- name: Verify uv-managed tool inventory
+  ansible.builtin.command:
+    argv:
+      - "{{ uv_tools_uv_path }}"
+      - tool
+      - list
+  changed_when: false
+  register: uv_tools_installed_tools
+  when: not ansible_check_mode
+
+- name: Report uv-managed tool inventory
+  ansible.builtin.debug:
+    msg: "{{ uv_tools_installed_tools.stdout_lines | default([]) }}"
+    verbosity: 1
+  when:
+    - uv_tools_installed_tools is defined
+    - uv_tools_installed_tools.stdout_lines is defined
+
+# One module run per listed tool creates the directory and links every page. A destination
+# that is neither free nor already a link belongs to the operator and is kept.
+- name: Publish managed tool manual pages
+  df12.packaging.uv_tool_links:
+    source_dir: "{{ uv_tools_directory.stdout }}/{{ item }}/share/man/man1"
+    pattern: "*.1"
+    dest_dir: "{{ uv_tools_man1_dir }}"
+  loop: "{{ uv_tools_man_page_tools }}"
+  when: not (ansible_check_mode and uv_tools_uv_should_install)

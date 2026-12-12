@@ -1,0 +1,58 @@
+---
+argument_specs:
+  main:
+    short_description: Install the CodeRabbit CLI for one account and optionally sign in
+    description:
+      - Installs the C(coderabbit) binary and the C(cr) alias through the
+        C(df12.agent_configs.coderabbit_cli) module, as the managed account.
+      - When C(coderabbit_cli_api_key) is non-empty, signs the CLI in with
+        C(coderabbit auth login) under C(umask 077), clears inherited default
+        ACLs on C(~/.coderabbit), and restricts C(auth.json) to mode C(0600).
+    options:
+      coderabbit_cli_user:
+        type: str
+        description:
+          - The account the role installs the CLI for and runs as.
+          - Defaults to the login name of the account the play runs as.
+      coderabbit_cli_home_dir:
+        type: str
+        description:
+          - Home directory used for installation and authentication. Accepts
+            C(~), C(~/...), C(~user) and C(~user/...) shorthand, resolved on
+            the managed host.
+          - Defaults to C(~) followed by C(coderabbit_cli_user).
+      coderabbit_cli_install_dir:
+        type: str
+        description:
+          - Directory where C(coderabbit) and C(cr) are installed. Accepts the
+            same shorthand as C(coderabbit_cli_home_dir).
+          - Defaults to C(.local/bin) under C(coderabbit_cli_home_dir).
+      coderabbit_cli_api_key:
+        type: str
+        default: ''
+        no_log: true
+        description:
+          - API key for C(coderabbit auth login). The role skips
+            authentication when the value is empty.
+          - A secret; supply it from a secrets store, never from a committed
+            file.
+      coderabbit_cli_download_url:
+        type: str
+        default: https://cli.coderabbit.ai/releases
+        description: Base URL for CodeRabbit CLI release downloads.
+      coderabbit_cli_version:
+        type: str
+        default: ''
+        description: Exact release to install; empty resolves the current release.
+      coderabbit_cli_channel:
+        type: str
+        default: ''
+        description: Release channel; empty infers it from the release URL.
+      coderabbit_cli_download_retries:
+        type: int
+        default: 3
+        description: Maximum attempts for metadata and archive downloads.
+      coderabbit_cli_download_timeout:
+        type: float
+        default: 300.0
+        description: Per-request download timeout in seconds.

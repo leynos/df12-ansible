@@ -1,0 +1,25 @@
+---
+# The tasks a profiled scenario must show timings for. Each one is named
+# without a role prefix in the playbook, so the transcript distinguishes the
+# task header Ansible raises for an included role from the tasks inside it.
+# The first task notifies the role's own handler: `notify` is not a valid
+# attribute for `ansible.builtin.include_role`, so the handler has to be
+# raised from inside the role rather than from the play that includes it.
+- name: Render the marker file
+  ansible.builtin.copy:
+    content: "{{ profiling_marker | default('converged') }}"
+    dest: "{{ profiling_marker_path }}"
+    mode: "0644"
+  notify: Note the marker was rendered
+
+- name: Inspect the marker file
+  ansible.builtin.stat:
+    path: "{{ profiling_marker_path }}"
+  register: profiling_marker_stat
+
+- name: Assert the marker file is present
+  ansible.builtin.assert:
+    that:
+      - profiling_marker_stat.stat.exists
+    fail_msg: "the marker file was not rendered"
+  changed_when: false

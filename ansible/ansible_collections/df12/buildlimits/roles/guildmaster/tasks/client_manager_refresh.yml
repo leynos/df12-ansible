@@ -1,0 +1,660 @@
+---
+# Capture the client's identity once. The include's `guildmaster_client_manager`
+# is a lazy `{{ item }}` alias, so referring to it from a task with its own loop
+# would re-resolve `item` to that loop's element.
+- name: Record the client manager being inspected
+  ansible.builtin.set_fact:
+    guildmaster_manager_client_user: "{{ guildmaster_client_manager.user }}"
+    guildmaster_manager_client_uid: "{{ guildmaster_client_manager.uid }}"
+    guildmaster_manager_client_unit: "{{ guildmaster_client_manager.unit }}"
+    guildmaster_previous_manager_pid: "{{ guildmaster_client_manager.manager_pid }}"
+
+# One client's manager replacement, shared by the stale-restart and
+# stopped-start cases. `guildmaster_client_manager_state` is `restarted` or
+# `started`; the drain, the readiness proof and the diagnostics are identical
+# either way.
+#
+# Replacing the manager replaces every service it runs. Those services hold
+# admission tokens and cached work, so the configured drain units stop first
+# and the pool must have no holders before the manager goes. Only units that
+# were running are started again. Check mode stops and starts nothing: the
+# service task reports the change it would make, and the drain, readiness and
+# verification steps are skipped.
+- name: Require usable replacement bounds
+  ansible.builtin.assert:
+    that:
+      - guildmaster_client_manager_timeout | int >= 1
+      - guildmaster_drain_timeout | int >= 1
+    fail_msg: >-
+      guildmaster_client_manager_timeout and guildmaster_drain_timeout must be
+      positive integers, because each wait is retried
+      ceil(seconds / 5) times and a smaller value would never retry.
+    quiet: true
+
+- name: Replace a user manager that lacks the device group
+  vars:
+    guildmaster_manager_timeout: "{{ guildmaster_client_manager_timeout }}"
+    # Only this client's units are touched; another account's services are
+    # none of this manager's business.
+    guildmaster_manager_running_states:
+      - active
+      - activating
+      - reloading
+      - deactivating
+    # `is-active` prints one of these for every unit systemd knows. Anything
+    # else is an unknown state, not evidence that the unit is stopped.
+    guildmaster_manager_known_states:
+      - active
+      - activating
+      - reloading
+      - deactivating
+      - inactive
+      - failed
+    guildmaster_manager_units: >-
+      {{ guildmaster_drain_user_units
+         | selectattr('user', 'equalto', guildmaster_client_manager.user)
+         | list }}
+  block:
+    - name: Read the pool before replacing a manager
+      df12.buildlimits.guildmaster_info:
+      register: guildmaster_manager_pool
+      check_mode: false
+
+    - name: Read which configured user units are running
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ guildmaster_client_manager_timeout }}"
+          - runuser
+          - -u
+          - "{{ item.user }}"
+          - --
+          - env
+          - "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}"
+          - systemctl
+          - --user
+          - is-active
+          - "{{ item.unit }}"
+      loop: "{{ guildmaster_manager_units }}"
+      loop_control:
+        label: "{{ item.user }}: {{ item.unit }}"
+      register: guildmaster_manager_drain_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # A failed query is an unknown state, not an inactive unit. Stopping only
+    # what the probe proved active would leave a running, disabled unit in the
+    # path of the replacement, and disabled units do not come back by
+    # themselves. A stopped manager has no user bus, so its probe legitimately
+    # fails and there is nothing to drain.
+    - name: Require every configured unit's state to be known before draining
+      ansible.builtin.assert:
+        that:
+          # `is-active` exits non-zero for every state but `active`, so the
+          # answer is known when it printed a recognised state, not when the
+          # command passed.
+          - item.stdout | trim in guildmaster_manager_known_states
+        fail_msg: >-
+          Cannot read whether {{ item.item.unit }} is running within
+          {{ guildmaster_client_manager_timeout }} seconds: it reported
+          '{{ item.stdout | default('', true) | trim }}'.
+          {{ item.stderr | default('') | trim }}
+          The user manager is running, so the unit's state must be one of
+          {{ guildmaster_manager_known_states | join(', ') }} before a
+          replacement can stop it. Restore the user bus and retry.
+        quiet: true
+      loop: "{{ guildmaster_manager_drain_probe.results }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      when:
+        - guildmaster_client_manager_state == 'restarted'
+        - not ansible_check_mode
+
+    # A unit that is starting or already stopping can refuse the stop while
+    # systemd finishes its own transition, so the stop is best effort and the
+    # state below is what the drain actually requires.
+    - name: Stop the running user units, which drains their work
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ guildmaster_client_manager_timeout }}"
+          - runuser
+          - -u
+          - "{{ item.item.user }}"
+          - --
+          - env
+          - "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}"
+          - systemctl
+          - --user
+          - stop
+          - "{{ item.item.unit }}"
+      loop: "{{ guildmaster_manager_drain_probe.results }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      when:
+        - not ansible_check_mode
+        # `activating` and `reloading` still own a process the replacement
+        # would kill, and `deactivating` is not yet down; all are treated as
+        # running so the unit is stopped and later restored.
+        - item.stdout in guildmaster_manager_running_states
+      changed_when: true
+      failed_when: false
+      register: guildmaster_manager_stopped
+
+    # A unit with `Restart=always` can schedule its next start after the stop
+    # above, so each attempt stops it again and then requires the state to have
+    # left the running set. Only then may the manager be replaced.
+    - name: Require the drained units to stay out of their running state
+      ansible.builtin.shell:
+        # Bash explicitly: the CI runner's `/bin/sh` is dash, which has no
+        # `pipefail`; bash exists on every supported target.
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          timeout "{{ guildmaster_client_manager_timeout }}" \
+            runuser -u "{{ item.item.user }}" -- \
+            env "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}" \
+            systemctl --user \
+            stop "{{ item.item.unit }}" || true
+          state=$(timeout "{{ guildmaster_client_manager_timeout }}" \
+            runuser -u "{{ item.item.user }}" -- \
+            env "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}" \
+            systemctl --user \
+            is-active "{{ item.item.unit }}" || true)
+          # Fail closed: only a known stopped state proves the drain. An empty
+          # or unrecognised answer (a failed or timed-out query) is not drained.
+          case "$state" in
+            inactive|failed) exit 0 ;;
+          esac
+          exit 1
+      loop: "{{ guildmaster_manager_drain_probe.results }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      register: guildmaster_manager_drained
+      changed_when: false
+      until: guildmaster_manager_drained.rc == 0
+      retries: >-
+        {{ (guildmaster_manager_timeout | int / 5) | round(0, 'ceil') | int }}
+      delay: 5
+      when:
+        - not ansible_check_mode
+        - item.stdout in guildmaster_manager_running_states
+
+    # An incomplete scan can miss a holder it could not inspect, so an empty
+    # list counts only when every process was read. A stopped pool has no
+    # device to hold.
+    - name: Wait until nothing holds the token device
+      df12.buildlimits.guildmaster_info:
+      register: guildmaster_manager_draining
+      until: >-
+        guildmaster_manager_draining.holders_complete
+        and guildmaster_manager_draining.holders | length == 0
+      retries: >-
+        {{ (guildmaster_drain_timeout | int / 5) | round(0, 'ceil') | int }}
+      delay: 5
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_pool.active_state == 'active'
+
+    # Another actor may have restarted the manager while the drain ran. The
+    # drain can take minutes, so re-read the running process and skip a
+    # replacement that is no longer needed; the stopped units are still
+    # restored below.
+    - name: Recheck the manager before replacing it
+      df12.buildlimits.user_manager_info:
+        user: "{{ guildmaster_client_manager.user }}"
+        group: "{{ guildmaster_client_group }}"
+        unit: "{{ guildmaster_client_manager.unit }}"
+        proc_root: "{{ guildmaster_analysis_roots.proc_root }}"
+        linger_root: "{{ guildmaster_analysis_roots.linger_root }}"
+        runtime_root: "{{ guildmaster_analysis_roots.runtime_root }}"
+        query_timeout: "{{ guildmaster_client_manager_timeout }}"
+      register: guildmaster_manager_recheck
+      when: not ansible_check_mode
+
+    # The action follows the manager that is running now, not the one the
+    # decision started with. A manager that exited during the drain is not
+    # stale: it is absent, and only linger justifies starting it. A manager
+    # that still lacks the group is restarted. A manager that is current is
+    # left alone. The stopped units are restored in every case.
+    - name: Decide what the rechecked manager needs
+      ansible.builtin.set_fact:
+        guildmaster_manager_replace_needed: >-
+          {{ ansible_check_mode
+             or (guildmaster_manager_recheck.stale | default(false))
+             or ((not (guildmaster_manager_recheck.manager_running | default(false)))
+                 and (guildmaster_manager_recheck.linger_enabled | default(false))) }}
+        guildmaster_manager_next_action: >-
+          {{ 'start'
+             if (not (guildmaster_manager_recheck.manager_running
+                      | default(guildmaster_client_manager.manager_running)))
+                and (guildmaster_manager_recheck.linger_enabled
+                     | default(guildmaster_client_manager.linger_enabled))
+             else 'restart' }}
+
+    - name: Record the single readiness deadline
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: guildmaster_manager_start_epoch
+      changed_when: false
+      check_mode: false
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Compute the readiness deadline
+      ansible.builtin.set_fact:
+        guildmaster_manager_deadline: >-
+          {{ guildmaster_manager_start_epoch.stdout | int
+             + (guildmaster_manager_timeout | int) }}
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    # A dry run changes nothing, so `echo` publishes the planned action as
+    # observable evidence. `check_mode: false` lets it run while everything it
+    # describes is still skipped.
+    - name: Report the manager replacement in check mode
+      ansible.builtin.command:
+        argv:
+          - /bin/echo
+          - >-
+            {{ (guildmaster_client_manager.unit
+                ~ ' would be started because its manager is not running and'
+                ~ ' the account gains ' ~ guildmaster_client_group ~ '.')
+               if (guildmaster_manager_next_action | default('restart')) == 'start'
+               else (guildmaster_client_manager.unit
+                     ~ ' would be restarted because its running process does'
+                     ~ ' not hold ' ~ guildmaster_client_group ~ '.') }}
+      changed_when: true
+      check_mode: false
+      when:
+        - ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    # The client-side wait is bounded. A journal or manager operation that
+    # cannot complete in the bound may still be queued in systemd afterwards,
+    # so the readiness proof below is what decides success.
+    - name: Replace the user manager that lacks the device group
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ guildmaster_client_manager_timeout }}"
+          - systemctl
+          - "{{ guildmaster_manager_next_action | default('restart') }}"
+          - "{{ guildmaster_client_manager.unit }}"
+      register: guildmaster_manager_replaced
+      changed_when: true
+      failed_when: false
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    # `timeout` exits 124 when it had to kill the client, which is a different
+    # outcome from systemd refusing the request. Naming both lets an operator
+    # tell a queued job from a rejected one.
+    - name: Require the replacement request to complete within its bound
+      ansible.builtin.assert:
+        that:
+          - guildmaster_manager_replaced.rc | int != 124
+        fail_msg: >-
+          systemctl did not complete the
+          {{ guildmaster_manager_next_action | default('restart') }} of
+          {{ guildmaster_client_manager.unit }} within
+          {{ guildmaster_client_manager_timeout }} seconds:
+          {{ guildmaster_manager_replaced.stderr | default('no error reported') | trim }}
+          systemd may still be running the queued job; check
+          `systemctl status {{ guildmaster_client_manager.unit }}` before
+          retrying.
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+        - guildmaster_manager_replaced.rc | int == 124
+
+    - name: Require systemd to accept the replacement request
+      ansible.builtin.assert:
+        that:
+          - guildmaster_manager_replaced.rc == 0
+        fail_msg: >-
+          systemctl refused to
+          {{ guildmaster_manager_next_action | default('restart') }}
+          {{ guildmaster_client_manager.unit }} (exit status
+          {{ guildmaster_manager_replaced.rc }}):
+          {{ guildmaster_manager_replaced.stderr | default('no error reported') | trim }}
+          A refused request leaves the queued-job question open only when
+          systemd accepted it earlier; check
+          `systemctl status {{ guildmaster_client_manager.unit }}` before
+          retrying.
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+        - guildmaster_manager_replaced.rc | int != 124
+
+    - name: Read the time before waiting for the replacement's credentials
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: guildmaster_manager_now_credentials
+      changed_when: false
+      check_mode: false
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Require time left for the credentials proof
+      ansible.builtin.assert:
+        that:
+          - guildmaster_manager_now_credentials.stdout | int < guildmaster_manager_deadline | int
+        fail_msg: >-
+          The user manager did not reach its credentials proof within
+          {{ guildmaster_client_manager_timeout }} seconds. systemd may
+          still be running the queued job; check
+          `systemctl status {{ guildmaster_client_manager.unit }}` before
+          retrying.
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    # The query is bounded and the retries fit inside what is left: one
+    # stalled `systemctl show` cannot outlive the deadline, and a retry never
+    # sleeps for five seconds when only one remains.
+    - name: Measure the time left for the credentials proof
+      ansible.builtin.set_fact:
+        guildmaster_manager_remaining: >-
+          {{ [guildmaster_manager_deadline | int
+              - guildmaster_manager_now_credentials.stdout | int, 1] | max }}
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Derive the credentials query and delay bounds
+      ansible.builtin.set_fact:
+        guildmaster_manager_query_bound: >-
+          {{ [[guildmaster_manager_remaining | int // 3, 5] | min, 1] | max }}
+        guildmaster_manager_retry_delay: >-
+          {{ [[guildmaster_manager_remaining | int // 3, 5] | min, 1] | max }}
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Derive the credentials retry count
+      ansible.builtin.set_fact:
+        guildmaster_manager_retries: >-
+          {{ [guildmaster_manager_remaining | int
+              // (2 * (guildmaster_manager_query_bound | int)) - 1, 1] | max }}
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Wait for the replacement manager to hold the device group
+      df12.buildlimits.user_manager_info:
+        user: "{{ guildmaster_client_manager.user }}"
+        group: "{{ guildmaster_client_group }}"
+        unit: "{{ guildmaster_client_manager.unit }}"
+        proc_root: "{{ guildmaster_analysis_roots.proc_root }}"
+        linger_root: "{{ guildmaster_analysis_roots.linger_root }}"
+        runtime_root: "{{ guildmaster_analysis_roots.runtime_root }}"
+        query_timeout: "{{ guildmaster_manager_query_bound }}"
+        deadline_epoch: "{{ guildmaster_manager_deadline }}"
+      register: guildmaster_manager_ready
+      # A failed query carries a message, not manager fields; retrying it
+      # would replace the diagnostic (including an expired deadline) with an
+      # undefined-attribute error.
+      until: >-
+        guildmaster_manager_ready is failed
+        or (guildmaster_manager_ready.manager_running
+            and guildmaster_manager_ready.manager_pid
+                != (guildmaster_previous_manager_pid | int)
+            and guildmaster_manager_ready.manager_has_group)
+      retries: "{{ guildmaster_manager_retries }}"
+      delay: "{{ guildmaster_manager_retry_delay }}"
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Read the time before waiting for the manager's socket
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: guildmaster_manager_now_socket
+      changed_when: false
+      check_mode: false
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Require time left for the socket proof
+      ansible.builtin.assert:
+        that:
+          - guildmaster_manager_now_socket.stdout | int < guildmaster_manager_deadline | int
+        fail_msg: >-
+          The user manager did not reach its socket proof within
+          {{ guildmaster_client_manager_timeout }} seconds. systemd may
+          still be running the queued job; check
+          `systemctl status {{ guildmaster_client_manager.unit }}` before
+          retrying.
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Wait for the replacement manager's private socket
+      ansible.builtin.wait_for:
+        path: "{{ guildmaster_manager_ready.runtime_dir }}/systemd/private"
+        timeout: >-
+          {{ [guildmaster_manager_deadline | int
+              - guildmaster_manager_now_socket.stdout | int, 1] | max }}
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    # A socket can exist before the manager serves requests, so readiness is
+    # proved by the manager itself. `degraded` is accepted because unrelated
+    # user units may have failed; the units under test are asserted elsewhere.
+    - name: Read the time before proving the manager answers
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: guildmaster_manager_now_ready
+      changed_when: false
+      check_mode: false
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Require time left for the readiness proof
+      ansible.builtin.assert:
+        that:
+          - guildmaster_manager_now_ready.stdout | int < guildmaster_manager_deadline | int
+        fail_msg: >-
+          The user manager did not reach its readiness proof within
+          {{ guildmaster_client_manager_timeout }} seconds. systemd may
+          still be running the queued job; check
+          `systemctl status {{ guildmaster_client_manager.unit }}` before
+          retrying.
+        quiet: true
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Prove the replacement manager answers through systemctl --user
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - >-
+            {{ [guildmaster_manager_deadline | int
+                - guildmaster_manager_now_ready.stdout | int, 1] | max }}
+          - runuser
+          - -u
+          - "{{ guildmaster_client_manager.user }}"
+          - --
+          - env
+          - "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}"
+          - systemctl
+          - --user
+          - is-system-running
+          - --wait
+      register: guildmaster_manager_system_state
+      changed_when: false
+      failed_when: >-
+        guildmaster_manager_system_state.stdout | trim
+        not in ['running', 'degraded']
+      when:
+        - not ansible_check_mode
+        - guildmaster_manager_replace_needed | bool
+
+    - name: Start the units that were running again
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ guildmaster_client_manager_timeout }}"
+          - runuser
+          - -u
+          - "{{ item.item.user }}"
+          - --
+          - env
+          - "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}"
+          - systemctl
+          - --user
+          - start
+          - "{{ item.item.unit }}"
+      # Reverse dependency order: admission becomes ready before its cache.
+      loop: "{{ guildmaster_manager_drain_probe.results | reverse | list }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      when:
+        - not ansible_check_mode
+        - item.stdout in guildmaster_manager_running_states
+      changed_when: true
+
+  rescue:
+    # A failed replacement leaves the drained units stopped. Start the ones that
+    # were running before the drain; a unit that cannot start is reported with
+    # the original failure rather than replacing it.
+    # A failing restore must not replace the original failure, so it has its
+    # own rescue and the diagnostics below always run.
+    - name: Restore the units that were running before the failed replacement
+      block:
+        - name: Start the units the failed replacement drained
+          ansible.builtin.command:
+            argv:
+              - timeout
+              - "{{ guildmaster_client_manager_timeout }}"
+              - runuser
+              - -u
+              - "{{ item.item.user }}"
+              - --
+              - env
+              - "XDG_RUNTIME_DIR={{ guildmaster_analysis_roots.runtime_root }}/{{ guildmaster_manager_client_uid }}"
+              - systemctl
+              - --user
+              - start
+              - "{{ item.item.unit }}"
+          loop: >-
+            {{ guildmaster_manager_drain_probe.results | default([])
+               | reverse | list }}
+          loop_control:
+            label: "{{ item.item.user }}: {{ item.item.unit }}"
+          when:
+            - not ansible_check_mode
+            - item.stdout in guildmaster_manager_running_states
+          changed_when: true
+          register: guildmaster_manager_started
+          # A unit can refuse to start while the manager is still settling, so
+          # the restore retries within the replacement bound.
+          until: guildmaster_manager_started.rc == 0
+          retries: >-
+            {{ (guildmaster_manager_timeout | int / 5) | round(0, 'ceil') | int }}
+          delay: 5
+      rescue:
+        - name: Record the units that would not restart
+          ansible.builtin.set_fact:
+            guildmaster_manager_restore_failed: >-
+              {{ guildmaster_manager_started.results | default([])
+                 | selectattr('rc', 'defined') | selectattr('rc', 'ne', 0)
+                 | map(attribute='item.item.unit') | list }}
+
+    - name: Collect the manager's bounded status
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "5"
+          - systemctl
+          - --no-pager
+          - "--lines=20"
+          - status
+          - "{{ guildmaster_client_manager.unit }}"
+      register: guildmaster_manager_failure_status
+      changed_when: false
+      failed_when: false
+
+    - name: Collect the manager's bounded journal
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "5"
+          - journalctl
+          - --no-pager
+          - "--lines=40"
+          - --unit
+          - "{{ guildmaster_client_manager.unit }}"
+      register: guildmaster_manager_failure_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Read the client's account identity
+      ansible.builtin.command:
+        argv: [id, "{{ guildmaster_client_manager.user }}"]
+      register: guildmaster_manager_failure_identity
+      changed_when: false
+      failed_when: false
+
+    - name: Read the previous and new managers' credential fields
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -E
+          - '^(Gid|Groups):'
+          - "{{ guildmaster_analysis_roots.proc_root }}/{{ item }}/status"
+      loop:
+        - "{{ guildmaster_previous_manager_pid }}"
+        - "{{ (guildmaster_manager_ready | default({})).manager_pid | default(0) }}"
+      loop_control:
+        label: "pid {{ item }}"
+      register: guildmaster_manager_failure_credentials
+      changed_when: false
+      failed_when: false
+
+    - name: Report the failed manager replacement
+      ansible.builtin.fail:
+        msg: |-
+          {{ ansible_failed_task.name }} failed while replacing
+          {{ guildmaster_client_manager.user }}'s user manager
+          ({{ guildmaster_client_manager.unit }}), which did not hold
+          {{ guildmaster_client_group }} (gid
+          {{ guildmaster_client_manager.gid | default('unknown') }}).
+          Failure: {{ ansible_failed_result.msg | default('no message') }}
+          Account: {{ guildmaster_manager_failure_identity.stdout | default('unread') | trim }}
+          Previous manager process: {{ guildmaster_previous_manager_pid }}
+          New manager process: {{ (guildmaster_manager_ready | default({})).manager_pid | default('unread', true) }}
+          Credential fields:
+          {{ guildmaster_manager_failure_credentials.results
+             | default([])
+             | map(attribute='stdout')
+             | join('')
+             | default('unread', true)
+             | trim }}
+          Manager status:
+          {{ guildmaster_manager_failure_status.stdout | default('unread') | trim }}
+          Manager journal:
+          {{ guildmaster_manager_failure_journal.stdout | default('unread') | trim }}
+          Units that did not restart:
+          {{ guildmaster_manager_restore_failed | default([]) | join(', ')
+             | default('none', true) }}
+          The owner's admission activation starts these services again on the
+          next provisioning run once the manager holds the device group.
+          Operator action: at a quiet point, restore the configured user units
+          ({{ guildmaster_manager_units | map(attribute='unit') | join(', ') | default('none', true) }})
+          and run `sudo systemctl restart
+          {{ guildmaster_client_manager.unit }}`, then rerun provisioning.

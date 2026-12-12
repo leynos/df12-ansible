@@ -1,0 +1,63 @@
+# The toolchain that actually executes `make test-podman`.
+#
+# This is a virtual project: it declares the dependency intent for the
+# scenario runner and the Galaxy client, and it is never built or installed.
+# `uv sync --locked --extra <driver>` materializes exactly these versions into
+# the environment the Makefile's Molecule, Galaxy and cleanup recipes run in.
+#
+# Editing this file does not change the resolved environment on its own. Run
+# `uv lock --project tools/molecule` afterwards and commit the regenerated
+# `uv.lock`; the Makefile invokes every entry point with `--locked`, which
+# refuses to run when the lock disagrees with this manifest.
+[project]
+name = "dev-env-rocky-molecule-toolchain"
+version = "0.0.0"
+description = "The pinned Molecule and ansible-galaxy toolchain for this repository."
+requires-python = ">=3.12"
+dependencies = [
+    # The same release the retired `uv tool install` step in
+    # .github/workflows/molecule.yml named, so scenario execution keeps the
+    # Core version CI declared.
+    "ansible-core==2.20.5",
+    "molecule>=26,<27",
+    "molecule-plugins>=26,<27",
+]
+
+[project.optional-dependencies]
+# The Podman driver, which is the repository default and the only driver CI
+# exercises. The plugin ships the driver itself, so the extra carries no
+# distribution of its own; it exists to make the selection explicit and
+# mutually exclusive with the Docker arm.
+podman = [
+    "molecule-plugins[podman]>=26,<27",
+]
+docker = [
+    "molecule-plugins[docker]>=26,<27",
+]
+
+[tool.uv]
+# Virtual: declare dependencies without turning this directory into a
+# buildable package.
+package = false
+# The two drivers cannot coexist. Each installs a `molecule-plugins` entry
+# point set that claims the same driver name, and a resolution holding both
+# would make the selected driver depend on which wheel won. Declaring the
+# conflict makes `--extra` a choice rather than an addition.
+conflicts = [
+    [
+        { extra = "podman" },
+        { extra = "docker" },
+    ],
+]
+# The floor that produced the checked-in lock, so an older uv refuses to
+# reinterpret it rather than writing a different resolution.
+required-version = ">=0.11.19"
+# Take the interpreter from uv's managed set rather than from the host. This
+# belongs in the manifest rather than in the shell prefix of the runner
+# command: a `VAR=value` prefix is exported to everything the command launches,
+# so a suite run through the runner would leak the preference into every child
+# that shells out to uv, and uv refuses the flag forms that then collide with
+# it (``--managed-python`` cannot be combined with ``--python-preference``).
+# Declaring it here scopes the preference to resolving this project, which is
+# where the choice is actually about.
+python-preference = "only-managed"

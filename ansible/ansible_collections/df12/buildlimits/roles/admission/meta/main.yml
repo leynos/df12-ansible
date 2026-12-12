@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: Leynos Project
+  description: >-
+    Install the build-limits compiler adapters and run the owner's admission
+    supervisor and managed sccache server as systemd user services.
+  license: ISC
+  min_ansible_version: "2.18"
+  platforms:
+    - name: EL
+      versions:
+        - "10"
+    - name: Fedora
+      versions:
+        - "43"
+dependencies: []

@@ -1,0 +1,88 @@
+---
+# Mark the activation as in progress before touching the service. The state is
+# durable, so a failed or interrupted activation is retried. An inactive unit
+# is an operator stop and is left alone; a failed unit is recovered.
+- name: Record the pending journald activation
+  ansible.builtin.copy:
+    content: activating
+    dest: "{{ system_journald_retry_marker }}"
+    mode: "0600"
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+
+# `try-restart` restarts an active unit and does nothing if the unit stopped
+# after the probe, so an operator who stopped journald concurrently is not
+# overridden.
+- name: Restart systemd-journald for the new retention limits
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - try-restart
+      - systemd-journald.service
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'active'
+
+# A successful try-restart is not proof that the daemon stayed up. Probe again
+# before the stamp is written, so a stale active result cannot hide a failure.
+- name: Check the systemd-journald state after the restart
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - systemd-journald.service
+  register: system_journald_restarted_state
+  changed_when: false
+  failed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'active'
+
+- name: Read the systemd-journald state after the restart
+  ansible.builtin.set_fact:
+    system_journald_restarted_state_value: >-
+      {{ system_journald_restarted_state.stdout | default('') | trim }}
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'active'
+
+- name: Start a failed systemd-journald
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - start
+      - systemd-journald.service
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'failed'
+
+- name: Check the recovered systemd-journald state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - systemd-journald.service
+  register: system_journald_recovered_state
+  changed_when: false
+  failed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'failed'
+
+- name: Read the recovered systemd-journald state
+  ansible.builtin.set_fact:
+    system_journald_recovered_state_value: >-
+      {{ system_journald_recovered_state.stdout | default('') | trim }}
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'failed'

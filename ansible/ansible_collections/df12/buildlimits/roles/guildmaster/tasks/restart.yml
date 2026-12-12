@@ -1,0 +1,77 @@
+---
+# A restart replaces /dev/guild with a new, full pool while handles on the old
+# device go dead, so a pool must be drained before it restarts. A stopped
+# service needs no restart: the activation start picks up the new settings.
+- name: Read the pool before restarting
+  df12.buildlimits.guildmaster_info:
+  register: guildmaster_before_restart
+  check_mode: false
+
+- name: Drain and restart the running pool
+  when:
+    - guildmaster_activate | bool
+    - guildmaster_before_restart.active_state == 'active'
+    - not ansible_check_mode
+  block:
+    - name: Read which pool users are running
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - "--machine={{ item.user }}@"
+          - is-active
+          - "{{ item.unit }}"
+      loop: "{{ guildmaster_drain_user_units }}"
+      loop_control:
+        label: "{{ item.user }}: {{ item.unit }}"
+      register: guildmaster_pool_users
+      changed_when: false
+      failed_when: false
+
+    - name: Stop the pool users, which drains their work
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - "--machine={{ item.item.user }}@"
+          - stop
+          - "{{ item.item.unit }}"
+      loop: "{{ guildmaster_pool_users.results }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      when: item.stdout == 'active'
+      changed_when: true
+
+    # An incomplete scan can miss a holder it could not inspect, so an empty
+    # list counts only when every process was read.
+    - name: Wait until nothing holds the token device
+      df12.buildlimits.guildmaster_info:
+      register: guildmaster_draining
+      until: >-
+        guildmaster_draining.holders_complete
+        and guildmaster_draining.holders | length == 0
+      retries: "{{ (guildmaster_drain_timeout | int / 5) | round(0, 'ceil') | int }}"
+      delay: 5
+
+    - name: Restart guildmaster on the drained pool
+      ansible.builtin.systemd_service:
+        name: guildmaster.service
+        state: restarted
+
+    - name: Verify the restarted pool
+      ansible.builtin.include_tasks: verify.yml
+
+    - name: Start the pool users again
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - "--machine={{ item.item.user }}@"
+          - start
+          - "{{ item.item.unit }}"
+      # Reverse dependency order: admission becomes ready before its cache.
+      loop: "{{ guildmaster_pool_users.results | reverse | list }}"
+      loop_control:
+        label: "{{ item.item.user }}: {{ item.item.unit }}"
+      when: item.stdout == 'active'
+      changed_when: true

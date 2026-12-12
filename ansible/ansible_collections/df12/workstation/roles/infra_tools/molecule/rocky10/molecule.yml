@@ -1,0 +1,54 @@
+---
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  - name: infra-tools-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10
+    pre_build_image: true
+    command: /usr/bin/sleep infinity
+    extra_opts:
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - check
+    - converge
+    - idempotence
+    - check
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}-${MOLECULE_SCENARIO_NAME}
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible

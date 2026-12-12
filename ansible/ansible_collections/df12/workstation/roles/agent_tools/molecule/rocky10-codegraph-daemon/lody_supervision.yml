@@ -1,0 +1,97 @@
+---
+# `lody-daemon.service` must run Lody's own supervisor. Lody drains and
+# restarts a worker whose WebAssembly live heap stays over budget only when a
+# supervisor started it (LodyAI/Lody#3570 and #3571), so a unit that runs the
+# bare worker never heals. The stand-in CLI reproduces the real process shape:
+# the supervisor is the unit's main process and the worker is its child.
+- name: Read the Lody daemon's unit properties and processes
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemctl', '--user', 'show', 'lody-daemon.service',
+            '--property=ExecStart,MainPID,TimeoutStopUSec,Restart,KillMode'] }}
+  register: agent_tools_fixture_supervised_unit
+  changed_when: false
+
+- name: Read the supervisor's child processes
+  ansible.builtin.command:
+    argv:
+      - ps
+      - -o
+      - pid=,args=
+      - --ppid
+      - "{{ (agent_tools_fixture_supervised_unit.stdout | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | first) }}"
+  register: agent_tools_fixture_supervised_children
+  changed_when: false
+  # The supervisor forks its worker just after systemd reports the start.
+  until: agent_tools_fixture_supervised_children.stdout is search(' start$', multiline=True)
+  retries: 10
+  delay: 1
+
+- name: Read the worker's supervision environment
+  ansible.builtin.slurp:
+    src: "{{ agent_tools_fixture_owner_home }}/.local/state/fake-lody-worker.env"
+  register: agent_tools_fixture_worker_env
+  # The file persists across restarts, so wait for the current worker's record.
+  until: >-
+    agent_tools_fixture_worker_env.content | default('') | b64decode
+    is search('supervisor_pid=' ~ (agent_tools_fixture_supervised_unit.stdout
+    | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | first) ~ '$')
+  retries: 10
+  delay: 1
+
+- name: Assert the unit runs the supervisor with a supervised worker below it
+  vars:
+    agent_tools_fixture_supervisor_pid: "{{ agent_tools_fixture_supervised_unit.stdout | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | first }}"
+    agent_tools_fixture_worker_lines: "{{ agent_tools_fixture_supervised_children.stdout_lines | select('search', ' start$') | list }}"
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_supervised_unit.stdout is search('argv\[\]=[^ ]*/\.bun/bin/lody daemon-runner ;')
+      - agent_tools_fixture_supervised_unit.stdout is not search('argv\[\]=[^ ]*/lody start ;')
+      - agent_tools_fixture_supervised_unit.stdout is search('(?m)^Restart=on-failure$')
+      - agent_tools_fixture_supervised_unit.stdout is search('(?m)^KillMode=control-group$')
+      - agent_tools_fixture_supervised_unit.stdout is search('(?m)^TimeoutStopUSec=1min 30s$')
+      - agent_tools_fixture_worker_lines | length == 1
+      - >-
+        (agent_tools_fixture_worker_env.content | b64decode | trim)
+        == 'supervised=1 contract=3 supervisor_pid=' ~ agent_tools_fixture_supervisor_pid
+    fail_msg: >-
+      The unit does not run `lody daemon-runner` with a supervised worker
+      below it. unit={{ agent_tools_fixture_supervised_unit.stdout }}
+      children={{ agent_tools_fixture_supervised_children.stdout }}
+      worker environment={{ agent_tools_fixture_worker_env.content | b64decode }}
+
+# A stop must take the worker down with the supervisor and finish cleanly, so
+# an operator's stop or a deploy restart never strands a second worker.
+- name: Stop the supervised Lody daemon
+  ansible.builtin.command:
+    argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'stop', 'lody-daemon.service'] }}"
+  changed_when: true
+
+- name: Read the stopped daemon's state
+  ansible.builtin.command:
+    argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service', '--property=ActiveState,Result'] }}"
+  register: agent_tools_fixture_stopped_daemon
+  changed_when: false
+
+- name: List the processes that remain on the host
+  ansible.builtin.command:
+    argv: [ps, -eo, "pid=,args="]
+  register: agent_tools_fixture_remaining_processes
+  changed_when: false
+
+- name: Assert the stop left no supervisor or worker behind
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_stopped_daemon.stdout is search('(?m)^ActiveState=inactive$')
+      - agent_tools_fixture_stopped_daemon.stdout is search('(?m)^Result=success$')
+      - agent_tools_fixture_remaining_processes.stdout is not search('\.bun/bin/lody')
+    fail_msg: >-
+      Stopping the supervised daemon left state or processes behind:
+      {{ agent_tools_fixture_stopped_daemon.stdout }}
+      {{ agent_tools_fixture_remaining_processes.stdout }}
+
+- name: Start the supervised Lody daemon again
+  ansible.builtin.command:
+    argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'start', 'lody-daemon.service'] }}"
+  changed_when: true

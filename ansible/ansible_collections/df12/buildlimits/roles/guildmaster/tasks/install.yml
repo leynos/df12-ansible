@@ -1,0 +1,25 @@
+---
+- name: Create the package download directory
+  ansible.builtin.file:
+    path: "{{ guildmaster_download_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Download the pinned package
+  ansible.builtin.get_url:
+    url: "{{ guildmaster_release_url }}/{{ guildmaster_packages[guildmaster_platform].file }}"
+    dest: "{{ guildmaster_download_dir }}/{{ guildmaster_packages[guildmaster_platform].file }}"
+    checksum: "sha256:{{ guildmaster_packages[guildmaster_platform].sha256 }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the package
+  ansible.builtin.dnf:
+    name: "{{ guildmaster_download_dir }}/{{ guildmaster_packages[guildmaster_platform].file }}"
+    state: present
+    # The release is unsigned; the pinned SHA-256 above is the integrity check.
+    disable_gpg_check: true
+  notify: Restart guildmaster after draining

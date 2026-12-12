@@ -1,0 +1,24 @@
+---
+- name: Check the platform and CUSE support
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Install the pinned guildmaster package
+  ansible.builtin.include_tasks: install.yml
+
+- name: Set the pool capacity
+  ansible.builtin.template:
+    src: guildmaster.sysconfig.j2
+    dest: /etc/sysconfig/guildmaster
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart guildmaster after draining
+
+# The grant and the recovery it implies belong together: a manager that was
+# running before the grant keeps its old groups until it restarts.
+- name: Authorise clients and refresh a stale user manager
+  ansible.builtin.include_tasks: clients.yml
+
+- name: Activate the pool
+  ansible.builtin.include_tasks: activate.yml
+  when: guildmaster_activate | bool

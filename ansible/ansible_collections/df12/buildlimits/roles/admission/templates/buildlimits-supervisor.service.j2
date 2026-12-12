@@ -1,0 +1,37 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Compile admission supervisor
+Documentation={{ admission_package_repository }}/blob/{{ admission_package_rev }}/docs/users-guide.md
+{% if admission_cache_mode == 'sccache' %}
+Wants=buildlimits-sccache.service
+Before=buildlimits-sccache.service
+{% endif %}
+
+[Service]
+# READY is sent only after previous cache work is accounted for.
+Type=notify
+NotifyAccess=main
+# Cover the drain deadline plus bounded manager queries and local setup.
+TimeoutStartSec={{ (admission_drain_timeout_seconds | int) + 60 }}
+Slice=buildlimits.slice
+# Retained queued descriptors and launch relocation need more than 1024.
+LimitNOFILE={{ admission_nofile_limit | int }}:{{ admission_nofile_limit | int }}
+ExecStart={{ admission_bin_dir }}/build-limits-supervisor --config %h/.config/buildlimits/supervisor.toml
+# Health failures restart through the barrier after all work is accounted for.
+# Startup exit 2 requires operator action and must not restart automatically.
+Restart=always
+RestartPreventExitStatus=2
+RestartSec=2
+# Unknown detached cache work must remain covered by the owned token pool.
+# Retry bounds surface operator action rather than permitting a forced exit.
+TimeoutStopSec=infinity
+# During a graceful stop the default KillMode=control-group would send SIGTERM
+# to every process in the unit's cgroup, including a helper (busctl) that is
+# placing a new compiler group into its scope, and that compile would be lost.
+# `mixed` signals only the main process and keeps SIGKILL for whatever is left at
+# the end. Running compiler groups live in their own scopes under the compilers
+# slice, so neither mode touches them.
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

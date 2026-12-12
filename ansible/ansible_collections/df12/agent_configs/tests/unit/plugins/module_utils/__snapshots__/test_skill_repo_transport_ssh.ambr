@@ -1,0 +1,38 @@
+# serializer version: 1
+# name: test_ssh_preserves_operator_identity_and_host_policy[GIT_SSH]
+  list([
+    '<fixture>/bin/ssh',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=30',
+  ])
+# ---
+# name: test_ssh_preserves_operator_identity_and_host_policy[GIT_SSH_COMMAND]
+  list([
+    'ssh',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=30',
+    '-i',
+    '<fixture>/environment key',
+    '-o',
+    'UserKnownHostsFile=<fixture>/known',
+  ])
+# ---
+# name: test_ssh_preserves_operator_identity_and_host_policy[core.sshCommand]
+  list([
+    'ssh',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=30',
+    '-i',
+    '<fixture>/key with spaces',
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    'ConnectTimeout=900',
+  ])
+# ---

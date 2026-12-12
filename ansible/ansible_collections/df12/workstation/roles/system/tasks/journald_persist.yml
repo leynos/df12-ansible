@@ -1,0 +1,62 @@
+# Check mode cannot create the parent directory, so a missing parent means the
+# template's destination does not exist yet. Test existence rather than
+# `changed`: a metadata-only change to an existing directory must not hide a
+# stale drop-in from check mode.
+- name: Persist the journald retention limits
+  ansible.builtin.template:
+    src: 60-dev-env-retention.conf.j2
+    dest: >-
+      {{ system_journald_dropin_directory }}/{{ system_journald_dropin_name }}
+    owner: "{{ system_journald_dropin_owner }}"
+    group: "{{ system_journald_dropin_group }}"
+    mode: "0644"
+  notify: Restart systemd-journald after a retention change
+  register: system_journald_dropin_state
+  when: >-
+    not (ansible_check_mode and
+    not system_journald_dropin_directory_probe.stat.exists)
+
+- name: Inspect the journald drop-in after the write
+  ansible.builtin.stat:
+    path: >-
+      {{ system_journald_dropin_directory }}/{{ system_journald_dropin_name }}
+  register: system_journald_dropin_after_probe
+
+- name: Inspect the journald activation marker after the write
+  ansible.builtin.stat:
+    path: "{{ system_journald_retry_marker }}"
+  register: system_journald_retry_marker_after_probe
+
+# Record the template's outcome, not just the observed checksum. A mode-only
+# repair leaves the checksum unchanged, so `changed` is the durable evidence
+# that journald must still reload a configuration it may have observed.
+- name: Record the journald write outcome
+  ansible.builtin.copy:
+    content: >-
+      changed {{ system_journald_dropin_after_probe.stat.checksum
+      | default('missing') }}
+    dest: "{{ system_journald_retry_marker }}"
+    mode: "0600"
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_dropin_state.changed | default(false)
+    - system_journald_retry_marker_after_probe.stat.exists
+
+# A completed no-op write must not leave an activation for the next run, so a
+# deferred apply does not restart journald later. Pending work from an earlier
+# run is never cleared here; only the marker created or refreshed by this run
+# is removed when the template reported no change.
+- name: Clear an unused journald activation
+  ansible.builtin.file:
+    path: "{{ system_journald_retry_marker }}"
+    state: absent
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_retry_marker_after_probe.stat.exists
+    - not system_journald_retry_pending | bool
+    - not system_journald_dropin_state.changed | default(false)
+    - >-
+      system_journald_dropin_after_probe.stat.checksum | default('missing')
+      == system_journald_dropin_descriptor

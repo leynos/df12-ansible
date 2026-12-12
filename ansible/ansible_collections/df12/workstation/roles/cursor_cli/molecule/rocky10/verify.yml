@@ -1,0 +1,39 @@
+---
+- name: Verify cursor_cli
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    verify_home_dir: "{{ ansible_facts.env.HOME }}"
+    verify_owner_user: root
+
+  tasks:
+    - name: Check Cursor CLI binary metadata
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.local/bin/cursor-agent"
+      register: cursor_cli_binary
+
+    - name: Assert Cursor CLI binary permissions
+      ansible.builtin.assert:
+        that:
+          - cursor_cli_binary.stat.exists
+          - cursor_cli_binary.stat.executable
+          - cursor_cli_binary.stat.mode == '0755'
+          - cursor_cli_binary.stat.pw_name == verify_owner_user
+          - cursor_cli_binary.stat.gr_name == verify_owner_user
+        fail_msg: "Cursor CLI binary permissions or ownership are invalid"
+
+    - name: Run Cursor CLI fixture binary
+      ansible.builtin.command:
+        argv:
+          - "{{ verify_home_dir }}/.local/bin/cursor-agent"
+      changed_when: false
+      register: cursor_cli_version
+
+    - name: Assert Cursor CLI fixture runs
+      ansible.builtin.assert:
+        that:
+          - cursor_cli_version.stdout == 'cursor-agent 0.0.0-molecule'
+        fail_msg: "Cursor CLI fixture did not run from the managed install directory"

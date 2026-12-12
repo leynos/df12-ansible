@@ -1,0 +1,58 @@
+# serializer version: 1
+# name: test_an_incomplete_run_reports_the_missing_measurements
+  '''
+  ### Molecule scenario timings
+  
+  Scenario durations overlap under the worker bound, so this total is the sum of the work the gate scheduled: it is neither wall-clock nor billed time.
+  
+  The run duration is what the scheduler held the gate for, including scenario discovery, admission and cleanup. It is larger than the scenario work it contains.
+  
+  - Scenarios: 1
+  - Run duration: unavailable
+  - Scheduled scenario work: unavailable
+  - Measured task time: <0.1s
+  
+  | Scenario | Outcome | Process | Task time | Unattributed | Missing |
+  | --- | --- | --- | --- | --- | --- |
+  | `molecule-scenario-demo-rocky10` | unavailable | unavailable | <0.1s | unavailable | status, process duration, interrupted action |
+  
+  #### Slowest 1 measured tasks
+  
+  | Scenario | Action | Position | Task | Duration | Handler |
+  | --- | --- | --- | --- | --- | --- |
+  | `molecule-scenario-demo-rocky10` | converge | 0 | Apply the ordinary role | 0.03s | no |
+  
+  #### Limitations
+  
+  - The scheduler recorded no run duration, so the gate's own elapsed time is unmeasured: the run ended before it could report one.
+  - 1 of 1 scenarios have no recorded process duration, so their share of the gate is unmeasured rather than zero.
+  - These actions were cut short, so their trailing tasks have no duration and their unattributed time cannot be derived: molecule-scenario-demo-rocky10 (converge).
+  
+  '''
+# ---
+# name: test_the_summary_reports_all_three_durations
+  '''
+  ### Molecule scenario timings
+  
+  Scenario durations overlap under the worker bound, so this total is the sum of the work the gate scheduled: it is neither wall-clock nor billed time.
+  
+  The run duration is what the scheduler held the gate for, including scenario discovery, admission and cleanup. It is larger than the scenario work it contains.
+  
+  - Scenarios: 1
+  - Run duration: 120.0s
+  - Scheduled scenario work: 30.0s
+  - Measured task time: 6.0s
+  
+  | Scenario | Outcome | Process | Task time | Unattributed | Missing |
+  | --- | --- | --- | --- | --- | --- |
+  | `molecule-scenario-demo-rocky10` | success | 30.0s | 6.0s | 24.0s | - |
+  
+  #### Slowest 2 measured tasks
+  
+  | Scenario | Action | Position | Task | Duration | Handler |
+  | --- | --- | --- | --- | --- | --- |
+  | `molecule-scenario-demo-rocky10` | converge | 1 | Second task | 4.00s | no |
+  | `molecule-scenario-demo-rocky10` | converge | 0 | First task | 2.00s | no |
+  
+  '''
+# ---

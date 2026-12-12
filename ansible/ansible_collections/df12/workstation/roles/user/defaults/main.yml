@@ -1,0 +1,14 @@
+---
+# Home directory of the managed account. The caller supplies `user_name` and,
+# for a non-standard layout, this value.
+user_home: "/home/{{ user_name }}"
+
+# SSH public keys appended to the managed account's and root's authorized_keys
+# files. Empty by default, so a caller that sets none gains no keys.
+user_authorized_keys: []
+
+# Supplementary groups granted to the managed user. `mock` is required because
+# mock rejects builds from users outside its group, which would otherwise make
+# the RPM builder the packages role installs unusable for the managed user.
+user_supplementary_groups:
+  - mock

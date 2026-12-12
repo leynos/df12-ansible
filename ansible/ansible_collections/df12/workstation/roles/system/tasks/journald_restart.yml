@@ -1,0 +1,14 @@
+---
+# The handler body is an ordered include list: read-only service state, the
+# actions, the named confirmation decision, then the asserts and bookkeeping.
+- name: Read the systemd-journald service state
+  ansible.builtin.include_tasks: journald_service_state.yml
+
+- name: Apply the systemd-journald activation action
+  ansible.builtin.include_tasks: journald_activation_action.yml
+
+- name: Decide the systemd-journald activation outcome
+  ansible.builtin.include_tasks: journald_activation_decision.yml
+
+- name: Finish the systemd-journald activation
+  ansible.builtin.include_tasks: journald_activation_finalize.yml

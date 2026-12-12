@@ -1,0 +1,54 @@
+---
+# One restart serves every change that needs new supervisor code or settings: a
+# reinstalled package, a rewritten configuration, a changed supervisor or slice
+# unit, and a changed cache unit. The cache is not restarted on its own account:
+# the supervisor's start-up stops it under the restart barrier, proves it
+# stopped and empty, and starts it again behind READY, so it picks up a changed
+# unit file as part of the same transaction.
+#
+# The restart is graceful from the buildlimits release that the role pins. The
+# stopping supervisor terminates nothing: running compiler groups finish,
+# waiting builds stay queued, and `systemctl restart` returns once the new code
+# reports READY, which can be as long as the longest running compile. The task
+# therefore runs asynchronously and polls, so that a quiet SSH connection does
+# not end the wait. The first restart off a host that still runs a release from
+# before that change is that older release's disruptive stop; pause builds
+# first (see the users' guide).
+# `systemctl restart` does not reread a changed unit file, and a unit changed by
+# an earlier run with `admission_activate: false` leaves no change for this run
+# to reload on. The manager is therefore reloaded before every restart, so the
+# new process starts with the settings that are on disk.
+- name: Reload the owner's user manager before restarting
+  listen:
+    - Restart the admission supervisor
+    - Restart the managed sccache server
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  when: admission_activate | bool
+
+- name: Restart the supervisor gracefully
+  listen:
+    - Restart the admission supervisor
+    - Restart the managed sccache server
+  ansible.builtin.command:
+    argv: [systemctl, --user, restart, buildlimits-supervisor.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  async: 86400
+  poll: 10
+  changed_when: true
+  when: admission_activate | bool
+
+# Cleared only after the restart above has succeeded: a failed restart aborts
+# the play first, leaving the marker for the next run.
+- name: Clear the pending-restart marker
+  listen:
+    - Restart the admission supervisor
+    - Restart the managed sccache server
+  ansible.builtin.file:
+    path: "{{ admission_restart_marker }}"
+    state: absent
+  when: admission_activate | bool

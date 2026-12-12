@@ -1,0 +1,296 @@
+---
+# The scenario's converge is the upgrade: prepare planted the copied launchers
+# and modules, and the first converge replaced them. This play proves that
+# outcome and that the Lody commands survived it, then drives the role through
+# the cases a converge cannot show: check mode, a rejected revision, a failed
+# install and a fresh install. Each case runs the real entry point
+# (tasks/run_playbook.yml) so its exit status and recap are Ansible's own.
+- name: Verify the lody_diagnostics role
+  hosts: all
+  gather_facts: false
+
+  vars:
+    lody_diagnostics_fx_uv: /root/.local/bin/uv
+    lody_diagnostics_fx_bin: /root/.local/bin
+    lody_diagnostics_fx_commands: [sysdoctor, sysdoctor-buildlimits, sysdoctor-cargo-cache]
+    lody_diagnostics_fx_lody_commands: [lody-session-tree, lody-session-report]
+
+  tasks:
+    # The pin is read from the role's defaults, its one home, so the scenario
+    # cannot drift from it.
+    - name: Read the role's pin
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+        name: lody_diagnostics_fx_defaults
+
+    - name: Read the uv tool directory
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_uv }}", tool, dir]
+      register: lody_diagnostics_fx_tool_dir
+      changed_when: false
+
+    - name: Read the role's retirement list
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/main.yml"
+        name: lody_diagnostics_fx_role_vars
+
+    - name: Gather the observable state of the upgraded host
+      ansible.builtin.include_tasks: tasks/observe.yml
+
+    # -- The upgrade from the copied files ------------------------------------
+
+    # The receipt names the Git requirement at the pin and the interpreter, and
+    # no longer names a local directory.
+    - name: Require the upgrade from the copied files
+      vars:
+        lody_diagnostics_fx_pin: >-
+          {{ lody_diagnostics_fx_defaults.lody_diagnostics_sysdoctor_repository }}?rev={{
+          lody_diagnostics_fx_defaults.lody_diagnostics_sysdoctor_rev }}
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_observed.receipt is search('git = "' ~ (lody_diagnostics_fx_pin | regex_escape) ~ '"')
+          - lody_diagnostics_fx_observed.receipt is search('(?m)^python = "3[.]14"$')
+        fail_msg: "The receipt is not the pinned Git install: {{ lody_diagnostics_fx_observed.receipt }}"
+        quiet: true
+
+    - name: Inspect the console scripts
+      ansible.builtin.stat:
+        path: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+        follow: false
+      loop: "{{ lody_diagnostics_fx_commands }}"
+      register: lody_diagnostics_fx_links
+
+    - name: Require the console scripts to be uv's links
+      ansible.builtin.assert:
+        that:
+          - item.stat.islnk
+          - item.stat.lnk_source == lody_diagnostics_fx_tool_dir.stdout ~ '/sysdoctor/bin/' ~ item.item
+        fail_msg: "{{ item.item }} is not a link into the sysdoctor tool: {{ item.stat }}"
+        quiet: true
+      loop: "{{ lody_diagnostics_fx_links.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Look for the copied modules
+      ansible.builtin.stat:
+        path: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+      loop: "{{ lody_diagnostics_fx_role_vars.lody_diagnostics_sysdoctor_former_modules }}"
+      register: lody_diagnostics_fx_modules
+
+    - name: Require the copied modules to be gone
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_modules.results | map(attribute='stat.exists') | select | list | length == 0
+        fail_msg: "{{ lody_diagnostics_fx_modules.results | selectattr('stat.exists') | map(attribute='item') | list }} survived the upgrade."
+        quiet: true
+
+    # The planted launchers exit 99, so a command that is still a copy fails
+    # here. The help is the cheapest read-only invocation: it exits before any
+    # probe, and it runs from `/`, where no source tree is near.
+    - name: Run each installed command from an unrelated directory
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_bin }}/{{ item }}", --help]
+        chdir: /
+      loop: "{{ lody_diagnostics_fx_commands }}"
+      register: lody_diagnostics_fx_help
+      changed_when: false
+
+    - name: Require the installed commands to be the pinned tool
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - "'usage: ' ~ item.item in item.stdout"
+          - "'legacy copied' not in item.stdout"
+        fail_msg: "{{ item.item }}: {{ item.stdout }} {{ item.stderr }}"
+        quiet: true
+      loop: "{{ lody_diagnostics_fx_help.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # -- The Lody commands this repository still owns -------------------------
+
+    - name: Run each Lody command from an unrelated directory
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_bin }}/{{ item }}", --help]
+        chdir: /
+      loop: "{{ lody_diagnostics_fx_lody_commands }}"
+      register: lody_diagnostics_fx_lody_help
+      changed_when: false
+
+    - name: Require the Lody commands to be installed and running
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - "'usage: ' ~ item.item in item.stdout"
+        fail_msg: "{{ item.item }}: {{ item.stdout }} {{ item.stderr }}"
+        quiet: true
+      loop: "{{ lody_diagnostics_fx_lody_help.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Inspect the Lody modules
+      ansible.builtin.stat:
+        path: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+      loop: [lody_session_tree_cli.py, lody_session_report_cli.py]
+      register: lody_diagnostics_fx_lody_modules
+
+    - name: Require the Lody modules to stay installed
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_lody_modules.results | map(attribute='stat.exists') | list == [true, true]
+        quiet: true
+
+    # -- The role on a current host ------------------------------------------
+
+    - name: Run the role in check mode on the current host
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: check-mode.yml
+        lody_diagnostics_fx_check: true
+
+    - name: Require check mode to change nothing on a current host
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc == 0
+          - lody_diagnostics_fx_play.stdout is search('changed=0\s')
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
+        quiet: true
+
+    # -- The copied files return ----------------------------------------------
+
+    # The cases below start from the earlier layout again, so that "nothing
+    # changed" and "the old command survived" are visible: the copies are the
+    # thing a bad run would have replaced.
+    - name: Plant the earlier copied install again
+      ansible.builtin.include_tasks: tasks/plant_copied.yml
+
+    - name: Observe the host with the copied files
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        lody_diagnostics_fx_observed_name: lody_diagnostics_fx_planted
+
+    # -- A revision that is not a commit --------------------------------------
+
+    - name: Run the role with a branch name for the revision
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: invalid-revision.yml
+
+    - name: Observe the host after the rejected revision
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        lody_diagnostics_fx_observed_name: lody_diagnostics_fx_after_rejected
+
+    - name: Require an invalid revision to fail before the host changes
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc != 0
+          - lody_diagnostics_fx_play.stdout is search('lody_diagnostics_sysdoctor_rev must be the full 40-digit')
+          - lody_diagnostics_fx_after_rejected == lody_diagnostics_fx_planted
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
+        quiet: true
+
+    # -- A commit that cannot be installed ------------------------------------
+
+    - name: Run the role with a commit the repository does not hold
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: failed-install.yml
+
+    - name: Observe the host after the failed install
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        lody_diagnostics_fx_observed_name: lody_diagnostics_fx_after_failed
+
+    - name: Run the copied command after the failed install
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_bin }}/sysdoctor"]
+      register: lody_diagnostics_fx_after_failed_run
+      changed_when: false
+      failed_when: false
+
+    - name: Require a failed install to keep the previous commands
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc != 0
+          - lody_diagnostics_fx_play.stdout is search('Install the pinned sysdoctor package')
+          - lody_diagnostics_fx_after_failed == lody_diagnostics_fx_planted
+          - lody_diagnostics_fx_after_failed_run.rc == 99
+          - "'legacy copied sysdoctor' in lody_diagnostics_fx_after_failed_run.stdout"
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
+        quiet: true
+
+    # -- A host with no installation ------------------------------------------
+
+    - name: Remove the installed tool
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_uv }}", tool, uninstall, sysdoctor]
+      changed_when: true
+
+    - name: Run the role in check mode on a host with no installation
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: check-mode.yml
+        lody_diagnostics_fx_check: true
+
+    - name: Look for the console scripts after the check-mode run
+      ansible.builtin.stat:
+        path: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+        follow: false
+      loop: "{{ lody_diagnostics_fx_commands }}"
+      register: lody_diagnostics_fx_after_check
+
+    - name: Require check mode to report the install without making it
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc == 0
+          - lody_diagnostics_fx_play.stdout is search('Would install sysdoctor from')
+          - lody_diagnostics_fx_play.stdout is not search('changed=0\s')
+          - lody_diagnostics_fx_after_check.results | map(attribute='stat.islnk', default=false) | select | list | length == 0
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
+        quiet: true
+
+    - name: Install on a host with no installation
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: converge.yml
+
+    - name: Observe the host after the fresh install
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        lody_diagnostics_fx_observed_name: lody_diagnostics_fx_after_fresh
+
+    - name: Run the installed command after the fresh install
+      ansible.builtin.command:
+        argv: ["{{ lody_diagnostics_fx_bin }}/sysdoctor", --help]
+        chdir: /
+      register: lody_diagnostics_fx_fresh_help
+      changed_when: false
+
+    - name: Require the fresh install to be pinned
+      vars:
+        lody_diagnostics_fx_pin: >-
+          {{ lody_diagnostics_fx_defaults.lody_diagnostics_sysdoctor_repository }}?rev={{
+          lody_diagnostics_fx_defaults.lody_diagnostics_sysdoctor_rev }}
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc == 0
+          - lody_diagnostics_fx_after_fresh.receipt is search('git = "' ~ (lody_diagnostics_fx_pin | regex_escape) ~ '"')
+          - lody_diagnostics_fx_fresh_help.rc == 0
+          - "'legacy copied' not in lody_diagnostics_fx_fresh_help.stdout"
+          - lody_diagnostics_fx_after_fresh.listing | select('match', 'sysdoctor_.*[.]py ') | list | length == 0
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }} {{ lody_diagnostics_fx_after_fresh }}"
+        quiet: true
+
+    - name: Run the role again
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        lody_diagnostics_fx_playbook: converge.yml
+
+    - name: Require the second run to change nothing
+      ansible.builtin.assert:
+        that:
+          - lody_diagnostics_fx_play.rc == 0
+          - lody_diagnostics_fx_play.stdout is search('changed=0\s')
+        fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
+        quiet: true

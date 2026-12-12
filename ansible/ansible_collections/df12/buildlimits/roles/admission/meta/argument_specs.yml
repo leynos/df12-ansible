@@ -1,0 +1,216 @@
+---
+argument_specs:
+  main:
+    short_description: Install and run the owner's compile-admission supervisor
+    description:
+      - Installs the buildlimits package from leynos/buildlimits, at one pinned
+        commit, as a uv tool. It provides the rustc and rustdoc adapters, the
+        supervisor and the status, recovery and metrics commands, and replaces
+        the build-limits tool environment of the earlier vendored package.
+      - Writes the supervisor's configuration and user units, then starts the
+        managed sccache server and the supervisor and verifies that the
+        supervisor can open the token device.
+      - Run it as the owner, after the owner is authorized to open the device.
+    options:
+      admission_home:
+        type: path
+        description: The owner's home directory.
+      admission_package_repository:
+        type: str
+        default: https://github.com/leynos/buildlimits
+        description: The Git repository that the package is installed from.
+      admission_package_rev:
+        type: str
+        # The commit is deliberately not repeated here as a `default`:
+        # defaults/main.yml is the pin's only home.
+        description:
+          - The full 40-digit lower-case commit to install; the role's one pin,
+            set in defaults/main.yml.
+          - Changing it reinstalls the package and restarts the supervisor
+            gracefully.
+      admission_python:
+        type: str
+        default: "3.14"
+        description: The Python version of the tool environment, as major.minor.
+      admission_restart_marker:
+        type: path
+        description: >-
+          The file that records a pending supervisor restart across runs; it is
+          removed once the restart succeeds.
+      admission_bin_dir:
+        type: path
+        description: Where uv installs the entry points.
+      admission_uv:
+        type: path
+        description: The uv executable.
+      admission_device:
+        type: path
+        default: /dev/guild
+        description: The token device.
+      admission_slots:
+        type: int
+        default: 2
+        description: The pool's capacity, reported by the status command.
+      admission_cancel_grace_seconds:
+        type: int
+        default: 10
+        description: Seconds between SIGTERM and SIGKILL for a terminated group.
+      admission_nofile_limit:
+        type: int
+        default: 524288
+        description:
+          - Supervisor soft and hard open-file limit; an integer of at least
+            4096, within the user manager's hard limit and the kernel ceiling.
+      admission_drain_timeout_seconds:
+        type: int
+        default: 120
+        description: The longest a starting supervisor waits for old groups to drain.
+      admission_compilers_slice:
+        type: str
+        default: buildlimits-compilers.slice
+        description: The user slice holding every compiler scope.
+      admission_cache_mode:
+        type: str
+        choices: [sccache, direct]
+        default: sccache
+        description: Compose admitted compilers with the managed sccache server, or not.
+      admission_cache_recovery:
+        type: str
+        choices: [manual, starved]
+        default: starved
+        description:
+          - How the managed cache is recovered. starved also recovers it
+            automatically when a queued request cannot make progress; manual
+            requires an operator to run build-limits-recover.
+      admission_cache_outcomes:
+        type: str
+        choices: ['', 'off', record]
+        default: 'off'
+        description:
+          - Record observation-only cache outcomes when using sccache, or leave
+            recording disabled. Recording requires a supported sccache version.
+          - An empty value omits the key for a pre-recording package downgrade.
+      admission_cache_outcomes_max_age_days:
+        type: int
+        default: 30
+        description:
+          - Oldest retained outcome age in days; zero disables age eviction.
+          - Age is counted from each row's observation time, and the oldest
+            retained history is evicted first.
+      admission_cache_outcomes_max_bytes:
+        type: int
+        default: 12582912
+        description:
+          - Logical uncompressed bytes retained across active, sealed and
+            archived history; zero disables the byte bound and requires
+            segmentation.
+          - The budget includes headers and row newlines. Archived history is
+            counted from its sidecar's logical size, so XZ compression never
+            moves the boundary. The 12582912 default is the legacy 12 MiB
+            bound.
+      admission_cache_outcomes_max_records:
+        type: int
+        default: 0
+        description:
+          - Explicit retained-record cap; zero means no cap in segmented mode
+            and the legacy 10,000-row cap in legacy mode.
+          - A segmented policy therefore keeps history beyond 10,000 rows.
+      admission_cache_outcomes_archive_headroom_bytes:
+        type: int
+        default: 25165824
+        description:
+          - Temporary disk space an archive run may use beside the archive
+            directory for atomic replacement; it never counts against the
+            retained byte budget.
+          - Must hold at least one 12 MiB segment.
+      admission_cache_outcomes_archive_preset:
+        type: int
+        default: 6
+        description: >-
+          XZ compression preset from 0 (fastest) to 8; preset 9 needs more
+          memory than the service's 512M bound.
+      admission_cache_outcomes_archive_enabled:
+        type: bool
+        default: false
+        description:
+          - Install, enable and start the owner's non-interactive archive and
+            retention oneshot plus its daily timer.
+          - Requires cache_outcomes record, sccache mode and a segmented byte
+            budget, so the timer cannot silently apply the legacy 12 MiB bound.
+      admission_cache_outcomes_archive_memory_max:
+        type: str
+        default: "512M"
+        description: systemd MemoryMax for one archive firing.
+      admission_cache_outcomes_archive_cpu_quota:
+        type: str
+        default: "50%"
+        description: systemd CPUQuota for one archive firing.
+      admission_cache_outcomes_archive_io_weight:
+        type: int
+        default: 10
+        description: systemd IOWeight for one archive firing, from 1 to 10000.
+      admission_cache_outcomes_archive_timeout_start_sec:
+        type: str
+        default: "2h"
+        description:
+          - systemd TimeoutStartSec for one archive firing; large enough for a
+            first backlog pass, not only steady-state work.
+      admission_cache_outcomes_archive_on_calendar:
+        type: str
+        default: daily
+        description: systemd OnCalendar expression for the archive timer.
+      admission_sccache:
+        type: path
+        description: The sccache executable for the managed server and its clients.
+      admission_sccache_dir:
+        type: path
+        description: The managed server's cache directory.
+      admission_sccache_cache_size:
+        type: str
+        default: 120G
+        description: The managed server's cache size limit.
+      admission_activate:
+        type: bool
+        default: true
+        description: Start the services and verify the supervisor.
+      admission_status_retries:
+        type: int
+        default: 15
+        description: Number of retries while waiting for supervisor status.
+      admission_status_delay:
+        type: int
+        default: 2
+        description: Seconds between supervisor status retries.
+      admission_device_group:
+        type: str
+        default: guild
+        description:
+          - The group the running user manager and supervisor must hold to
+            open the device; empty skips the check.
+      admission_proc_root:
+        type: path
+        default: /proc
+        description:
+          - The proc filesystem holding the manager's and supervisor's
+            process credentials.
+          - A container or fixture can mount it elsewhere.
+      admission_supervisor_status_path:
+        type: path
+        description:
+          - The running supervisor's process status entry, which holds its
+            group credentials.
+          - Defaults to `/proc/<supervisor MainPID>/status`.
+      admission_manager_ready_retries:
+        type: int
+        default: 15
+        description: Retries while waiting for the owner's user manager to answer.
+      admission_manager_ready_delay:
+        type: int
+        default: 2
+        description: Seconds between user-manager readiness retries.
+      admission_manager_ready_timeout:
+        type: int
+        default: 10
+        description: >-
+          Seconds each `systemctl --user is-system-running --wait` probe may
+          take before it is abandoned and retried.

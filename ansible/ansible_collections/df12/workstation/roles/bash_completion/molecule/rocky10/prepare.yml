@@ -1,0 +1,22 @@
+---
+- name: Prepare bash_completion
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install sudo for role privilege escalation
+      ansible.builtin.dnf:
+        name: sudo
+        state: present
+
+    # The stock image ships the distro bash-completion; installing it first
+    # exercises the role's upgrade path over a DNF-managed older release.
+    - name: Install the distro bash-completion package
+      ansible.builtin.dnf:
+        name: bash-completion
+        state: present

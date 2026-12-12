@@ -1,0 +1,234 @@
+---
+# The liveness check exists to restart an engine that is alive but silent
+# (issue #429), so this proves both halves on real systemd: a run against a
+# healthy engine leaves it alone, and a run against the stand-in's unresponsive
+# mode restarts it. Converge shortens the timeout, attempts and grace so each
+# run takes seconds. The timer is held off for the duration and re-armed in
+# `always`, and every run below is checked against PID 1's start records, so
+# each one is the verifier's.
+- name: Read the liveness timer and service properties
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --system
+      - show
+      - "{{ item }}"
+      - --property=ActiveState,UnitFileState,User,SupplementaryGroups,CapabilityBoundingSet,StateDirectory
+  loop:
+    - codegraph-engine-liveness.timer
+    - codegraph-engine-liveness.service
+  register: agent_tools_fixture_liveness_show
+  changed_when: false
+
+- name: Assert the timer is armed and the service is unprivileged
+  vars:
+    agent_tools_fixture_liveness_timer: >-
+      {{ dict(agent_tools_fixture_liveness_show.results[0].stdout_lines | map('split', '=', 1) | list) }}
+    agent_tools_fixture_liveness_service: >-
+      {{ dict(agent_tools_fixture_liveness_show.results[1].stdout_lines | map('split', '=', 1) | list) }}
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_liveness_timer.ActiveState == 'active'
+      - agent_tools_fixture_liveness_timer.UnitFileState == 'enabled'
+      - agent_tools_fixture_liveness_service.SupplementaryGroups == 'lody'
+      - agent_tools_fixture_liveness_service.CapabilityBoundingSet == ''
+      - agent_tools_fixture_liveness_service.StateDirectory == 'codegraph-liveness'
+    fail_msg: >-
+      The liveness units are not as managed: timer
+      {{ agent_tools_fixture_liveness_timer }}, service
+      {{ agent_tools_fixture_liveness_service }}
+
+- name: Exercise the liveness check with its timer held off
+  block:
+    # Stopped, not masked: the production unit file stays as managed. The reader
+    # refuses to attribute by PID unless this timer is inactive, and the baseline
+    # below requires that it never triggered, which also rules out a timer run
+    # still in flight. Stopping inside the block keeps the re-arm in `always`
+    # covering a failure anywhere in the phase.
+    - name: Hold the liveness timer off while the verifier drives the check
+      ansible.builtin.systemd:
+        name: codegraph-engine-liveness.timer
+        state: stopped
+
+    - name: Show the liveness timer as stopped
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --system
+          - show
+          - codegraph-engine-liveness.timer
+          - --property=ActiveState,LastTriggerUSec,LastTriggerUSecMonotonic,NextElapseUSecRealtime,NextElapseUSecMonotonic,Result
+      register: agent_tools_fixture_liveness_timer_stopped
+      changed_when: false
+
+    - name: Judge the stopped timer's baseline before any run
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import sys
+            sys.path.insert(0, "/usr/local/bin")
+            import codegraph_fixture_history as ledger
+            print(ledger.timer_baseline_problem(sys.stdin.read()))
+        stdin: "{{ agent_tools_fixture_liveness_timer_stopped.stdout }}"
+      register: agent_tools_fixture_liveness_timer_baseline
+      changed_when: false
+
+    - name: Require the timer to have never fired before the first run
+      ansible.builtin.assert:
+        that: agent_tools_fixture_liveness_timer_baseline.stdout | trim == 'None'
+        fail_msg: >-
+          The liveness timer may already have started the unit:
+          {{ agent_tools_fixture_liveness_timer_baseline.stdout }}
+
+    - name: Show every record PID 1 holds for the liveness unit before the first run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --system
+          - --no-pager
+          - -u
+          - codegraph-engine-liveness.service
+          - --output=json
+          - --output-fields=_PID,INVOCATION_ID,MESSAGE_ID,JOB_TYPE,UNIT,MESSAGE,__REALTIME_TIMESTAMP
+      register: agent_tools_fixture_liveness_prior_records
+      changed_when: false
+
+    - name: Report what existed before the first run
+      ansible.builtin.debug:
+        msg:
+          timer: "{{ agent_tools_fixture_liveness_timer_stopped.stdout_lines }}"
+          unit_records: "{{ agent_tools_fixture_liveness_prior_records.stdout_lines }}"
+
+    - name: Run the liveness check against the healthy engine
+      ansible.builtin.include_tasks: liveness_run.yml
+      vars:
+        agent_tools_fixture_liveness_label: healthy
+
+    - name: Require a healthy engine to be left alone
+      ansible.builtin.assert:
+        that:
+          - "'outcome=healthy attempt=1 ' in agent_tools_fixture_liveness_journal.stdout"
+          - agent_tools_fixture_liveness_pid_after.stdout == agent_tools_fixture_liveness_pid_before.stdout
+        fail_msg: >-
+          The check disturbed a healthy engine: PID
+          {{ agent_tools_fixture_liveness_pid_before.stdout }} became
+          {{ agent_tools_fixture_liveness_pid_after.stdout }};
+          journal {{ agent_tools_fixture_liveness_journal.stdout_lines }}
+
+    - name: Capture the finished run's identity evidence from the real guest
+      ansible.builtin.include_tasks: liveness_evidence.yml
+
+    # The marker and the spent history outlive a failed assertion, so a rerun would
+    # start against a silent stand-in with its budget already used. The `always`
+    # section removes both whether the phase passes or fails.
+    - name: Prove the check restarts an unresponsive engine and leaves it healthy
+      block:
+        - name: Make the stand-in engine accept but never answer
+          ansible.builtin.copy:
+            dest: /var/lib/codegraph/fixture-unresponsive
+            content: ""
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Run the liveness check against the unresponsive engine
+          ansible.builtin.include_tasks: liveness_run.yml
+          vars:
+            agent_tools_fixture_liveness_label: unresponsive
+
+        - name: Let the stand-in engine answer again
+          ansible.builtin.file:
+            path: /var/lib/codegraph/fixture-unresponsive
+            state: absent
+
+        - name: Require an unresponsive engine to be restarted with a fixed reason
+          ansible.builtin.assert:
+            that:
+              - >-
+                'outcome=restarted reason=initialize-timeout attempts=2 restarts_in_window=1'
+                in agent_tools_fixture_liveness_journal.stdout
+              - agent_tools_fixture_liveness_pid_after.stdout != agent_tools_fixture_liveness_pid_before.stdout
+              - agent_tools_fixture_liveness_pid_after.stdout != '0'
+            fail_msg: >-
+              The check did not restart the silent engine: PID
+              {{ agent_tools_fixture_liveness_pid_before.stdout }} became
+              {{ agent_tools_fixture_liveness_pid_after.stdout }};
+              journal {{ agent_tools_fixture_liveness_journal.stdout_lines }}
+
+        - name: Run the liveness check against the restarted engine
+          ansible.builtin.include_tasks: liveness_run.yml
+          vars:
+            agent_tools_fixture_liveness_label: recovered
+
+        - name: Require the restarted engine to answer again
+          ansible.builtin.assert:
+            that:
+              - "'outcome=healthy ' in agent_tools_fixture_liveness_journal.stdout"
+              - agent_tools_fixture_liveness_pid_after.stdout == agent_tools_fixture_liveness_pid_before.stdout
+            fail_msg: >-
+              The restarted engine still does not answer:
+              {{ agent_tools_fixture_liveness_journal.stdout_lines }}
+
+        - name: Clear the liveness restart history the verifier spent
+          ansible.builtin.file:
+            path: /var/lib/codegraph-liveness/restarts.json
+            state: absent
+      always:
+        - name: Let the stand-in engine answer, whatever the phase's result
+          ansible.builtin.file:
+            path: /var/lib/codegraph/fixture-unresponsive
+            state: absent
+
+        - name: Clear the liveness restart history, whatever the phase's result
+          ansible.builtin.file:
+            path: /var/lib/codegraph-liveness/restarts.json
+            state: absent
+
+    # The reader's failure path, exercised for real in the guest and expected to
+    # fail: an invocation that matches nothing must exit 1, print nothing on
+    # stdout, and name its cause with the guest diagnostics on stderr. `failed_when`
+    # makes exit status 1 the passing outcome, so the scenario stays green only
+    # when the reader fails loudly (any other status, or silent success, fails it).
+    - name: Run the liveness reader for an invocation that matches nothing
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - /usr/local/bin/codegraph_fixture_liveness.py
+          - "00000000000000000000000000000000"
+          - "{{ agent_tools_fixture_liveness_started.stdout }}"
+          - "2"
+      register: agent_tools_fixture_liveness_unmatched
+      changed_when: false
+      failed_when: agent_tools_fixture_liveness_unmatched.rc != 1
+
+    - name: Require the unmatched read to fail with its cause and guest diagnostics
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_liveness_unmatched.stdout == ''
+          - "'no outcome= record' in agent_tools_fixture_liveness_unmatched.stderr"
+          - "'[diagnostics]' in agent_tools_fixture_liveness_unmatched.stderr"
+          - "'InvocationID=' in agent_tools_fixture_liveness_unmatched.stderr"
+        fail_msg: >-
+          The reader did not fail loudly for an unmatched invocation:
+          {{ agent_tools_fixture_liveness_unmatched }}
+  always:
+    - name: Re-arm the liveness timer after the runs
+      ansible.builtin.systemd:
+        name: codegraph-engine-liveness.timer
+        state: started
+
+    - name: Assert the liveness timer is armed again
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ActiveState
+          - --value
+          - codegraph-engine-liveness.timer
+      register: agent_tools_fixture_liveness_timer_restored
+      until: agent_tools_fixture_liveness_timer_restored.stdout | trim == 'active'
+      retries: 10
+      delay: 1
+      changed_when: false

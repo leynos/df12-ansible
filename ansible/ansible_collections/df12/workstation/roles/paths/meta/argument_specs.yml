@@ -1,0 +1,8 @@
+---
+argument_specs:
+  main:
+    short_description: Manage the login-shell PATH configuration
+    description:
+      - Writes C(~/.bashrc.d/00-paths) and makes both C(~/.bashrc) and C(~/.bash_profile)
+        source it, so login and interactive shells share one PATH.
+    options: {}

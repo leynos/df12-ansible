@@ -1,0 +1,66 @@
+---
+- name: Prepare shellcheck
+  hosts: all
+  gather_facts: false
+
+  vars:
+    # Simulate a host converged before ShellCheck moved out of the packages
+    # role by staging a DNF-managed ShellCheck RPM. ShellCheck has no package in
+    # the Rocky 10 repositories, so build a stand-in RPM that owns
+    # /usr/bin/shellcheck and install it via DNF so the role's removal task has
+    # something real to uninstall.
+    legacy_shellcheck_spec: /tmp/legacy-shellcheck.spec
+    legacy_shellcheck_rpm: >-
+      /root/rpmbuild/RPMS/noarch/shellcheck-0.0.0-legacy.noarch.rpm
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install sudo for role privilege escalation
+      ansible.builtin.dnf:
+        name: sudo
+        state: present
+
+    - name: Install rpm-build to stage a legacy ShellCheck RPM
+      ansible.builtin.dnf:
+        name: rpm-build
+        state: present
+
+    - name: Write the legacy ShellCheck RPM spec
+      ansible.builtin.copy:
+        dest: "{{ legacy_shellcheck_spec }}"
+        mode: "0644"
+        content: |
+          Name: shellcheck
+          Version: 0.0.0
+          Release: legacy
+          Summary: Stand-in for a pre-existing DNF-managed ShellCheck install
+          License: MIT
+          BuildArch: noarch
+
+          %description
+          Simulates a host converged before ShellCheck moved out of the
+          packages role so the shellcheck role's RPM removal can be exercised.
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          printf '#!/bin/sh\necho legacy shellcheck\n' \
+            > %{buildroot}/usr/bin/shellcheck
+          chmod 0755 %{buildroot}/usr/bin/shellcheck
+
+          %files
+          /usr/bin/shellcheck
+
+    - name: Build the legacy ShellCheck RPM
+      ansible.builtin.command:
+        cmd: "rpmbuild -bb {{ legacy_shellcheck_spec }}"
+        creates: "{{ legacy_shellcheck_rpm }}"
+
+    - name: Install the legacy ShellCheck RPM
+      ansible.builtin.dnf:
+        name: "{{ legacy_shellcheck_rpm }}"
+        state: present
+        disable_gpg_check: true

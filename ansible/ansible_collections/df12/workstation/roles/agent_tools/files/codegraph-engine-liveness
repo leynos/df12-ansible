@@ -1,0 +1,42 @@
+#!/usr/bin/python3 -I
+"""Restart the systemd-owned CodeGraph engine when it stops answering MCP.
+
+``codegraph-engine-liveness.timer`` runs this through
+``codegraph-engine-liveness.service``; the role renders every option. See
+:mod:`codegraph_liveness.check` for the decision and
+:mod:`codegraph_liveness.cli` for its exit statuses. The service runs, on one
+line::
+
+    codegraph-engine-liveness --unit codegraph-engine.service
+        --socket /run/codegraph/cg-engine.sock
+        --workspace /opt/codegraph/liveness-probe --timeout 60 --attempts 3
+        --retry-delay 30 --startup-grace 600 --max-restarts 3
+        --restart-window 3600 --state /var/lib/codegraph-liveness/restarts.json
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+_MODULE_PARENT = pathlib.Path(__file__).resolve().parent
+if not (_MODULE_PARENT / "codegraph_liveness" / "__init__.py").is_file():
+    print(
+        "[codegraph-liveness-unavailable] the check's modules are missing; "
+        "reapply the agent_tools role. The engine was not checked.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+sys.path.insert(0, str(_MODULE_PARENT))
+
+# Isolated mode omits the script directory, so the package import follows the
+# explicit absolute path setup above.
+# pylint: disable=wrong-import-position
+from codegraph_liveness.cli import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    main,
+)
+
+# pylint: enable=wrong-import-position
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

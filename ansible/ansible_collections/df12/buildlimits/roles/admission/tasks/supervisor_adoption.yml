@@ -1,0 +1,41 @@
+---
+# Retiring the vendored package's tool environment is safe only once the
+# running supervisor has been restarted onto the installed package: an older
+# supervisor passes every health, cache-mode, group and descriptor check, so
+# health cannot show which code a process runs, and a process-start timestamp
+# cannot be compared with a file's modification time without a race.
+#
+# The role therefore keeps a marker (`admission_restart_marker`), written by
+# restart_pending.yml when a run changes the package, the configuration or a
+# unit, and removed by the restart handler once the restart succeeds. The marker
+# outlives a run with `admission_activate: false` and an interrupted
+# deployment, so the next activating run restarts the supervisor even when it
+# finds nothing else to change. `admission_adoption_mode` is `notify` to queue
+# that restart, and `require` to fail while the marker remains.
+- name: Read whether a restart is pending
+  ansible.builtin.stat:
+    path: "{{ admission_restart_marker }}"
+  register: admission_restart_pending
+
+- name: Restart a supervisor that has not been restarted onto the installed package
+  ansible.builtin.debug:
+    msg: >-
+      An earlier run changed the package, configuration or a unit without
+      restarting the supervisor; restarting it gracefully now.
+  changed_when: true
+  notify: Restart the admission supervisor
+  when:
+    - admission_adoption_mode == 'notify'
+    - admission_restart_pending.stat.exists
+
+- name: Require a supervisor that was restarted onto the installed package
+  ansible.builtin.assert:
+    that:
+      - not admission_restart_pending.stat.exists
+    fail_msg: >-
+      A restart is still pending, so the supervisor may run earlier code and the
+      earlier tool environment must stay. Restart it with systemctl --user
+      restart buildlimits-supervisor.service, remove
+      {{ admission_restart_marker }}, and rerun provisioning.
+    quiet: true
+  when: admission_adoption_mode == 'require'

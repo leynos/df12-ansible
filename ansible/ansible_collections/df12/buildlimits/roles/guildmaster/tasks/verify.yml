@@ -1,0 +1,167 @@
+---
+# The unit is Type=exec, so a start can succeed even when the daemon then exits
+# with status 2 for an invalid capacity. Its state and the capacity in its own
+# argument vector decide.
+#
+# The accepted evidence for the running pool is the `--tokens` value in the
+# main process's argument vector. The unit expands the sysconfig file into that
+# vector when it starts, so the vector says what this process was started with
+# (the file may have changed since), and the daemon refuses an invalid value
+# before it creates the pool, so a process that is running holds the value it
+# names. The device takes a token from any read, so it cannot be probed.
+#
+# The start-up journal line is NOT required. A pool that has run for weeks has
+# had that line rotated out of the journal, and failing on its absence would
+# stop every deploy to a healthy host. When the line is present it corroborates
+# the vector, and a line that disagrees fails verification.
+- name: Verify the running pool's capacity
+  block:
+    - name: Wait for the daemon's capacity to be established
+      df12.buildlimits.guildmaster_info:
+      register: guildmaster_state
+      # Stop on a failed query as well as on a settled unit: retrying a failed
+      # query would replace its diagnostic with an exhausted-retry one. The
+      # capacity is compared with `!= None` rather than `is not none`, because
+      # a filter binds tighter than a test and would ask for the unsupported
+      # `none` test on the filtered value. The journal line is never waited
+      # for: it may be gone, and the argument vector is readable at once.
+      until: >-
+        guildmaster_state is failed
+        or (guildmaster_state.active_state | default('') != 'activating'
+            and (guildmaster_state.active_state | default('') != 'active'
+                 or (guildmaster_state.argv_capacity | default(None)) != None))
+      # A zero timeout would leave `until` unevaluated, so the task could not
+      # fail and the classified diagnostics below would never run. One retry
+      # keeps every outcome on the classified path; the delay is unchanged.
+      retries: >-
+        {{ [((guildmaster_start_timeout | int / 2) | round(0, 'ceil') | int),
+            1] | max }}
+      delay: 2
+      check_mode: false
+  rescue:
+    # A query failure is not missing evidence: keep the module's own message.
+    - name: Fail with the module's query error
+      when: ansible_failed_result.argv_capacity is not defined
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.msg | default('guildmaster_info failed') }}"
+
+    # Only an active unit is expected to have an invocation. A unit still
+    # starting reaches the stalled-activation diagnostic below instead.
+    - name: Fail when the active unit reports no invocation
+      when:
+        - ansible_failed_result.active_state | default('') == 'active'
+        - ansible_failed_result.invocation_id | default('') == ''
+      ansible.builtin.fail:
+        msg: >-
+          guildmaster.service is {{ ansible_failed_result.active_state }}
+          ({{ ansible_failed_result.result }}, exit status
+          {{ ansible_failed_result.exec_main_status }}) but reports no current
+          InvocationID, so its main process cannot be bound to a start and no
+          capacity can be attributed to it. An active unit is not started
+          again by `systemctl start`, which returns success without replacing
+          the invocation, so investigate why it reports none: systemctl show
+          guildmaster.service --property=ActiveState,SubState,InvocationID and
+          journalctl --system --unit guildmaster.service. If the unit must be
+          replaced, drain and restart it as the recovery below describes. Do
+          not treat the configured --tokens value or build-limits-status
+          capacity as proof of the running pool.
+
+    # The wait also gives up while a start is still in progress. That is a
+    # state problem, not an absent journal line, so name the observed state.
+    - name: Fail when the unit never became active
+      when: ansible_failed_result.active_state | default('') != 'active'
+      ansible.builtin.fail:
+        msg: >-
+          guildmaster.service did not become active within
+          {{ guildmaster_start_timeout }}s: it is
+          {{ ansible_failed_result.active_state | default('unknown') }}
+          ({{ ansible_failed_result.result }}, exit status
+          {{ ansible_failed_result.exec_main_status }}) on invocation
+          {{ ansible_failed_result.invocation_id | default('unknown') }} after
+          {{ ansible_failed_result.attempts | default(1) }} retries. Any
+          capacity it was started with or logged is not evidence for a unit
+          that is not running.
+          Inspect it with systemctl status guildmaster.service and journalctl
+          --system --unit guildmaster.service, including the unit's exit
+          status: an exit status 2 means the daemon rejected its --tokens
+          value before creating the pool.
+
+    # The invocation this evidence belongs to was replaced by another. Nothing
+    # observed describes the pool that runs now, so no capacity is claimed.
+    - name: Fail when the invocation changed during verification
+      when: ansible_failed_result.invocation_changed | default(false)
+      ansible.builtin.fail:
+        msg: >-
+          guildmaster.service changed invocation during verification: it now
+          reports replacement invocation
+          {{ ansible_failed_result.invocation_id | default('unknown') }}, so
+          any capacity read from the invocation it replaced no longer
+          describes the running unit. The pool restarted while it was being
+          checked, which is normal only after a planned restart. Confirm the
+          current invocation settles: systemctl show guildmaster.service
+          --property=InvocationID,ActiveState. Then rerun the playbook so one
+          invocation supplies both the command line and the state that is
+          verified.
+
+    # The unit is active on a stable invocation, yet its main process's
+    # argument vector established no capacity: it was unreadable, replaced
+    # while read, started without --tokens (so sized from the processor count
+    # at start) or carries a form the verifier does not model. The journal is
+    # not the problem and is not consulted here.
+    - name: Fail when the argument vector establishes no capacity
+      ansible.builtin.fail:
+        msg: >-
+          guildmaster.service is active on invocation
+          {{ ansible_failed_result.invocation_id }} (main PID
+          {{ ansible_failed_result.main_pid }}) but its command line
+          establishes no pool capacity after
+          {{ ansible_failed_result.attempts | default(1) }} retries within
+          {{ guildmaster_start_timeout }}s: {{ ansible_failed_result.argv_error }}.
+          Expected capacity: {{ guildmaster_tokens }} (configured, not
+          observed). The capacity is read from /proc/{{ ansible_failed_result.main_pid }}/cmdline;
+          the start-up journal line is not required and its absence is normal
+          for a long-running pool. The configured --tokens value and
+          build-limits-status capacity do not verify the running pool. If the
+          pool was started without --tokens, or the process cannot be read,
+          replace it: drain at a quiet point, stop the managed cache, stop the
+          supervisor, wait for its work to drain, confirm no process holds
+          /dev/guild, restart guildmaster.service, confirm the new process's
+          command line carries the configured --tokens value, then restart the
+          supervisor and restore the cache. Do not restart while work or
+          device holders remain. See the build-limits users' guide.
+
+- name: Require the configured capacity
+  ansible.builtin.assert:
+    that:
+      - guildmaster_state.active_state == 'active'
+      - guildmaster_state.argv_capacity == (guildmaster_tokens | int)
+    fail_msg: >-
+      guildmaster.service is {{ guildmaster_state.active_state }}
+      ({{ guildmaster_state.result }}, exit status
+      {{ guildmaster_state.exec_main_status }}) on invocation
+      {{ guildmaster_state.invocation_id }} and its main process was started
+      with capacity {{ guildmaster_state.argv_capacity }}, not
+      {{ guildmaster_tokens }}. Its command line is
+      {{ guildmaster_state.argv }}.
+      {{ '' if guildmaster_state.cuse_available else '/dev/cuse is missing. ' }}See
+      journalctl --unit guildmaster.service.
+    quiet: true
+
+# An absent line is normal. A present one that disagrees with the command line
+# means the two pieces of evidence describe different pools, so neither is
+# trusted.
+- name: Require a retained journal line to agree with the command line
+  ansible.builtin.assert:
+    that:
+      - >-
+        guildmaster_state.logged_capacity is none
+        or guildmaster_state.logged_capacity == guildmaster_state.argv_capacity
+    fail_msg: >-
+      guildmaster.service invocation {{ guildmaster_state.invocation_id }}
+      logged capacity {{ guildmaster_state.logged_capacity }} but its main
+      process's command line {{ guildmaster_state.argv }} names
+      {{ guildmaster_state.argv_capacity }}. The evidence disagrees, so the
+      running pool's capacity is not established. Inspect
+      journalctl --system _SYSTEMD_INVOCATION_ID={{ guildmaster_state.invocation_id }}
+      and /proc/{{ guildmaster_state.main_pid }}/cmdline.
+    quiet: true

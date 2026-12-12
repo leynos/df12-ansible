@@ -1,0 +1,481 @@
+---
+# Copy the owner's Lody data into the shared storage root, under the
+# explicit opt-in, and leave the original in place as the rollback copy.
+# Only the mount phase, after verification, removes that copy.
+
+# Read for every plan, not only a migration: a run that failed after
+# mounting but before verification or cleanup leaves the rollback copy
+# behind, and the next run would otherwise read the mount as
+# `already-mounted` and accept a migration that was never verified.
+- name: Inspect the pre-migration copy path
+  ansible.builtin.stat:
+    path: "{{ lody_aside_path }}"
+    follow: false
+  register: agent_tools_lody_aside
+
+# A previous opt-in run left its rollback copy behind. Overwriting it would
+# destroy the only known-good copy of the owner's data, and accepting the
+# mount beside it would skip the verification that never finished.
+- name: Refuse to continue beside a stale pre-migration copy
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-stale-aside] {{ lody_aside_path }} exists, so a previous
+      migration stopped before it finished and this run will not overwrite
+      its rollback copy. Compare it with {{ lody_storage_root }}, keep the
+      authoritative copy, remove the other, then converge again. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when: agent_tools_lody_aside.stat.exists
+
+# `ansible.builtin.systemd` calls `fail_if_missing` whenever `state` is set,
+# so a stop on a host that never installed the unit ends the run with a raw
+# module error instead of any diagnostic. The stop only matters where Lody
+# has run and holds data under `~/.lody`, so the unit is probed first; the
+# confirm probe below already accepts rc 4 for an unknown unit.
+- name: Check the Lody daemon unit before migrating
+  ansible.builtin.stat:
+    path: "{{ agent_tools_home }}/.config/systemd/user/lody-daemon.service"
+  register: agent_tools_lody_daemon_unit_file
+  changed_when: false
+  when: agent_tools_lody_storage_action == 'migrate'
+
+- name: Stop the Lody daemon before migrating its data
+  ansible.builtin.systemd:
+    name: lody-daemon.service
+    scope: user
+    state: stopped
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  environment: "{{ lody_owner_user_environment }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - agent_tools_lody_daemon_unit_file.stat.exists | default(false)
+
+- name: Confirm the Lody daemon stopped before migrating its data
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - is-active
+      - lody-daemon.service
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  environment: "{{ lody_owner_user_environment }}"
+  register: agent_tools_lody_migration_stop_probe
+  changed_when: false
+  failed_when: >-
+    agent_tools_lody_migration_stop_probe.rc not in [0, 3, 4]
+    or (agent_tools_lody_migration_stop_probe.rc == 0
+        and (agent_tools_lody_migration_stop_probe.stdout | trim)
+            in ['active', 'activating', 'reloading'])
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# `codegraph_daemon.yml` retires this unit, but that entry point is imported
+# later in the play than this one, and the retired engine indexes Lody
+# worktrees: it holds a working directory and open descriptors under
+# `~/.lody`, so the in-use guard below would refuse and name a PID the
+# operator has no listed way to end. Stopping it here makes the retirement
+# task's own stop a no-op. The stop is skipped entirely on a host that
+# never carried the unit, which is the packaged default.
+- name: Check the retired CodeGraph engine unit before migrating
+  ansible.builtin.stat:
+    path: >-
+      {{ agent_tools_home }}/.config/systemd/user/codegraph-daemon.service
+  register: agent_tools_lody_retired_engine_unit
+  changed_when: false
+  when: agent_tools_lody_storage_action == 'migrate'
+
+- name: Stop the retired CodeGraph engine before migrating its data
+  ansible.builtin.systemd:
+    name: codegraph-daemon.service
+    scope: user
+    state: stopped
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  environment: "{{ lody_owner_user_environment }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - agent_tools_lody_retired_engine_unit.stat.exists | default(false)
+    - not ansible_check_mode
+
+# The daemon is only one writer. Agent sessions outside its unit can still
+# be working in the tree, and their later writes would be lost; see the
+# included file for why this must refuse rather than warn.
+- name: Refuse to copy Lody data that is still in use
+  ansible.builtin.include_tasks: lody_storage_in_use.yml
+  vars:
+    lody_in_use_path: "{{ lody_mount_point }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# The storage root is the durable directory: it holds the data, so it takes
+# the group ownership and the setgid bit that make new entries inherit the
+# engine-readable group.
+#
+# Created before the copy, because the copy runs as the owner and
+# `--archive` reproduces the source root's ownership on the destination
+# root, which a non-root receiver can only do on a directory it already
+# owns. It is created for a migrating run only: every other plan reaches
+# the root as the previously mounted or previously refused one, whose
+# ownership is the operator's. `mode` is a precondition of the mount rather
+# than a description of one, so it is set on a real run; a migrating dry run
+# only reads the root, which keeps the ACL tasks below from being reported
+# as changes.
+- name: Provision the shared storage root for the migration
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+  register: agent_tools_lody_storage_root_state
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# `mode` is set while `ansible_check_mode` is still false because the mode
+# is a precondition of the mount, not a description of one.
+- name: Provision the shared storage root for every other plan
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+  register: agent_tools_lody_storage_root_other
+  when:
+    - agent_tools_lody_storage_action != 'migrate'
+    - not ansible_check_mode
+
+# Read from the root's own existence rather than from the provisioning
+# results. Both arms are skipped in check mode, and a skipped result never
+# reports `changed`, so change results would send the ACL tasks below at a
+# path a dry run only pretended to create. On a real run the root exists by
+# the time the ACL tasks run -- this task itself is skipped in check mode
+# -- so the flag only ever suppresses them where nothing was created.
+- name: Record whether this run would create the shared storage root
+  ansible.builtin.set_fact:
+    agent_tools_lody_storage_root_pending: >-
+      {{ ansible_check_mode
+         and not agent_tools_lody_identity.results[1].stat.exists }}
+
+# `--hard-links` preserves the hard-linked object files that Lody's bare
+# repositories and linked worktrees rely on: copying them as separate files
+# multiplies disk use and would silently break the link counts the
+# verification below checks. `--acls` and `--xattrs` carry the owner's
+# metadata rather than flattening it to the root umask.
+#
+# Runs as the owner, like every other pass over the data. Root would read
+# whatever the owner points the source at; the owner's UID can only copy
+# files the owner can already read, and `rsync` fails with a non-zero
+# status when it cannot open one, so the copy stops here rather than
+# leaving the rollback copy to be deleted over a hole. That is also why the
+# storage root must already belong to the owner: `--archive` tries to
+# reproduce the source root's ownership on the destination root, which a
+# non-root receiver cannot set on a directory it does not own. The
+# preceding provisioning task creates it with that owner and mode, and the
+# restore task after this copy reasserts them.
+- name: Copy the Lody data into the shared storage root
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_tools_user }}"
+      - --
+      - rsync
+      - --archive
+      - --hard-links
+      - --acls
+      - --xattrs
+      - "{{ lody_mount_point }}/"
+      - "{{ lody_storage_root }}/"
+    chdir: /
+  # `rsync` reports no exit status for "nothing to do", so this is always
+  # reported as changed. The task only runs inside the opt-in migration
+  # window, where the copy is expected to run exactly once.
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# `rsync --archive` carries the source *root's* own attributes onto the
+# destination root, so the `2750` the provisioning task just set is
+# replaced by whatever `~/.lody` happens to be -- `0775` on a tree an
+# owner with umask 002 created with `mkdir`. The `g-w` and `g+s` passes
+# below cannot repair that: they each change one bit class, and the
+# `other` bits the copy widened survive both. The result was a storage
+# root published world-readable and re-provisioned on every later run,
+# which is the idempotence break this task closes. It runs before those
+# passes so they inherit the narrowed mode rather than the copy's.
+#
+# Only the root itself is named. The entries under it keep the source's
+# modes, which is the point of copying an owner's tree; the setgid and
+# ACL passes below then make each one readable by the engine.
+- name: Restore the storage root's ownership and mode after the copy
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Every pass below runs as the owner, so the tree has to be the owner's
+# before the first of them starts. On the normal path this is a no-op:
+# `rsync --archive` copies the source root's ownership onto the storage
+# root it creates, and `~/.lody` is the owner's. It is here because the
+# passes below refuse, rather than silently absorb, an entry owned by
+# anyone else -- and a refusal mid-migration would leave a half-copied
+# tree. Only root can make that assignment, so this is the one recursive
+# task in the migration that does not run as the owner.
+#
+# `--no-dereference` matches the `chgrp` below: a symlink's own owner is set
+# and the file it names is never touched, so a link into `/etc` cannot make
+# this pass rewrite a system file.
+- name: Give the copied Lody tree to its owner
+  ansible.builtin.command:
+    argv:
+      - chown
+      - --recursive
+      - --no-dereference
+      - "{{ agent_tools_user }}"
+      - "{{ lody_storage_root }}"
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# `rsync --archive` keeps the owner's primary group on every copied entry,
+# but the storage root's setgid bit only reaches entries created *after* the
+# mount. Without this, every migrated worktree root -- and every worktree
+# Lody later creates inside a copied `repos/<project>/` -- would carry the
+# owner's group, and the managed launcher refuses a root whose group is not
+# the shared one. The shared group inherits each entry's group bits, so the
+# group write those bits may carry is removed straight after.
+#
+# Runs as the owner, like every other pass over the copied tree. The
+# owner-run copy and the root `chown` pass above have made the owner own
+# every entry, so the owner can set the group of all of them, and the
+# shared group was confirmed above to be one the owner holds. A root-run
+# pass would instead absorb an entry some other process slipped into the
+# tree, assigning it a group the migration never chose.
+#
+# `chdir: /` is required on every `runuser` task in reach of a real host.
+# The module starts its child in the play's working directory, which over
+# SSH is root's home -- `0550 root:root` on Rocky Linux, and therefore one
+# the owner can neither open nor search. Most commands cope, because they
+# never look at where they started, but `find` does not: it saves the
+# directory and returns to it before each `-exec`, so it fails with
+# "Failed to change directory" and `chmod` never runs. The guard is applied
+# to the whole family rather than only to `find`, because which commands
+# care is an implementation detail. `/` is searchable by every account, and
+# no pass here reads a relative path.
+- name: Give the copied Lody tree the shared group
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_tools_user }}"
+      - --
+      - chgrp
+      - --recursive
+      - --no-dereference
+      - "{{ lody_engine_group }}"
+      - "{{ lody_storage_root }}"
+    chdir: /
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Run as the owner, not as root. `find` hands `chmod` a path, and the owner
+# controls this tree, so an owner-uid process could replace a listed
+# directory with a symlink between the walk and the chmod: root would then
+# set setgid on whatever the link names, such as a root-group executable.
+# As the owner, a redirected chmod can only reach an inode the owner
+# already owns. The membership was required above, so the kernel keeps the
+# bit this pass sets.
+- name: Make every copied directory pass the shared group on
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_tools_user }}"
+      - --
+      - find
+      - "{{ lody_storage_root }}"
+      - -type
+      - d
+      - -exec
+      - chmod
+      - g+s
+      - "{}"
+      - +
+    # See the `chgrp` above: `find -exec` must not inherit root's home.
+    chdir: /
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# The engine is in the shared group, so a group-writable entry would be
+# writable by the engine once it carries that group. Owner accounts with a
+# private group commonly use umask 002, so the copy is full of them.
+# Removing group write narrows nothing the owner relies on: the owner
+# writes through the owner bits.
+#
+# Runs as the owner for the same reason the setgid pass does, plus one
+# more the ownership pass cannot cover: an entry some other process creates
+# in the tree after that pass would be owned by a third party, and only
+# root could change its mode. As the owner, the pass reaches every entry
+# the migration copied and nothing else, so a path swapped for a symlink
+# mid-walk can only redirect a chmod to an inode the owner already
+# controls.
+- name: Remove group write from the copied Lody tree
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_tools_user }}"
+      - --
+      - chmod
+      - --recursive
+      - g-w
+      - "{{ lody_storage_root }}"
+    # See the `chgrp` above: the child must not inherit root's home.
+    chdir: /
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Applied once, recursively, because the copied tree carries the owner's
+# directory and file modes. The access ACL covers what is already there;
+# the default ACL covers what the owner and Lody create later.
+#
+# `no_mask` is deliberate. Recalculating the mask would widen an owner's
+# `0600` file to `0640` and silently publish private material to the
+# engine. Preserving the mask leaves such a file unreadable until the owner
+# decides otherwise, which is the limitation recorded in ADR 016.
+#
+# All three ACL passes run as the owner, like the two passes above. They
+# also set `follow: false`, without which the module's default follows
+# symlinks and `setfacl --recursive` applies the ACL to the command-line
+# path with a path-based `setxattr`, so a root swapped for a link would
+# grant the engine whatever that link names. With it, the module passes
+# `--physical`: `setfacl` opens the root with `O_NOFOLLOW` and reaches every
+# descendant through a directory descriptor, applying the ACL with
+# `lsetxattr` on `/proc/self/fd/<dirfd>/<name>`, and refuses a symlink
+# named as the path. Nothing in the walk is followed. Running as the owner
+# still matters for the reason the chmod pass gives: only the entry's owner
+# can set its ACL, so a root-run pass would succeed where an owner-run one
+# refuses, hiding an entry the migration did not create.
+- name: Grant the engine read access across the copied tree
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}"
+    etype: group
+    entity: "{{ lody_engine_group }}"
+    permissions: rX
+    state: present
+    recursive: true
+    recalculate_mask: no_mask
+    follow: false
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+- name: Grant the engine read access in the copied tree's default ACL
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}"
+    etype: group
+    entity: "{{ lody_engine_group }}"
+    permissions: rX
+    state: present
+    default: true
+    recursive: true
+    follow: false
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# A default ACL's owning-group entry is seeded from each directory's mode
+# when the first default entry is added, and with setgid that owning group
+# is the shared one. A directory copied with group write would therefore
+# hand group write -- engine write -- to everything created in it later.
+# Pinning the entry read-only keeps new entries engine-readable only.
+- name: Keep the copied tree's inherited owning-group entry read-only
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}"
+    etype: group
+    entity: ""
+    permissions: rX
+    state: present
+    default: true
+    recursive: true
+    follow: false
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Lody writes its workspace catalogue beside `repos` and chmods that parent
+# to 0700 on every write. The recursive setgid and ACL passes above can change
+# the root's group mode, so finish the migration in Lody's stable state.
+- name: Keep the catalogue directory private after recursive migration passes
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Renamed rather than deleted: the copy stays available as a rollback for
+# the whole verification window, and the mount point is emptied so the bind
+# can land on it.
+- name: Move the pre-migration Lody data aside
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ lody_mount_point }}"
+      - "{{ lody_aside_path }}"
+  changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+
+- name: Grant inherited read access on the shared storage root
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}"
+    etype: group
+    entity: "{{ lody_engine_group }}"
+    permissions: rX
+    state: present
+    default: true
+  # `acl` fails on a path that does not exist, and check mode only
+  # reports the root it would create.
+  when: not agent_tools_lody_storage_root_pending | bool
+
+- name: Keep the storage root's inherited owning-group entry read-only
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}"
+    etype: group
+    entity: ""
+    permissions: rX
+    state: present
+    default: true
+  # `acl` fails on a path that does not exist, and check mode only
+  # reports the root it would create.
+  when: not agent_tools_lody_storage_root_pending | bool

@@ -1,0 +1,38 @@
+---
+- name: Converge shellcheck
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  vars:
+    shellcheck_check_paths:
+      - "{{ shellcheck_install_root }}/{{ shellcheck_version }}"
+      - "{{ shellcheck_install_root }}/{{ shellcheck_version }}/shellcheck"
+      - "{{ shellcheck_bin_dir }}/shellcheck"
+      - /usr/bin/shellcheck
+      - "/tmp/shellcheck-v{{ shellcheck_version }}.linux.{{ shellcheck_arch }}.tar.xz"
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+    - name: Capture ShellCheck state before check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        shellcheck_check_phase: before
+      when: ansible_check_mode
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+  post_tasks:
+    - name: Verify ShellCheck state and decisions after check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        shellcheck_check_phase: after
+      when: ansible_check_mode

@@ -1,0 +1,45 @@
+---
+# Run the production verifier once against the simulated command doubles and
+# record how it ended, without letting a failure stop the scenario.
+#
+# Inputs: guildmaster_case_journal (text the invocation's journal holds),
+# guildmaster_case_pid (the simulated unit's MainPID) and
+# guildmaster_case_timeout (the verifier's start timeout).
+# Output: guildmaster_case_outcome with `accepted`, `task` and `msg`.
+- name: Write the simulated scenario
+  ansible.builtin.copy:
+    dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
+    mode: '0600'
+    content: >-
+      {{ {'journal': guildmaster_case_journal, 'journal_rc': 0,
+          'main_pid': guildmaster_case_pid | int} | to_json }}
+
+- name: Verify the simulated pool
+  block:
+    - name: Run the production verifier
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: verify.yml
+        apply:
+          environment:
+            # A fixed, non-shell path keeps the doubles reachable while
+            # excluding the controller PATH, so a missing double cannot fall
+            # through to a real command.
+            PATH: "{{ guildmaster_simulated_evidence.path }}:/usr/bin:/bin"
+      vars:
+        guildmaster_tokens: 3
+        guildmaster_start_timeout: "{{ guildmaster_case_timeout }}"
+
+    - name: Record that the verifier accepted the pool
+      ansible.builtin.set_fact:
+        guildmaster_case_outcome:
+          accepted: true
+          task: ''
+          msg: ''
+  rescue:
+    - name: Record how the verifier refused the pool
+      ansible.builtin.set_fact:
+        guildmaster_case_outcome:
+          accepted: false
+          task: "{{ ansible_failed_task.name | default('') }}"
+          msg: "{{ ansible_failed_result.msg | default('') }}"

@@ -1,0 +1,193 @@
+---
+- name: Check whether the user-scoped bun binary exists
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.bun/bin/bun"
+  register: node_packages_bun_check
+
+- name: Read the installed bun version
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.bun/bin/bun"
+      - --version
+  register: node_packages_bun_installed_version
+  changed_when: false
+  check_mode: false
+  when: node_packages_bun_check.stat.exists
+
+# Upgrade older bootstrap runtimes without undoing a user's newer release.
+- name: Decide whether bun installation is required
+  ansible.builtin.set_fact:
+    node_packages_bun_should_install: >-
+      {{
+        not node_packages_bun_check.stat.exists or
+        (node_packages_bun_installed_version.stdout | trim)
+        is version(node_packages_bun_version, '<', version_type='semver')
+      }}
+
+- name: Report bun runtime installation decision
+  ansible.builtin.debug:
+    msg:
+      operation: bun runtime install
+      installed_state: >-
+        {{
+          'absent' if not node_packages_bun_check.stat.exists else
+          'older' if (node_packages_bun_installed_version.stdout | trim)
+          is version(node_packages_bun_version, '<', version_type='semver') else
+          'equal' if (node_packages_bun_installed_version.stdout | trim)
+          is version(node_packages_bun_version, '==', version_type='semver') else
+          'newer'
+        }}
+      target_version: "{{ node_packages_bun_version }}"
+      will_install: "{{ node_packages_bun_should_install | bool }}"
+      check_mode: "{{ ansible_check_mode }}"
+    verbosity: 1
+
+- name: Report the pending bun installation in check mode
+  ansible.builtin.debug:
+    msg: "Would install bun {{ node_packages_bun_version }}"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - node_packages_bun_should_install | bool
+
+# Install only the bun binary into the user-scoped path the role and daemon
+# units invoke directly. The official curl|bash installer additionally wires
+# interactive PATH entries and a bunx symlink; those are intentionally out of
+# scope here (non-interactive PATH is provided by the sccache_user role's env
+# vars, and nothing in this repository invokes bunx).
+- name: Install bun from a pinned, checksummed release
+  when: node_packages_bun_should_install | bool and not ansible_check_mode
+  block:
+    - name: Assert a pinned bun build exists for this architecture
+      ansible.builtin.assert:
+        that:
+          - node_packages_bun_arch | length > 0
+          - node_packages_bun_checksum | length > 0
+        fail_msg: >-
+          No pinned bun build or checksum for architecture
+          '{{ ansible_architecture }}'. Add it to node_packages_bun_arch_map and
+          node_packages_bun_checksums in the node_packages role defaults.
+
+    - name: Create a temporary directory for the bun download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: bun
+      register: node_packages_bun_tmp
+
+    - name: Download and verify the pinned bun archive
+      ansible.builtin.get_url:
+        url: "{{ node_packages_bun_download_url }}"
+        dest: "{{ node_packages_bun_tmp.path }}/bun-linux-{{ node_packages_bun_arch }}.zip"
+        checksum: "{{ node_packages_bun_checksum }}"
+        mode: '0644'
+        timeout: "{{ node_packages_download_timeout }}"
+      register: node_packages_bun_download
+      until: node_packages_bun_download is succeeded
+      retries: "{{ node_packages_download_retries }}"
+      delay: "{{ node_packages_download_delay }}"
+
+    - name: Extract the bun archive
+      ansible.builtin.unarchive:
+        src: "{{ node_packages_bun_tmp.path }}/bun-linux-{{ node_packages_bun_arch }}.zip"
+        dest: "{{ node_packages_bun_tmp.path }}"
+        remote_src: true
+
+    - name: Ensure the user-scoped bun bin directory exists
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.bun/bin"
+        state: directory
+        mode: '0755'
+
+    - name: Install the bun binary
+      ansible.builtin.copy:
+        src: "{{ node_packages_bun_tmp.path }}/bun-linux-{{ node_packages_bun_arch }}/bun"
+        dest: "{{ ansible_env.HOME }}/.bun/bin/bun"
+        mode: '0755'
+        remote_src: true
+  always:
+    - name: Remove the bun download directory
+      ansible.builtin.file:
+        path: "{{ node_packages_bun_tmp.path }}"
+        state: absent
+      when: node_packages_bun_tmp.path is defined
+
+- name: Install Node packages globally via bun
+  # One module run converges the whole inventory; `enabled` entries that are
+  # off are reported as skipped and never touched (2026-12-07, DF12-124).
+  df12.packaging.bun_global:
+    bun_path: "{{ ansible_env.HOME }}/.bun/bin/bun"
+    packages: "{{ node_packages_bun_packages + node_packages_extra_bun_packages }}"
+  vars:
+    node_packages_bun_packages:
+      - name: "@biomejs/biome"
+      - name: "markdownlint-cli2"
+      - name: "@asyncapi/cli"
+        trust_postinstall: true
+        trust_postinstall_reason: "Runs CLI package setup during Bun global install."
+      - name: "@redocly/cli"
+      - name: "@mermaid-js/mermaid-cli"
+      - name: "@anthropic-ai/claude-code"
+        trust_postinstall: true
+        trust_postinstall_reason: "Installs the Claude Code command wrapper."
+      - name: "@openai/codex"
+      - name: "firecrawl-mcp"
+      - name: "agent-browser"
+        version: "{{ node_packages_agent_browser_version }}"
+      - name: "@earendil-works/pi-coding-agent"
+      - name: "@astudioplus/codegraph-mcp"
+        version: "0.21.0"
+        trust_postinstall: true
+        trust_postinstall_reason: "Runs native CodeGraph MCP server setup during Bun global install."
+      - name: "@ataraxy-labs/sem"
+        trust_postinstall: true
+        trust_postinstall_reason: "Installs the sem command wrapper."
+      - name: "droid"
+        trust_postinstall: true
+        trust_postinstall_reason: "Installs the Factory Droid command wrapper."
+        enabled: "{{ node_packages_install_droid | bool }}"
+      - name: "puppeteer"
+        trust_postinstall: true
+        trust_postinstall_reason: "Installs browser automation assets."
+        enabled: "{{ node_packages_install_puppeteer | bool }}"
+      - name: "@zed-industries/codex-acp-linux-x64"
+        trust_postinstall: true
+        trust_postinstall_reason: "Installs the Linux x86_64 Codex ACP extension."
+        enabled: >-
+          {{
+            (node_packages_install_acp_extension_codex | bool)
+            and (ansible_facts['system'] == 'Linux')
+            and (ansible_facts['architecture'] == 'x86_64')
+          }}
+      - name: "pnpm"
+      - name: "typescript-language-server"
+      - name: "@typescript/native-preview"
+      - name: "lody"
+        enabled: "{{ node_packages_install_lody | bool }}"
+  register: node_packages_bun_global_install
+
+- name: Ensure agent-browser browser assets are installed
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.bun/bin/agent-browser"
+      - install
+  changed_when: false
+
+- name: Ensure ~/.local/bin directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+    state: directory
+    mode: '0755'
+
+- name: Link firecrawl-mcp into ~/.local/bin
+  ansible.builtin.file:
+    src: "{{ ansible_env.HOME }}/.bun/bin/firecrawl-mcp"
+    dest: "{{ ansible_env.HOME }}/.local/bin/firecrawl-mcp"
+    state: link
+    force: true
+
+- name: Create tsgo symlink for tsc
+  ansible.builtin.file:
+    src: "{{ ansible_env.HOME }}/.local/bin/tsgo"
+    dest: "{{ ansible_env.HOME }}/.local/bin/tsc"
+    state: link
+    force: true

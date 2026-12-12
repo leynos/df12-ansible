@@ -1,0 +1,129 @@
+---
+argument_specs:
+  main:
+    short_description: Apply host-wide kernel, journal, hostname and package repairs
+    description:
+      - Persists the journald disk-usage limits, the host inotify instance
+        allowance, the transparent huge page defrag policy and the
+        vm.swappiness policy, sets the hostname, and restores package-owned
+        directories that provisioning depends on.
+    options:
+      system_journald_max_use:
+        type: str
+        default: 32G
+        description:
+          - The C(SystemMaxUse) value persisted in
+            C(/etc/systemd/journald.conf.d/60-dev-env-retention.conf).
+          - A positive decimal size of at most five digits, with an optional
+            C(K), C(M), C(G) or C(T) binary-unit suffix (powers of 1024). A
+            bare number is bytes.
+          - The stock cap is 10% of the file system, at most 4 GiB, for the
+            default journal namespace. A journal configured by a separate
+            C(journald@NAMESPACE.conf) reads its own drop-ins and is not
+            bounded by this managed value. This bounds disk space rather than
+            time, so a higher log rate uses the cap sooner.
+          - Must be at least 1M and at least twice
+            C(system_journald_max_file_size); journald raises a smaller
+            budget to twice its 512 KiB file minimum.
+          - journald rounds the value up to the system page size before
+            applying the two-file rule, so the effective total can be up to
+            two pages larger than the requested value.
+      system_journald_keep_free:
+        type: str
+        default: 100G
+        description:
+          - The C(SystemKeepFree) value persisted in the same drop-in.
+          - Uses the same size grammar. journald enforces whichever limit is
+            reached first, so this can shorten retention on a busy disk.
+      system_journald_max_file_size:
+        type: str
+        default: 1G
+        description:
+          - The C(SystemMaxFileSize) value persisted in the same drop-in.
+          - Uses the same size grammar and must be between 512K and 4G.
+            systemd raises a smaller file size to 512 KiB and caps a
+            compact-mode file at 4 GiB, so other values would not be honoured.
+          - journald rounds the value up to the system page size and then
+            applies the compact-mode cap, so the effective file size can be up
+            to one page larger than the requested value, or one byte below
+            4 GiB at the cap.
+          - systemd's default is one eighth of C(SystemMaxUse), capped at
+            128 MiB, which would vacuum archived history long before the size
+            budget is reached.
+      system_journald_max_files:
+        type: int
+        default: 100
+        description:
+          - The C(SystemMaxFiles) value persisted in the same drop-in; a
+            positive integer.
+          - Together with C(system_journald_max_file_size), this determines
+            how much archived history the size budget can actually hold.
+      system_journald_apply:
+        type: bool
+        default: true
+        description:
+          - Restart systemd-journald when the drop-in changes and the service
+            is active, so the running daemon applies the new limits.
+          - A stopped daemon is left stopped and reads the drop-in when it
+            next starts. Check mode never restarts the service. A unit in the
+            failed state is started and confirmed active, even when the
+            failure predates this run; the role treats a failed journal daemon
+            as a fault to recover, not an operator stop.
+          - The role records the drop-in checksum as C(pending) in a
+            pending-activation marker before every write and clears it when the
+            write changes nothing, so a completed no-op does not restart
+            journald. A run that stops before recording the outcome leaves it
+            pending and schedules one retry, because the template result is not
+            yet known. A template change, including a mode-only repair, records
+            a C(changed) outcome. The
+            handler marks the marker C(activating) before touching the service
+            and clears it only after a confirmed activation, while a
+            last-restart stamp records success but is not a retry input. A
+            later run retries when the marker records C(activating), a
+            C(changed) outcome, or a different checksum, so a metadata-only
+            repair or a change without a newer timestamp is still recovered.
+          - The retry restarts a unit that stayed active and starts a unit the
+            failed restart left failed.
+      system_inotify_apply:
+        type: bool
+        default: true
+        description:
+          - Apply the persisted inotify allowance to the running kernel as well
+            as writing it to /etc/sysctl.d.
+      system_thp_defrag:
+        type: str
+        default: defer+madvise
+        choices: [always, defer, defer+madvise, madvise, never]
+        description:
+          - The /sys/kernel/mm/transparent_hugepage/defrag mode written by
+            /etc/tmpfiles.d/90-dev-env-thp.conf at every boot. The enabled
+            control is left alone.
+      system_thp_defrag_apply:
+        type: bool
+        default: true
+        description:
+          - Write the persisted defrag mode to the running kernel when it
+            differs, as well as writing the tmpfiles.d drop-in.
+      system_vm_swappiness:
+        type: int
+        default: 10
+        description:
+          - The vm.swappiness value persisted in
+            /etc/sysctl.d/90-dev-env-swappiness.conf, from 0 to 200 inclusive.
+            The kernel default is 60, which pages out idle anonymous memory
+            even when free memory is ample.
+          - The kernel treats this as the relative IO cost of paging to swap
+            against paging file-backed pages, so it is a policy hint and does
+            not bound a single process's resident set.
+          - At 0 the kernel does not initiate swap until free and file-backed
+            pages fall below a zone's high watermark. It does not disable
+            swap, and memory may be reclaimed from page cache instead.
+      system_vm_swappiness_apply:
+        type: bool
+        default: true
+        description:
+          - Apply the value to the running kernel as well as writing the
+            drop-in.
+          - When false, provisioning writes only the drop-in; the running
+            kernel keeps its value until systemd-sysctl loads the drop-in at
+            the next boot.

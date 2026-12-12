@@ -1,0 +1,14 @@
+---
+# Run by verify.yml. A branch name is not a pin, so the role must stop before it
+# changes the host.
+- name: Run lody_diagnostics with a branch instead of a commit
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    lody_diagnostics_sysdoctor_rev: main
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

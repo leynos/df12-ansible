@@ -1,0 +1,69 @@
+# serializer version: 1
+# name: TestRenderedLayout.test_a_disabled_trace_renders_no_table
+  '''
+  ### Podman operations
+  
+  trace disabled (no podman operations were recorded)
+  
+  
+  '''
+# ---
+# name: TestRenderedLayout.test_the_snapshot_records_a_mixed_run
+  '''
+  | metric | value |
+  | --- | --- |
+  | mounts failed | 2 |
+  | mounts succeeded | 1 |
+  | copies into containers | 2 |
+  | copies out of containers | 1 |
+  | exec calls | 1 |
+  | other calls | 1 |
+  | total operation ms | 10173 |
+  | median operation ms | 168.0 |
+  | resource samples | 2 |
+  | gate span s | 240.5 |
+  
+  | operation | calls timed | duration ms |
+  | --- | --- | --- |
+  | mount | 3 | 182 (84 median) |
+  | cp | 3 | 9640 (4300 median) |
+  | exec | 1 | 310 (310 median) |
+  | other | 1 | 41 (41 median) |
+  | mount (refused) | 2 | 180 (90.0 median) |
+  
+  | scenario | mount fail/ok | cp in/out | exec |
+  | --- | --- | --- | --- |
+  | ci-1-1-s01 | 2/0 | 1/1 | 1 |
+  | ci-1-1-s02 | 0/1 | 1/0 | 0 |
+  '''
+# ---
+# name: TestRenderedLayout.test_the_snapshot_records_the_copy_fallback
+  '''
+  | metric | value |
+  | --- | --- |
+  | mounts failed | 3 |
+  | mounts succeeded | 0 |
+  | copies into containers | 3 |
+  | copies out of containers | 0 |
+  | exec calls | 0 |
+  | other calls | 0 |
+  | total operation ms | 16471 |
+  | median operation ms | 2466.5 |
+  | resource samples | 2 |
+  | gate span s | 240.5 |
+  
+  | operation | calls timed | duration ms |
+  | --- | --- | --- |
+  | mount | 3 | 371 (120 median) |
+  | cp | 3 | 16100 (5200 median) |
+  | exec | none | not reported |
+  | other | none | not reported |
+  | mount (refused) | 3 | 371 (120 median) |
+  
+  | scenario | mount fail/ok | cp in/out | exec |
+  | --- | --- | --- | --- |
+  | ci-1-1-s01 | 1/0 | 1/0 | 0 |
+  | ci-1-1-s02 | 1/0 | 1/0 | 0 |
+  | ci-1-1-s03 | 1/0 | 1/0 | 0 |
+  '''
+# ---

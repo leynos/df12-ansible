@@ -1,0 +1,11 @@
+---
+# Run by verify.yml as `ansible-playbook --check` so the verifier can assert the
+# real recap instead of trusting a skip.
+- name: Run rust_cleanup in check mode
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

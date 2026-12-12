@@ -1,0 +1,23 @@
+---
+argument_specs:
+  main:
+    short_description: Write one marker file for role harness tests.
+    description:
+      - Fixture role used only by the pytest role harness.
+    options:
+      example_marker_install:
+        type: bool
+        required: false
+        default: true
+        description:
+          - Whether the fixture role writes the marker file.
+      example_marker_path:
+        type: path
+        required: true
+        description:
+          - Absolute path to the marker file inside the test temporary directory.
+      example_marker_content:
+        type: str
+        required: false
+        description:
+          - Text content written to the marker file.

@@ -1,0 +1,7 @@
+#!/usr/bin/python3
+"""Print a local Lody session's process tree without exposing command arguments."""
+
+from lody_session_tree_cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

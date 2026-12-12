@@ -1,0 +1,25 @@
+---
+# Run by verify.yml as `ansible-playbook --check` against the scenario host. It
+# exercises the production client entry point against a stale manager and must
+# report the proposed replacement without restarting anything. Keeping it in
+# its own playbook lets the verifier assert the real check-mode recap
+# (`changed=1`) instead of trusting a skip.
+- name: Propose the stale user manager replacement in check mode
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+  become: true
+
+  vars:
+    guildmaster_clients:
+      - builder
+    guildmaster_activate: true
+    guildmaster_client_manager_timeout: 120
+    guildmaster_drain_user_units: []
+
+  tasks:
+    - name: Grant the client group and propose a stale manager refresh
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients

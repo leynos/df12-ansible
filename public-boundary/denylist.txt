@@ -1,0 +1,22 @@
+# Generic patterns that must not appear in any tracked file of this repository.
+#
+# The guard matches each regular expression against every line of every
+# public-bound file and against the path itself. A `# class: <name>` comment
+# names every pattern below it, and a finding prints the class, not the text.
+# The patterns hold no identifier of any particular site: they describe the
+# shape of a secret or of a private remote, which no public tree should carry.
+# A repository that keeps private data adds its own, private, pattern set and
+# passes it on the command line.
+
+# class: vault-variable
+# Public roles take credentials as role variables; they never read a vault.
+\bvault_[a-z0-9_]+
+
+# class: vault-header
+# The first line of an Ansible Vault ciphertext. The character class keeps this
+# file from matching its own pattern.
+[$]ANSIBLE_VAULT
+
+# class: ssh-remote
+# An scp-style GitHub remote names an account; public documents use https URLs.
+git@github\.com:

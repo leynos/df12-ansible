@@ -1,0 +1,107 @@
+---
+# Drive the managed launcher as the owner, from real worktrees, and require
+# each admission and refusal category. The launcher never starts an engine, so
+# running it here is side-effect free apart from the stand-in's event log.
+# Every invocation passes no arguments, matching the clients' shipped
+# registration; `--mcp` and `--stdio` are accepted but unused, so passing them
+# would prove a launch shape no client performs.
+- name: Define the launcher invocations
+  ansible.builtin.set_fact:
+    agent_tools_fixture_launcher_argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['CODEGRAPH_ENGINE=1', 'timeout', '20',
+            agent_tools_fixture_owner_home ~ '/.local/bin/codegraph-mcp'] }}
+    # Same session minus the supplementary groups: a login that predates the
+    # role adding the owner to `lody`.
+    agent_tools_fixture_launcher_argv_no_lody: >-
+      {{ (agent_tools_fixture_owner_exec | map('regex_replace', '^--init-groups$', '--clear-groups') | list)
+         + ['CODEGRAPH_ENGINE=1', 'timeout', '20',
+            agent_tools_fixture_owner_home ~ '/.local/bin/codegraph-mcp'] }}
+    agent_tools_fixture_scratch: >-
+      {{ agent_tools_fixture_owner_home }}/.lody/repos/project one/worktrees/scratch tree
+
+- name: Count the engine's attach events before the accepted launch
+  ansible.builtin.command:
+    argv: [grep, --count, '"event": "attach"', /var/lib/codegraph/fixture-events.jsonl]
+  register: agent_tools_fixture_attaches_before
+  changed_when: false
+  failed_when: agent_tools_fixture_attaches_before.rc > 1
+
+- name: Launch from a migrated Lody worktree
+  ansible.builtin.command:
+    argv: "{{ agent_tools_fixture_launcher_argv }}"
+    chdir: "{{ agent_tools_fixture_alpha }}"
+  register: agent_tools_fixture_accepted
+  changed_when: false
+  failed_when: false
+
+- name: Wait for the engine to record the accepted attach
+  ansible.builtin.command:
+    argv: [grep, --count, '"event": "attach"', /var/lib/codegraph/fixture-events.jsonl]
+  register: agent_tools_fixture_attaches_after
+  changed_when: false
+  failed_when: false
+  until: agent_tools_fixture_attaches_after.stdout | int > agent_tools_fixture_attaches_before.stdout | int
+  retries: 6
+  delay: 1
+
+- name: Assert the migrated worktree was accepted and attached
+  ansible.builtin.assert:
+    that:
+      - "'[codegraph-mcp-' not in agent_tools_fixture_accepted.stderr"
+      - agent_tools_fixture_attaches_after.stdout | int > agent_tools_fixture_attaches_before.stdout | int
+    fail_msg: >-
+      The launcher did not accept a migrated worktree: rc={{ agent_tools_fixture_accepted.rc }}
+      stderr={{ agent_tools_fixture_accepted.stderr }}
+
+- name: Make the scratch worktree unreadable to the shared group
+  ansible.builtin.file:
+    path: "{{ agent_tools_fixture_scratch }}"
+    mode: 'g-rx'
+  # The root-run chmod rewrites the ACL mask too, so `stat` reports no group
+  # access, which is what the launcher reads.
+
+- name: Launch from the refused locations
+  block:
+    - name: Run the launcher from each refused location
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+        chdir: "{{ item.chdir }}"
+      loop:
+        - name: outside the Lody tree
+          category: '[codegraph-mcp-outside-lody-tree]'
+          argv: "{{ agent_tools_fixture_launcher_argv }}"
+          chdir: "{{ agent_tools_fixture_owner_home }}/outside repo"
+        - name: group-unreadable worktree
+          category: '[codegraph-mcp-workspace-unreadable]'
+          argv: "{{ agent_tools_fixture_launcher_argv }}"
+          chdir: "{{ agent_tools_fixture_scratch }}"
+        - name: session without the lody group
+          category: '[codegraph-mcp-daemon-unavailable]'
+          argv: "{{ agent_tools_fixture_launcher_argv_no_lody }}"
+          chdir: "{{ agent_tools_fixture_alpha }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: agent_tools_fixture_refusals
+      changed_when: false
+      failed_when: false
+
+    - name: Assert each refusal names its stable category and starts no client
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+          - item.item.category in item.stderr
+          - not item.stdout
+          # The missing-group refusal must tell the operator which group.
+          - item.item.name != 'session without the lody group' or "'lody'" in item.stderr
+        fail_msg: >-
+          {{ item.item.name }} was not refused as {{ item.item.category }}:
+          rc={{ item.rc }} stdout={{ item.stdout }} stderr={{ item.stderr }}
+      loop: "{{ agent_tools_fixture_refusals.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+  always:
+    - name: Restore the scratch worktree's group access
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_scratch }}"
+        mode: 'g+rx'

@@ -1,0 +1,100 @@
+---
+- name: Prepare user
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install Git and sudo for owner-user configuration
+      ansible.builtin.dnf:
+        name:
+          - git
+          - sudo
+        state: present
+
+    - name: Install EPEL release
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    # The site playbook gets the mock group from the packages role, which runs
+    # first. Installing the package that owns the group is the only part of
+    # that role this scenario needs, so stage it here rather than converging
+    # the whole package set: the role under test is user, and the full DNF
+    # transaction would add minutes without exercising anything extra.
+    - name: Install mock to create the group the user role appends
+      ansible.builtin.dnf:
+        name: mock
+        state: present
+
+    # Simulate a host converged before the mock group was granted: the owner
+    # user already exists and already carries an unrelated supplementary
+    # group. The converge must add mock without dropping this one.
+    - name: Seed the owner user with a pre-existing supplementary group
+      ansible.builtin.user:
+        name: "{{ user_name }}"
+        state: present
+        shell: /bin/bash
+        create_home: true
+        home: "{{ user_home }}"
+        groups: "{{ user_molecule_preexisting_group }}"
+        append: true
+
+    # Seed only during prepare so the second converge can prove idempotence.
+    # Duplicate values also catch implementations that remove just one entry.
+    - name: Seed the owner's legacy Git diff configuration
+      ansible.builtin.copy:
+        dest: "{{ user_home }}/.gitconfig"
+        owner: "{{ user_name }}"
+        mode: '0600'
+        content: |
+          [diff]
+              external = difft
+              external = legacy-diff-tool
+          [alias]
+              difft = diff
+              keep = status --short
+
+    # An include-only owner: the value lives in a file the global config pulls
+    # in, so the Git role cannot remove it and must not report a removal it
+    # never performs. Relative include paths resolve against the including
+    # file's directory, so `gitconfig-included` sits beside `.gitconfig`.
+    - name: Create the included-config owner account
+      ansible.builtin.user:
+        name: "{{ owner_included_user }}"
+        state: present
+        shell: /bin/bash
+        create_home: true
+        home: "{{ owner_included_home }}"
+
+    - name: Seed the included file that holds the external diff command
+      ansible.builtin.copy:
+        dest: "{{ owner_included_home }}/gitconfig-included"
+        owner: "{{ owner_included_user }}"
+        mode: '0600'
+        content: |
+          [diff]
+              external = included-diff-tool
+
+    - name: Seed a global config that only includes the external diff file
+      ansible.builtin.copy:
+        dest: "{{ owner_included_home }}/.gitconfig"
+        owner: "{{ owner_included_user }}"
+        mode: '0600'
+        content: |
+          [include]
+              path = gitconfig-included
+
+    - name: Seed root Git configuration as an isolation sentinel
+      ansible.builtin.copy:
+        dest: /root/.gitconfig
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          [diff]
+              external = root-only-diff

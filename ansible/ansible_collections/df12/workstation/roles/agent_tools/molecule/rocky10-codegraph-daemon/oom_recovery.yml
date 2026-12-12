@@ -1,0 +1,1062 @@
+---
+# Prove that an engine which exceeds its memory ceiling is OOM-killed and
+# restarted, rather than throttled into a stall (issue #426).
+#
+# The experiment needs the kernel's memory controller delegated to the engine's
+# service cgroup and a readable `memory.events.local`. Once the unit moves into
+# its dedicated fixture slice, every ancestor of that slice must be unlimited,
+# so the engine's own ceiling is the only cgroup limit it can hit. The scenario
+# requires this proof, so a container that cannot provide it fails with the
+# reason instead of passing unverified.
+#
+# The fixture drop-in sorts after the managed `resources.conf` and sets a
+# ceiling just above the engine's idle charge. It is removed in the `always`
+# section, which restores the running engine to the managed policy whether the
+# experiment passed or failed.
+#
+- name: Probe the cgroup controls the OOM experiment needs
+  ansible.builtin.stat:
+    path: "{{ agent_tools_fixture_engine_cgroup }}/{{ item }}"
+  loop: [memory.max, memory.swap.max, memory.events.local]
+  register: agent_tools_fixture_oom_controls
+
+# `memory_localevents` makes `memory.events` non-hierarchical, so a kill in
+# the engine's cgroup would leave the parent slice's counters unchanged.
+- name: Read the cgroup2 mount options
+  ansible.builtin.slurp:
+    src: /proc/self/mountinfo
+  register: agent_tools_fixture_oom_mountinfo
+
+- name: Record whether the cgroup2 mount reports only local events
+  vars:
+    mountinfo: "{{ agent_tools_fixture_oom_mountinfo.content | b64decode }}"
+    cgroup2: >-
+      {{ mountinfo.splitlines() | select('search', ' - cgroup2 ')
+         | list | first | default('') }}
+  ansible.builtin.set_fact:
+    agent_tools_fixture_oom_localevents: "{{ 'memory_localevents' in cgroup2 }}"
+
+- name: Read the engine's current memory charge
+  ansible.builtin.slurp:
+    src: "{{ agent_tools_fixture_engine_cgroup }}/memory.current"
+  register: agent_tools_fixture_oom_current
+  failed_when: false
+
+- name: Compute the fixture ceiling
+  vars:
+    engine_charge: >-
+      {{ (agent_tools_fixture_oom_current.content | default('MA==') | b64decode
+          | trim | int) if (agent_tools_fixture_oom_current.content is defined)
+         else 0 }}
+  ansible.builtin.set_fact:
+    agent_tools_fixture_oom_initial_charge: >-
+      {{ agent_tools_fixture_oom_current.content is defined }}
+    agent_tools_fixture_oom_charge: "{{ engine_charge }}"
+    agent_tools_fixture_oom_limit_bytes: >-
+      {{ (engine_charge | int) + 64 * 1024 * 1024 }}
+
+- name: Decide whether the container can run the OOM experiment
+  vars:
+    missing: >-
+      {{ agent_tools_fixture_oom_controls.results
+         | rejectattr('stat.exists') | map(attribute='item') | list }}
+  ansible.builtin.set_fact:
+    agent_tools_fixture_oom_missing_controls: "{{ missing }}"
+    agent_tools_fixture_oom_ready: >-
+      {{ (missing | length == 0)
+         and (agent_tools_fixture_oom_initial_charge | bool)
+         and (agent_tools_fixture_oom_charge | int > 0)
+         and (agent_tools_fixture_oom_limit_bytes | int <= 512 * 1024 * 1024)
+         and not (agent_tools_fixture_oom_localevents | bool) }}
+
+# A skip is not a pass: the acceptance for issue #426 requires this scenario
+# to prove the OOM kill and the restart, so an environment that cannot run the
+# experiment fails the scenario with the reason rather than reporting success.
+- name: Fail when the OOM experiment cannot run in this container
+  ansible.builtin.fail:
+    msg:
+      - >-
+        UNVERIFIED OOM recovery experiment: this container does not provide the
+        cgroup controls the proof needs, so the memory ceiling, the OOM kill
+        and the automatic restart could not be tested. This scenario requires
+        that proof and therefore fails rather than passing unverified.
+      - >-
+        missing cgroup controls: {{ agent_tools_fixture_oom_missing_controls or 'none' }};
+        engine charge readable: {{ agent_tools_fixture_oom_initial_charge }};
+        engine charge bytes: {{ agent_tools_fixture_oom_charge }};
+        fixture ceiling bytes: {{ agent_tools_fixture_oom_limit_bytes }};
+        memory_localevents mount option: {{
+        agent_tools_fixture_oom_localevents }}.
+      - >-
+        The experiment runs when the engine cgroup exposes memory.max,
+        memory.swap.max and memory.events.local, the engine's charge can be
+        read, and the fixture ceiling stays at or below 512 MiB. The ancestors
+        that matter are the ones of the dedicated fixture slice, checked after
+        the unit moves into it and before the allocation request.
+  when: not agent_tools_fixture_oom_ready | bool
+
+- name: Prove an engine at its memory ceiling is OOM-killed and restarted
+  when: agent_tools_fixture_oom_ready | bool
+  block:
+    # A runtime drop-in, not a persistent one: if the verifier is interrupted,
+    # /run is cleared on reboot, so a stale fixture ceiling cannot survive into
+    # a later run. It still sorts after the managed resources.conf, which is
+    # what makes it win for the experiment; the preflight above cleared any
+    # stale copy from an earlier revision.
+    - name: Arm the fixture recovery marker
+      ansible.builtin.copy:
+        dest: /var/lib/codegraph/fixture-oom-pending
+        content: ""
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Ensure the runtime fixture drop-in directory exists
+      ansible.builtin.file:
+        path: >-
+          /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the fixture memory ceiling
+      ansible.builtin.copy:
+        dest: >-
+          /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        content: |
+          # Molecule-only fixture drop-in (issue #426). It sorts after the
+          # managed resources.conf, applies a ceiling just above the engine's
+          # idle charge, and disables swap. The verifier removes it again, and
+          # /run clears it on reboot.
+          [Service]
+          Slice=codegraph-fixture.slice
+          MemoryHigh=
+          MemoryMax={{ agent_tools_fixture_oom_limit_bytes | int }}
+          MemorySwapMax=0
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Reload the system manager for the fixture ceiling
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true
+
+    - name: Clear any failed state before the experiment
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - reset-failed
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      changed_when: false
+      failed_when: false
+
+    - name: Restart the engine under the fixture ceiling
+      ansible.builtin.systemd:
+        name: "{{ agent_tools_codegraph_engine_unit }}"
+        state: restarted
+
+    - name: Wait for the engine to run under the fixture ceiling
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_active
+      until: agent_tools_fixture_oom_active.stdout | trim == 'active'
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    # The fixture drop-in moves the unit into a dedicated slice, so the
+    # slice's hierarchical counters can only be raised by this unit's cgroup.
+    # The cgroup path changes with the slice, so re-derive it here.
+    - name: Read the engine's cgroup under the fixture policy
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ControlGroup
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_control_group
+      until: agent_tools_fixture_oom_control_group.stdout | trim | length > 0
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: Record the engine's cgroup under the fixture policy
+      ansible.builtin.set_fact:
+        agent_tools_fixture_engine_cgroup: >-
+          /sys/fs/cgroup{{ agent_tools_fixture_oom_control_group.stdout | trim }}
+
+    - name: Assert the engine moved into its dedicated fixture slice
+      ansible.builtin.assert:
+        that:
+          - >-
+            '/codegraph-fixture.slice/' in
+            agent_tools_fixture_oom_control_group.stdout
+        fail_msg: >-
+          The engine is not in codegraph-fixture.slice (ControlGroup={{
+          agent_tools_fixture_oom_control_group.stdout | trim }}); the slice
+          counters would include sibling cgroups.
+
+    - name: Find sibling cgroups in the fixture slice
+      ansible.builtin.find:
+        paths: "{{ agent_tools_fixture_engine_cgroup | dirname }}"
+        file_type: directory
+        recurse: false
+        hidden: true
+      register: agent_tools_fixture_oom_slice_members
+
+    - name: Assert the fixture slice contains only the engine cgroup
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_slice_members.matched == 1
+          - >-
+            agent_tools_fixture_oom_slice_members.files[0].path | basename
+            == 'codegraph-engine.service'
+        fail_msg: >-
+          The fixture slice has other member cgroups:
+          {{ agent_tools_fixture_oom_slice_members.files
+          | map(attribute='path') | list }}.
+
+    - name: Re-check the ancestors of the dedicated fixture slice
+      ansible.builtin.include_tasks: oom_ancestors.yml
+
+    - name: Fail when the dedicated fixture slice has a finite ancestor
+      ansible.builtin.fail:
+        msg:
+          - >-
+            The dedicated fixture slice has an ancestor ceiling, so a kill in
+            it cannot be attributed to the engine's own MemoryMax on this run.
+          - >-
+            ancestor problems: {{ agent_tools_fixture_oom_ancestor_problems or 'none' }};
+            finite ancestor ceilings: {{ agent_tools_fixture_oom_finite_ancestors or 'none' }}.
+      when: >-
+        (agent_tools_fixture_oom_ancestor_problems | length > 0)
+        or (agent_tools_fixture_oom_finite_ancestors | length > 0)
+
+    # The engine writes its start record when it binds, after systemd reports
+    # it active. Wait for a real request round-trip before sampling the
+    # baseline, or the sample can miss the current generation.
+    - name: Wait for the fixture socket to answer before sampling the baseline
+      ansible.builtin.include_tasks: oom_ready.yml
+      vars:
+        agent_tools_fixture_oom_ready_label: baseline
+
+    - name: Count the fixture engine's start records before the experiment
+      ansible.builtin.slurp:
+        src: /var/lib/codegraph/fixture-events.jsonl
+      register: agent_tools_fixture_oom_before_events
+
+    - name: Record the fixture engine's start count and last start
+      vars:
+        starts: >-
+          {{ (agent_tools_fixture_oom_before_events.content | b64decode).splitlines()
+             | map('from_json')
+             | selectattr('event', 'equalto', 'start') | list }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_starts_before: "{{ starts | length }}"
+        agent_tools_fixture_oom_baseline_last_start: "{{ starts | last }}"
+        # Only records appended after this point can belong to this experiment;
+        # an old oom-trigger record from a reused platform must not count.
+        agent_tools_fixture_oom_event_baseline: >-
+          {{ (agent_tools_fixture_oom_before_events.content | b64decode).splitlines()
+             | length }}
+
+    # The baseline is only meaningful for the generation it describes, so the
+    # systemd snapshot is taken after the fixture answers and must name the
+    # process the baseline recorded. A generation change in between would make
+    # one restart look like two.
+    - name: Read the engine state before the experiment
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --system
+          - show
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - >-
+            --property=ActiveState,MainPID,NRestarts,MemoryMax,MemorySwapMax,InvocationID
+      register: agent_tools_fixture_oom_before_show
+      changed_when: false
+
+    - name: Decode the engine state before the experiment
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_before: >-
+          {{ dict(agent_tools_fixture_oom_before_show.stdout_lines
+             | map('split', '=', 1) | list) }}
+
+    - name: Read the engine cgroup's controls and counters before the experiment
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_engine_cgroup }}/{{ item }}"
+      loop: [memory.high, memory.max, memory.swap.max, memory.events.local]
+      register: agent_tools_fixture_oom_before_cgroup
+
+    - name: Decode the cgroup controls and counters before the experiment
+      vars:
+        observed: >-
+          {{ dict(agent_tools_fixture_oom_before_cgroup.results
+             | map(attribute='item')
+             | zip(agent_tools_fixture_oom_before_cgroup.results
+                   | map(attribute='content') | map('b64decode') | map('trim'))) }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_before_cgroup_values: "{{ observed }}"
+        # Recorded only: a pre-trigger zero is the baseline. The counter that
+        # attributes the kill is captured while the cgroup still exists; this
+        # one cannot, because `oom_kill` counts a victim of any OOM killer.
+        agent_tools_fixture_oom_kills_before: >-
+          {{ dict(observed['memory.events.local'].splitlines()
+             | map('split', ' ', 1) | map('list') | list)
+             .get('oom_kill', '0') | int }}
+
+    # `memory.events` is hierarchical, where `memory.events.local` is not: the
+    # parent slice keeps its counters after the service cgroup is torn down.
+    # Only a cgroup whose own limit reached the kernel's OOM path raises `oom`,
+    # so a rise across the experiment attributes the kill to this subtree.
+    - name: Read the parent slice's hierarchical memory events before the trigger
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_engine_cgroup | dirname }}/memory.events"
+      register: agent_tools_fixture_oom_parent_before
+
+    - name: Record the parent slice's OOM counters before the trigger
+      vars:
+        events: >-
+          {{ dict((agent_tools_fixture_oom_parent_before.content | b64decode)
+             .splitlines() | map('split', ' ', 1) | map('list') | list) }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_parent_oom_before: "{{ events.get('oom', '0') | int }}"
+        agent_tools_fixture_oom_parent_kills_before: >-
+          {{ events.get('oom_kill', '0') | int }}
+
+    - name: Assert the fixture ceiling is live before the experiment
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_before.ActiveState == 'active'
+          - agent_tools_fixture_oom_before.MainPID | int > 0
+          - >-
+            agent_tools_fixture_oom_before.MainPID | int
+            == agent_tools_fixture_oom_baseline_last_start.pid | int
+          - >-
+            agent_tools_fixture_oom_before.MemoryMax
+            == (agent_tools_fixture_oom_limit_bytes | int | string)
+          - agent_tools_fixture_oom_before.MemorySwapMax == '0'
+          - >-
+            agent_tools_fixture_oom_before_cgroup_values['memory.max']
+            == (agent_tools_fixture_oom_limit_bytes | int | string)
+          - agent_tools_fixture_oom_before_cgroup_values['memory.swap.max'] == '0'
+          - agent_tools_fixture_oom_before_cgroup_values['memory.high'] == 'max'
+        fail_msg: >-
+          The fixture ceiling did not reach the running engine:
+          {{ agent_tools_fixture_oom_before }}
+          {{ agent_tools_fixture_oom_before_cgroup_values }}
+
+    # A kernel OOM record names host PIDs. A single `NSpid` entry means this
+    # process sees host PID numbering, but a container that mounts its own
+    # procfs can also show one entry, so `systemd-detect-virt` must also report
+    # a bare-metal or virtualised host. When either check fails, the record's
+    # `pid=` cannot be tied to the baseline and the origin stays unverified.
+    - name: Ask whether this host is a container
+      ansible.builtin.command:
+        argv: [systemd-detect-virt, --container, --quiet]
+      register: agent_tools_fixture_oom_container_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Read the verifier's PID namespace membership
+      ansible.builtin.slurp:
+        src: /proc/self/status
+      register: agent_tools_fixture_oom_self_status
+      changed_when: false
+
+    - name: Record whether kernel PIDs name the baseline process directly
+      vars:
+        nspid: >-
+          {{ ((agent_tools_fixture_oom_self_status.content | b64decode)
+              | regex_search('(?m)^NSpid:\s*(.+)$', '\1') | default([], true)
+              | first | default('', true)) | trim }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_same_pid_namespace: >-
+          {{ (agent_tools_fixture_oom_container_probe.rc | default(1)) == 1
+             and (nspid.split() | length) == 1 }}
+
+    # `dmesg` returns the whole ring buffer, including earlier runs on a
+    # reused host. Recording its position here lets the post-trigger read
+    # consider only records this experiment could have produced.
+    - name: Record the kernel ring buffer before the trigger
+      ansible.builtin.command:
+        argv: [dmesg]
+      register: agent_tools_fixture_oom_kernel_before
+      changed_when: false
+      failed_when: false
+
+    - name: Record the journal cursor before the experiment
+      # `--lines=1` is what makes journalctl print the last entry's cursor:
+      # with no entries it only reports that the journal is empty.
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --unit
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --show-cursor
+          - --no-pager
+          - --lines=1
+      register: agent_tools_fixture_oom_cursor
+      changed_when: false
+
+    - name: Extract the journal cursor
+      vars:
+        cursor_lines: >-
+          {{ agent_tools_fixture_oom_cursor.stdout_lines
+             | select('search', '^-- cursor: ')
+             | map('regex_replace', '^-- cursor: ', '') | list }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_cursor_value: >-
+          {{ cursor_lines | first if (cursor_lines | length > 0) else '' }}
+
+    - name: Require a journal boundary for the experiment
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_cursor_value | length > 0
+        fail_msg: >-
+          The engine has no journal cursor, so the `oom-kill` assertion below
+          could not be bounded to this experiment: {{ agent_tools_fixture_oom_cursor }}
+
+    # The cursor must belong to the generation the baseline recorded: a
+    # replacement between the baseline snapshot and the window start would let
+    # an earlier death satisfy the `oom-kill` assertion below.
+    - name: Confirm the baseline generation is unchanged at the journal boundary
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --system
+          - show
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --property=ActiveState,MainPID,NRestarts
+      register: agent_tools_fixture_oom_boundary_show
+      changed_when: false
+
+    - name: Assert the journal window opens on the baseline generation
+      vars:
+        boundary: >-
+          {{ dict(agent_tools_fixture_oom_boundary_show.stdout_lines
+             | map('split', '=', 1) | list) }}
+      ansible.builtin.assert:
+        that:
+          - boundary.ActiveState == 'active'
+          - boundary.MainPID == agent_tools_fixture_oom_before.MainPID
+          - boundary.NRestarts == agent_tools_fixture_oom_before.NRestarts
+        fail_msg: >-
+          The engine generation changed between the baseline snapshot and the
+          journal window: {{ boundary }} (baseline
+          {{ agent_tools_fixture_oom_before }}).
+
+    # With every ancestor unlimited, a host-wide OOM is the remaining way the
+    # engine could die at its ceiling. Read the host's free memory immediately
+    # before the trigger so the run can exclude that case; a host under 1 GiB
+    # of headroom cannot attribute the kill to the cgroup.
+    - name: Read the host's available memory before the trigger
+      ansible.builtin.slurp:
+        src: /proc/meminfo
+      register: agent_tools_fixture_oom_meminfo
+      check_mode: false
+
+    - name: Record the host's available memory before the trigger
+      vars:
+        meminfo: "{{ agent_tools_fixture_oom_meminfo.content | b64decode }}"
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_memavailable_kb: >-
+          {{ (meminfo | regex_search('(?m)^MemAvailable:\s+(\d+) kB$', '\1')
+              | default([], true) | first | default('0', true)) | int }}
+
+    - name: Assert the host was not under memory pressure at the trigger
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_memavailable_kb | int >= 1048576
+        fail_msg: >-
+          The host reported {{ agent_tools_fixture_oom_memavailable_kb }} kB
+          available immediately before the trigger. With less than 1 GiB free,
+          a host-wide OOM cannot be excluded, so this run cannot attribute the
+          kill to MemoryMax.
+
+    - name: Arm the fixture allocation trigger
+      ansible.builtin.copy:
+        dest: /var/lib/codegraph/fixture-oom-trigger
+        content: ""
+        owner: root
+        group: root
+        mode: '0644'
+
+    # The trigger is a request on the engine's own socket, not a unit start:
+    # the experiment must prove that the kill and restart come from the
+    # memory ceiling, not from anything the verifier asked systemd to do.
+    - name: Send the one-shot allocation request
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - /opt/codegraph/fixture-support/codegraph_fixture_requests.py
+          - --socket
+          - "{{ agent_tools_codegraph_engine_socket }}"
+          - --workspace
+          - /opt/codegraph/liveness-probe
+          - --no-replies
+          - --request
+          - '{"jsonrpc":"2.0","id":1,"method":"fixture/allocate"}'
+      register: agent_tools_fixture_oom_trigger
+      changed_when: true
+      # The readiness probe above proved the socket accepts a connection, so a
+      # failure here can only be the engine dying mid-write, which is the
+      # expected outcome; the restart below is the real assertion.
+      failed_when: false
+
+    - name: Require the allocation request to reach the engine
+      ansible.builtin.assert:
+        that: >-
+          'ConnectionRefusedError' not in
+          (agent_tools_fixture_oom_trigger.stderr | default(''))
+        fail_msg: >-
+          The allocation client could not connect to
+          {{ agent_tools_codegraph_engine_socket }} immediately after the
+          readiness probe, so no request reached the engine:
+          rc={{ agent_tools_fixture_oom_trigger.rc }}
+          stderr={{ agent_tools_fixture_oom_trigger.stderr | default('') | trim }}
+          stdout={{ agent_tools_fixture_oom_trigger.stdout | default('') | trim }}
+
+    # The client may fail after the engine has already consumed the marker
+    # (the expected mid-write death), so the assertion is the engine's own
+    # record, not the client's exit status. `--no-replies` returns as soon as
+    # the request is written, so poll for the record rather than racing it.
+    # An exhausted retry loop fails the polling task even with
+    # `failed_when: false`, so rescue it and let the assertion below report the
+    # client's own result instead of aborting into cleanup without it.
+    - name: Poll for the baseline engine's allocation-trigger record
+      block:
+        - name: Poll for the baseline engine's allocation-trigger record
+          ansible.builtin.slurp:
+            src: /var/lib/codegraph/fixture-events.jsonl
+          register: agent_tools_fixture_oom_trigger_events
+          until: >-
+            (agent_tools_fixture_oom_trigger_events.content | default('', true)
+             | b64decode).splitlines()
+            [(agent_tools_fixture_oom_event_baseline | default(0) | int):]
+            | map('from_json')
+            | selectattr('event', 'equalto', 'oom-trigger')
+            | selectattr('pid', 'equalto', (agent_tools_fixture_oom_before.MainPID | int))
+            | list | length >= 1
+          retries: 20
+          delay: 1
+          changed_when: false
+          failed_when: false
+      rescue:
+        - name: Report that the allocation-trigger poll expired
+          ansible.builtin.debug:
+            msg: >-
+              The allocation-trigger record did not appear within the poll
+              window; the next assertion reports the client's own result.
+
+    - name: Record whether the baseline engine handled the allocation request
+      vars:
+        triggers: >-
+          {{ (agent_tools_fixture_oom_trigger_events.content | default('', true)
+              | b64decode).splitlines()
+             [(agent_tools_fixture_oom_event_baseline | default(0) | int):]
+             | map('from_json')
+             | selectattr('event', 'equalto', 'oom-trigger')
+             | selectattr('pid', 'equalto', (agent_tools_fixture_oom_before.MainPID | int))
+             | list }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_trigger_handled: "{{ triggers | length >= 1 }}"
+
+    - name: Require the baseline engine to have handled the allocation request
+      ansible.builtin.assert:
+        that: agent_tools_fixture_oom_trigger_handled | bool
+        fail_msg: >-
+          No oom-trigger record named baseline PID
+          {{ agent_tools_fixture_oom_before.MainPID }}, so the allocation
+          request never reached the engine (client rc={{
+          agent_tools_fixture_oom_trigger.rc }}; stderr={{
+          agent_tools_fixture_oom_trigger.stderr | default('') | trim }}).
+
+    # `NRestarts` increments when systemd *queues* the restart, so polling it
+    # alone can observe `activating` with no main process yet. One snapshot
+    # must show the new count, an active unit and a new nonzero main process;
+    # that same snapshot is the "after" state the assertions use.
+    - name: Wait for the restarted engine to become active with a new process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --system
+          - show
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --property=ActiveState,MainPID,NRestarts
+      register: agent_tools_fixture_oom_after_show
+      vars:
+        snapshot: >-
+          {{ dict(agent_tools_fixture_oom_after_show.stdout_lines
+             | map('split', '=', 1) | list) }}
+      until: >-
+        snapshot.NRestarts | int
+        == (agent_tools_fixture_oom_before.NRestarts | int) + 1
+        and snapshot.ActiveState == 'active'
+        and snapshot.MainPID | int > 0
+        and snapshot.MainPID != agent_tools_fixture_oom_before.MainPID
+      retries: 30
+      delay: 1
+      changed_when: false
+
+    - name: Decode the engine state after the restart
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_after: >-
+          {{ dict(agent_tools_fixture_oom_after_show.stdout_lines
+             | map('split', '=', 1) | list) }}
+
+    # The OOM result and the memory peak are separate journal entries, so the
+    # window is complete only once both are present.
+    - name: Read the engine journal since the recorded cursor
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --unit
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --after-cursor
+          - "{{ agent_tools_fixture_oom_cursor_value }}"
+          - --no-pager
+          - --output=cat
+      register: agent_tools_fixture_oom_journal
+      until: "'oom-kill' in agent_tools_fixture_oom_journal.stdout"
+      retries: 30
+      delay: 1
+      failed_when: false
+      changed_when: false
+
+    - name: Read the parent slice's hierarchical memory events after the restart
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_engine_cgroup | dirname }}/memory.events"
+      register: agent_tools_fixture_oom_parent_after
+
+    - name: Record the parent slice's OOM counters after the restart
+      vars:
+        events: >-
+          {{ dict((agent_tools_fixture_oom_parent_after.content | b64decode)
+             .splitlines() | map('split', ' ', 1) | map('list') | list) }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_parent_oom_after: "{{ events.get('oom', '0') | int }}"
+        agent_tools_fixture_oom_parent_kills_after: >-
+          {{ events.get('oom_kill', '0') | int }}
+        agent_tools_fixture_oom_parent_oom_delta: >-
+          {{ (events.get('oom', '0') | int)
+             - (agent_tools_fixture_oom_parent_oom_before | int) }}
+
+    # Recorded as evidence, not asserted. The service cgroup is recreated when
+    # the unit stops (its counters restarted in the scenario run), so
+    # `memory.events.local` reads zero again even though the kernel killed the
+    # previous process. The parent slice and the restart history are the
+    # durable record of the kill.
+    - name: Read the engine cgroup's OOM kill counter after the restart
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_engine_cgroup }}/memory.events.local"
+      register: agent_tools_fixture_oom_events_after
+
+    - name: Record the cgroup OOM kill count after the restart
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_kills_after: >-
+          {{ dict((agent_tools_fixture_oom_events_after.content | b64decode)
+             .splitlines() | map('split', ' ', 1) | map('list') | list)
+             .get('oom_kill', '0') | int }}
+
+    # The restarted engine writes its start record when it binds, which is
+    # after systemd reports it active. Wait for it to answer before sampling
+    # the after count, or the sample can miss its start record and make one
+    # restart look like two.
+    - name: Wait for the restarted engine's socket to answer before sampling
+      ansible.builtin.include_tasks: oom_ready.yml
+      vars:
+        agent_tools_fixture_oom_ready_label: recovered
+
+    - name: Read the fixture engine's start records after the restart
+      ansible.builtin.slurp:
+        src: /var/lib/codegraph/fixture-events.jsonl
+      register: agent_tools_fixture_oom_after_events
+
+    - name: Record the fixture engine's start count and last start
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_starts_after: >-
+          {{ (agent_tools_fixture_oom_after_events.content | b64decode).splitlines()
+             | map('from_json')
+             | selectattr('event', 'equalto', 'start') | list | length }}
+        agent_tools_fixture_oom_last_start: >-
+          {{ ((agent_tools_fixture_oom_after_events.content | b64decode).splitlines()
+              | map('from_json')
+              | selectattr('event', 'equalto', 'start') | list | last) }}
+
+    # systemd writes the peak to the structured MEMORY_PEAK field in bytes, so
+    # the check does not depend on the journal's display wording or unit.
+    - name: Read the failed unit's structured memory peak
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --unit
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --after-cursor
+          - "{{ agent_tools_fixture_oom_cursor_value }}"
+          - --no-pager
+          - --output=json
+      register: agent_tools_fixture_oom_peak_records
+      changed_when: false
+      until: >-
+        (agent_tools_fixture_oom_peak_records.stdout_lines
+         | map('from_json')
+         | selectattr('INVOCATION_ID', 'defined')
+         | selectattr('INVOCATION_ID', 'equalto',
+                      agent_tools_fixture_oom_before['InvocationID'])
+         | selectattr('MEMORY_PEAK', 'defined') | list
+         | length) > 0
+      retries: 30
+      delay: 1
+
+    - name: Record the failed unit's memory peak in bytes
+      vars:
+        peaks: >-
+          {{ agent_tools_fixture_oom_peak_records.stdout_lines
+             | map('from_json')
+             | selectattr('INVOCATION_ID', 'defined')
+             | selectattr('INVOCATION_ID', 'equalto',
+                          agent_tools_fixture_oom_before['InvocationID'])
+             | selectattr('MEMORY_PEAK', 'defined')
+             | map(attribute='MEMORY_PEAK') | map('int') | list }}
+      ansible.builtin.set_fact:
+        agent_tools_fixture_oom_peak_bytes: "{{ peaks | last if peaks else 0 }}"
+
+    - name: Assert the engine was OOM-killed and restarted once
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_after.ActiveState == 'active'
+          - agent_tools_fixture_oom_after.MainPID | int > 0
+          - agent_tools_fixture_oom_after.MainPID != agent_tools_fixture_oom_before.MainPID
+          - >-
+            agent_tools_fixture_oom_after.NRestarts | int
+            == (agent_tools_fixture_oom_before.NRestarts | int) + 1
+          - "'oom-kill' in agent_tools_fixture_oom_journal.stdout"
+          # systemd reports the failed unit's peak charge. Matching the
+          # fixture ceiling narrows the charge at the kill; the dedicated
+          # slice's counters carry the origin evidence below.
+          - >-
+            (agent_tools_fixture_oom_peak_bytes | int
+             - (agent_tools_fixture_oom_limit_bytes | int)) | abs <= 2 * 1024 * 1024
+          - >-
+            agent_tools_fixture_oom_starts_after | int
+            == (agent_tools_fixture_oom_starts_before | int) + 1
+          - agent_tools_fixture_oom_last_start.pid | int == agent_tools_fixture_oom_after.MainPID | int
+        fail_msg: >-
+          The engine did not resolve its ceiling to one OOM kill and one
+          restart: before={{ agent_tools_fixture_oom_before }}
+          after={{ agent_tools_fixture_oom_after }}
+          kills={{ agent_tools_fixture_oom_kills_before }}->{{ agent_tools_fixture_oom_kills_after }}
+          starts={{ agent_tools_fixture_oom_starts_before }}->{{ agent_tools_fixture_oom_starts_after }}
+          last_start={{ agent_tools_fixture_oom_last_start }}
+          trigger_rc={{ agent_tools_fixture_oom_trigger.rc }}
+          journal={{ agent_tools_fixture_oom_journal.stdout_lines }}
+
+    # The fixture slice contains only this unit's cgroup, so its hierarchical
+    # counters cannot be raised by a sibling service. `oom` rises only when a
+    # descendant reaches its own limit; the kernel record, where readable,
+    # additionally names the victim.
+    - name: Assert the kill came from the fixture cgroup's own ceiling
+      ansible.builtin.assert:
+        that:
+          - >-
+            agent_tools_fixture_oom_parent_oom_after | int
+            >= (agent_tools_fixture_oom_parent_oom_before | int) + 1
+          - >-
+            agent_tools_fixture_oom_parent_kills_after | int
+            >= (agent_tools_fixture_oom_parent_kills_before | int) + 1
+        fail_msg: >-
+          The parent slice's hierarchical `memory.events` did not record its
+          own limit being reached (oom
+          {{ agent_tools_fixture_oom_parent_oom_before }}->{{
+          agent_tools_fixture_oom_parent_oom_after }}, oom_kill
+          {{ agent_tools_fixture_oom_parent_kills_before }}->{{
+          agent_tools_fixture_oom_parent_kills_after }}). A host-wide OOM or an
+          ancestor limit can kill the engine at a similar charge, so this run
+          cannot attribute the kill to MemoryMax.
+
+    # The journal peak and the unlimited-ancestor gate identify the engine's
+    # own ceiling as the only cgroup limit it can hit, but they cannot exclude
+    # a host-wide OOM. The kernel's OOM record names the limiting cgroup, so
+    # read it where the runner exposes it; where it does not, the origin is
+    # reported as unverified rather than claimed.
+    - name: Read the kernel ring buffer after the trigger
+      ansible.builtin.command:
+        argv: [dmesg]
+      register: agent_tools_fixture_oom_kernel
+      changed_when: false
+      failed_when: false
+
+    - name: Keep only the kernel records written since the pre-trigger read
+      vars:
+        before: "{{ agent_tools_fixture_oom_kernel_before.stdout_lines | default([]) }}"
+        after: "{{ agent_tools_fixture_oom_kernel.stdout_lines | default([]) }}"
+      ansible.builtin.set_fact:
+        # A successful empty baseline means every record in the post-trigger
+        # buffer is new. A failed read on either side, or a reordered prefix,
+        # leaves the window unknown and the origin unverified.
+        agent_tools_fixture_oom_kernel_new: >-
+          {{ (after[(before | length):] | list)
+             if ((agent_tools_fixture_oom_kernel_before.rc | default(1)) == 0
+                 and (agent_tools_fixture_oom_kernel.rc | default(1)) == 0
+                 and after[:(before | length)] == before)
+             else [] }}
+
+    - name: Record what this window's kernel OOM record says about the origin
+      vars:
+        window: "{{ agent_tools_fixture_oom_kernel_new | default([]) }}"
+        unit_pattern: "{{ agent_tools_codegraph_engine_unit | regex_escape }}"
+        pid_pattern: "pid={{ agent_tools_fixture_oom_before.MainPID | int }}(,|$)"
+        # Match per record: a global-OOM record for the baseline and an
+        # unrelated cgroup-limit record must not cancel each other out.
+        victim_lines: >-
+          {{ window
+             | select('search', 'oom-kill:')
+             | select('search', 'task_memcg=[^, ]*' ~ unit_pattern)
+             | select('search', pid_pattern)
+             | list }}
+        ceiling_lines: >-
+          {{ victim_lines
+             | select('search', 'constraint=CONSTRAINT_MEMCG')
+             | select('search', 'oom_memcg=[^, ]*' ~ unit_pattern)
+             | list }}
+      ansible.builtin.set_fact:
+        # The same record must name this unit's cgroup as oom_memcg and the
+        # baseline process as the victim. Kernel PIDs only identify the
+        # baseline when this process uses the host's PID numbering.
+        # Only the records that name the baseline, so a failure message does
+        # not print unrelated host activity from the same window.
+        agent_tools_fixture_oom_kernel_victims: "{{ victim_lines }}"
+        agent_tools_fixture_oom_kernel_origin: >-
+          {{ agent_tools_fixture_oom_same_pid_namespace | bool
+             and victim_lines | length > 0 and ceiling_lines | length > 0 }}
+        # A record that names the baseline as the victim but not the unit as
+        # oom_memcg means a global OOM or an ancestor limit caused the kill,
+        # which contradicts the ceiling claim.
+        agent_tools_fixture_oom_kernel_contradicts: >-
+          {{ agent_tools_fixture_oom_same_pid_namespace | bool
+             and victim_lines | length > 0 and ceiling_lines | length == 0 }}
+
+    - name: Fail when this window's kernel record contradicts the ceiling
+      ansible.builtin.assert:
+        that: not agent_tools_fixture_oom_kernel_contradicts | bool
+        fail_msg: >-
+          The kernel OOM record for this window names the engine as the victim
+          but not as oom_memcg, so a global OOM or an ancestor limit killed it
+          rather than its own MemoryMax. This experiment cannot prove the
+          ceiling on this run. Records naming the baseline:
+          {{ agent_tools_fixture_oom_kernel_victims | default([]) }}
+
+    - name: Report the verified OOM origin
+      when: agent_tools_fixture_oom_kernel_origin | bool
+      ansible.builtin.debug:
+        msg: >-
+          OOM origin: verified by this window's kernel OOM record, which names
+          {{ agent_tools_codegraph_engine_unit }} as oom_memcg and the baseline
+          process as the victim. The dedicated slice's counters also rose
+          (oom +{{ agent_tools_fixture_oom_parent_oom_delta }}, oom_kill
+          {{ agent_tools_fixture_oom_parent_kills_before }}->{{
+          agent_tools_fixture_oom_parent_kills_after }}), and the host reported
+          {{ agent_tools_fixture_oom_memavailable_kb }} kB available at the
+          trigger.
+
+    - name: Report an unverified OOM origin
+      when: not (agent_tools_fixture_oom_kernel_origin | bool)
+      ansible.builtin.debug:
+        msg: >-
+          OOM origin: UNVERIFIED. The dedicated slice recorded its limit being
+          reached (oom +{{ agent_tools_fixture_oom_parent_oom_delta }},
+          oom_kill {{ agent_tools_fixture_oom_parent_kills_before }}->{{
+          agent_tools_fixture_oom_parent_kills_after }}), every ancestor is
+          unlimited, and the host reported {{
+          agent_tools_fixture_oom_memavailable_kb }} kB available at the
+          trigger. These are consistent with a cgroup-limit kill, but a host
+          OOM after that sample cannot be excluded without a kernel record
+          naming this unit (dmesg rc={{
+          agent_tools_fixture_oom_kernel.rc | default('unknown') }};
+          same PID namespace={{
+          agent_tools_fixture_oom_same_pid_namespace | bool }}). The kill and
+          the restart are verified.
+
+    # A second restart here would mean the ceiling is still being reached, for
+    # example because the trigger stayed armed. Waiting past RestartSec is what
+    # makes "exactly one restart" an observation rather than a snapshot.
+    - name: Let the restarted engine settle beyond RestartSec
+      ansible.builtin.pause:
+        seconds: 7
+
+    - name: Read the engine state after settling
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --system
+          - show
+          - "{{ agent_tools_codegraph_engine_unit }}"
+          - --property=ActiveState,MainPID,NRestarts
+      register: agent_tools_fixture_oom_settled_show
+      changed_when: false
+
+    - name: Assert the restarted engine stays up
+      vars:
+        settled: >-
+          {{ dict(agent_tools_fixture_oom_settled_show.stdout_lines
+             | map('split', '=', 1) | list) }}
+      ansible.builtin.assert:
+        that:
+          - settled.ActiveState == 'active'
+          - settled.MainPID == agent_tools_fixture_oom_after.MainPID
+          - settled.NRestarts == agent_tools_fixture_oom_after.NRestarts
+        fail_msg: >-
+          The engine did not stay up after the OOM restart:
+          {{ settled }} (expected {{ agent_tools_fixture_oom_after }})
+
+  always:
+    # Both removals are best-effort: a failure here must not stop the reload
+    # and restart that put the running engine back under the managed policy.
+    # Their success is asserted after the restore, so an error is still
+    # reported without masking the restore.
+    - name: Remove the fixture memory ceiling, whatever the result
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        - /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+      register: agent_tools_fixture_oom_dropin_cleanup
+      failed_when: false
+
+    - name: Disarm the fixture allocation trigger, whatever the result
+      ansible.builtin.file:
+        path: /var/lib/codegraph/fixture-oom-trigger
+        state: absent
+      register: agent_tools_fixture_oom_marker_cleanup
+      failed_when: false
+
+    - name: Reload the system manager for the managed ceiling
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      register: agent_tools_fixture_oom_managed_reload
+      until: agent_tools_fixture_oom_managed_reload.rc == 0
+      retries: 5
+      delay: 1
+      changed_when: true
+
+    - name: Clear a failed state left by the experiment
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - reset-failed
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      changed_when: false
+      failed_when: false
+
+    # The kernel keeps the fixture ceiling on the running cgroup until the
+    # unit restarts, so removing the drop-in alone is not enough.
+    - name: Restore the engine under the managed memory policy
+      ansible.builtin.systemd:
+        name: "{{ agent_tools_codegraph_engine_unit }}"
+        state: restarted
+
+    - name: Wait for the restored engine to become active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_restored
+      until: agent_tools_fixture_oom_restored.stdout | trim == 'active'
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    # Removing the fixture drop-in moves the unit back to its managed slice,
+    # so the cgroup path changes again.
+    - name: Read the restored engine's cgroup
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ControlGroup
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_restored_control_group
+      until: agent_tools_fixture_oom_restored_control_group.stdout | trim | length > 0
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: Record the restored engine's cgroup
+      ansible.builtin.set_fact:
+        agent_tools_fixture_engine_cgroup: >-
+          /sys/fs/cgroup{{ agent_tools_fixture_oom_restored_control_group.stdout | trim }}
+
+    # `Type=simple` reports active before the restored process binds, so the
+    # policy check alone can pass over a startup failure. Prove the socket
+    # answers as well.
+    - name: Verify the restored engine answers a request
+      ansible.builtin.include_tasks: oom_ready.yml
+      vars:
+        agent_tools_fixture_oom_ready_label: restored
+
+    - name: Read the restored cgroup memory controls
+      ansible.builtin.slurp:
+        src: "{{ agent_tools_fixture_engine_cgroup }}/{{ item }}"
+      loop: [memory.high, memory.max, memory.swap.max]
+      register: agent_tools_fixture_oom_restored_cgroup
+
+    - name: Assert the managed memory policy is back in force
+      vars:
+        restored: >-
+          {{ dict(agent_tools_fixture_oom_restored_cgroup.results
+             | map(attribute='item')
+             | zip(agent_tools_fixture_oom_restored_cgroup.results
+                   | map(attribute='content') | map('b64decode') | map('trim'))) }}
+      ansible.builtin.assert:
+        that:
+          - restored['memory.high'] == 'max'
+          - restored['memory.max'] == '34359738368'
+          - restored['memory.swap.max'] == '0'
+        fail_msg: "The managed memory policy was not restored: {{ restored }}"
+
+    - name: Stat the fixture artefacts before releasing the marker
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        - /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        - /var/lib/codegraph/fixture-oom-trigger
+      register: agent_tools_fixture_oom_cleanup_state
+
+    - name: Require the fixture artefacts to be gone before releasing the marker
+      ansible.builtin.assert:
+        that: >-
+          agent_tools_fixture_oom_cleanup_state.results
+          | rejectattr('stat.exists') | list | length == 3
+        fail_msg: >-
+          The engine was restored, but the fixture artefacts could not be
+          removed: {{ agent_tools_fixture_oom_cleanup_state.results
+          | selectattr('stat.exists') | map(attribute='item') | list }}
+          (drop-in task: {{ agent_tools_fixture_oom_dropin_cleanup.msg | default('ok') }}).
+
+    - name: Clear the fixture recovery marker after the restore
+      ansible.builtin.file:
+        path: /var/lib/codegraph/fixture-oom-pending
+        state: absent
+
+    - name: Stat the fixture recovery marker after clearing it
+      ansible.builtin.stat:
+        path: /var/lib/codegraph/fixture-oom-pending
+      register: agent_tools_fixture_oom_marker_state
+
+    - name: Require the fixture recovery marker to be gone
+      ansible.builtin.assert:
+        that: not agent_tools_fixture_oom_marker_state.stat.exists
+        fail_msg: >-
+          The fixture recovery marker survived the restore:
+          {{ agent_tools_fixture_oom_marker_state }}

@@ -1,0 +1,16 @@
+---
+argument_specs:
+  main:
+    short_description: Install the baseline system packages through DNF
+    description:
+      - Enables the CRB and EPEL repositories and installs the listed RPM
+        packages.
+      - The role installs no packages unless the caller supplies the list.
+    options:
+      packages_dnf_packages:
+        type: list
+        elements: str
+        default: []
+        description:
+          - RPM package names to install with state C(present), after the CRB
+            and EPEL repositories are enabled.

@@ -1,0 +1,82 @@
+# serializer version: 1
+# name: TestInstallerStructuredLogging.test_installer_emits_success_stage_logs
+  '''
+  trace=installer span=prepare lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=prepare outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=prepare lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=prepare outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=install lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=install outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=download lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 1 for CodeRabbit CLI artifact"
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI artifact download"
+  trace=installer span=download lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=download lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 1 for CodeRabbit CLI artifact"
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI artifact download"
+  trace=installer span=download lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=extract lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=extract level=info duration_ms=<duration_ms> retry_count=<retry_count> message="extracted CodeRabbit CLI archive"
+  trace=installer span=extract lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=verify lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=verify outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=verify level=info duration_ms=<duration_ms> retry_count=<retry_count> message="verified CodeRabbit CLI install"
+  trace=installer span=verify lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=verify outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=publish lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=publish outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=install level=info duration_ms=<duration_ms> retry_count=<retry_count> message="published CodeRabbit CLI binary and alias"
+  trace=installer span=publish lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=publish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=install level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI install"
+  trace=installer span=install lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=install outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  
+  '''
+# ---
+# name: TestInstallerStructuredLogging.test_installer_reports_retry_timing_publicly
+  '''
+  trace=installer span=prepare lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=prepare outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=prepare lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=prepare outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=install lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=install outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=download lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 1 for CodeRabbit CLI artifact"
+  <timestamp> stage=download level=warning duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 1 failed for CodeRabbit CLI artifact"
+  telemetry=installer stage=download outcome=retry duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 2 for CodeRabbit CLI artifact"
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI artifact download"
+  trace=installer span=download lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=download lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="attempt 1 for CodeRabbit CLI artifact"
+  <timestamp> stage=download level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI artifact download"
+  trace=installer span=download lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=download outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=extract lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=extract level=info duration_ms=<duration_ms> retry_count=<retry_count> message="extracted CodeRabbit CLI archive"
+  trace=installer span=extract lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=verify lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=verify outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=verify level=info duration_ms=<duration_ms> retry_count=<retry_count> message="verified CodeRabbit CLI install"
+  trace=installer span=verify lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=verify outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  trace=installer span=publish lifecycle=start outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=publish outcome=start duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=install level=info duration_ms=<duration_ms> retry_count=<retry_count> message="published CodeRabbit CLI binary and alias"
+  trace=installer span=publish lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=publish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  <timestamp> stage=install level=info duration_ms=<duration_ms> retry_count=<retry_count> message="completed CodeRabbit CLI install"
+  trace=installer span=install lifecycle=finish outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  telemetry=installer stage=install outcome=success duration_ms=<duration_ms> retry_count=<retry_count>
+  
+  '''
+# ---

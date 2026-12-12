@@ -1,0 +1,153 @@
+cd /tmp/profile-capture/success/roles/ordinary && \
+  MOLECULE_INSTANCE_SUFFIX=profiling-suite-suite-s01 \
+  CONTAINER_DRIVER=default \
+  uv run --no-project --python 3.12 --with ansible-core --with molecule --with 'molecule-plugins[podman]' molecule test -s rocky10 -d default --destroy=never
+Downloading pygments (1.2MiB)
+Downloading cryptography (4.5MiB)
+Downloading ansible-core (2.3MiB)
+ Downloaded pygments
+ Downloaded ansible-core
+ Downloaded cryptography
+Installed 28 packages in 35ms
+CRITICAL 'molecule/default/molecule.yml' glob failed.  Exiting.
+INFO     default scenario not found, disabling shared state.
+INFO     [rocky10 > discovery] scenario test matrix: dependency, syntax, converge, verify
+INFO     [rocky10 > prerun] Performing prerun with role_name_check=0...
+INFO     [rocky10 > dependency] Executing
+WARNING  [rocky10 > dependency] Missing roles requirements file: requirements.yml
+WARNING  [rocky10 > dependency] Missing collections requirements file: collections.yml
+WARNING  [rocky10 > dependency] Executed: 2 missing (Remove from test_sequence to suppress)
+INFO     [rocky10 > syntax] Executing
+
+playbook: /tmp/profile-capture/success/roles/ordinary/molecule/rocky10/converge.yml
+INFO     [rocky10 > syntax] Executed: Successful
+INFO     [rocky10 > converge] Executing
+
+PLAY [Converge the ordinary role] **********************************************
+
+TASK [Apply the ordinary role] *************************************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.022)       0:00:00.022 *****
+included: ordinary for profiling-probe-profiling-suite-suite-s01
+
+TASK [ordinary : Render the marker file] ***************************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.026)       0:00:00.049 *****
+changed: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Inspect the marker file] **************************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.546)       0:00:00.595 *****
+ok: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Assert the marker file is present] ****************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.231)       0:00:00.827 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "changed": false,
+    "changed_when_result": false,
+    "msg": "All assertions passed"
+}
+
+RUNNING HANDLER [ordinary : Note the marker was rendered] **********************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.021)       0:00:00.849 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "msg": "the marker file was rendered"
+}
+
+PLAY [Confirm the ordinary role] ***********************************************
+
+TASK [Apply the ordinary role] *************************************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.016)       0:00:00.865 *****
+included: ordinary for profiling-probe-profiling-suite-suite-s01
+
+TASK [ordinary : Render the marker file] ***************************************
+Wednesday 28 October 2026  07:35:55 +0100 (0:00:00.014)       0:00:00.880 *****
+changed: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Inspect the marker file] **************************************
+Wednesday 28 October 2026  07:35:56 +0100 (0:00:00.419)       0:00:01.300 *****
+ok: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Assert the marker file is present] ****************************
+Wednesday 28 October 2026  07:35:56 +0100 (0:00:00.216)       0:00:01.516 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "changed": false,
+    "changed_when_result": false,
+    "msg": "All assertions passed"
+}
+
+RUNNING HANDLER [ordinary : Note the marker was rendered] **********************
+Wednesday 28 October 2026  07:35:56 +0100 (0:00:00.019)       0:00:01.536 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "msg": "the marker file was rendered"
+}
+
+PLAY RECAP *********************************************************************
+profiling-probe-profiling-suite-suite-s01 : ok=10   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+
+
+TASKS RECAP ********************************************************************
+Wednesday 28 October 2026  07:35:56 +0100 (0:00:00.012)       0:00:01.548 *****
+===============================================================================
+ordinary : Render the marker file --------------------------------------- 0.55s
+ordinary : Render the marker file --------------------------------------- 0.42s
+ordinary : Inspect the marker file -------------------------------------- 0.23s
+ordinary : Inspect the marker file -------------------------------------- 0.22s
+Apply the ordinary role ------------------------------------------------- 0.03s
+ordinary : Assert the marker file is present ---------------------------- 0.02s
+ordinary : Assert the marker file is present ---------------------------- 0.02s
+ordinary : Note the marker was rendered --------------------------------- 0.02s
+Apply the ordinary role ------------------------------------------------- 0.01s
+ordinary : Note the marker was rendered --------------------------------- 0.01s
+INFO     [rocky10 > converge] Executed: Successful
+INFO     [rocky10 > verify] Executing
+
+PLAY [Verify the ordinary role] ************************************************
+
+TASK [Apply the ordinary role] *************************************************
+Wednesday 28 October 2026  07:35:57 +0100 (0:00:00.007)       0:00:00.007 *****
+included: ordinary for profiling-probe-profiling-suite-suite-s01
+
+TASK [ordinary : Render the marker file] ***************************************
+Wednesday 28 October 2026  07:35:57 +0100 (0:00:00.021)       0:00:00.029 *****
+changed: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Inspect the marker file] **************************************
+Wednesday 28 October 2026  07:35:57 +0100 (0:00:00.547)       0:00:00.577 *****
+ok: [profiling-probe-profiling-suite-suite-s01]
+
+TASK [ordinary : Assert the marker file is present] ****************************
+Wednesday 28 October 2026  07:35:58 +0100 (0:00:00.228)       0:00:00.805 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "changed": false,
+    "changed_when_result": false,
+    "msg": "All assertions passed"
+}
+
+RUNNING HANDLER [ordinary : Note the marker was rendered] **********************
+Wednesday 28 October 2026  07:35:58 +0100 (0:00:00.019)       0:00:00.824 *****
+ok: [profiling-probe-profiling-suite-suite-s01] => {
+    "msg": "the marker file was rendered"
+}
+
+PLAY RECAP *********************************************************************
+profiling-probe-profiling-suite-suite-s01 : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+
+
+TASKS RECAP ********************************************************************
+Wednesday 28 October 2026  07:35:58 +0100 (0:00:00.011)       0:00:00.836 *****
+===============================================================================
+ordinary : Render the marker file --------------------------------------- 0.55s
+ordinary : Inspect the marker file -------------------------------------- 0.23s
+Apply the ordinary role ------------------------------------------------- 0.02s
+ordinary : Assert the marker file is present ---------------------------- 0.02s
+ordinary : Note the marker was rendered --------------------------------- 0.01s
+INFO     [rocky10 > verify] Executed: Successful
+WARNING  Molecule executed 1 scenario (1 missing files)
+
+DETAILS                                                                        
+rocky10 > dependency: Executed: 2 missing (Remove from test_sequence to suppress)
+rocky10 > syntax: Executed: Successful
+rocky10 > converge: Executed: Successful
+rocky10 > verify: Executed: Successful
+
+SCENARIO RECAP                                                                 
+rocky10                   : actions=4  successful=3  disabled=0  skipped=0  missing=2  failed=0
+

@@ -1,0 +1,141 @@
+#!/usr/bin/python3 -I
+"""Guarded stdio client for the systemd-owned CodeGraph engine.
+
+The launcher validates every workspace as a checked-out Git worktree,
+verifies the managed Unix socket peer and relays MCP bytes without starting the
+upstream wrapper or a replacement engine.
+
+Set ``CODEGRAPH_ENGINE=1`` and run from any directory inside the desired
+worktree::
+
+    ~/.local/bin/codegraph-mcp --mcp --stdio
+
+The engine receives the resolved worktree root through its attach frame.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+
+_MODULE_PARENT = pathlib.Path(__file__).resolve().parent
+if not (_MODULE_PARENT / "codegraph_mcp" / "__init__.py").is_file():
+    print(
+        "[codegraph-mcp-launcher-unavailable] managed helper modules are missing; "
+        "reapply the agent_tools role. No CodeGraph client was started.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+sys.path.insert(0, str(_MODULE_PARENT))
+
+# Isolated mode omits the script directory, so private imports follow the
+# explicit absolute path setup above.
+# pylint: disable=wrong-import-position
+from codegraph_mcp.common import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    CATEGORY_CONNECTION_LOST,
+    CATEGORY_ENGINE_MODE_REQUIRED,
+    NO_CLIENT_MESSAGE,
+    TRUE_VALUES,
+    LauncherError,
+)
+from codegraph_mcp.lody_tree import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    _require_catalogue_access_for_peer,
+)
+from codegraph_mcp.managed_engine import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    _open_managed_connection,
+)
+from codegraph_mcp.relay import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    _install_signal_handlers,
+    _new_relay_context,
+    _relay,
+)
+from codegraph_mcp.socket_peer import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    _peer_pidfd,
+    _socket_path,
+)
+from codegraph_mcp.workspace import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    _enter_workspace,
+    _parse_arguments,
+    _reject_forbidden_root,
+    _require_engine_version,
+    _resolve_workspace,
+)
+
+# pylint: enable=wrong-import-position
+
+__all__ = [
+    "LauncherError",
+    "_peer_pidfd",
+    "_reject_forbidden_root",
+    "_relay",
+    "_resolve_workspace",
+    "_socket_path",
+    "main",
+]
+
+
+def main() -> int:
+    """Enforce worktree policy and connect only to the systemd-owned engine.
+
+    Returns
+    -------
+    int
+        MCP relay exit status.
+
+    Raises
+    ------
+    LauncherError
+        If the workspace or managed service cannot be verified before relay.
+    """
+    relay_context = _new_relay_context()
+    _install_signal_handlers(relay_context)
+    if os.environ.get("CODEGRAPH_ENGINE", "").strip().lower() not in TRUE_VALUES:
+        raise LauncherError(
+            CATEGORY_ENGINE_MODE_REQUIRED,
+            "CODEGRAPH_ENGINE must be enabled for the managed CodeGraph client. "
+            f"{NO_CLIENT_MESSAGE}",
+        )
+
+    workspace_arguments = _parse_arguments(sys.argv[1:])
+    workspace = _resolve_workspace(workspace_arguments)
+    _enter_workspace(workspace)
+    _require_engine_version()
+    connection, pidfd, peer_pid = _open_managed_connection()
+    try:
+        relay_context.active_socket = connection
+        signum = relay_context.received_signal
+        if signum is not None:
+            return 128 + signum
+        _require_catalogue_access_for_peer(peer_pid)
+        attach = (
+            json.dumps({"cg_attach": {"workspace": str(workspace)}}).encode("utf-8")
+            + b"\n"
+        )
+        try:
+            connection.sendall(attach)
+        except OSError as error:
+            signum = relay_context.received_signal
+            if signum is not None:
+                return 128 + signum
+            print(
+                f"{CATEGORY_CONNECTION_LOST} managed daemon disconnected "
+                f"before workspace attachment: {error}.",
+                file=sys.stderr,
+            )
+            return 1
+        return _relay(connection, relay_context)
+    finally:
+        relay_context.active_socket = None
+        connection.close()
+        if pidfd is not None:
+            os.close(pidfd)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except LauncherError as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1) from error

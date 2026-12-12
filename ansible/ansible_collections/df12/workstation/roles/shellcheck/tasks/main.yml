@@ -1,0 +1,152 @@
+---
+- name: Assert ShellCheck supports the host architecture
+  ansible.builtin.assert:
+    that:
+      - shellcheck_arch | length > 0
+      - shellcheck_checksum | length > 0
+    fail_msg: >-
+      ShellCheck binary releases are not mapped for architecture
+      '{{ ansible_architecture }}'. Add it to shellcheck_arch_map and
+      shellcheck_checksums in the shellcheck role defaults.
+    success_msg: >-
+      ShellCheck supports architecture '{{ ansible_architecture }}'.
+
+- name: Ensure xz is available for .tar.xz extraction
+  ansible.builtin.dnf:
+    name: xz
+    state: present
+  become: true
+
+- name: Create the ShellCheck versioned install directory
+  ansible.builtin.file:
+    path: "{{ shellcheck_install_root }}/{{ shellcheck_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Check whether the pinned ShellCheck binary is present
+  ansible.builtin.stat:
+    path: "{{ shellcheck_install_root }}/{{ shellcheck_version }}/shellcheck"
+  register: shellcheck_binary
+
+- name: Report the pending ShellCheck installation in check mode
+  ansible.builtin.debug:
+    msg: "Would install ShellCheck {{ shellcheck_version }}"
+  changed_when: true
+  register: shellcheck_pending_install
+  when:
+    - ansible_check_mode
+    - not shellcheck_binary.stat.exists
+
+# Surface the resolved release source before fetching so a failed download or
+# checksum mismatch can be diagnosed from `-v` output without re-deriving the
+# URL, architecture mapping, and checksum by hand.
+- name: Report the resolved ShellCheck release source
+  ansible.builtin.debug:
+    msg:
+      - "version: {{ shellcheck_version }}"
+      - "architecture: {{ ansible_architecture }} -> {{ shellcheck_arch }}"
+      - "url: {{ shellcheck_download_url }}"
+      - "checksum: {{ shellcheck_checksum }}"
+      - "install path: {{ shellcheck_install_root }}/{{ shellcheck_version }}/shellcheck"
+    verbosity: 1
+
+- name: Install the pinned ShellCheck upstream release
+  # Check mode has not created the extraction directory or downloaded the archive.
+  when: not ansible_check_mode
+  block:
+    - name: Download the pinned ShellCheck release archive
+      ansible.builtin.get_url:
+        url: "{{ shellcheck_download_url }}"
+        dest: "/tmp/shellcheck-v{{ shellcheck_version }}.linux.{{ shellcheck_arch }}.tar.xz"
+        mode: "0644"
+        checksum: "{{ shellcheck_checksum }}"
+        timeout: "{{ shellcheck_download_timeout }}"
+      become: true
+      when: not shellcheck_binary.stat.exists
+      register: shellcheck_download
+      until: shellcheck_download is succeeded
+      retries: "{{ shellcheck_download_retries }}"
+      delay: "{{ shellcheck_download_delay }}"
+
+    # Extraction depends explicitly on a successful download rather than sharing
+    # the download's `when`, so the dependency is visible and a skipped or failed
+    # download cannot leave a partial archive being extracted.
+    - name: Extract the ShellCheck binary into the versioned install directory
+      ansible.builtin.unarchive:
+        src: "/tmp/shellcheck-v{{ shellcheck_version }}.linux.{{ shellcheck_arch }}.tar.xz"
+        dest: "{{ shellcheck_install_root }}/{{ shellcheck_version }}"
+        remote_src: true
+        extra_opts:
+          - "--strip-components=1"
+          - "shellcheck-v{{ shellcheck_version }}/shellcheck"
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+      when:
+        - not shellcheck_binary.stat.exists
+        - shellcheck_download is succeeded
+      register: shellcheck_extract
+
+    - name: Report ShellCheck download and extraction state
+      ansible.builtin.debug:
+        msg:
+          - "downloaded archive: {{ shellcheck_download.dest | default('skipped') }}"
+          - "download changed: {{ shellcheck_download.changed | default(false) }}"
+          - "extracted into: {{ shellcheck_extract.dest | default('skipped') }}"
+        verbosity: 1
+      when: not shellcheck_binary.stat.exists
+  rescue:
+    - name: Report ShellCheck installation failure context
+      ansible.builtin.debug:
+        msg:
+          - "ShellCheck {{ shellcheck_version }} install failed on {{ ansible_architecture }}"
+          - "url: {{ shellcheck_download_url }}"
+          - "checksum: {{ shellcheck_checksum }}"
+          - "download result: {{ shellcheck_download | default('not attempted') }}"
+
+    - name: Fail with ShellCheck installation diagnostics
+      ansible.builtin.fail:
+        msg: >-
+          ShellCheck {{ shellcheck_version }} could not be installed from
+          {{ shellcheck_download_url }}; see the preceding diagnostics.
+
+# Hosts converged before ShellCheck moved out of the packages role still carry
+# the DNF-managed RPM, which keeps /usr/bin/shellcheck and continues to receive
+# DNF updates. Remove it now that the pinned upstream binary is staged, before
+# publishing the symlink, so ShellCheck is no longer DNF-managed.
+- name: Remove the legacy DNF-managed ShellCheck RPM
+  ansible.builtin.dnf:
+    name: shellcheck
+    state: absent
+  become: true
+
+- name: Publish ShellCheck onto PATH
+  ansible.builtin.file:
+    src: "{{ shellcheck_install_root }}/{{ shellcheck_version }}/shellcheck"
+    dest: "{{ shellcheck_bin_dir }}/shellcheck"
+    state: link
+  register: shellcheck_path_link
+  become: true
+  when: not ansible_check_mode or shellcheck_binary.stat.exists
+
+- name: Verify the installed ShellCheck reports its version
+  ansible.builtin.command:
+    cmd: "{{ shellcheck_bin_dir }}/shellcheck --version"
+  changed_when: false
+  register: shellcheck_version_check
+
+- name: Assert ShellCheck reports the pinned version
+  # The version command is skipped in check mode, so it has no output to verify.
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - "('version: ' ~ shellcheck_version) in shellcheck_version_check.stdout"
+    fail_msg: >-
+      Installed ShellCheck did not report the pinned version
+      {{ shellcheck_version }}: {{ shellcheck_version_check.stdout }}
+    success_msg: >-
+      ShellCheck {{ shellcheck_version }} is installed and available on PATH.

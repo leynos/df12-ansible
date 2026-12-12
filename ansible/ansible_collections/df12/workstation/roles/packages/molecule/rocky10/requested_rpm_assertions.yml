@@ -1,0 +1,139 @@
+---
+# Assertions over one fresh ``ansible.builtin.package_facts`` observation.
+#
+# The importing play registers that query as
+# ``packages_requested_dnf_tool_facts`` and supplies the expected names in
+# ``packages_requested_dnf_tools``. Only the registered result is read:
+# ``ansible_facts.packages`` may already hold a cached copy from an earlier
+# gather or query, so it can neither satisfy a skipped query nor stand in for a
+# failed one. Every task is read-only and safe in check mode.
+
+- name: Require a fresh RPM package observation
+  ansible.builtin.assert:
+    that:
+      - packages_requested_dnf_tool_facts is defined
+      - packages_requested_dnf_tool_facts is mapping
+      - not (packages_requested_dnf_tool_facts.skipped | default(false) | bool)
+      - not (packages_requested_dnf_tool_facts.failed | default(false) | bool)
+      - packages_requested_dnf_tool_facts.ansible_facts is defined
+    fail_msg: >-
+      No fresh RPM package observation is available (query outcome:
+      {{ packages_requested_dnf_query_outcome }}). The verify play must run
+      ansible.builtin.package_facts with manager: [rpm] and strategy: first,
+      because a skipped or failed query leaves the installed packages unknown,
+      and a fact cached by an earlier query cannot satisfy this check. Query
+      result: {{ packages_requested_dnf_query_detail }}. If the query failed,
+      make sure python3-rpm is installed for the interpreter pinned as
+      interpreter_python in molecule.yml, so that interpreter can import rpm.
+  vars:
+    packages_requested_dnf_query_outcome: >-
+      {{
+        'undefined result' if (packages_requested_dnf_tool_facts is not defined)
+        else 'not a mapping' if (packages_requested_dnf_tool_facts is not mapping)
+        else 'skipped' if (packages_requested_dnf_tool_facts.skipped | default(false) | bool)
+        else 'failed' if (packages_requested_dnf_tool_facts.failed | default(false) | bool)
+        else 'result without package facts'
+      }}
+    packages_requested_dnf_query_detail: >-
+      msg={{ packages_requested_dnf_tool_facts.msg | default('<none>') | to_json }},
+      warnings={{ packages_requested_dnf_tool_facts.warnings | default([]) | to_json }}
+
+- name: Require a mapping of installed RPM records
+  ansible.builtin.assert:
+    that:
+      - packages_requested_dnf_tool_facts.ansible_facts is mapping
+      - packages_requested_dnf_tool_facts.ansible_facts.packages is defined
+      - packages_requested_dnf_tool_facts.ansible_facts.packages is mapping
+    fail_msg: >-
+      The RPM package observation is malformed: the result must carry a mapping
+      of package facts whose packages field maps each installed name to its
+      version records, but the fact payload was
+      {{ packages_requested_dnf_facts_type }} and packages was
+      {{ packages_requested_dnf_packages_type }}.
+  vars:
+    # Each chain reads one level only when the level above it is a mapping, so
+    # a malformed observation is reported rather than raising a template error.
+    packages_requested_dnf_facts_type: >-
+      {{
+        'missing' if (packages_requested_dnf_tool_facts.ansible_facts is not defined)
+        else packages_requested_dnf_tool_facts.ansible_facts | type_debug
+      }}
+    packages_requested_dnf_packages_type: >-
+      {{
+        'missing' if (packages_requested_dnf_tool_facts.ansible_facts is not defined)
+        else 'unreadable' if (packages_requested_dnf_tool_facts.ansible_facts is not mapping)
+        else 'missing' if (packages_requested_dnf_tool_facts.ansible_facts.packages is not defined)
+        else packages_requested_dnf_tool_facts.ansible_facts.packages | type_debug
+      }}
+
+- name: Require non-empty installed records for requested DNF tools
+  ansible.builtin.assert:
+    that:
+      - packages_requested_dnf_malformed_records | length == 0
+      - packages_requested_dnf_non_mapping_entries | length == 0
+    fail_msg: >-
+      The RPM package observation is malformed for these requested DNF tools:
+      {{
+        packages_requested_dnf_malformed_records
+        | combine(packages_requested_dnf_non_mapping_entries)
+        | to_json
+      }}. Each installed name must map to a non-empty list of version records,
+      and every version record must be a mapping.
+  vars:
+    packages_requested_dnf_packages: >-
+      {{ packages_requested_dnf_tool_facts.ansible_facts.packages }}
+    # Only the requested names are inspected, so an unrelated record with an
+    # unexpected shape cannot be mistaken for a fault in this scenario.
+    packages_requested_dnf_records: >-
+      {{
+        packages_requested_dnf_packages | dict2items
+        | selectattr('key', 'in', packages_requested_dnf_tools) | list
+      }}
+    packages_requested_dnf_malformed_records: >-
+      {{
+        (
+          packages_requested_dnf_records | rejectattr('value', 'sequence') | list
+          + packages_requested_dnf_records | selectattr('value', 'string') | list
+          + packages_requested_dnf_records | selectattr('value', 'mapping') | list
+          + packages_requested_dnf_records | selectattr('value', 'falsy') | list
+        ) | items2dict(key_name='key', value_name='value')
+      }}
+    # `ansible.builtin.package_facts` documents each value as a list of
+    # dictionaries, so a list holding anything else describes no installed
+    # version. Without this check `ncdu: [null]` would count as a presence.
+    packages_requested_dnf_record_lists: >-
+      {{
+        packages_requested_dnf_records | selectattr('value', 'sequence')
+        | rejectattr('value', 'string') | rejectattr('value', 'mapping') | list
+      }}
+    packages_requested_dnf_non_mapping_entries: >-
+      {{
+        dict(
+          packages_requested_dnf_record_lists | map(attribute='key') | list
+          | zip(
+              packages_requested_dnf_record_lists | map(attribute='value')
+              | map('reject', 'mapping') | map('list') | list
+            )
+        )
+        | dict2items | rejectattr('value', 'falsy')
+        | items2dict(key_name='key', value_name='value')
+      }}
+
+- name: Assert requested DNF tools are installed
+  ansible.builtin.assert:
+    that:
+      - packages_requested_dnf_missing | length == 0
+    fail_msg: >-
+      Missing requested DNF tools in Rocky 10:
+      {{ packages_requested_dnf_missing | join(', ') }}
+    success_msg: >-
+      All {{ packages_requested_dnf_tools | length }} requested DNF tools are
+      installed
+  vars:
+    packages_requested_dnf_packages: >-
+      {{ packages_requested_dnf_tool_facts.ansible_facts.packages }}
+    packages_requested_dnf_missing: >-
+      {{
+        packages_requested_dnf_tools
+        | reject('in', packages_requested_dnf_packages) | list
+      }}

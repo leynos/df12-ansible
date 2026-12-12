@@ -1,0 +1,163 @@
+---
+- name: Verify packages
+  hosts: all
+  gather_facts: false
+
+  vars:
+    packages_requested_dnf_tools:
+      - ncdu
+      - valgrind
+      - bpftrace
+      - lsof
+      - iotop-c
+      - bat
+      - strace
+      - tcpdump
+      - lldb
+      - fzf
+      - perf
+      - bubblewrap
+      - python3-pyyaml
+      - dotnet-sdk-8.0
+      - clang-tools-extra
+      - cmake
+      - gtest-devel
+      - gmock-devel
+      - rpm-build
+      - mock
+      - rpminspect
+      - rpminspect-data-generic
+      - tmt
+      - tmt+provision-container
+      - ffmpeg-free
+
+  tasks:
+    # One batched observation replaces one `rpm -q` invocation per expected
+    # name. `ignore_errors` keeps a failed query observable, so the assertions
+    # below can report why no observation was available instead of the query's
+    # bare module failure.
+    - name: Observe the installed RPM packages
+      ansible.builtin.package_facts:
+        manager:
+          - rpm
+        strategy: first
+      register: packages_requested_dnf_tool_facts
+      changed_when: false
+      ignore_errors: true
+
+    - name: Verify the requested DNF tools
+      ansible.builtin.import_tasks:
+        file: requested_rpm_assertions.yml
+
+    # The package observation proves the RPM is registered, not that the
+    # command an agent runs is present and working. bubblewrap ships
+    # `/usr/bin/bwrap`; check that separately.
+    - name: Run bwrap --version
+      ansible.builtin.command:
+        cmd: /usr/bin/bwrap --version
+      changed_when: false
+      register: packages_bwrap_version
+
+    - name: Assert bwrap is executable at /usr/bin/bwrap
+      ansible.builtin.assert:
+        that:
+          - packages_bwrap_version.rc == 0
+          - "'bubblewrap' in packages_bwrap_version.stdout"
+        fail_msg: >-
+          /usr/bin/bwrap did not report a bubblewrap version
+
+    # The RPM record proves ffmpeg-free is registered, not that its commands
+    # start or that the codecs a real-media test tier needs are compiled in.
+    # EPEL builds ffmpeg-free under Fedora's free-codec policy, so pin the
+    # fixture set BeatCue records with: the mpeg4 encoder and decoder, and the
+    # ppm and rawvideo encoders used for frame sampling.
+    - name: List the FFmpeg encoders
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/ffmpeg
+          - -hide_banner
+          - -encoders
+      changed_when: false
+      register: packages_ffmpeg_encoders
+
+    - name: List the FFmpeg decoders
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/ffmpeg
+          - -hide_banner
+          - -decoders
+      changed_when: false
+      register: packages_ffmpeg_decoders
+
+    - name: Query the ffprobe version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/ffprobe
+          - -hide_banner
+          - -version
+      changed_when: false
+      register: packages_ffprobe_version
+
+    - name: Assert FFmpeg and ffprobe provide the real-media fixture codecs
+      ansible.builtin.assert:
+        that:
+          - packages_ffmpeg_encoders.rc == 0
+          - packages_ffmpeg_decoders.rc == 0
+          - packages_ffprobe_version.rc == 0
+          - "'ffprobe version' in packages_ffprobe_version.stdout"
+          - packages_ffmpeg_missing_encoders | length == 0
+          - packages_ffmpeg_missing_decoders | length == 0
+        fail_msg: >-
+          ffmpeg-free does not provide every codec the real-media fixtures
+          need. Missing encoders:
+          {{ packages_ffmpeg_missing_encoders | to_json }}; missing decoders:
+          {{ packages_ffmpeg_missing_decoders | to_json }}. ffprobe exited
+          {{ packages_ffprobe_version.rc | default('unknown') }} reporting
+          {{ packages_ffprobe_version.stdout | default('<none>') | to_json }}
+        success_msg: >-
+          ffmpeg and ffprobe provide the fixture codecs: encoders
+          {{ packages_ffmpeg_fixture_encoders | join(', ') }}, decoder
+          {{ packages_ffmpeg_fixture_decoders | join(', ') }}
+      vars:
+        packages_ffmpeg_fixture_encoders:
+          - mpeg4
+          - ppm
+          - rawvideo
+        packages_ffmpeg_fixture_decoders:
+          - mpeg4
+        # A codec name is the first token after the six capability flags.
+        # Legend lines and codec mentions inside a description do not start
+        # with a type flag, so they are not mistaken for names.
+        packages_ffmpeg_encoder_names: >-
+          {{
+            packages_ffmpeg_encoders.stdout
+            | regex_findall('(?m)^ [VAS].{5} +([^ ]+)')
+          }}
+        packages_ffmpeg_decoder_names: >-
+          {{
+            packages_ffmpeg_decoders.stdout
+            | regex_findall('(?m)^ [VAS].{5} +([^ ]+)')
+          }}
+        packages_ffmpeg_missing_encoders: >-
+          {{
+            packages_ffmpeg_fixture_encoders
+            | difference(packages_ffmpeg_encoder_names)
+          }}
+        packages_ffmpeg_missing_decoders: >-
+          {{
+            packages_ffmpeg_fixture_decoders
+            | difference(packages_ffmpeg_decoder_names)
+          }}
+
+    # rpm -q cannot tell whether rpminspect is usable: the tool exits with
+    # "please specify a configuration file" unless a data package supplies one.
+    - name: Stat the rpminspect generic configuration
+      ansible.builtin.stat:
+        path: /usr/share/rpminspect/generic.yaml
+      register: packages_rpminspect_config
+
+    - name: Assert rpminspect has a usable configuration
+      ansible.builtin.assert:
+        that:
+          - packages_rpminspect_config.stat.exists
+        fail_msg: "rpminspect has no configuration; it cannot run without one"

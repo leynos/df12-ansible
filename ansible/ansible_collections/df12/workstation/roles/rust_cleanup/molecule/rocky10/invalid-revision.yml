@@ -1,0 +1,16 @@
+---
+# Run by verify.yml. A branch name is not a pin, and the timer cadence differs
+# from the installed one, so a role that went on to the units would rewrite the
+# timer and the verifier would see it.
+- name: Run rust_cleanup with a branch instead of a commit
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    rust_cleanup_package_rev: main
+    rust_cleanup_timer_interval: 1min
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

@@ -1,0 +1,36 @@
+---
+- name: Validate the installed CodeGraph sudoers policy
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/visudo
+      - -cf
+      - /etc/sudoers.d/sysdoctor-codegraph
+  changed_when: false
+
+- name: Read only the permitted recent engine journal as the owner
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec + [
+        'sudo', '-n', '--', '/usr/bin/journalctl', '--system',
+        '-u', 'codegraph-engine.service', '--since', '-5min',
+        '--no-pager', '-n', '30', '-o', 'json'] }}
+    chdir: /
+  register: agent_tools_fixture_journal_read
+  changed_when: false
+  failed_when: >-
+    agent_tools_fixture_journal_read.rc not in [0, 1]
+    or agent_tools_fixture_journal_read.stderr | trim | length > 0
+
+- name: Refuse broader journal and service-control permissions
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec + ['sudo', '-n', '-l', '--'] + item }}
+    chdir: /
+  loop:
+    - ['/usr/bin/journalctl', '--system', '-u', 'sshd.service', '--since', '-5min', '--no-pager', '-n', '30', '-o', 'json']
+    - ['/usr/bin/journalctl', '--system', '-u', 'codegraph-engine.service', '--since', '-1year', '--no-pager', '-n', '30', '-o', 'json']
+    - ['/usr/bin/journalctl', '--system', '-u', 'codegraph-engine.service', '--since', '-5min', '--no-pager', '-n', '100', '-o', 'json']
+    - ['/usr/bin/systemctl', 'stop', 'codegraph-engine.service']
+  register: agent_tools_fixture_journal_denial
+  changed_when: false
+  failed_when: agent_tools_fixture_journal_denial.rc == 0

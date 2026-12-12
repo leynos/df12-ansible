@@ -1,0 +1,136 @@
+---
+argument_specs:
+  main:
+    short_description: Install and activate a guildmaster token pool
+    description:
+      - Installs the pinned guildmaster RPM, sets its capacity, authorizes
+        client accounts through the guild group, and enables, starts and
+        verifies the service.
+      - An intentional restart, such as a capacity change or an upgrade, first
+        stops the listed user services and waits until nothing holds the
+        device.
+    options:
+      guildmaster_tokens:
+        type: int
+        default: 2
+        description: Pool capacity; a positive integer.
+      guildmaster_clients:
+        type: list
+        elements: str
+        default: []
+        description: Accounts added to the guild group.
+      guildmaster_client_manager_timeout:
+        type: int
+        default: 120
+        description: >-
+          Seconds to wait for a restarted user manager to report a live,
+          credentialed process that answers through systemctl --user; a
+          positive integer.
+      guildmaster_analysis_roots:
+        type: dict
+        description: >-
+          Where the manager's proc entries, linger markers and runtime
+          directories are read; the defaults are the host's own.
+        options:
+          proc_root:
+            type: path
+            default: /proc
+          linger_root:
+            type: path
+            default: /var/lib/systemd/linger
+          runtime_root:
+            type: path
+            default: /run/user
+      guildmaster_release:
+        type: str
+        default: v0.1-20251202git463382b-1
+        description: The guildmaster-rpm release tag.
+      guildmaster_release_url:
+        type: str
+        description: Base URL of the release's assets.
+      guildmaster_packages:
+        type: dict
+        description:
+          - Binary RPM per platform, keyed C(el10) or C(fc43), each with
+            C(file) and C(sha256).
+      guildmaster_download_dir:
+        type: path
+        default: /var/cache/guildmaster-rpm
+        description: Where the RPM is downloaded before installation.
+      guildmaster_manage_kernel_modules:
+        type: bool
+        default: true
+        description: Install kernel-modules-extra for the running kernel when cuse is missing.
+      guildmaster_activate:
+        type: bool
+        default: true
+        description: Enable, start and verify the service.
+      guildmaster_start_timeout:
+        type: int
+        default: 30
+        description: Seconds to wait for the daemon to log its capacity.
+      guildmaster_drain_user_units:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - User services to stop, and start again, around an intentional
+            restart; each has C(user) and C(unit).
+          - Active services stop in list order and start in reverse order.
+      guildmaster_drain_timeout:
+        type: int
+        default: 600
+        description: Seconds to wait for the device to have no holders.
+  clients:
+    short_description: Authorise client accounts and refresh their user managers
+    description:
+      - Adds each client account to the device group, then restarts that
+        client's user manager when its running process does not hold the group.
+      - The decision reads the manager's process credentials, so a manager that
+        already holds the group is left running and a second unchanged run
+        interrupts nothing.
+      - With C(guildmaster_activate) false the group is granted and nothing is
+        restarted or started.
+      - A refresh stops this client's configured drain units and requires the
+        token device to have no holders, as a pool replacement does. A pool
+        shared by several client accounts must be refreshed at a quiet point
+        when another client holds the device.
+    options:
+      guildmaster_clients:
+        type: list
+        elements: str
+        default: []
+        description: Accounts added to the guild group.
+      guildmaster_activate:
+        type: bool
+        default: true
+        description: Restart or start a user manager that needs the group.
+      guildmaster_client_manager_timeout:
+        type: int
+        default: 120
+        description: >-
+          Seconds to wait for a restarted user manager to become ready; a
+          positive integer.
+      guildmaster_analysis_roots:
+        type: dict
+        description: Where the manager's proc and runtime entries are read.
+        options:
+          proc_root:
+            type: path
+            default: /proc
+          linger_root:
+            type: path
+            default: /var/lib/systemd/linger
+          runtime_root:
+            type: path
+            default: /run/user
+      guildmaster_drain_user_units:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - User services to stop, and start again, around a manager restart.
+      guildmaster_drain_timeout:
+        type: int
+        default: 600
+        description: Seconds to wait for the device to have no holders.

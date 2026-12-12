@@ -1,0 +1,44 @@
+---
+- name: Verify dafny
+  hosts: all
+  gather_facts: false
+
+  vars:
+    fake_dotnet_log: /tmp/fake-dotnet-log/dotnet-commands.jsonl
+
+  tasks:
+    - name: Run Dafny through the managed user PATH link
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/dafny
+          - --version
+      changed_when: false
+      register: dafny_version_result
+
+    - name: Assert pinned Dafny version is executable
+      ansible.builtin.assert:
+        that:
+          - dafny_version_result.rc == 0
+          - dafny_version_result.stdout | trim == 'dafny 4.11.0'
+
+    - name: Read fake dotnet command log
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - >-
+            import json, pathlib;
+            path = pathlib.Path('{{ fake_dotnet_log }}');
+            print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+      changed_when: false
+      register: dafny_dotnet_command_log
+
+    - name: Decode fake dotnet command log JSON
+      ansible.builtin.set_fact:
+        dafny_dotnet_command_entries: "{{ dafny_dotnet_command_log.stdout | from_json }}"
+
+    - name: Assert Dafny was installed with the pinned dotnet global-tool command
+      ansible.builtin.assert:
+        that:
+          - dafny_dotnet_command_entries | length == 1
+          - dafny_dotnet_command_entries[0].argv == ['tool', 'install', '--global', 'dafny', '--version', '4.11.0']

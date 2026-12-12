@@ -1,0 +1,39 @@
+---
+- name: Verify infrastructure archive installation
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  tasks:
+    - name: Query the installed infrastructure tool versions
+      ansible.builtin.command:
+        argv:
+          - "/usr/local/bin/{{ item }}"
+          - --version
+      loop:
+        - tflint
+        - conftest
+      changed_when: false
+      register: infra_tools_verify_versions
+
+    - name: Require both pinned tools from the checksummed fixture archives
+      ansible.builtin.assert:
+        that:
+          - infra_tools_tflint_version in infra_tools_verify_versions.results[0].stdout
+          - infra_tools_conftest_version in infra_tools_verify_versions.results[1].stdout
+
+    - name: Inspect remaining installer staging directories
+      ansible.builtin.find:
+        paths: /tmp
+        file_type: directory
+        patterns:
+          - '*tflint'
+          - '*conftest'
+      register: infra_tools_verify_staging
+
+    - name: Require successful installers to remove their staging directories
+      ansible.builtin.assert:
+        that:
+          - infra_tools_verify_staging.matched == 0

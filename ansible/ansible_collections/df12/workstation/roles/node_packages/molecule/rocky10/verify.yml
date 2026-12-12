@@ -1,0 +1,189 @@
+---
+- name: Verify node_packages
+  hosts: all
+  gather_facts: false
+
+  vars:
+    node_packages_install_lody: false
+    node_packages_install_acp_extension_codex: false
+    node_packages_install_droid: false
+    node_packages_install_puppeteer: false
+    fake_bun_log_dir: /tmp/fake-bun-log
+
+  environment:
+    BUN_FAKE_LOG: "{{ fake_bun_log_dir }}/bun-commands.jsonl"
+
+  tasks:
+    - name: Check fake Bun command log exists
+      ansible.builtin.stat:
+        path: "{{ fake_bun_log_dir }}/bun-commands.jsonl"
+      register: node_packages_bun_command_log_stat
+
+    - name: Fail when fake Bun command log is missing
+      ansible.builtin.fail:
+        msg: "fake Bun command log was not produced at {{ fake_bun_log_dir }}/bun-commands.jsonl"
+      when: not node_packages_bun_command_log_stat.stat.exists
+
+    - name: Read fake Bun command log
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - >-
+            import json, pathlib;
+            path = pathlib.Path('{{ fake_bun_log_dir }}/bun-commands.jsonl');
+            print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+      changed_when: false
+      register: node_packages_bun_command_log
+      when: node_packages_bun_command_log_stat.stat.exists
+
+    - name: Decode fake Bun command log JSON
+      ansible.builtin.set_fact:
+        node_packages_bun_command_entries: "{{ node_packages_bun_command_log.stdout | from_json }}"
+
+    - name: Locate css-view install command
+      ansible.builtin.set_fact:
+        node_packages_css_view_installs: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', [
+                'install',
+                '-g',
+                'git+https://github.com/leynos/css-view#26b79e8ab739b7a8bcd80341ae7fc2d18600ce85',
+              ])
+            | list
+          }}
+
+    - name: Locate agent-browser install command
+      ansible.builtin.set_fact:
+        node_packages_agent_browser_installs: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', ['install', '-g', 'agent-browser@0.34.0'])
+            | list
+          }}
+
+    - name: Locate css-view trust command
+      ansible.builtin.set_fact:
+        node_packages_css_view_trusts: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', ['pm', 'trust', 'css-view'])
+            | list
+          }}
+
+    - name: Locate pi coding agent install command
+      ansible.builtin.set_fact:
+        node_packages_pi_installs: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', [
+                'install',
+                '-g',
+                '@earendil-works/pi-coding-agent',
+              ])
+            | list
+          }}
+
+    - name: Locate CodeGraph install and trust commands
+      ansible.builtin.set_fact:
+        node_packages_codegraph_installs: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', [
+                'install',
+                '-g',
+                '@astudioplus/codegraph-mcp@0.21.0',
+              ])
+            | list
+          }}
+        node_packages_codegraph_trusts: >-
+          {{
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', [
+                'pm',
+                'trust',
+                '@astudioplus/codegraph-mcp',
+              ])
+            | list
+          }}
+
+    - name: Assert pi and CodeGraph installed through Bun
+      ansible.builtin.assert:
+        that:
+          - node_packages_pi_installs | length == 1
+          - node_packages_codegraph_installs | length == 1
+          - node_packages_codegraph_trusts | length == 1
+        fail_msg: >-
+          pi or CodeGraph was not installed through Bun with the expected
+          package and trust command.
+
+    - name: Assert css-view installed from pinned git spec and trusted with Bun PATH
+      ansible.builtin.assert:
+        that:
+          - node_packages_css_view_installs | length == 1
+          - node_packages_css_view_trusts | length == 1
+          - node_packages_css_view_trusts[0].BUN_INSTALL_GLOBAL_DIR == '/root/.bun/install/global'
+          - node_packages_css_view_trusts[0].BUN_INSTALL_BIN == '/root/.bun/bin'
+          - node_packages_css_view_trusts[0].PATH is match('^/root/\\.bun/bin:')
+        fail_msg: "css-view was not installed and trusted with the expected Bun environment"
+
+    - name: Check agent-browser browser-install marker
+      ansible.builtin.stat:
+        path: /tmp/agent-browser-install-ran
+      register: node_packages_agent_browser_install_marker
+
+    - name: Assert pinned agent-browser and its browser assets were installed
+      ansible.builtin.assert:
+        that:
+          - node_packages_agent_browser_installs | length == 1
+          - node_packages_agent_browser_install_marker.stat.exists
+        fail_msg: "agent-browser 0.34.0 or its browser installation was not applied"
+
+    - name: Remove agent-browser browser-install marker for recovery
+      ansible.builtin.file:
+        path: /tmp/agent-browser-install-ran
+        state: absent
+
+    - name: Reapply node_packages to restore agent-browser browser assets
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Check repaired agent-browser browser-install marker
+      ansible.builtin.stat:
+        path: /tmp/agent-browser-install-ran
+      register: node_packages_repaired_agent_browser_install_marker
+
+    - name: Assert agent-browser browser assets recover without package change
+      ansible.builtin.assert:
+        that:
+          - node_packages_repaired_agent_browser_install_marker.stat.exists
+        fail_msg: >-
+          agent-browser browser assets were not restored when package metadata
+          already satisfied the requested version
+
+    - name: Check Chromium browser fixture directories
+      ansible.builtin.stat:
+        path: "/root/.cache/ms-playwright/{{ item }}"
+      loop:
+        - chromium-1217
+        - chromium_headless_shell-1217
+      register: node_packages_chromium_fixture_dirs
+
+    - name: Assert Chromium browser fixtures were installed
+      ansible.builtin.assert:
+        that:
+          - node_packages_chromium_fixture_dirs.results | map(attribute='stat.exists') | list is all
+        fail_msg: "css-view trust did not create the expected Chromium fixture directories"
+
+    - name: Check firecrawl-mcp local shim
+      ansible.builtin.stat:
+        path: /root/.local/bin/firecrawl-mcp
+      register: node_packages_firecrawl_mcp_shim
+
+    - name: Assert firecrawl-mcp local shim exists
+      ansible.builtin.assert:
+        that:
+          - node_packages_firecrawl_mcp_shim.stat.islnk
+          - node_packages_firecrawl_mcp_shim.stat.lnk_source == '/root/.bun/bin/firecrawl-mcp'
+        fail_msg: "firecrawl-mcp was not linked into /root/.local/bin"

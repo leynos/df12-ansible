@@ -1,0 +1,33 @@
+# serializer version: 1
+# name: test_inherited_runtime_configuration_is_preserved_and_auth_is_url_scoped[False]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'X-Tenant: original',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic dXNlcjpzZWNyZXQ=',
+    ),
+  ])
+# ---
+# name: test_inherited_runtime_configuration_is_preserved_and_auth_is_url_scoped[True]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'X-Tenant: selected',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic dXNlcjpzZWNyZXQ=',
+    ),
+  ])
+# ---

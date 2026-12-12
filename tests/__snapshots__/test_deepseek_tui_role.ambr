@@ -1,0 +1,19 @@
+# serializer version: 1
+# name: test_fake_bun_jsonl_snapshot[install]
+  dict({
+    'argv': list([
+      'install',
+      '-g',
+      'deepseek-tui',
+    ]),
+  })
+# ---
+# name: test_fake_bun_jsonl_snapshot[trust]
+  dict({
+    'argv': list([
+      'pm',
+      'trust',
+      'deepseek-tui',
+    ]),
+  })
+# ---

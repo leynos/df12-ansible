@@ -1,0 +1,61 @@
+---
+goose_install: true
+# goose publishes a versioned installer script per release tag. "stable" tracks
+# the latest stable release; pin to a tag (for example "v1.0.0") for
+# reproducible installs.
+goose_version: stable
+goose_install_url: >-
+  https://github.com/block/goose/releases/download/{{ goose_version }}/download_cli.sh
+goose_local_bin_dir: "{{ ansible_env.HOME }}/.local/bin"
+goose_bin_path: "{{ goose_local_bin_dir }}/goose"
+
+goose_config_dir: "{{ ansible_env.HOME }}/.config/goose"
+goose_config_path: "{{ goose_config_dir }}/config.yaml"
+goose_hints_path: "{{ goose_config_dir }}/.goosehints"
+goose_recipes_dir: "{{ goose_config_dir }}/recipes"
+goose_plugins_dir: "{{ ansible_env.HOME }}/.agents/plugins"
+goose_skills_dir: "{{ ansible_env.HOME }}/.agents/skills"
+
+goose_manage_python_dependencies: true
+goose_python_dependencies_become: true
+goose_python_dependencies_become_user: root
+goose_python_system_packages:
+  - python3-pyyaml
+
+goose_manage_hints: true
+goose_hints_marker: goose-hints
+goose_hints_content: |
+  Read AGENTS.md before making changes.
+  Prefer Makefile targets over raw commands.
+
+# Each entry is passed to the goose_extension module. Required keys: name, type
+# (and, when state is present, cmd for stdio extensions or uri for
+# streamable_http extensions). Optional: args, envs, env_keys, string-valued
+# headers, enabled, bundled, description, timeout, available_tools, extra,
+# state.
+goose_extensions: []
+
+# Each entry is passed to the goose_plugin module. Required keys: name.
+# Optional: slug, description, version, hooks, manifest_extra, state.
+goose_plugins: []
+
+# Each entry is passed to the goose_recipe module. Required keys: name,
+# description, instructions. Optional: id, slug, title, version, activities,
+# extensions, parameters, prompt, settings, extra, state.
+goose_recipes: []
+
+# Each entry is passed to the goose_skill module. Required keys: name,
+# description. Optional: slug, body, metadata, extra_files, scope, state.
+goose_skills: []
+
+# Each entry is passed to the goose_custom_provider module. Required keys: name.
+# Optional: engine, display_name, description, api_key_env, base_url, models
+# (list of {name, context_limit}), headers, supports_streaming, requires_auth,
+# extra, scope, project_dir, path, state.
+goose_custom_providers: []
+
+# Each entry is passed to the goose_secret module. Required keys: name, value
+# (when state=present). Optional: scope, project_dir, path, state, no_log. Each
+# entry performs a read-modify-write on the shared secrets.yaml; the role loops
+# with throttle: 1 and defaults no_log to true.
+goose_secrets: []

@@ -1,0 +1,27 @@
+---
+- name: Prepare Dafny version-repair fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Install fake dotnet command
+      ansible.builtin.copy:
+        src: fake-dotnet.py
+        dest: /usr/bin/dotnet
+        mode: '0755'
+
+    - name: Ensure the dotnet tools directory exists
+      ansible.builtin.file:
+        path: /root/.dotnet/tools
+        state: directory
+        mode: '0755'
+
+    - name: Seed a stale Dafny global-tool shim
+      ansible.builtin.copy:
+        dest: /root/.dotnet/tools/dafny
+        mode: '0755'
+        # A "Dafny <version>" prefix with a four-part build suffix exercises the
+        # role's version-token extraction as well as the update decision.
+        content: |
+          #!/usr/bin/env sh
+          printf '%s\n' 'Dafny 4.10.0.50000'

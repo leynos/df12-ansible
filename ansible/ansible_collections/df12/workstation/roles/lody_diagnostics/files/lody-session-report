@@ -1,0 +1,7 @@
+#!/usr/bin/python3
+"""Report non-archived Lody sessions with visible collection progress."""
+
+from lody_session_report_cli import run
+
+if __name__ == "__main__":
+    raise SystemExit(run())

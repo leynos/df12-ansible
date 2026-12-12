@@ -1,0 +1,16 @@
+---
+# Verification reapplies the role rather than only inspecting state, which is
+# what the repository's substantive scenarios do. The transcript that results
+# is the one the parser has to read as a role reapplication rather than as a
+# second converge.
+- name: Verify the ordinary role
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Apply the ordinary role
+      ansible.builtin.include_role:
+        name: ordinary
+      vars:
+        profiling_marker: verified
+        profiling_marker_path: "{{ lookup('env', 'PROFILING_VERIFY_PATH') }}"

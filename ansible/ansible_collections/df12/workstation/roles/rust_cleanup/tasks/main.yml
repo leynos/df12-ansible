@@ -1,0 +1,95 @@
+---
+# Everything that can change the host waits for the pin to be validated and the
+# package installed, so a rejected pin or a failed install leaves both the
+# previous entry point and the previous units as they were.
+- name: Provide the pinned rust-cleanup package
+  ansible.builtin.import_tasks: install.yml
+
+- name: Ensure the rust-cleanup user unit directory exists
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_home }}/.config/systemd/user"
+    state: directory
+    mode: '0755'
+
+- name: Configure rust-cleanup scan roots
+  ansible.builtin.import_tasks: config.yml
+
+- name: Get user id for rust-cleanup systemd commands
+  ansible.builtin.command:
+    argv:
+      - id
+      - -u
+  register: rust_cleanup_user_id
+  changed_when: false
+
+- name: Install rust-cleanup systemd user service
+  ansible.builtin.template:
+    src: rust-cleanup.service.j2
+    dest: "{{ rust_cleanup_home }}/.config/systemd/user/rust-cleanup.service"
+    mode: '0644'
+  register: rust_cleanup_service
+
+- name: Install rust-cleanup systemd user timer
+  ansible.builtin.template:
+    src: rust-cleanup.timer.j2
+    dest: "{{ rust_cleanup_home }}/.config/systemd/user/rust-cleanup.timer"
+    mode: '0644'
+  register: rust_cleanup_timer
+
+- name: Reload user systemd for rust-cleanup units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  when:
+    - not ansible_check_mode
+    - rust_cleanup_service.changed or rust_cleanup_timer.changed
+
+- name: Enable rust-cleanup timer
+  ansible.builtin.systemd_service:
+    name: rust-cleanup.timer
+    enabled: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  when:
+    - not ansible_check_mode
+
+- name: Check rust-cleanup timer runtime state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - is-active
+      - rust-cleanup.timer
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  register: rust_cleanup_timer_runtime_state
+  changed_when: false
+  failed_when: rust_cleanup_timer_runtime_state.rc not in [0, 3, 4]
+
+- name: Restart changed rust-cleanup timer
+  ansible.builtin.systemd_service:
+    name: rust-cleanup.timer
+    scope: user
+    state: restarted
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  register: rust_cleanup_timer_restart
+  when:
+    - not ansible_check_mode
+    - rust_cleanup_timer_runtime_state.rc == 0
+    - rust_cleanup_service.changed or rust_cleanup_timer.changed
+
+- name: Start stopped rust-cleanup timer
+  ansible.builtin.systemd_service:
+    name: rust-cleanup.timer
+    scope: user
+    state: started
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  register: rust_cleanup_timer_start
+  when:
+    - not ansible_check_mode
+    - rust_cleanup_timer_runtime_state.rc in [3, 4]

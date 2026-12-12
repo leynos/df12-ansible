@@ -1,0 +1,50 @@
+---
+- name: Verify dafny version repair
+  hosts: all
+  gather_facts: false
+
+  vars:
+    fake_dotnet_log: /tmp/fake-dotnet-log/dotnet-commands.jsonl
+
+  tasks:
+    - name: Run Dafny through the managed user PATH link
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/dafny
+          - --version
+      changed_when: false
+      register: dafny_version_result
+
+    - name: Assert the repaired Dafny reports the pinned version
+      ansible.builtin.assert:
+        that:
+          - dafny_version_result.rc == 0
+          - dafny_version_result.stdout | trim == 'dafny 4.11.0'
+        fail_msg: >-
+          Dafny did not report the pinned version through the managed link:
+          {{ dafny_version_result.stdout | default('') }}
+
+    - name: Read fake dotnet command log
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - >-
+            import json, pathlib;
+            path = pathlib.Path('{{ fake_dotnet_log }}');
+            print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+      changed_when: false
+      register: dafny_dotnet_command_log
+
+    - name: Decode fake dotnet command log JSON
+      ansible.builtin.set_fact:
+        dafny_dotnet_command_entries: "{{ dafny_dotnet_command_log.stdout | from_json }}"
+
+    - name: Assert Dafny was repaired with the pinned dotnet tool update command
+      ansible.builtin.assert:
+        that:
+          - dafny_dotnet_command_entries | length == 1
+          - dafny_dotnet_command_entries[0].argv == ['tool', 'update', '--global', 'dafny', '--version', '4.11.0']
+        fail_msg: >-
+          Expected exactly one dotnet tool update invocation; got
+          {{ dafny_dotnet_command_entries }}

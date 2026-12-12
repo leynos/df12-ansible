@@ -1,0 +1,41 @@
+---
+# Exercise recovery from a stopped engine that still carries the marker.
+#
+# An interrupted run can leave the engine down with the pending marker on
+# disk. The recovery must clear any failed state, restart the unit and prove a
+# new main process before it releases the marker.
+- name: Arm the pending marker for the stopped-engine self-test
+  ansible.builtin.copy:
+    dest: /var/lib/codegraph/fixture-oom-pending
+    content: "stopped-self-test\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Stop the engine for the stopped-engine self-test
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    state: stopped
+
+- name: Read the stopped engine's state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --property=ActiveState,MainPID
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  register: agent_tools_fixture_oom_stopped_state
+  changed_when: false
+
+- name: Assert the stopped-engine self-test starts from a stopped unit
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_fixture_oom_stopped_state.stdout
+        is search('(?m)^ActiveState=(inactive|failed)$')
+      - >-
+        agent_tools_fixture_oom_stopped_state.stdout
+        is search('(?m)^MainPID=0$')
+    fail_msg: >-
+      The stopped-engine self-test did not leave the unit stopped:
+      {{ agent_tools_fixture_oom_stopped_state.stdout }}.

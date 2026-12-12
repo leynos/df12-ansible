@@ -1,0 +1,28 @@
+{
+  "gitignore": true,
+  "config": {
+    "MD004": { "style": "dash" },
+    "MD010": { "code_blocks": false },
+    "MD013": {
+      "line_length": 80,
+      "code_block_line_length": 120,
+      "tables": false,
+      "headings": false
+    },
+    "MD029": { "style": "ordered" }
+  },
+  "ignores": [
+    "**/.venv/**",
+    ".vtcode/**",
+    ".node_modules/**",
+    "**/node_modules/**",
+    "**/target/**",
+    ".terraform/**",
+    ".uv-cache/**",
+    "**/.uv-cache/**",
+    ".uv-tools/**",
+    "**/.uv-tools/**",
+    "memories/**",
+    "CRUSH.md"
+  ]
+}

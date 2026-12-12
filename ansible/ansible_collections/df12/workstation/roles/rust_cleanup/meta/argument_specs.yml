@@ -1,0 +1,74 @@
+---
+argument_specs:
+  main:
+    short_description: Install and schedule the owner's rust-cleanup sweep
+    description:
+      - Installs rust-cleanup as a user-scoped uv tool from one pinned commit
+        of its own repository, removes the copy of the package that earlier
+        runs staged, installs a user systemd service and timer, and enables the
+        timer.
+      - The sweep needs no positional root, so it reads the configured root
+        list or the built-in defaults; the role writes that list only when
+        asked to.
+    options:
+      rust_cleanup_home:
+        type: path
+        description: The managed user's home directory.
+      rust_cleanup_package_repository:
+        type: str
+        default: https://github.com/leynos/rust-cleanup
+        description: The Git repository that the package is installed from.
+      rust_cleanup_package_rev:
+        type: str
+        default: 21dcb641d263bfbb6d7b2982e4db1ed20f3e7d6e
+        description:
+          - The full 40-digit lower-case commit to install; the role's one pin.
+            The schema repeats the default because the role contract requires
+            every default to be declared; a test holds the two equal.
+          - Changing it replaces the installed tool with that commit.
+      rust_cleanup_entrypoint:
+        type: path
+        description: The installed command the service executes.
+      rust_cleanup_timer_interval:
+        type: str
+        default: 5min
+        description:
+          - Cadence for both the timer's first deadline after activation and
+            its later runs, in systemd time-span syntax.
+      rust_cleanup_xdg_config_home:
+        type: str
+        description: >-
+          The owner's XDG_CONFIG_HOME, empty when unset; read from the
+          gathered environment.
+      rust_cleanup_config_home:
+        type: path
+        description:
+          - Directory holding the configuration file. A relative or empty XDG
+            value is ignored, matching the command's own rule.
+      rust_cleanup_config_path:
+        type: path
+        description: File the role writes and the service reads.
+      rust_cleanup_config_mode:
+        type: str
+        default: '0644'
+        description: Mode applied to the managed configuration file.
+      rust_cleanup_manage_scan_roots:
+        type: bool
+        default: false
+        description:
+          - Write a C(scan.roots) list the service reads. When false the role
+            writes and removes nothing, so an operator-owned file is left
+            exactly as it is.
+          - The service still resolves the XDG configuration, so the built-in
+            defaults apply only when that file holds no effective C(scan.roots)
+            list. A list written by an earlier managed run keeps overriding
+            them until it is edited or removed by hand.
+      rust_cleanup_scan_roots:
+        type: list
+        elements: str
+        default:
+          - "~/.lody/repos"
+          - "~/Projects"
+        description:
+          - Root expressions written when management is enabled. A written
+            list replaces the built-in defaults rather than extending them.

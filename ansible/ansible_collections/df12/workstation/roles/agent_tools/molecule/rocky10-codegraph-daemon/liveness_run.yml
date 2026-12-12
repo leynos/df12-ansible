@@ -1,0 +1,123 @@
+---
+# One liveness run, bracketed by the engine's main PID and followed by that
+# run's own journal lines. `systemctl start` blocks until a oneshot finishes,
+# so the second PID reading already reflects any restart the run made.
+#
+# The outcome is attributed to this run by the reader below, not by the check's
+# `SyslogIdentifier` after a journal cursor: an identifier line names the
+# program, not the run, so that read relies on the verifier being the only
+# starter. The reader proves attribution per invocation instead, and its ledger
+# check below verifies that assumption against PID 1's start records. The
+# developers' guide records why the identifier read was retired.
+
+# A little before the run, so the reader's journal window cannot miss it. The
+# invocation ID, not this window, is what rejects another run's records.
+- name: Note the time before the run for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [date, +%s]
+  register: agent_tools_fixture_liveness_started
+  changed_when: false
+
+- name: Record the engine PID before the run for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [systemctl, --system, show, codegraph-engine.service, --property=MainPID, --value]
+  register: agent_tools_fixture_liveness_pid_before
+  changed_when: false
+
+- name: Run the liveness service for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [systemctl, --system, start, codegraph-engine-liveness.service]
+  changed_when: true
+
+- name: Record the engine PID after the run for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [systemctl, --system, show, codegraph-engine.service, --property=MainPID, --value]
+  register: agent_tools_fixture_liveness_pid_after
+  changed_when: false
+
+- name: Identify the liveness run for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [systemctl, --system, show, codegraph-engine-liveness.service, --property=InvocationID, --value]
+  register: agent_tools_fixture_liveness_invocation
+  changed_when: false
+
+# The ledger the reader consults before it attributes an unattributed record by
+# PID: it must list every run of the unit in this guest. Only this fixture
+# starts the unit (the timer is stopped first), and the completeness check
+# below enforces that per run rather than assuming it.
+- name: Identify the liveness run's main PID for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [systemctl, --system, show, codegraph-engine-liveness.service, --property=ExecMainPID, --value]
+  register: agent_tools_fixture_liveness_main_pid
+  changed_when: false
+
+- name: Create the liveness run ledger directory for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.file:
+    path: /var/lib/codegraph-fixture
+    state: directory
+    mode: '0755'
+
+- name: Append the run to the ledger for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.lineinfile:
+    path: /var/lib/codegraph-fixture/liveness-runs
+    create: true
+    line: "{{ agent_tools_fixture_liveness_invocation.stdout }} {{ agent_tools_fixture_liveness_main_pid.stdout }}"
+    mode: '0644'
+
+# The oneshot has exited, so this flushes everything it wrote into the journal
+# before the reader's first query, which narrows the window in which the
+# finished run's records are not yet indexed.
+- name: Flush the journal after the liveness run for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv: [journalctl, --sync]
+  changed_when: false
+
+# journald may not index a finished run's stream for a moment, and the
+# invocation-indexed query has been seen to stay empty for a run that
+# succeeded. The reader retries, then falls back to the unit's structured
+# records filtered to this invocation, and fails with guest diagnostics when
+# no outcome line of this run exists.
+- name: Read the liveness outcome for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - /usr/local/bin/codegraph_fixture_liveness.py
+      - "{{ agent_tools_fixture_liveness_invocation.stdout }}"
+      - "{{ agent_tools_fixture_liveness_started.stdout }}"
+  register: agent_tools_fixture_liveness_journal
+  changed_when: false
+
+# The ledger must be complete for PID ownership to mean anything, and that is
+# checked from two sources independent of the ledger: the liveness timer, which
+# liveness.yml stops before the first run, must still be inactive, and PID 1's
+# own start records for the unit must match the ledger one for one. This runs the
+# reader's own sources and judge against the real guest, and prints `None` when
+# the ledger is complete, otherwise the reason it may not be.
+- name: Check the run ledger is complete for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import sys
+        sys.path.insert(0, "/usr/local/bin")
+        import codegraph_fixture_history as ledger
+        import codegraph_fixture_liveness as liveness
+        sources = liveness.real_ownership()
+        history = sources.history()
+        print(
+            "the run history is missing or unreadable"
+            if history is None
+            else ledger.completeness_problem(
+                history, sources.start_records(10.0), sources.timer_state(10.0)
+            )
+        )
+  register: agent_tools_fixture_liveness_ledger_problem
+  changed_when: false
+
+- name: Require the ledger to be complete for {{ agent_tools_fixture_liveness_label }}
+  ansible.builtin.assert:
+    that: agent_tools_fixture_liveness_ledger_problem.stdout | trim == 'None'
+    fail_msg: >-
+      The run ledger may omit a run, so PID ownership cannot be trusted:
+      {{ agent_tools_fixture_liveness_ledger_problem.stdout }}

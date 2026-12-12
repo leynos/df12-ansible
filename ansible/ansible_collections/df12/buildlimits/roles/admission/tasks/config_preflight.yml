@@ -1,0 +1,37 @@
+---
+# Whether a restart is owed is decided from a dry run of each template, and the
+# marker is written before anything is replaced. Writing it afterwards would be
+# lost to an interruption between the change and the record, and a restart
+# handler is lost to deferred activation altogether, so the next run, finding
+# everything current, would notify nothing while the supervisor runs old
+# settings. A converged run finds nothing to change and writes no marker.
+#
+# The preflight runs before the archive timer is retired and before the policy
+# is written, so a run that changes the configuration can stop the timer before
+# any process reads the new bound.
+- name: Check whether the supervisor configuration would change
+  ansible.builtin.template:
+    src: supervisor.toml.j2
+    dest: "{{ admission_home }}/.config/buildlimits/supervisor.toml"
+    mode: '0644'
+  check_mode: true
+  register: admission_supervisor_config_dry_run
+
+- name: Check whether the slice and supervisor units would change
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ admission_home }}/.config/systemd/user/{{ item }}"
+    mode: '0644'
+  loop:
+    - buildlimits.slice
+    - buildlimits-supervisor.service
+  check_mode: true
+  register: admission_units_dry_run
+
+- name: Check whether the managed sccache server unit would change
+  ansible.builtin.template:
+    src: buildlimits-sccache.service.j2
+    dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service"
+    mode: '0644'
+  check_mode: true
+  register: admission_sccache_unit_dry_run

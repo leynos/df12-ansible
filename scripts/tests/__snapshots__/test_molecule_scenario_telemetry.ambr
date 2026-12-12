@@ -1,0 +1,23 @@
+# serializer version: 1
+# name: test_payload_carries_every_field_that_is_set
+  dict({
+    'elapsed_ms': 1234,
+    'event': 'finish',
+    'exit_status': 0,
+    'operation': 'cleanup.process',
+    'ordinal': 2,
+    'outcome': 'success',
+    'parent': 'molecule-scenario-packages-rocky10',
+    'scenario': 'molecule-cleanup-packages-rocky10',
+    'trace': 'agent-one-101',
+    'worker_limit': 3,
+  })
+# ---
+# name: test_payload_omits_unset_fields
+  dict({
+    'event': 'start',
+    'operation': 'scheduler.run',
+    'outcome': 'start',
+    'worker_limit': 2,
+  })
+# ---

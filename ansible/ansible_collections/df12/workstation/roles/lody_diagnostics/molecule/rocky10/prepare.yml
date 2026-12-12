@@ -1,0 +1,32 @@
+---
+- name: Prepare the lody_diagnostics role fixture
+  hosts: all
+  gather_facts: false
+
+  vars:
+    lody_diagnostics_fx_bin: /root/.local/bin
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    # uv fetches a Git requirement with the git client. The role runs as the
+    # owner, here root, and finds uv in the owner's bin directory.
+    - name: Install the fixture's tools
+      ansible.builtin.dnf:
+        name:
+          - python3-pip
+          - git
+        state: present
+
+    - name: Install uv for the owner
+      ansible.builtin.command:
+        argv: [python3, -m, pip, install, --user, uv]
+        creates: /root/.local/bin/uv
+
+    # The host as the earlier role left it: copied launchers and modules, and no
+    # uv receipt for sysdoctor.
+    - name: Plant the earlier copied install
+      ansible.builtin.include_tasks: tasks/plant_copied.yml

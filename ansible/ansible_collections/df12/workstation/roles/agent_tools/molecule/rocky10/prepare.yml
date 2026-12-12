@@ -1,0 +1,100 @@
+# Molecule prepare play for the agent_tools role.
+#
+# Runs before converge to create committed, local Git sources for the
+# repository-pack modules. It also stages the helper executables and subagent
+# manifest consumed by the role while remote cloning is disabled.
+---
+- name: Prepare agent_tools fixture repositories
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    agent_tools_git_root: "{{ ansible_env.HOME }}/git"
+    agent_tools_fixture_helper_dir: "{{ ansible_env.HOME }}/.cache/agent-tools-molecule"
+    agent_tools_fixture_source_dir: >-
+      {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/molecule/rocky10
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install DNF config-manager plugin
+      ansible.builtin.dnf:
+        name: dnf-plugins-core
+        state: present
+
+    - name: Enable CRB repository for EPEL dependencies
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - config-manager
+          - --set-enabled
+          - crb
+      changed_when: false
+
+    - name: Install EPEL release
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    - name: Install structured configuration module runtime dependencies
+      ansible.builtin.dnf:
+        name:
+          - python3-pyyaml
+          - python3-tomlkit
+        state: present
+
+    - name: Install Git for local repository fixtures
+      ansible.builtin.dnf:
+        name: git
+        state: present
+
+    - name: Ensure local git fixture root exists
+      ansible.builtin.file:
+        path: "{{ agent_tools_git_root }}"
+        state: directory
+        mode: '0755'
+
+    - name: Create private fixture helper directory
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_helper_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Stage shared local Git fixture support
+      ansible.builtin.copy:
+        src: "{{ agent_tools_fixture_source_dir }}/fixture_git_support.py"
+        dest: "{{ agent_tools_fixture_helper_dir }}/fixture_git_support.py"
+        mode: '0700'
+
+    - name: Stage the local Git fixture command runner
+      ansible.builtin.copy:
+        src: "{{ agent_tools_fixture_source_dir }}/fixture_git_runner.py"
+        dest: "{{ agent_tools_fixture_helper_dir }}/fixture_git_runner.py"
+        mode: '0700'
+
+    - name: Stage local Git repository fixture builder
+      ansible.builtin.copy:
+        src: "{{ agent_tools_fixture_source_dir }}/fixture_git_repositories.py"
+        dest: "{{ agent_tools_fixture_helper_dir }}/fixture_git_repositories.py"
+        mode: '0700'
+
+    - name: Stage local Git repository fixture verifier
+      ansible.builtin.copy:
+        src: "{{ agent_tools_fixture_source_dir }}/verify_skill_git_fixtures.py"
+        dest: "{{ agent_tools_fixture_helper_dir }}/verify_skill_git_fixtures.py"
+        mode: '0700'
+
+    - name: Create committed local Git skill repositories
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ agent_tools_fixture_helper_dir }}/fixture_git_repositories.py"
+          - build
+          - "{{ agent_tools_git_root }}"
+      register: agent_tools_fixture_repositories
+      changed_when: "'changed=true' in agent_tools_fixture_repositories.stdout"

@@ -1,0 +1,15 @@
+---
+# defaults/main.yml — Default variable values for the coderabbit_cli role.
+#
+# Override these in your inventory or group_vars as required.
+# coderabbit_cli_api_key is a secret: pass it from a secrets store and never
+# commit it.
+coderabbit_cli_user: "{{ ansible_user_id }}"
+coderabbit_cli_home_dir: "~{{ coderabbit_cli_user }}"
+coderabbit_cli_install_dir: "{{ coderabbit_cli_home_dir }}/.local/bin"
+coderabbit_cli_api_key: ''
+coderabbit_cli_download_url: https://cli.coderabbit.ai/releases
+coderabbit_cli_version: ''
+coderabbit_cli_channel: ''
+coderabbit_cli_download_retries: 3
+coderabbit_cli_download_timeout: 300.0

@@ -1,0 +1,25 @@
+---
+- name: Ensure Cursor CLI bin directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+    state: directory
+    owner: "{{ cursor_cli_user }}"
+    group: "{{ cursor_cli_group }}"
+    mode: '0755'
+
+- name: Install Cursor CLI
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      curl {{ cursor_cli_install_url | quote }} --retry 3 --connect-timeout 10 -fsS | bash
+    executable: /bin/bash
+  args:
+    creates: "{{ ansible_env.HOME }}/.local/bin/cursor-agent"
+  register: cursor_cli_install_result
+
+# Surfaces the installer output inline for operators; a handler would defer it
+# to the end of the play and lose the connection to this task's run.
+- name: Debug Cursor CLI install output # noqa: no-handler
+  ansible.builtin.debug:
+    msg: "{{ cursor_cli_install_result.stdout_lines | default([]) }}"
+  when: cursor_cli_install_result is changed

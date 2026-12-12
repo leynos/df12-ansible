@@ -1,0 +1,120 @@
+---
+# Journal retention is validated and persisted first: a crash whose evidence
+# has already rotated out cannot be reported afterwards, and the rest of the
+# role's repairs are cheap to repeat.
+- name: Configure journald retention
+  ansible.builtin.include_tasks: journald.yml
+
+# Argument-spec type validation converts a value only for its own check, so a
+# string such as `-e system_vm_swappiness=20` would pass it and reach sysctl.
+# The role therefore rejects anything but an integer before any sysctl write.
+# The type test runs first: a string in the comparisons below would raise
+# instead.
+- name: Validate the vm.swappiness setting
+  ansible.builtin.assert:
+    that:
+      - system_vm_swappiness is integer
+      - system_vm_swappiness >= 0
+      - system_vm_swappiness <= 200
+    fail_msg: >-
+      system_vm_swappiness must be an integer from 0 to 200; got
+      {{ system_vm_swappiness }}. Pass a typed integer, for example
+      -e '{"system_vm_swappiness": 20}'.
+    quiet: true
+
+- name: Create the sysctl drop-in directory
+  ansible.builtin.file:
+    path: /etc/sysctl.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Persist the host inotify instance allowance
+  ansible.posix.sysctl:
+    name: fs.inotify.max_user_instances
+    value: "512"
+    state: present
+    sysctl_file: /etc/sysctl.d/90-dev-env-inotify.conf
+    sysctl_set: "{{ system_inotify_apply | bool }}"
+    reload: "{{ system_inotify_apply | bool }}"
+
+# Host memory policy (ADR 015). A dedicated drop-in lets an operator inspect,
+# override or remove this setting without touching the inotify file.
+- name: Persist the vm.swappiness policy
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "{{ system_vm_swappiness | string }}"
+    state: present
+    sysctl_file: /etc/sysctl.d/90-dev-env-swappiness.conf
+    sysctl_set: "{{ system_vm_swappiness_apply | bool }}"
+    reload: "{{ system_vm_swappiness_apply | bool }}"
+
+- name: Create the tmpfiles.d drop-in directory
+  ansible.builtin.file:
+    path: /etc/tmpfiles.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# systemd-tmpfiles-setup.service writes the mode to sysfs early at every boot.
+- name: Persist the transparent huge page defrag policy
+  ansible.builtin.template:
+    src: 90-dev-env-thp.conf.j2
+    dest: /etc/tmpfiles.d/90-dev-env-thp.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Inspect the live transparent huge page defrag control
+  ansible.builtin.stat:
+    path: /sys/kernel/mm/transparent_hugepage/defrag
+  register: system_thp_defrag_control
+  when: system_thp_defrag_apply | bool
+
+# A kernel built without THP has no control, so there is nothing to apply.
+- name: Read the live transparent huge page defrag policy
+  ansible.builtin.slurp:
+    src: /sys/kernel/mm/transparent_hugepage/defrag
+  register: system_thp_defrag_live
+  when:
+    - system_thp_defrag_apply | bool
+    - system_thp_defrag_control.stat.exists
+
+- name: Apply the persisted defrag policy to the running kernel
+  ansible.builtin.command:
+    argv:
+      - systemd-tmpfiles
+      - --create
+      - /etc/tmpfiles.d/90-dev-env-thp.conf
+  changed_when: true
+  vars:
+    # The control lists every mode and brackets the active one.
+    system_thp_defrag_active: >-
+      {{ ((system_thp_defrag_live.content | b64decode).split('[') | last).split(']') | first }}
+  when:
+    - system_thp_defrag_apply | bool
+    - system_thp_defrag_control.stat.exists
+    - system_thp_defrag_active != system_thp_defrag
+
+- name: Set system hostname
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Gather installed package facts for system repairs
+  ansible.builtin.package_facts:
+    manager: auto
+
+- name: Restore the SSSD log directory
+  ansible.builtin.file:
+    path: /var/log/sssd
+    state: directory
+    owner: sssd
+    group: sssd
+    mode: "0770"
+    seuser: _default
+    serole: _default
+    setype: _default
+    selevel: _default
+  when: "'sssd-common' in ansible_facts.packages"

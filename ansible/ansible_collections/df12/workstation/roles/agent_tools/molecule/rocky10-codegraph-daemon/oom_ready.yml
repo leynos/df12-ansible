@@ -1,0 +1,26 @@
+---
+# Wait for the fixture engine to answer a real request on its socket.
+#
+# The unit is `Type=simple`, so systemd reports it active before the stand-in
+# binds its socket and writes its start record. Sampling around that gap can
+# miss a generation, so every start-record sample and the allocation trigger
+# wait for this exchange first. `agent_tools_fixture_oom_ready_label` names the
+# sample this run precedes in the task name.
+- name: "Wait for the fixture socket to answer for {{ agent_tools_fixture_oom_ready_label }}"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - /opt/codegraph/fixture-support/codegraph_fixture_requests.py
+      - --socket
+      - "{{ agent_tools_codegraph_engine_socket }}"
+      - --workspace
+      - /opt/codegraph/liveness-probe
+      - --request
+      - '{"jsonrpc":"2.0","id":0,"method":"fixture/query"}'
+  register: agent_tools_fixture_oom_ready_probe
+  until: >-
+    agent_tools_fixture_oom_ready_probe.rc == 0
+    and '"result"' in agent_tools_fixture_oom_ready_probe.stdout
+  retries: 20
+  delay: 1
+  changed_when: false

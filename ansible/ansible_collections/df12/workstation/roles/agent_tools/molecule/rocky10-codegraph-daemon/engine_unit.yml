@@ -1,0 +1,297 @@
+---
+# The unit properties prove systemd loaded the managed definition and its
+# drop-in; the process and cgroup checks prove the kernel enforces them on the
+# running engine. The cgroup attributes are checked only where the container's
+# cgroup tree delegates the controller to the service.
+- name: Read the engine system unit properties
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --system
+      - show
+      - codegraph-engine.service
+      - --property=ActiveState,User,Group,UMask,CPUWeight,CPUQuotaPerSecUSec,LimitNOFILE,MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy,MainPID,ControlGroup,DropInPaths,RequiresMountsFor,ExecStart,ProtectHome,BindReadOnlyPaths
+  register: agent_tools_fixture_engine_show
+  changed_when: false
+
+- name: Decode the engine unit properties
+  ansible.builtin.set_fact:
+    agent_tools_fixture_engine: >-
+      {{ dict(agent_tools_fixture_engine_show.stdout_lines | map('split', '=', 1) | list) }}
+
+- name: Assert systemd applies the dedicated user and the default limits
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_engine.ActiveState == 'active'
+      - agent_tools_fixture_engine.User == 'codegraph'
+      - agent_tools_fixture_engine.Group == 'lody'
+      - agent_tools_fixture_engine.UMask == '0007'
+      - agent_tools_fixture_engine.CPUWeight == '25'
+      - agent_tools_fixture_engine.CPUQuotaPerSecUSec == '8s'
+      - agent_tools_fixture_engine.LimitNOFILE == '4096'
+      # `MemoryHigh` is deliberately unset: a throttle would wedge the engine
+      # rather than bound it (issue #426). systemd reports an unset control as
+      # `infinity`; the hard ceiling and the no-swap control are what bound it.
+      - agent_tools_fixture_engine.MemoryHigh == 'infinity'
+      - agent_tools_fixture_engine.MemoryMax == '34359738368'
+      - agent_tools_fixture_engine.MemorySwapMax == '0'
+      - agent_tools_fixture_engine.OOMPolicy == 'stop'
+      - >-
+        'codegraph-engine.service.d/resources.conf'
+        in agent_tools_fixture_engine.DropInPaths
+      - >-
+        (agent_tools_fixture_owner_home ~ '/.lody') in agent_tools_fixture_engine.RequiresMountsFor
+    fail_msg: "codegraph-engine.service does not carry the managed definition: {{ agent_tools_fixture_engine }}"
+
+# The home isolation is only real if the engine's own namespace shows it: the
+# unit properties prove what systemd was asked for, and the process's mount
+# table proves what it got. A host-side ACL on the private home would let the
+# engine's UID open any world-readable file there, so the bind must be the only
+# way in.
+- name: Read the running engine's mount table
+  ansible.builtin.command:
+    argv:
+      - cat
+      - "/proc/{{ agent_tools_fixture_engine.MainPID }}/mountinfo"
+  register: agent_tools_fixture_engine_mounts
+  changed_when: false
+
+- name: Assert the engine's namespace hides the home but binds the Lody tree
+  vars:
+    agent_tools_fixture_mountinfo: "{{ agent_tools_fixture_engine_mounts.stdout }}"
+    agent_tools_fixture_lody_path: "{{ agent_tools_fixture_owner_home }}/.lody/repos"
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_engine.ProtectHome == 'tmpfs'
+      - >-
+        agent_tools_fixture_lody_path
+        in agent_tools_fixture_engine.BindReadOnlyPaths
+      # ``mountinfo`` puts the mount point fifth and the per-mount options
+      # sixth, so the home's replacement and the read-only bind at the path the
+      # engine indexes through are each one line to match. ``ProtectHome=tmpfs``
+      # replaces all of ``/home``, so that is the mount point to look for; the
+      # Repository bind is created inside it at the path the agents use.
+      - >-
+        agent_tools_fixture_mountinfo is regex('(?m)^\\S+ \\S+ \\S+ \\S+ /home .* - tmpfs ')
+      - >-
+        agent_tools_fixture_mountinfo is regex(
+          '(?m)^\\S+ \\S+ \\S+ \\S+ '
+          ~ (agent_tools_fixture_lody_path | regex_escape) ~ ' ro')
+    fail_msg: >-
+      The engine's mount namespace does not isolate the owner's home:
+      ProtectHome={{ agent_tools_fixture_engine.ProtectHome }}
+      BindReadOnlyPaths={{ agent_tools_fixture_engine.BindReadOnlyPaths }}
+      mounts={{ agent_tools_fixture_engine_mounts.stdout_lines }}"
+
+# The loaded unit's argv proves systemd parsed every continuation line, and the
+# stand-in's start event proves the running process received the same
+# arguments. The stand-in models neither exclusion semantics nor its inotify
+# watches, so watch counts are not asserted here; ADR-008 records the
+# real-binary fixture measurement.
+- name: Load the role's default index exclusions
+  ansible.builtin.include_vars:
+    file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+    name: agent_tools_fixture_role_defaults
+
+- name: Read the CodeGraph fixture engine events
+  ansible.builtin.slurp:
+    src: /var/lib/codegraph/fixture-events.jsonl
+  register: agent_tools_fixture_engine_events
+
+- name: Assert the engine receives every default index exclusion
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_exec_argv[-(agent_tools_fixture_expected_excludes | length):]
+        == agent_tools_fixture_expected_excludes
+      - agent_tools_fixture_start_events | length > 0
+      - (agent_tools_fixture_start_events | last).argv[1:]
+        == agent_tools_fixture_exec_argv[1:]
+    fail_msg: >-
+      The CodeGraph engine does not pass the default index exclusions:
+      expected {{ agent_tools_fixture_expected_excludes }} at the end of
+      ExecStart {{ agent_tools_fixture_exec_argv }}, and the same arguments in
+      the start event for PID {{ agent_tools_fixture_engine.MainPID }}:
+      {{ agent_tools_fixture_start_events | last | default('none') }}
+  vars:
+    agent_tools_fixture_default_excludes: >-
+      {{ agent_tools_fixture_role_defaults.agent_tools_codegraph_daemon_exclude_dirs }}
+    agent_tools_fixture_expected_excludes: >-
+      {{
+        (['--exclude'] * (agent_tools_fixture_default_excludes | length))
+        | zip(agent_tools_fixture_default_excludes)
+        | flatten
+      }}
+    # Single backslashes are deliberate: Ansible hands `\[` and `\1` to
+    # `regex_search` unchanged from a folded scalar. A doubled `'\\1'`
+    # arrives as `\\1`, which the filter cannot parse as a group, and fails on
+    # ansible-core 2.18.6 and 2.20.0 alike.
+    agent_tools_fixture_exec_argv: >-
+      {{
+        agent_tools_fixture_engine.ExecStart
+        | regex_search('argv\[\]=([^;]*)', '\1')
+        | first
+        | split
+      }}
+    agent_tools_fixture_start_events: >-
+      {{
+        (agent_tools_fixture_engine_events.content | b64decode).splitlines()
+        | map('from_json')
+        | selectattr('event', 'equalto', 'start')
+        | selectattr('pid', 'equalto', agent_tools_fixture_engine.MainPID | int)
+        | list
+      }}
+
+- name: Look up the dedicated engine account
+  ansible.builtin.getent:
+    database: passwd
+    key: codegraph
+
+- name: Read the engine process status and limits
+  ansible.builtin.slurp:
+    src: "/proc/{{ agent_tools_fixture_engine.MainPID }}/{{ item }}"
+  loop: [status, limits]
+  register: agent_tools_fixture_engine_proc
+
+- name: Assert the engine process runs as the codegraph UID with the descriptor cap
+  vars:
+    agent_tools_fixture_engine_uid: "{{ ansible_facts.getent_passwd.codegraph[1] }}"
+    agent_tools_fixture_engine_status: "{{ agent_tools_fixture_engine_proc.results[0].content | b64decode }}"
+    agent_tools_fixture_engine_limits: "{{ agent_tools_fixture_engine_proc.results[1].content | b64decode }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_fixture_engine_status
+        is regex('(?m)^Uid:\s+' ~ agent_tools_fixture_engine_uid ~ '\s+' ~ agent_tools_fixture_engine_uid ~ '\s+'
+        ~ agent_tools_fixture_engine_uid ~ '\s+' ~ agent_tools_fixture_engine_uid ~ '\s*$')
+      - agent_tools_fixture_engine_limits is regex('Max open files\s+4096\s+4096\s')
+    fail_msg: "Engine process identity or limits are wrong: {{ agent_tools_fixture_engine_status }}"
+
+# The watches the engine holds are charged to this UID's quota, which is the
+# whole reason the engine has its own account.
+- name: Count the inotify watches the engine holds
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - /usr/local/bin/codegraph_fixture_inotify.py
+      - engine-watches
+      - --pid
+      - "{{ agent_tools_fixture_engine.MainPID }}"
+  register: agent_tools_fixture_engine_watches
+  changed_when: false
+
+- name: Assert the engine's watches are held under the codegraph UID
+  ansible.builtin.assert:
+    that:
+      - (agent_tools_fixture_engine_watches.stdout | from_json).uid | string == ansible_facts.getent_passwd.codegraph[1]
+      - (agent_tools_fixture_engine_watches.stdout | from_json).watches >= 1
+    fail_msg: "The engine holds no watch under the codegraph UID: {{ agent_tools_fixture_engine_watches.stdout }}"
+
+- name: Report the engine's inotify watches
+  ansible.builtin.debug:
+    msg: "engine PID {{ agent_tools_fixture_engine.MainPID }}: {{ agent_tools_fixture_engine_watches.stdout }}"
+
+# The role installs only the binary for the host's own architecture, so the
+# verifier names the same one rather than assuming an x86_64 runner.
+- name: Read the host architecture
+  ansible.builtin.command:
+    argv: [uname, -m]
+  register: agent_tools_fixture_uname
+  changed_when: false
+
+- name: Record the installed engine binary for this architecture
+  ansible.builtin.set_fact:
+    agent_tools_fixture_engine_binary: >-
+      /opt/codegraph/bin/codegraph-server-linux-{{
+      {'x86_64': 'x64', 'aarch64': 'arm64'}[agent_tools_fixture_uname.stdout | trim] }}
+
+- name: Inspect the engine runtime directory, socket and staged files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /run/codegraph
+    - /run/codegraph/cg-engine.sock
+    - /opt/codegraph/bin
+    - "{{ agent_tools_fixture_engine_binary }}"
+    - /opt/codegraph/bin/.engine-version
+    - /etc/codegraph/gitconfig
+    - /var/lib/codegraph/.codegraph/fastembed_cache/model.bin
+  register: agent_tools_fixture_engine_paths
+
+- name: Assert the engine's paths carry the managed ownership and modes
+  vars:
+    agent_tools_fixture_paths: >-
+      {{ dict(agent_tools_fixture_engine_paths.results | map(attribute='item')
+         | zip(agent_tools_fixture_engine_paths.results | map(attribute='stat'))) }}
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_paths['/run/codegraph'].pw_name == 'codegraph'
+      - agent_tools_fixture_paths['/run/codegraph'].gr_name == 'lody'
+      - agent_tools_fixture_paths['/run/codegraph'].mode == '0750'
+      - agent_tools_fixture_paths['/run/codegraph/cg-engine.sock'].issock
+      - agent_tools_fixture_paths['/run/codegraph/cg-engine.sock'].pw_name == 'codegraph'
+      # Set by the unit's `UMask=0007`, not by the engine: group `lody` must be
+      # able to connect, and nobody else.
+      - agent_tools_fixture_paths['/run/codegraph/cg-engine.sock'].mode == '0770'
+      - agent_tools_fixture_paths[agent_tools_fixture_engine_binary].pw_name == 'root'
+      - agent_tools_fixture_paths[agent_tools_fixture_engine_binary].mode == '0755'
+      - agent_tools_fixture_paths['/opt/codegraph/bin/.engine-version'].mode == '0644'
+      - agent_tools_fixture_paths['/etc/codegraph/gitconfig'].pw_name == 'root'
+      - agent_tools_fixture_paths['/etc/codegraph/gitconfig'].mode == '0644'
+      - agent_tools_fixture_paths['/var/lib/codegraph/.codegraph/fastembed_cache/model.bin'].pw_name == 'codegraph'
+    fail_msg: "Engine paths are not owned as managed: {{ agent_tools_fixture_paths }}"
+
+- name: Locate the engine cgroup
+  ansible.builtin.set_fact:
+    agent_tools_fixture_engine_cgroup: "/sys/fs/cgroup{{ agent_tools_fixture_engine.ControlGroup }}"
+
+- name: Check which controllers reach the engine cgroup
+  # `memory.swap.max` is absent on a kernel built without swap accounting, so a
+  # missing file is reported as a skip below rather than read as a zero.
+  ansible.builtin.stat:
+    path: "{{ agent_tools_fixture_engine_cgroup }}/{{ item }}"
+  loop: [cpu.weight, cpu.max, memory.high, memory.max, memory.swap.max]
+  register: agent_tools_fixture_engine_controllers
+
+- name: Report skipped cgroup verification
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED cgroup {{ item.item }} check: the controller is not delegated to
+      {{ agent_tools_fixture_engine_cgroup }}; only the systemd properties and
+      the process limits were verified.
+  loop: "{{ agent_tools_fixture_engine_controllers.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not item.stat.exists
+
+- name: Read the engine cgroup attributes
+  ansible.builtin.slurp:
+    src: "{{ agent_tools_fixture_engine_cgroup }}/{{ item.item }}"
+  loop: "{{ agent_tools_fixture_engine_controllers.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: agent_tools_fixture_engine_cgroup_values
+  when: item.stat.exists
+
+- name: Assert the kernel enforces the managed CPU and memory limits
+  vars:
+    agent_tools_fixture_observed: >-
+      {{ dict(agent_tools_fixture_engine_cgroup_values.results
+         | rejectattr('skipped', 'defined')
+         | map(attribute='item.item')
+         | zip(agent_tools_fixture_engine_cgroup_values.results
+               | rejectattr('skipped', 'defined')
+               | map(attribute='content') | map('b64decode') | map('trim'))) }}
+    agent_tools_fixture_expected:
+      cpu.weight: '25'
+      cpu.max: '800000 100000'
+      # An unset `MemoryHigh` is written as `max` by systemd, not as zero.
+      memory.high: 'max'
+      memory.max: '34359738368'
+      memory.swap.max: '0'
+  ansible.builtin.assert:
+    that: "agent_tools_fixture_observed[item.key] == item.value"
+    fail_msg: "The engine cgroup does not enforce {{ item.key }}: {{ agent_tools_fixture_observed }}"
+  loop: "{{ agent_tools_fixture_expected | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: item.key in agent_tools_fixture_observed

@@ -1,0 +1,153 @@
+---
+- name: Require a supported cache mode
+  ansible.builtin.assert:
+    that:
+      - admission_cache_mode in ['sccache', 'direct']
+    fail_msg: Set admission_cache_mode to sccache or direct.
+    quiet: true
+
+- name: Require a supported outcome recorder configuration
+  ansible.builtin.assert:
+    that:
+      - admission_cache_outcomes in ['', 'off', 'record']
+      - admission_cache_outcomes != 'record' or admission_cache_mode == 'sccache'
+    fail_msg: Recording cache outcomes requires cache_mode sccache.
+    quiet: true
+
+# The package validates the same policy before it mutates retained history, so
+# this guard stops a deployment at the role boundary with the setting named.
+# Bounds and units are the ones the package documents; the byte budget is
+# decimal-agnostic but always logical uncompressed bytes.
+#
+# The digit cap is load-bearing. Jinja's `int` filter returns its 0 default for
+# a string of more than 4300 digits, so an unbounded `[0-9]+` pattern would let
+# an overlong budget through as zero - unlimited bytes, or the age bound
+# switched off - which is the opposite of the policy the setting asked for. A
+# 19-digit cap covers every int64 value, and the range checks decide the rest.
+#
+# A positive byte budget below the pinned package's 172-byte replacement-header
+# floor is refused before any write: the supervisor loads the configuration
+# with that floor and would otherwise fail after the role had already written
+# it and restarted.
+- name: Require a supported cache-outcome retention policy
+  ansible.builtin.assert:
+    that:
+      - admission_cache_outcomes_max_age_days | string | trim is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_max_age_days | int >= 0
+      - admission_cache_outcomes_max_age_days | int <= 365000
+      - admission_cache_outcomes_max_bytes | string | trim is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_max_bytes | int >= 0
+      - admission_cache_outcomes_max_bytes | int <= 9223372036854775807
+      - >-
+        admission_cache_outcomes_max_bytes | int == 0
+        or admission_cache_outcomes_max_bytes | int >= 172
+      - admission_cache_outcomes_max_records | string | trim is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_max_records | int >= 0
+      - admission_cache_outcomes_max_records | int <= 9223372036854775807
+      - >-
+        admission_cache_outcomes_archive_headroom_bytes | string | trim
+        is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_archive_headroom_bytes | int >= 12582912
+      - admission_cache_outcomes_archive_headroom_bytes | int <= 9223372036854775807
+      - >-
+        admission_cache_outcomes_archive_preset | string | trim
+        is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_archive_preset | int >= 0
+      - admission_cache_outcomes_archive_preset | int <= 8
+      - >-
+        admission_cache_outcomes_archive_io_weight | string | trim
+        is match('^-?[0-9]{1,19}$')
+      - admission_cache_outcomes_archive_io_weight | int >= 1
+      - admission_cache_outcomes_archive_io_weight | int <= 10000
+      - admission_cache_outcomes_archive_memory_max is string
+      - admission_cache_outcomes_archive_memory_max | length > 0
+      - admission_cache_outcomes_archive_cpu_quota is string
+      - admission_cache_outcomes_archive_cpu_quota | length > 0
+      - admission_cache_outcomes_archive_timeout_start_sec is string
+      - admission_cache_outcomes_archive_timeout_start_sec | length > 0
+      - admission_cache_outcomes_archive_on_calendar is string
+      - admission_cache_outcomes_archive_on_calendar | length > 0
+    fail_msg: >-
+      Cache-outcome retention settings must be integer values, written as
+      numbers or decimal strings of at most 19 digits, within the package's
+      supported ranges: max age days 0..365000, max logical bytes and max
+      records 0..9223372036854775807, a positive byte budget of at least 172
+      bytes (the package's replacement-header floor) or 0 for unlimited,
+      archive headroom at least 12582912 bytes (one 12 MiB segment), archive
+      preset 0..8 (preset 9 needs more than the 512M service bound), and
+      archive IOWeight 1..10000. Booleans, floats and
+      non-numeric text are refused. The systemd size, quota, timeout and
+      calendar settings must be non-empty strings.
+    quiet: true
+
+- name: Require a supported archive timer configuration
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (admission_cache_outcomes_archive_enabled | bool)
+        or admission_cache_outcomes == 'record'
+      - >-
+        not (admission_cache_outcomes_archive_enabled | bool)
+        or admission_cache_mode == 'sccache'
+      - >-
+        not (admission_cache_outcomes_archive_enabled | bool)
+        or admission_cache_outcomes_max_bytes | int == 0
+        or admission_cache_outcomes_max_bytes | int > 12582912
+    fail_msg: >-
+      The cache-outcome archive timer requires cache_outcomes=record,
+      cache_mode=sccache, and a segmented byte budget: set
+      admission_cache_outcomes_max_bytes above the legacy 12 MiB bound (or to
+      zero for an unlimited budget) before enabling the timer. A timer enabled
+      under the legacy bound would evict archived history down to that bound.
+    quiet: true
+
+- name: Validate supervisor descriptor headroom
+  ansible.builtin.assert:
+    that:
+      - admission_nofile_limit | string | trim is match('^[0-9]+$')
+      - admission_nofile_limit | int >= 4096
+    fail_msg: >-
+      admission_nofile_limit must be an integer, written as a number or a
+      decimal string, of at least 4096; the supported default is 524288 for
+      both soft and hard limits.
+    quiet: true
+
+- name: Check whether the user manager can grant the descriptor limit
+  ansible.builtin.include_tasks: limits.yml
+  when: admission_activate | bool
+
+# A manager that predates the owner's group grant starts services that cannot
+# open the device. Refuse before installing or starting anything.
+- name: Require the user manager to hold the device group
+  ansible.builtin.include_tasks: credentials.yml
+  when:
+    - admission_activate | bool
+    - admission_device_group | length > 0
+
+- name: Install the buildlimits package
+  ansible.builtin.include_tasks: install.yml
+
+# The archive units are installed and the supervisor inputs are checked before
+# the policy is written, so a timer can be stopped before any process reads the
+# new bound. Both steps run independently of admission_activate.
+- name: Install the outcome archive units
+  ansible.builtin.include_tasks: archive_units.yml
+
+- name: Check whether the supervisor inputs would change
+  ansible.builtin.include_tasks: config_preflight.yml
+
+# The task file decides from the switch and the preflight whether to retire the
+# timer. A disabled timer is retired permanently; an enabled timer is stopped
+# for a changed policy too, because the archive command reads supervisor.toml
+# directly and a deferred run could otherwise let it apply a bound the running
+# supervisor has not adopted. Activation re-enables it only after the restarted
+# supervisor reports the rendered policy.
+- name: Retire the outcome archive timer before a changed policy
+  ansible.builtin.include_tasks: archive_timer.yml
+
+- name: Configure the supervisor and its user units
+  ansible.builtin.include_tasks: units.yml
+
+- name: Start and verify the supervisor
+  ansible.builtin.include_tasks: activate.yml
+  when: admission_activate | bool

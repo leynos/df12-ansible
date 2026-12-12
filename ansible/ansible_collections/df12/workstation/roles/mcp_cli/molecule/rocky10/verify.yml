@@ -1,0 +1,248 @@
+---
+- name: Verify mcp_cli
+  hosts: all
+  gather_facts: false
+
+  vars:
+    mcp_cli_config_dir: /root/.config/mcp
+    mcp_cli_servers_path: /root/.config/mcp/servers.json
+    mcp_cli_registry_lock_path: "{{ mcp_cli_servers_path }}.lock"
+    mcp_cli_tool_path: /root/.cargo/bin:/root/.bun/bin:/usr/local/bin:/usr/bin:/bin
+    mcp_cli_fake_cargo_log: /tmp/mcp-cli-fake-cargo.log
+    mcp_cli_expected_deepwiki:
+      url: https://mcp.deepwiki.com/mcp
+    mcp_cli_expected_codegraph:
+      args: []
+      command: /root/.local/bin/codegraph-mcp
+      env:
+        CODEGRAPH_ENGINE: '1'
+    mcp_cli_expected_operator:
+      url: https://mcp.example.org/mcp
+    mcp_cli_expected_auth:
+      provider: bearer
+
+  tasks:
+    - name: Read the converged server registry
+      ansible.builtin.slurp:
+        src: "{{ mcp_cli_servers_path }}"
+      register: mcp_cli_converged_registry
+
+    - name: Parse the converged server registry
+      ansible.builtin.set_fact:
+        mcp_cli_servers_data: >-
+          {{ (mcp_cli_converged_registry.content | b64decode | from_json) }}
+
+    - name: Assert the managed servers are published as declared
+      ansible.builtin.assert:
+        that:
+          - mcp_cli_servers_data.mcpServers.deepwiki == mcp_cli_expected_deepwiki
+          - mcp_cli_servers_data.mcpServers.codegraph == mcp_cli_expected_codegraph
+        fail_msg: >-
+          {{ mcp_cli_servers_path }} does not declare the managed DeepWiki and
+          CodeGraph servers exactly as the role defines them
+
+    - name: Assert operator-owned configuration survived the converge
+      ansible.builtin.assert:
+        that:
+          - mcp_cli_servers_data.mcpServers.operator == mcp_cli_expected_operator
+          - mcp_cli_servers_data.serverAuth == mcp_cli_expected_auth
+        fail_msg: >-
+          {{ mcp_cli_servers_path }} lost operator-added servers or unrelated
+          top-level keys
+
+    - name: Run the controlled concurrent registry writers
+      ansible.builtin.command:
+        argv:
+          - /tmp/mcp-cli-concurrent-writers
+      environment:
+        PYTHONPATH: /tmp/mcp-cli-registry-fixture
+      changed_when: false
+
+    - name: Read the registry after concurrent writers complete
+      ansible.builtin.slurp:
+        src: "{{ mcp_cli_servers_path }}"
+      register: mcp_cli_concurrent_registry
+
+    - name: Parse the registry after concurrent writers complete
+      ansible.builtin.set_fact:
+        mcp_cli_concurrent_servers_data: >-
+          {{ mcp_cli_concurrent_registry.content | b64decode | from_json }}
+
+    - name: Assert concurrent writers retained each other's registry data
+      ansible.builtin.assert:
+        that:
+          - mcp_cli_concurrent_servers_data.serverAuth == mcp_cli_expected_auth
+          - mcp_cli_concurrent_servers_data.mcpServers.operator == mcp_cli_expected_operator
+          - mcp_cli_concurrent_servers_data.mcpServers['writer-a'].command == 'writer-a'
+          - mcp_cli_concurrent_servers_data.mcpServers['writer-b'].command == 'writer-b'
+        fail_msg: >-
+          concurrent registry transactions lost operator-owned or other writer
+          data
+
+    - name: Run the managed mcp CLI
+      ansible.builtin.command:
+        argv:
+          - mcp
+          - --help
+      environment:
+        PATH: "{{ mcp_cli_tool_path }}"
+      changed_when: false
+
+    - name: Decode fake Cargo installation commands as JSON Lines
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - >-
+            import json, pathlib;
+            path = pathlib.Path('{{ mcp_cli_fake_cargo_log }}');
+            print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+      changed_when: false
+      register: mcp_cli_fake_cargo_decoded
+
+    - name: Parse fake Cargo installation commands
+      ansible.builtin.set_fact:
+        mcp_cli_fake_cargo_entries: "{{ mcp_cli_fake_cargo_decoded.stdout | from_json }}"
+
+    - name: Assert fake Cargo installed the tagged mcp CLI
+      ansible.builtin.assert:
+        that:
+          - >-
+            mcp_cli_fake_cargo_entries
+            | selectattr('argv', 'equalto', ['install', '--list'])
+            | list | length > 0
+          - >-
+            mcp_cli_fake_cargo_entries
+            | selectattr('argv', 'equalto', mcp_cli_expected_mcp_install_argv)
+            | list | length == 1
+        fail_msg: >-
+          The rust_crates role did not invoke Cargo with the tagged mcp CLI
+          installation command; the fake Cargo log recorded
+          {{ mcp_cli_fake_cargo_entries | to_json }}
+      vars:
+        mcp_cli_expected_mcp_install_argv:
+          - install
+          - --git
+          - https://github.com/avelino/mcp.git
+          - --tag
+          - v0.6.2
+          - --locked
+          - --force
+          - mcp
+
+    - name: Assert legacy Cargo agent-browser was removed exactly once
+      ansible.builtin.assert:
+        that:
+          - >-
+            mcp_cli_fake_cargo_entries
+            | selectattr('argv', 'equalto', ['uninstall', '--package', 'agent-browser'])
+            | list | length == 1
+        fail_msg: >-
+          The legacy Cargo agent-browser migration must run during first
+          converge and must not repeat during idempotence; the fake Cargo log
+          recorded {{ mcp_cli_fake_cargo_entries | to_json }}
+
+    - name: Stat the converged mcp CLI configuration directory
+      ansible.builtin.stat:
+        path: "{{ mcp_cli_config_dir }}"
+      register: mcp_cli_config_dir_stat
+
+    - name: Stat the converged server registry
+      ansible.builtin.stat:
+        path: "{{ mcp_cli_servers_path }}"
+      register: mcp_cli_registry_stat
+
+    - name: Stat the converged mcp CLI registry lock
+      ansible.builtin.stat:
+        path: "{{ mcp_cli_registry_lock_path }}"
+      register: mcp_cli_registry_lock_stat
+
+    - name: Assert the registry, lock, and directory remain private
+      ansible.builtin.assert:
+        that:
+          - mcp_cli_config_dir_stat.stat.mode == '0700'
+          - mcp_cli_registry_stat.stat.mode == '0600'
+          - mcp_cli_registry_lock_stat.stat.mode == '0600'
+        fail_msg: >-
+          {{ mcp_cli_config_dir }} and {{ mcp_cli_servers_path }} must be
+          readable only by their owner
+
+- name: Verify the user-wide Weave enrolment is repaired and enforced
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    mcp_cli_weave_attributes_path: /root/.config/git/attributes
+    mcp_cli_weave_marker: "# {mark} ANSIBLE MANAGED BLOCK - weave user-wide enrolment"
+
+  tasks:
+    - name: Read the converged global attributes
+      ansible.builtin.slurp:
+        src: "{{ mcp_cli_weave_attributes_path }}"
+      register: mcp_cli_weave_converged_attributes
+
+    - name: Remove the managed enrolment block by hand
+      ansible.builtin.blockinfile:
+        path: "{{ mcp_cli_weave_attributes_path }}"
+        marker: "{{ mcp_cli_weave_marker }}"
+        state: absent
+      register: mcp_cli_weave_hand_removal
+
+    - name: Assert the hand edit removed the managed block
+      ansible.builtin.assert:
+        that:
+          - mcp_cli_weave_hand_removal is changed
+
+    - name: Reconverge the Weave role after the hand edit
+      ansible.builtin.include_role:
+        name: df12.workstation.weave
+
+    - name: Read the repaired global attributes
+      ansible.builtin.slurp:
+        src: "{{ mcp_cli_weave_attributes_path }}"
+      register: mcp_cli_weave_repaired_attributes
+
+    - name: Assert the next converge restored the managed block exactly
+      ansible.builtin.assert:
+        that:
+          - >-
+            (mcp_cli_weave_repaired_attributes.content | b64decode)
+            == (mcp_cli_weave_converged_attributes.content | b64decode)
+
+    - name: Override the enrolment after the managed block
+      # Later lines in the same attributes file win, so this operator line
+      # silently disables Rust enrolment unless the role's probe catches it.
+      ansible.builtin.lineinfile:
+        path: "{{ mcp_cli_weave_attributes_path }}"
+        line: "*.rs -merge"
+        insertafter: EOF
+
+    - name: Reconverge the Weave role over the overriding line
+      block:
+        - name: Apply the Weave role expecting its enrolment probe to fail
+          ansible.builtin.include_role:
+            name: df12.workstation.weave
+
+        - name: Fail because the overridden enrolment was accepted
+          ansible.builtin.fail:
+            msg: The weave role accepted an override that disables Rust enrolment.
+      rescue:
+        - name: Assert the enrolment probe rejected the override
+          ansible.builtin.assert:
+            that:
+              # Tolerate a role-name prefix on the failed task's name.
+              - >-
+                ansible_failed_task.name
+                is search('Assert every enrolled extension resolves to the Weave driver$')
+            fail_msg: >-
+              Expected the enrolment probe to fail, but
+              {{ ansible_failed_task.name | to_json }} failed:
+              {{ ansible_failed_result.msg | default('') }}
+      always:
+        - name: Remove the overriding line
+          ansible.builtin.lineinfile:
+            path: "{{ mcp_cli_weave_attributes_path }}"
+            line: "*.rs -merge"
+            state: absent

@@ -1,0 +1,113 @@
+---
+# Apply the stale fixture ceiling both recovery self-tests start from.
+#
+# It writes the runtime drop-in and the pending marker, loads the fixture
+# policy and restarts the engine under it, then proves the fixture ceiling is
+# in force. Phase A leaves it for recovery; the marker-only phase removes just
+# the drop-in afterwards.
+- name: Ensure the runtime fixture drop-in directory exists for the self-test
+  ansible.builtin.file:
+    path: >-
+      /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Write a stale fixture policy for the recovery self-test
+  ansible.builtin.copy:
+    dest: /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+    content: |
+      # Self-test fixture drop-in (issue #426); the recovery removes it.
+      [Service]
+      Slice=codegraph-fixture.slice
+      MemoryHigh=
+      MemoryMax=33285996544
+      MemorySwapMax=0
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Arm the pending-restore marker for the self-test
+  ansible.builtin.copy:
+    dest: /var/lib/codegraph/fixture-oom-pending
+    content: "self-test\n"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Reload the manager for the self-test fixture policy
+  ansible.builtin.command:
+    argv: [systemctl, daemon-reload]
+  register: agent_tools_fixture_oom_selftest_reload
+  until: agent_tools_fixture_oom_selftest_reload.rc == 0
+  retries: 5
+  delay: 1
+  changed_when: true
+
+- name: Clear a failed state before applying the self-test ceiling
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - reset-failed
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  changed_when: false
+  failed_when: false
+
+- name: Apply the self-test ceiling to the running engine
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    state: restarted
+
+- name: Read the self-test ceiling applied to the engine
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --property=MemoryMax
+      - --value
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  register: agent_tools_fixture_oom_selftest_max
+  changed_when: false
+
+- name: Assert the self-test ceiling is in force before recovery
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_oom_selftest_max.stdout | trim == '33285996544'
+    fail_msg: >-
+      The self-test ceiling was not applied
+      ({{ agent_tools_fixture_oom_selftest_max.stdout }}); the stale-policy
+      recovery would not be exercised.
+
+# The property shows what systemd was asked for; the cgroup file shows what
+# the kernel enforces, which is what the recovery must later change.
+- name: Read the self-test engine's cgroup
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --property=ControlGroup
+      - --value
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  register: agent_tools_fixture_oom_selftest_control_group
+  until: agent_tools_fixture_oom_selftest_control_group.stdout | trim | length > 0
+  retries: 10
+  delay: 1
+  changed_when: false
+
+- name: Read the self-test cgroup's memory ceiling
+  ansible.builtin.slurp:
+    src: >-
+      /sys/fs/cgroup{{ agent_tools_fixture_oom_selftest_control_group.stdout
+      | trim }}/memory.max
+  register: agent_tools_fixture_oom_selftest_cgroup_max
+
+- name: Assert the kernel enforces the self-test ceiling
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_fixture_oom_selftest_cgroup_max.content | b64decode
+        | trim == '33285996544'
+    fail_msg: >-
+      The kernel does not enforce the self-test ceiling:
+      {{ agent_tools_fixture_oom_selftest_cgroup_max.content | b64decode | trim }}.

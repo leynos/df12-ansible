@@ -1,0 +1,420 @@
+# serializer version: 1
+# name: test_a_recorded_transcript_reads_as_it_was_recorded[ordinary.coloured.stdout]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'dependency',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 0,
+        'outcome': '2 missing',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'syntax',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 1,
+        'outcome': 'Successful',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'converge',
+        'complete': True,
+        'elapsed': 1.548,
+        'ordinal': 2,
+        'outcome': 'Successful',
+        'summary_rows': 10,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.021,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            0.578,
+          ),
+          tuple(
+            2,
+            'ordinary : Inspect the marker file',
+            False,
+            0.221,
+          ),
+          tuple(
+            3,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.016,
+          ),
+          tuple(
+            4,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.015,
+          ),
+          tuple(
+            5,
+            'Apply the ordinary role',
+            False,
+            0.015,
+          ),
+          tuple(
+            6,
+            'ordinary : Render the marker file',
+            False,
+            0.428,
+          ),
+          tuple(
+            7,
+            'ordinary : Inspect the marker file',
+            False,
+            0.218,
+          ),
+          tuple(
+            8,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.014,
+          ),
+          tuple(
+            9,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.011,
+          ),
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'verify',
+        'complete': True,
+        'elapsed': 0.815,
+        'ordinal': 3,
+        'outcome': 'Successful',
+        'summary_rows': 5,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.02,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            0.537,
+          ),
+          tuple(
+            2,
+            'ordinary : Inspect the marker file',
+            False,
+            0.221,
+          ),
+          tuple(
+            3,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.016,
+          ),
+          tuple(
+            4,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.011,
+          ),
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'scenario': 'rocky10',
+  })
+# ---
+# name: test_a_recorded_transcript_reads_as_it_was_recorded[ordinary.failure.stdout]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'dependency',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 0,
+        'outcome': '2 missing',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'syntax',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 1,
+        'outcome': 'Successful',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'converge',
+        'complete': True,
+        'elapsed': 0.057,
+        'ordinal': 2,
+        'outcome': 'Failed',
+        'summary_rows': 2,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.02,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            0.013,
+          ),
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'dependency',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 3,
+        'outcome': '2 missing',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'cleanup',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 4,
+        'outcome': 'Missing playbook',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'destroy',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 5,
+        'outcome': 'Missing playbook',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'scenario': 'rocky10',
+  })
+# ---
+# name: test_a_recorded_transcript_reads_as_it_was_recorded[ordinary.incomplete.stdout]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'dependency',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 0,
+        'outcome': '2 missing',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'syntax',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 1,
+        'outcome': 'Successful',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'converge',
+        'complete': False,
+        'elapsed': 0.063,
+        'ordinal': 2,
+        'outcome': None,
+        'summary_rows': None,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.027,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            None,
+          ),
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'scenario': 'rocky10',
+  })
+# ---
+# name: test_a_recorded_transcript_reads_as_it_was_recorded[ordinary.success.stdout]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'dependency',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 0,
+        'outcome': '2 missing',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'syntax',
+        'complete': False,
+        'elapsed': None,
+        'ordinal': 1,
+        'outcome': 'Successful',
+        'summary_rows': None,
+        'tasks': list([
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'converge',
+        'complete': True,
+        'elapsed': 1.548,
+        'ordinal': 2,
+        'outcome': 'Successful',
+        'summary_rows': 10,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.026,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            0.546,
+          ),
+          tuple(
+            2,
+            'ordinary : Inspect the marker file',
+            False,
+            0.231,
+          ),
+          tuple(
+            3,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.021,
+          ),
+          tuple(
+            4,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.016,
+          ),
+          tuple(
+            5,
+            'Apply the ordinary role',
+            False,
+            0.014,
+          ),
+          tuple(
+            6,
+            'ordinary : Render the marker file',
+            False,
+            0.419,
+          ),
+          tuple(
+            7,
+            'ordinary : Inspect the marker file',
+            False,
+            0.216,
+          ),
+          tuple(
+            8,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.019,
+          ),
+          tuple(
+            9,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.012,
+          ),
+        ]),
+        'truncated': False,
+      }),
+      dict({
+        'action': 'verify',
+        'complete': True,
+        'elapsed': 0.836,
+        'ordinal': 3,
+        'outcome': 'Successful',
+        'summary_rows': 5,
+        'tasks': list([
+          tuple(
+            0,
+            'Apply the ordinary role',
+            False,
+            0.021,
+          ),
+          tuple(
+            1,
+            'ordinary : Render the marker file',
+            False,
+            0.547,
+          ),
+          tuple(
+            2,
+            'ordinary : Inspect the marker file',
+            False,
+            0.228,
+          ),
+          tuple(
+            3,
+            'ordinary : Assert the marker file is present',
+            False,
+            0.019,
+          ),
+          tuple(
+            4,
+            'ordinary : Note the marker was rendered',
+            True,
+            0.011,
+          ),
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'scenario': 'rocky10',
+  })
+# ---

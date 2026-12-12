@@ -1,0 +1,30 @@
+---
+# Two plays, both applying the same role. Both therefore raise the same task
+# headers, which is the case a positional task summary has to key correctly:
+# the transcript names `ordinary : Render the marker file` twice inside one
+# playbook invocation. The second play renders different content, so the task
+# reports changed and raises the role's handler a second time.
+# See tests/test_molecule_profiling_contract.py.
+- name: Converge the ordinary role
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Apply the ordinary role
+      ansible.builtin.include_role:
+        name: ordinary
+      vars:
+        profiling_marker: converged
+        profiling_marker_path: "{{ lookup('env', 'PROFILING_CONVERGE_PATH') }}"
+
+- name: Confirm the ordinary role
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Apply the ordinary role
+      ansible.builtin.include_role:
+        name: ordinary
+      vars:
+        profiling_marker: confirmed
+        profiling_marker_path: "{{ lookup('env', 'PROFILING_CONVERGE_PATH') }}"

@@ -1,0 +1,79 @@
+---
+- name: Prepare sccache_user
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    sccache_user_home_dir: "{{ ansible_facts.env.HOME }}"
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install DNF config-manager plugin
+      ansible.builtin.dnf:
+        name: dnf-plugins-core
+        state: present
+
+    - name: Check CRB repository state
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - repolist
+          - --enabled
+          - crb
+      register: sccache_user_crb_repo
+      changed_when: false
+      failed_when: false
+
+    - name: Enable CRB repository for EPEL dependencies
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - config-manager
+          - --set-enabled
+          - crb
+      changed_when: true
+      when: sccache_user_crb_repo.rc != 0
+
+    - name: Install EPEL release
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    - name: Install structured TOML module runtime dependency
+      ansible.builtin.dnf:
+        name: python3-tomlkit
+        state: present
+
+    - name: Ensure agent helper fixture directory exists
+      ansible.builtin.file:
+        path: "{{ sccache_user_home_dir }}/git/agent-helper-scripts"
+        state: directory
+        mode: '0755'
+
+    - name: Install notdeadyet fixture script
+      ansible.builtin.copy:
+        dest: "{{ sccache_user_home_dir }}/git/agent-helper-scripts/notdeadyet"
+        mode: '0755'
+        content: |
+          #!/usr/bin/env sh
+          exec "$@"
+
+    - name: Ensure obsolete Claude fixture directory exists
+      ansible.builtin.file:
+        path: "{{ sccache_user_home_dir }}/.claude"
+        state: directory
+        mode: '0755'
+
+    - name: Ensure obsolete Claude config exists before converge
+      ansible.builtin.copy:
+        dest: "{{ sccache_user_home_dir }}/.claude/config.toml"
+        mode: '0644'
+        content: |
+          [env]
+          OBSOLETE = "true"

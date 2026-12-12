@@ -1,0 +1,12 @@
+---
+# Applies the role at its default pin. Prepare plants the earlier copied-source
+# install, so this first run is also the upgrade; verify reruns this playbook
+# for the fresh-install case.
+- name: Converge rust_cleanup
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

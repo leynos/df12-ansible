@@ -1,0 +1,85 @@
+---
+# Restart only those user managers whose running credentials lack the required
+# group. `user_manager_info` answers from `/proc/<pid>/status`, so neither the
+# grant's `changed` result nor the account database takes part in the decision.
+- name: Inspect each client's user manager
+  df12.buildlimits.user_manager_info:
+    user: "{{ item }}"
+    group: "{{ guildmaster_client_group }}"
+    proc_root: "{{ guildmaster_analysis_roots.proc_root }}"
+    linger_root: "{{ guildmaster_analysis_roots.linger_root }}"
+    runtime_root: "{{ guildmaster_analysis_roots.runtime_root }}"
+    query_timeout: "{{ guildmaster_client_manager_timeout }}"
+  loop: "{{ guildmaster_clients }}"
+  loop_control:
+    label: "{{ item }}"
+  register: guildmaster_client_managers
+  check_mode: false
+
+# In check mode the grant above only predicts creating a missing account, so
+# the account can legitimately be absent; the real run creates it first.
+- name: Require a client account and its device group
+  ansible.builtin.assert:
+    that:
+      - item.user_exists
+      - item.group_exists
+    fail_msg: >-
+      {{ ('Account ' ~ item.user ~ ' does not exist.')
+         if not item.user_exists
+         else ('Group ' ~ guildmaster_client_group ~ ' does not exist.') }}
+      Add the account and grant it group membership before provisioning
+      compile admission.
+    quiet: true
+  loop: "{{ guildmaster_client_managers.results }}"
+  loop_control:
+    label: "{{ item.user }}"
+  when: not ansible_check_mode
+
+# A stale manager is a running manager whose credentials predate the grant. It
+# is restarted, never on every run: the alternative is to interrupt managed
+# compilation for nothing on an already-current host.
+- name: Refresh the user managers whose credentials lack the device group
+  ansible.builtin.include_tasks: client_manager_refresh.yml
+  vars:
+    guildmaster_client_manager: "{{ item }}"
+    guildmaster_client_manager_state: restarted
+  # In check mode the grant has not changed the account yet, so a running
+  # manager whose process lacks the group is still reported as the restart the
+  # real grant would make. A manager that already holds the group would be left
+  # alone by the real run, so it is not reported. A stopped or absent manager
+  # is handled by the stopped-manager list below.
+  loop: >-
+    {{ guildmaster_client_managers.results
+       | selectattr('stale')
+       | union(guildmaster_client_managers.results
+               | rejectattr('account_member')
+               | selectattr('manager_running')
+               | rejectattr('manager_has_group')
+               | list if ansible_check_mode else [])
+       | list }}
+  loop_control:
+    label: "{{ item.user }}"
+
+# A stopped manager has no process to inspect. Starting it is the smallest
+# action that gives the admission services a manager, and only a lingering
+# account can keep one running, so linger decides. Linger state is never
+# changed here; the `user_linger` role owns it.
+- name: Start a stopped lingering user manager
+  ansible.builtin.include_tasks: client_manager_refresh.yml
+  vars:
+    guildmaster_client_manager: "{{ item }}"
+    guildmaster_client_manager_state: started
+  # A check-mode first grant has not changed the account yet, so a stopped
+  # manager is reported as the start the real run would make after the grant.
+  loop: >-
+    {{ (guildmaster_client_managers.results
+        | selectattr('account_member')
+        | union(guildmaster_client_managers.results
+                | rejectattr('account_member')
+                | list if ansible_check_mode else []))
+       | selectattr('linger_enabled')
+       | rejectattr('manager_running')
+       | selectattr('manager_active_state', 'in', ['inactive', 'failed'])
+       | list }}
+  loop_control:
+    label: "{{ item.user }}"

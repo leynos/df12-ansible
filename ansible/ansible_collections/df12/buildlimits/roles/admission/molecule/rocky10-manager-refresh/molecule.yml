@@ -1,0 +1,68 @@
+---
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+# systemd runs as PID 1 so that the owner has a real, lingering user manager
+# and the supervisor can create transient scopes. Rootless Podman cannot expose
+# CUSE, so a FIFO primed with tokens stands in for /dev/guild, as it does in
+# the package's own acceptance tests.
+#
+# The account uses identifiers outside the image's default 1000/1000 pair, so a
+# fixture that accidentally reads or writes the wrong account cannot pass by
+# accident. The manager is started before the account joins the device group,
+# which is the stale state this scenario exists to exercise.
+platforms:
+  # The podman driver uses the platform name as the container hostname, and the
+  # Makefile's generated suffix can reach 40 characters, so the prefix stays
+  # short enough for one 63-character DNS label.
+  - name: admission-mgr-refresh-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10-ubi-init
+    pre_build_image: true
+    command: /usr/sbin/init
+    systemd: always
+    extra_opts:
+      - --tmpfs=/run:rw
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../../../../roles
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}-${MOLECULE_SCENARIO_NAME}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible

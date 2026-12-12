@@ -1,0 +1,35 @@
+# serializer version: 1
+# name: test_provider_preserves_unmanaged_extra_fields
+  dict({
+    'custom': dict({
+      'nested': list([
+        'value',
+      ]),
+    }),
+    'models': list([
+    ]),
+    'name': 'local',
+    'optional': None,
+    'timeout': 60,
+  })
+# ---
+# name: test_provider_retains_model_limits_and_false_options
+  dict({
+    'models': list([
+      dict({
+        'context_limit': 131072,
+        'name': 'large',
+      }),
+      dict({
+        'name': 'unknown',
+      }),
+      dict({
+        'context_limit': 0,
+        'name': 'zero',
+      }),
+    ]),
+    'name': 'local',
+    'requires_auth': False,
+    'supports_streaming': False,
+  })
+# ---

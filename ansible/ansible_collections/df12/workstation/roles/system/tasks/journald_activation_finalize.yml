@@ -1,0 +1,55 @@
+---
+# A failed post-restart state is an activation failure; the marker stays, so a
+# later run retries. Inactive is accepted as an operator stop that raced the
+# restart.
+- name: Require the restarted systemd-journald not to be failed
+  ansible.builtin.assert:
+    that:
+      - system_journald_restarted_state_value | default('') != 'failed'
+    fail_msg: >-
+      [system-journald-restart-failed] systemd-journald reported
+      '{{ system_journald_restarted_state_value | default('') }}'
+      after the retention restart; the pending marker remains, so the next
+      run retries. A unit the operator stopped is left stopped.
+    quiet: true
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'active'
+
+- name: Require the started systemd-journald to be active
+  ansible.builtin.assert:
+    that:
+      - system_journald_recovered_state_value | default('') == 'active'
+    fail_msg: >-
+      [system-journald-recovery-failed] systemd-journald reported
+      '{{ system_journald_recovered_state_value | default('') }}'
+      after the recovery start; the pending marker remains, so the next run
+      retries. Run 'systemctl start systemd-journald.service' and confirm it
+      is active.
+    quiet: true
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_service_state == 'failed'
+
+- name: Record the journald restart
+  ansible.builtin.file:
+    path: "{{ system_journald_restart_stamp }}"
+    state: touch
+    mode: "0600"
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_activation_confirmed | default(false) | bool
+
+# Clear the retry marker only after the same confirmed activation. If the
+# stamp write fails, the marker remains and the next run retries.
+- name: Clear the pending journald activation
+  ansible.builtin.file:
+    path: "{{ system_journald_retry_marker }}"
+    state: absent
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - system_journald_activation_confirmed | default(false) | bool

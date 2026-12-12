@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Example Author
+  description: Fixture role for the pytest collection role harness.
+  license: MIT
+  min_ansible_version: "2.18"
+  galaxy_tags:
+    - testing
+    - harness
+dependencies: []

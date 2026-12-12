@@ -1,0 +1,43 @@
+# serializer version: 1
+# name: test_invalid_status_documents_fail_before_process_checks[cache-mode]
+  'The supervisor reports cache mode direct, expected sccache.'
+# ---
+# name: test_invalid_status_documents_fail_before_process_checks[incomplete]
+  'build-limits-status status output is incomplete; missing required field(s): cache_mode.'
+# ---
+# name: test_invalid_status_documents_fail_before_process_checks[malformed]
+  'build-limits-status status output is not valid JSON. stdout={not-json stderr=status diagnostic stderr'
+# ---
+# name: test_invalid_status_documents_fail_before_process_checks[non-mapping]
+  'build-limits-status status output must be a JSON object; received [].'
+# ---
+# name: test_invalid_status_documents_fail_before_process_checks[unhealthy]
+  '''
+  The supervisor reports unhealthy status: {
+      "cache_mode": "sccache",
+      "healthy": false
+  }. See journalctl --user --unit buildlimits-supervisor.service.
+  '''
+# ---
+# name: test_supervisor_exit_during_credential_read_is_reported
+  dict({
+    'message': '''
+      The supervisor credentials could not be read during verification.
+      Read error: file not found: /proc/<supervisor-pid>/status.
+      Current service properties:
+      ActiveState=active
+      SubState=running
+      Result=success
+      ExecMainStatus=0
+      MainPID=<supervisor-pid>
+      NRestarts=0
+      Service command stderr: none reported
+      Compare the read error with the service properties and journal to
+      determine whether the supervisor exited during verification or the
+      credential file could not be read for another reason.
+      See journalctl --user --unit buildlimits-supervisor.service.
+      buildlimits-supervisor: could not open /run/guild-fixture
+    ''',
+    'read_error': 'file not found: /proc/<supervisor-pid>/status',
+  })
+# ---

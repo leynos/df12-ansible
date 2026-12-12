@@ -1,0 +1,13 @@
+# serializer version: 1
+# name: test_summary_renders_the_journal_and_creates_its_directory
+  '''
+  ### Resolved toolchain
+  
+  - `molecule`: fingerprint `<FINGERPRINT>`, <COUNT> packages, lock `unrecorded`, extra `none`
+  
+  ### Lock freshness
+  
+  - `<PROJECT>/stale`: manifest 0.0.0 drifted lock 0.0.0
+  
+  '''
+# ---

@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+#
+# playwright-mcp-podman — launch the Playwright Model Context Protocol (MCP)
+# server inside a rootless Podman container with a clean stdout stream.
+#
+# Why this script exists
+# ----------------------
+# The stdio MCP transport multiplexes the protocol over the child process's
+# stdin/stdout. Any stray byte on stdout (an `npm` progress bar, a `podman
+# pull` layer line, a `playwright install` download meter) corrupts the
+# handshake. This wrapper performs every noisy bootstrap step with its output
+# redirected to stderr (`1>&2`), then `exec`s the MCP server so it inherits a
+# pristine stdout.
+#
+# It uses the generic Playwright image plus a persistent mounted npm project
+# (rather than the official `mcr.microsoft.com/playwright/mcp` image) so the
+# exact `@playwright/mcp` build and its matching browser revision can be
+# refreshed independently, and so Firefox and WebKit remain installable. To use
+# the official image instead, point PW_MCP_IMAGE at it and set
+# PW_MCP_PACKAGE='' so the wrapper skips the npm install step.
+#
+# Tunables (all optional; sensible defaults below)
+# ------------------------------------------------
+#   PW_MCP_IMAGE      Container image (default: mcr.microsoft.com/playwright:latest)
+#   PW_MCP_PACKAGE    npm spec to install (default: @playwright/mcp@latest)
+#   PW_MCP_BROWSER    Browser to drive: chromium|firefox|webkit (default: chromium)
+#   PW_MCP_STATE_DIR  Host state root (default: $HOME/.local/state/playwright)
+#   PW_PROFILE_MODE   isolated|persistent (default: isolated)
+#   PW_MCP_CAPS       Extra capabilities. Upstream accepts only the documented
+#                     values: vision, pdf, devtools (comma-separated). Unset by
+#                     default.
+#
+# All wrapper arguments are forwarded to the MCP server verbatim.
+
+set -Eeuo pipefail
+
+# Log the line number and exit code of any failing command before the script
+# exits under `set -Eeuo pipefail`, so operators can identify the failure
+# boundary without re-running with `bash -x`. The ERR trap fires before the EXIT
+# trap, so the failing command is recorded before the lock descriptor is closed.
+# shellcheck disable=SC2154  # `rc` is assigned by `rc=$?` in this same trap body.
+trap 'rc=$?; log "command failed at line ${LINENO} with exit code ${rc}"; exit "${rc}"' ERR
+
+readonly IMAGE="${PW_MCP_IMAGE:-mcr.microsoft.com/playwright:latest}"
+# Use `-` (not `:-`) so an explicitly empty PW_MCP_PACKAGE is honoured: that is
+# the documented way to skip the npm bootstrap and use a pre-baked MCP image's
+# own entrypoint. Only an unset variable falls back to the default spec.
+readonly PACKAGE="${PW_MCP_PACKAGE-@playwright/mcp@latest}"
+readonly BROWSER="${PW_MCP_BROWSER:-chromium}"
+readonly STATE_DIR="${PW_MCP_STATE_DIR:-${HOME}/.local/state/playwright}"
+readonly PROFILE_MODE="${PW_PROFILE_MODE:-isolated}"
+
+case "${BROWSER}" in
+  chromium | firefox | webkit) ;;
+  *)
+    printf 'playwright-mcp-podman: unsupported PW_MCP_BROWSER %q (expected chromium, firefox, or webkit)\n' "${BROWSER}" 1>&2
+    exit 64
+    ;;
+esac
+
+case "${PROFILE_MODE}" in
+  isolated | persistent) ;;
+  *)
+    printf 'playwright-mcp-podman: unsupported PW_PROFILE_MODE %q (expected isolated or persistent)\n' "${PROFILE_MODE}" 1>&2
+    exit 64
+    ;;
+esac
+
+readonly CACHE_DIR="${STATE_DIR}/cache"
+readonly WORK_DIR="${STATE_DIR}/work"
+readonly OUTPUT_DIR="${STATE_DIR}/output"
+readonly PROFILE_DIR="${STATE_DIR}/profile"
+readonly LOCK_FILE="${STATE_DIR}/bootstrap.lock"
+
+# Emit a timestamped diagnostic line to stderr only. The bootstrap is otherwise
+# opaque (image pulls, npm/playwright installs, lock contention); these markers
+# let operators see each decision point and failure boundary in the MCP client
+# logs without ever touching the stdio stdout stream the protocol rides on.
+log() { printf '%s [playwright-mcp-podman] %s\n' "$(date -u +%H:%M:%S)" "$*" 1>&2; }
+
+# Emit a timestamped completion line that includes elapsed seconds. This lets
+# operators distinguish a slow-but-successful bootstrap (a cold image pull or a
+# fresh browser install) from a hang or a failure.
+# Usage: log_elapsed <start_epoch_s> <operation>
+log_elapsed() {
+  local elapsed=$(( $(date -u +%s) - $1 ))
+  log "${2} completed in ${elapsed}s"
+}
+
+# Ensure the mount sources exist. `install -d` is idempotent.
+install -d "${CACHE_DIR}/ms-playwright" \
+           "${CACHE_DIR}/npm" \
+           "${WORK_DIR}" \
+           "${OUTPUT_DIR}" \
+           "${PROFILE_DIR}" 1>&2
+
+# Narrow, SELinux-relabelled (`:z`) mounts shared between the bootstrap and the
+# serve step. Never mount the whole home directory.
+common_mounts=(
+  --init
+  --ipc=host
+  # Share the host network namespace so the browser can reach development
+  # services bound on the managed host (for example http://localhost:3000).
+  # Without it `localhost` resolves inside the container and local-app
+  # automation breaks. Every prior inline Playwright config passed this.
+  --network=host
+  -e "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright"
+  -e "PLAYWRIGHT_SKIP_BROWSER_GC=1"
+  -v "${CACHE_DIR}/ms-playwright:/ms-playwright:z"
+  -v "${CACHE_DIR}/npm:/root/.npm:z"
+  -v "${WORK_DIR}:/work:z"
+  -v "${OUTPUT_DIR}:/output:z"
+  -w /work
+)
+
+# Serialise the bootstrap across concurrent MCP sessions. Several clients can
+# launch this wrapper at once; an exclusive lock around the image pull and the
+# npm/playwright install stops their writes to the shared image store and
+# ${WORK_DIR} project from interleaving and corrupting the warm caches. The
+# lock is held only for the mutating bootstrap, then released before the serve
+# exec so independent sessions can run in parallel.
+log "acquiring exclusive bootstrap lock at ${LOCK_FILE}"
+exec {lock_fd}>"${LOCK_FILE}"
+flock "${lock_fd}"
+log "bootstrap lock acquired"
+# Release the lock and close the descriptor on any exit, so a bootstrap failure
+# under `set -Eeuo pipefail` cannot leave the lock acquired and wedge concurrent
+# sessions. `2>/dev/null` swallows the benign "bad file descriptor" noise when
+# the early release below has already closed the descriptor before EXIT fires.
+trap 'flock -u "${lock_fd}" 2>/dev/null; exec {lock_fd}>&-' EXIT
+
+# Pre-pull the image so the layer-download chatter never reaches stdout. Skip
+# the pull when the image is already cached so startup still works when the
+# registry is unreachable (offline, rate-limited, or air-gapped).
+if ! podman image exists "${IMAGE}"; then
+  log "image ${IMAGE} not cached; pulling"
+  _t=$(date -u +%s)
+  podman pull "${IMAGE}" 1>&2
+  log_elapsed "${_t}" "image pull"
+else
+  log "image ${IMAGE} already cached; skipping pull"
+fi
+
+# Bootstrap the npm project and the matching browser revision, all on stderr.
+# The mounted /work project persists between runs, so this is a fast no-op once
+# warm. Skipping the install when PW_MCP_PACKAGE is empty supports the official
+# pre-baked MCP image.
+#
+# Pass PACKAGE and BROWSER as positional parameters ($1/$2) to the inner shell
+# rather than interpolating them into the command string. A crafted
+# PW_MCP_PACKAGE or PW_MCP_BROWSER (for example `x; rm -rf ~`) would otherwise
+# break out of the `npm install`/`playwright install` words and run arbitrary
+# commands inside the container. The single-quoted script is deliberate: the
+# `$1`/`$2` references must expand in the inner bash, not in this wrapper.
+if [[ -n "${PACKAGE}" ]]; then
+  log "installing ${PACKAGE} and the ${BROWSER} browser revision"
+  _t=$(date -u +%s)
+  # shellcheck disable=SC2016
+  podman run --rm "${common_mounts[@]}" "${IMAGE}" bash -lc 'npm install --no-fund --no-audit "$1" && npx --yes playwright install "$2"' bash "${PACKAGE}" "${BROWSER}" 1>&2
+  log_elapsed "${_t}" "npm/playwright install"
+fi
+
+# Bootstrap mutations are complete; drop the lock and close the descriptor so
+# the serve step (and other sessions) are not blocked on it.
+log "bootstrap complete; releasing lock"
+flock -u "${lock_fd}"
+exec {lock_fd}>&-
+trap - EXIT
+
+# Assemble the serve command. Default to isolated browsing; the persistent
+# escape hatch mounts a writable profile directory.
+serve_args=(
+  --headless
+  --no-sandbox
+  --browser "${BROWSER}"
+  --output-dir /output
+)
+if [[ "${PROFILE_MODE}" == "persistent" ]]; then
+  common_mounts+=(-v "${PROFILE_DIR}:/profile:z")
+  serve_args+=(--user-data-dir /profile)
+else
+  serve_args+=(--isolated)
+fi
+if [[ -n "${PW_MCP_CAPS:-}" ]]; then
+  serve_args+=(--caps "${PW_MCP_CAPS}")
+fi
+
+# Hand control to the MCP server with a clean stdout. `-i` keeps stdin open for
+# the stdio transport; `exec` replaces this shell so signals reach Podman. With
+# a package spec we launch it through `npx`; with an empty PW_MCP_PACKAGE we run
+# the pre-baked image's own entrypoint, passing only the serve arguments.
+log "starting Playwright MCP server (browser=${BROWSER}, profile=${PROFILE_MODE})"
+if [[ -n "${PACKAGE}" ]]; then
+  exec podman run --rm -i "${common_mounts[@]}" "${IMAGE}" \
+    npx --yes "${PACKAGE}" "${serve_args[@]}" "$@"
+else
+  exec podman run --rm -i "${common_mounts[@]}" "${IMAGE}" \
+    "${serve_args[@]}" "$@"
+fi

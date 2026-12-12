@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+# Settings for build-limits-supervisor. Socket paths default to
+# $XDG_RUNTIME_DIR/buildlimits.
+device = "{{ admission_device }}"
+slots = {{ admission_slots | int }}
+compilers_slice = "{{ admission_compilers_slice }}"
+cancel_grace_seconds = {{ admission_cancel_grace_seconds | int }}
+drain_timeout_seconds = {{ admission_drain_timeout_seconds | int }}
+cache_mode = "{{ admission_cache_mode }}"
+cache_recovery = "{{ admission_cache_recovery }}"
+{% if admission_cache_outcomes %}
+cache_outcomes = "{{ admission_cache_outcomes }}"
+{% endif %}
+{% if admission_cache_outcomes == 'record' %}
+# Retention policy shared with build-limits-outcome-archive. Age is in days.
+# The byte budget counts logical uncompressed bytes, including headers and row
+# newlines, across active, sealed and archived history; XZ physical bytes are
+# reported but never compared with it. Oldest history is evicted first.
+# max_records = 0 means no count cap in segmented mode. Headroom is temporary
+# replacement space outside the retained byte budget.
+cache_outcomes_max_age_days = {{ admission_cache_outcomes_max_age_days | int }}
+cache_outcomes_max_bytes = {{ admission_cache_outcomes_max_bytes | int }}
+cache_outcomes_max_records = {{ admission_cache_outcomes_max_records | int }}
+cache_outcomes_archive_headroom_bytes = {{ admission_cache_outcomes_archive_headroom_bytes | int }}
+cache_outcomes_archive_preset = {{ admission_cache_outcomes_archive_preset | int }}
+{% endif %}
+# recovery_marker is deliberately unset: its default is the same
+# %t/buildlimits/cache-recovery path the cache unit's condition names, so a
+# second copy here could only drift from it.
+sccache_executable = "{{ admission_sccache }}"
+sccache_unit = "buildlimits-sccache.service"

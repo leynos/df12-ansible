@@ -1,0 +1,46 @@
+---
+# The pin is validated and the package installed before the old commands are
+# touched, so a rejected pin or a failed install leaves the previous sysdoctor
+# working.
+- name: Provide the pinned sysdoctor package
+  ansible.builtin.import_tasks: sysdoctor.yml
+
+- name: Ensure user-local diagnostic command directory exists
+  ansible.builtin.file:
+    path: "{{ lody_diagnostics_bin_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Install preserved Lody diagnostic commands
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ lody_diagnostics_bin_dir }}/{{ item }}"
+    mode: '0755'
+  loop:
+    - lody-session-tree
+    - lody-session-report
+
+- name: Install the private Lody diagnostic modules
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ lody_diagnostics_bin_dir }}/{{ item }}"
+    mode: '0644'
+  loop:
+    - lody_session_report_classify.py
+    - lody_session_report_cli.py
+    - lody_session_report_evidence.py
+    - lody_session_report_history.py
+    - lody_session_report_index.py
+    - lody_session_report_inventory.py
+    - lody_session_report_lody.py
+    - lody_session_report_logs.py
+    - lody_session_report_merge.py
+    - lody_session_report_render.py
+    - lody_session_report_transcript.py
+    - lody_session_report_turns.py
+    - lody_session_tree_cli.py
+    - lody_session_tree_labels.py
+    - lody_session_tree_lody.py
+    - lody_session_tree_procs.py
+    - lody_session_tree_session.py
+    - lody_session_tree_transcript.py

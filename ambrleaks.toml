@@ -1,0 +1,17 @@
+[allowlist]
+# Stable public endpoints are fixture data, not credentials. Keep this narrow
+# so the snapshot scanner continues to reject every other URL.
+values = [
+  "^https://mcp\\.deepwiki\\.com/mcp$",
+  "^https://operator\\.example/mcp$",
+  # The path scanner reports only this stable tail of the dynamic home path.
+  "^/\\.local/bin/codegraph-mcp$",
+  # The tool reference tells agents to invoke this managed PATH entry when a
+  # launcher does not inherit the managed PATH; it is documentation, not host
+  # data.
+  "^/\\.local/bin/mbake$",
+  # The CodeGraph unit snapshot pins the daemon's deterministic
+  # Environment=PATH; these system directories are identical on every host.
+  "^/usr/local/bin$",
+  "^/usr/local/sbin$",
+]

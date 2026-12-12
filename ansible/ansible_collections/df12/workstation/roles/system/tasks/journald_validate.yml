@@ -1,0 +1,72 @@
+---
+# journald parses size limits only at start-up, so a bad value would otherwise
+# leave a managed drop-in on disk that the daemon cannot read. Reject anything
+# outside the documented grammar before this role writes to /etc. The optional
+# suffix is a binary unit: K, M, G and T are powers of 1024.
+- name: Validate the journald retention sizes
+  ansible.builtin.assert:
+    that:
+      - item.value is string
+      - item.value is match('\A[1-9][0-9]{0,4}[KMGT]?\Z')
+    fail_msg: >-
+      [system-journald-invalid-size] {{ item.name }} must be a positive decimal
+      size of at most five digits, with an optional K, M, G or T suffix; got
+      '{{ item.value }}'.
+    quiet: true
+  loop:
+    - name: system_journald_max_use
+      value: "{{ system_journald_max_use }}"
+    - name: system_journald_keep_free
+      value: "{{ system_journald_keep_free }}"
+    - name: system_journald_max_file_size
+      value: "{{ system_journald_max_file_size }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# systemd v257 raises an explicit SystemMaxUse to twice its 512 KiB minimum
+# file size, raises SystemMaxFileSize to 512 KiB, and caps a compact-mode file
+# at 4 GiB. Reject values it cannot honour rather than persisting limits that
+# differ from the effective ones.
+- name: Require journald sizes systemd can honour
+  ansible.builtin.assert:
+    that:
+      - (system_journald_max_use | human_to_bytes) >= 1024 * 1024
+      - (system_journald_max_file_size | human_to_bytes) >= 512 * 1024
+      - (system_journald_max_file_size | human_to_bytes) <= 4 * 1024 * 1024 * 1024
+    fail_msg: >-
+      [system-journald-invalid-size] system_journald_max_use must be at least
+      1M and system_journald_max_file_size must be between 512K and 4G;
+      systemd raises smaller values to those bounds and caps a compact-mode
+      file at 4 GiB, so the persisted limits would not be the effective ones.
+    quiet: true
+
+# journald v257 raises SystemMaxUse to twice SystemMaxFileSize when the file
+# size is set and the total is larger. A smaller requested budget would be
+# silently replaced, so compare the converted byte values before any write.
+- name: Require the journald size budget to cover twice the file size
+  ansible.builtin.assert:
+    that:
+      - >-
+        (system_journald_max_use | human_to_bytes) >=
+        2 * (system_journald_max_file_size | human_to_bytes)
+    fail_msg: >-
+      [system-journald-invalid-size] system_journald_max_use
+      ({{ system_journald_max_use }}) must be at least twice
+      system_journald_max_file_size ({{ system_journald_max_file_size }});
+      journald raises SystemMaxUse to twice the file size otherwise.
+    quiet: true
+
+# The file count is an integer, not a size. The stock count of 100 files is
+# ample for the 32 GiB budget, but an operator lowering it can vacuum archived
+# history long before the size budget is reached.
+- name: Validate the journald file-count limit
+  ansible.builtin.assert:
+    that:
+      - system_journald_max_files is integer
+      - system_journald_max_files >= 1
+      - system_journald_max_files <= 100000
+    fail_msg: >-
+      [system-journald-invalid-file-count] system_journald_max_files must be
+      an integer from 1 to 100000; got {{ system_journald_max_files }}. Pass a
+      typed integer, for example -e '{"system_journald_max_files": 100}'.
+    quiet: true

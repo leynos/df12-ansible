@@ -1,0 +1,30 @@
+---
+argument_specs:
+  main:
+    short_description: Install the Lody session commands and the sysdoctor diagnostics
+    description:
+      - Copies the bundled Lody session commands and their helper modules into
+        C(~/.local/bin) of the account the play runs as.
+      - Installs C(sysdoctor), with C(sysdoctor-buildlimits) and
+        C(sysdoctor-cargo-cache), as a user-scoped uv tool from one pinned
+        commit of its own repository, then removes the copies of the tool that
+        earlier runs placed in C(~/.local/bin).
+    options:
+      lody_diagnostics_home:
+        type: path
+        description: The managed user's home directory.
+      lody_diagnostics_bin_dir:
+        type: path
+        description: Directory that receives the commands, normally C(~/.local/bin).
+      lody_diagnostics_sysdoctor_repository:
+        type: str
+        default: https://github.com/leynos/sysdoctor
+        description: The Git repository that sysdoctor is installed from.
+      lody_diagnostics_sysdoctor_rev:
+        type: str
+        default: 5c2e6f56e23bd8e27459a07c22377a70f2921524
+        description:
+          - The full 40-digit lower-case commit to install; the role's one pin.
+            The schema repeats the default because the role contract requires
+            every default to be declared; a test holds the two equal.
+          - Changing it replaces the installed tool with that commit.

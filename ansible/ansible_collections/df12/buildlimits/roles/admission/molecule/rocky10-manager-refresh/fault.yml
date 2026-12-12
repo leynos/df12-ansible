@@ -1,0 +1,28 @@
+---
+# Run by verify.yml as `timeout 180 ansible-playbook ... fault.yml`. It points
+# the production client entry point at a frozen proc root whose stale manager
+# process can never be replaced, so the readiness proof must fail within its
+# configured bound. Keeping it in its own playbook lets the verifier impose an
+# independent deadline: a role that waited forever would be killed and reported
+# as a deadline expiry rather than hanging the scenario.
+- name: Refresh a manager whose replacement the scenario can never observe
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    guildmaster_clients:
+      - builder
+    guildmaster_activate: true
+    guildmaster_client_manager_timeout: 1
+    guildmaster_drain_user_units: []
+    guildmaster_analysis_roots:
+      proc_root: "{{ admission_mgr_fault_proc_root }}"
+      linger_root: /var/lib/systemd/linger
+      runtime_root: /run/user
+
+  tasks:
+    - name: Run the production client entry point
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients

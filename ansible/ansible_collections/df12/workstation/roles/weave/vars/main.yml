@@ -1,0 +1,31 @@
+---
+# The managed user-wide enrolment block. The marker must differ from the
+# legacy `weave merge driver` marker: the role removes that legacy block on
+# every converge, so sharing it would delete and rewrite the enrolment each
+# time.
+weave_global_attributes_marker: "# {mark} ANSIBLE MANAGED BLOCK - weave user-wide enrolment"
+
+# Extensions that must never be enrolled user-wide, compared case-insensitively.
+# Data, Markdown and lock files stay a reviewed per-repository decision
+# (ADR 011); this is role policy rather than an operator default, so it lives
+# in vars rather than defaults.
+weave_global_merge_refused_extensions:
+  - csv
+  - json
+  - json5
+  - jsonc
+  - lock
+  - markdown
+  - md
+  - mdx
+  - toml
+  - xml
+  - yaml
+  - yml
+
+# Scratch file stem for the post-converge enrolment probe. Each enrolled
+# extension is checked as `<stem>.<extension>` in an attribute-free repository.
+weave_enrolment_probe_stem: weave-enrolment-probe
+
+# The canonical driver executable the rust_crates role installs and verifies.
+weave_driver_path: "{{ ansible_env.HOME }}/.cargo/bin/weave-driver"

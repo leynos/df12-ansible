@@ -1,0 +1,97 @@
+---
+- name: Converge goose role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    ansible_user_id: root
+    goose_python_dependencies_become: false
+    goose_hints_content: |
+      Read AGENTS.md before making changes.
+      Prefer Makefile targets over raw commands.
+    goose_extensions:
+      - name: context_pack
+        type: stdio
+        cmd: context-pack-mcp
+        args:
+          - --stdio
+        envs:
+          CONTEXT_PACK_ROOT: /tmp/context
+        timeout: 300
+        no_log: false
+      - name: deepwiki
+        type: streamable_http
+        uri: https://mcp.deepwiki.com/mcp
+        headers:
+          X-Molecule-Test: goose-deepwiki
+        no_log: false
+      - name: firecrawl
+        type: stdio
+        cmd: firecrawl-mcp
+        envs:
+          FIRECRAWL_API_KEY: fake-firecrawl-key
+        no_log: false
+    goose_plugins:
+      - name: goose-quality-gate
+        description: Run the repository quality gate when a session ends.
+        hooks:
+          - event: SessionEnd
+            command: post-turn-quality-stop-hook
+            timeout: 600
+        no_log: false
+    goose_recipes:
+      - name: wyvern
+        description: Investigate and resolve repository issues.
+        instructions: Read AGENTS.md before changing code.
+        no_log: false
+      - name: scribe
+        description: Maintain repository documentation.
+        instructions: Keep the documentation current.
+        no_log: false
+    goose_skills:
+      - name: Repo reviewer
+        description: Review repository changes.
+        body: Read AGENTS.md before reviewing.
+        extra_files:
+          references/checklist.md: |
+            Check tests and docs.
+    goose_custom_providers:
+      - name: deepseek
+        engine: anthropic
+        display_name: DeepSeek
+        description: DeepSeek Anthropic-compatible endpoint.
+        api_key_env: DEEPSEEK_API_KEY
+        base_url: https://api.deepseek.com/anthropic
+        models:
+          - name: deepseek-v4-pro
+            context_limit: 131072
+          - name: "deepseek-v4-pro[1m]"
+            context_limit: 1000000
+          - name: deepseek-v4-flash
+            context_limit: 131072
+      - name: openrouter
+        engine: openai
+        display_name: OpenRouter
+        description: OpenRouter OpenAI-compatible endpoint.
+        api_key_env: OPENROUTER_API_KEY
+        base_url: https://openrouter.ai/api/v1
+        models:
+          - name: minimax/minimax-m3
+          - name: nvidia/nemotron-3-ultra-550b-a55b
+    goose_secrets:
+      - name: DEEPSEEK_API_KEY
+        value: fake-deepseek-token
+        no_log: false
+      - name: OPENROUTER_API_KEY
+        value: fake-openrouter-token
+        no_log: false
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  roles:
+    - role: df12.agent_configs.goose

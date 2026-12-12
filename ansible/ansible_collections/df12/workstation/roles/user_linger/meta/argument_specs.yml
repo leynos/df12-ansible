@@ -1,0 +1,13 @@
+---
+argument_specs:
+  main:
+    short_description: Enable systemd lingering for one account
+    description:
+      - Runs C(loginctl enable-linger) for the account, so its user manager and
+        user services keep running without an open login session.
+      - Skips the command when C(/var/lib/systemd/linger/<user>) already exists.
+    options:
+      user_linger_user:
+        type: str
+        required: true
+        description: The login name of the account that should linger.

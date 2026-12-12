@@ -1,0 +1,28 @@
+---
+# present hands the settings to admission; absent gives them back.
+handover_state: present
+
+# Where the values from before the first takeover are recorded.
+handover_record: >-
+  {{ ansible_env.HOME }}/.local/state/buildlimits/wrapper-handover.json
+
+# Settings in existing TOML and JSON files, as the compiler_wrappers module
+# takes them: path, format (toml or json), key, value and optional replaceable.
+handover_settings: []
+
+# Variables for the role-owned environment files below.
+handover_environment: {}
+
+# Files the role owns outright, written when present and removed when absent.
+# Each has a path and a format: environment_d for systemd's environment.d, or
+# shell for a POSIX shell fragment.
+handover_environment_files: []
+
+# The systemctl that reloads the user manager after an environment_d file
+# changes. Tests point it at a recorder, so they never reload a real manager.
+handover_systemctl: systemctl
+
+# Marks a user-manager reload that is owed but has not yet succeeded. It is
+# written before an environment_d file changes, so a run after a failed write
+# or reload retries the reload even though no file changes.
+handover_reload_marker: "{{ handover_record | dirname }}/handover-reload-pending"

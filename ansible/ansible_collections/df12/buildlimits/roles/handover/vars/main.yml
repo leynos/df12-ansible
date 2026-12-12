@@ -1,0 +1,30 @@
+---
+# Whether writing or removing the environment_d files is about to change one,
+# judged from their checksums against the rendered template.
+handover_environment_d_will_change: >-
+  {%- set ns = namespace(changed=false) -%}
+  {%- for found in handover_environment_d_before.results | default([]) -%}
+  {%- if handover_state == 'absent' -%}
+  {%- set ns.changed = ns.changed or found.stat.exists -%}
+  {%- else -%}
+  {%- set rendered = lookup('ansible.builtin.template', 'environment.j2',
+        template_vars={'item': found.item}) -%}
+  {%- set ns.changed = ns.changed or not found.stat.exists
+        or found.stat.checksum | default('') != rendered | hash('sha1') -%}
+  {%- endif -%}
+  {%- endfor -%}
+  {{ ns.changed }}
+
+# Whether this run wrote or removed an environment_d file.
+handover_environment_d_changed: >-
+  {{ ((handover_environment_written.results | default([]))
+      + (handover_environment_removed.results | default([])))
+     | selectattr('changed', 'defined') | selectattr('changed')
+     | selectattr('item.format', 'equalto', 'environment_d')
+     | list | length > 0 }}
+
+# Whether the user manager must reload: this run changed an environment_d
+# file, or an earlier run's reload has not yet succeeded.
+handover_reload_pending: >-
+  {{ (handover_environment_d_changed | bool)
+     or (handover_reload_owed.stat.exists | default(false)) }}

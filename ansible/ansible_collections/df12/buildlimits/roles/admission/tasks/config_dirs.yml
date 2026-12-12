@@ -1,0 +1,12 @@
+---
+# Both the archive units and the supervisor units live here. The archive units
+# are installed first, so this list is created by each of those includes; the
+# task is idempotent and a converged run reports no change.
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ admission_home }}/.config/buildlimits"
+    - "{{ admission_home }}/.config/systemd/user"

@@ -1,0 +1,26 @@
+INFO     rocky10 ➜ discovery: scenario test matrix: dependency, syntax, converge, verify
+INFO     rocky10 ➜ dependency: Executing
+WARNING  rocky10 ➜ dependency: Executed: 2 missing (Remove from test_sequence to suppress)
+INFO     rocky10 ➜ syntax: Executing
+INFO     rocky10 ➜ syntax: Executed: Successful
+INFO     rocky10 ➜ converge: Executing
+  ┌──────────────────────────────────────────────────────────────────────────────────
+  │ ansible-playbook --inventory /tmp/probe/eph/inventory
+  │   --skip-tags molecule-notest,notest
+  │   /tmp/probe/roles/ordinary/molecule/rocky10/converge.yml
+  │
+  │
+  │ PLAY [Converge the ordinary role]
+  │   **********************************************
+  │
+  │ TASK [Apply the ordinary role]
+  │   *************************************************
+  │ Monday 12 October 2026  10:46:02 +0200 (0:00:00.036)       0:00:00.036
+  │   ********
+  │ included: ordinary for profiling-probe-probe1
+  │
+  │ TASK [ordinary : Render the marker file]
+  │   ***************************************
+  │ Monday 12 October 2026  10:46:02 +0200 (0:00:00.027)       0:00:00.063
+  │   ********
+  │ changed: [profiling-probe-probe1]

@@ -1,0 +1,27 @@
+---
+- name: Prepare local checksummed infrastructure releases
+  ansible.builtin.import_playbook: ../rocky10/prepare.yml
+
+- name: Stage outdated infrastructure executables
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Write outdated installed tool versions
+      ansible.builtin.copy:
+        dest: "/usr/local/bin/{{ item.binary }}"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          printf '%s\n' '{{ item.output }}'
+      loop:
+        - binary: tflint
+          output: TFLint version 0.1.0
+        - binary: conftest
+          output: 'Conftest: 0.1.0'
+
+    - name: Record the prepared outdated installed tools
+      ansible.builtin.copy:
+        dest: /opt/infra-tools-fixture/expected-state
+        mode: '0644'
+        content: "outdated\n"

@@ -1,0 +1,70 @@
+---
+# Retire the user-scoped CodeGraph engine unit.
+#
+# The engine is now a system unit owned by `codegraph-engine.yml`, because
+# inotify watches are charged per UID and the owner's quota is the scarce one.
+# This entry point exists only to remove the unit ADR 008 introduced: a
+# user-scoped `codegraph-daemon.service` that would otherwise keep restarting
+# beside the system unit and keep the engine on the owner's quota.
+#
+# This file is imported by `main.yml`, where it runs as the owner. The dedicated
+# engine itself is a root entry point and is never reached from here.
+
+- name: Check the retired CodeGraph daemon user unit
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.config/systemd/user/codegraph-daemon.service"
+  register: agent_tools_codegraph_retired_unit
+  changed_when: false
+
+- name: Retire the CodeGraph daemon user unit
+  when:
+    - agent_tools_codegraph_retired_unit.stat.exists
+    - not ansible_check_mode
+  block:
+    - name: Stop and disable the retired CodeGraph daemon user unit
+      # Stop before removing the file so a running engine is not orphaned with
+      # no unit for the user manager to track.
+      ansible.builtin.systemd:
+        name: codegraph-daemon.service
+        scope: user
+        enabled: false
+        state: stopped
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      register: agent_tools_codegraph_retired_stop
+
+    - name: Remove the retired CodeGraph daemon user unit
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.config/systemd/user/codegraph-daemon.service"
+        state: absent
+      register: agent_tools_codegraph_retired_unit_removed
+
+    - name: Remove the retired CodeGraph daemon drop-in directory
+      # The resource policy now lives in the system unit's drop-in. Leaving the
+      # user drop-in behind would make a stale unit fragment look configured.
+      ansible.builtin.file:
+        path: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/codegraph-daemon.service.d
+        state: absent
+      register: agent_tools_codegraph_retired_dropin_removed
+
+    - name: Reload the user manager after retiring the CodeGraph daemon unit
+      ansible.builtin.systemd:
+        scope: user
+        daemon_reload: true
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      when: >-
+        agent_tools_codegraph_retired_unit_removed.changed or
+        agent_tools_codegraph_retired_dropin_removed.changed
+
+- name: Report the retired CodeGraph daemon decision
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      codegraph daemon retirement: host={{ inventory_hostname }}
+      retired_unit=codegraph-daemon.service
+      found={{ agent_tools_codegraph_retired_unit.stat.exists | string | lower }}
+      check_mode={{ ansible_check_mode | string | lower }}
+      outcome={% if not agent_tools_codegraph_retired_unit.stat.exists %}absent{%
+        elif ansible_check_mode %}would-retire{%
+        elif agent_tools_codegraph_retired_stop.changed | default(false)
+      %}stopped-and-removed{% else %}removed{% endif %}

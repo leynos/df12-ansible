@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Options for guildmaster.service. A change takes effect when the service
+# restarts, which the guildmaster role does only after
+# draining the pool.
+GUILDMASTER_OPTS="--tokens={{ guildmaster_tokens }}"

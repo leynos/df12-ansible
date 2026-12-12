@@ -1,0 +1,5 @@
+---
+# Example site variables for examples/site.yml. A site keeps its own values in its
+# own repository and passes them to the roles as role arguments, as the playbook
+# does below; the roles read no site variable themselves.
+example_owner_user: example

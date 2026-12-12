@@ -1,0 +1,29 @@
+---
+- name: Converge coderabbit_cli
+  hosts: all
+  gather_facts: false
+
+  vars:
+    coderabbit_cli_user: root
+    coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+    coderabbit_cli_api_key: molecule-coderabbit-token
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+    - name: Gather minimal facts for CodeRabbit CLI privilege diagnostics
+      ansible.builtin.setup:
+        gather_subset:
+          - min
+
+    - name: Report CodeRabbit CLI auth privilege context
+      ansible.builtin.debug:
+        msg:
+          ansible_user_id: "{{ ansible_user_id }}"
+          coderabbit_cli_user: "{{ coderabbit_cli_user }}"
+          auth_escalation_needed: "{{ ansible_user_id != coderabbit_cli_user }}"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

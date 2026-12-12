@@ -1,0 +1,123 @@
+---
+argument_specs:
+  main:
+    short_description: Install uv and the managed uv tools
+    description:
+      - Installs a pinned, checksummed uv release for the account the play runs
+        as, then installs the listed uv tools, the post-turn quality stop hook
+        pinned to one commit, and the man pages of the tools it is told to link.
+      - The role installs no tools unless the caller supplies the list.
+    options:
+      uv_tools_uv_path:
+        type: str
+        description: The uv executable the role installs and then invokes. Defaults
+          to C(.local/bin/uv) under the account's home directory.
+      uv_tools_man1_dir:
+        type: str
+        description: The directory that receives tool man pages. Defaults to C(man/man1)
+          under C(XDG_DATA_HOME), or C(~/.local/share) when that is unset.
+      uv_tools_uv_version:
+        type: str
+        default: 0.11.21
+        description: The pinned uv release. Bump it deliberately and refresh the
+          checksums from each asset's published C(.sha256).
+      uv_tools_uv_target_map:
+        type: dict
+        default:
+          x86_64: x86_64-unknown-linux-gnu
+          aarch64: aarch64-unknown-linux-gnu
+        description: Maps the host architecture to the Rust target triple that names
+          the release artefact.
+      uv_tools_uv_target:
+        type: str
+        description: The target triple for this host, empty when the architecture
+          has no pinned build. Looked up in C(uv_tools_uv_target_map).
+      uv_tools_uv_archive:
+        type: str
+        description: The uv archive file name, built from the target triple.
+      uv_tools_uv_checksums:
+        type: dict
+        default:
+          x86_64-unknown-linux-gnu: sha256:8c88519b0ef0af9801fcdee419bbb12116bd9e6b18e162ae093c932d8b264050
+          aarch64-unknown-linux-gnu: sha256:88e800834007cc5efd4675f166eb2a51e7e3ad19876d85fa8805a6fb5c922397
+        description: Checksums of the pinned uv archives, keyed by target triple.
+      uv_tools_uv_checksum:
+        type: str
+        description: The checksum for this host's archive. Looked up in C(uv_tools_uv_checksums).
+      uv_tools_uv_download_url:
+        type: str
+        description: The uv archive URL, built from the version and archive name.
+      uv_tools_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      uv_tools_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      uv_tools_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.
+      uv_tools_tools:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - The uv tools to install, in one batched call. Entries stay floating,
+            so a refresh accepts user updates.
+        options:
+          name:
+            type: str
+            required: true
+            description: The package to install, as uv names it.
+          with_executables_from:
+            type: list
+            elements: str
+            description: Packages whose executables are linked alongside the tool.
+          with_packages:
+            type: list
+            elements: str
+            description: Extra packages installed into the tool's environment.
+          version:
+            type: str
+            description: Exact package version, which makes the entry non-floating.
+          spec:
+            type: str
+            description: Explicit package spec passed to C(uv tool install).
+          python:
+            type: str
+            description: Python interpreter constraint for the tool's environment.
+          force:
+            type: bool
+            description: Pass C(--force) to C(uv tool install).
+          reinstall:
+            type: bool
+            description: Reinstall the tool even when it is installed.
+      uv_tools_legacy_receipt_names:
+        type: list
+        elements: str
+        default: []
+        description:
+          - Tool names whose uv receipts the role reads to find installs from a
+            Git source, or the superseded C(nixie) package. Those installs are
+            removed before the listed tools are installed.
+      uv_tools_man_page_tools:
+        type: list
+        elements: str
+        default: []
+        description:
+          - Tools whose manual pages are linked into C(uv_tools_man1_dir). A
+            destination that exists and is not a link is kept.
+      uv_tools_post_turn_hook_repository:
+        type: str
+        default: https://github.com/leynos/post-turn-quality-stop-hook
+        description: The Git repository the post-turn quality stop hook installs
+          from.
+      uv_tools_post_turn_hook_rev:
+        type: str
+        default: 1b2879b1f5e63137b8a26cd2030f1c28f6ae5be5
+        description: The full 40-digit commit of the hook's release tag. Pin the
+          commit, not the tag, because a tag can be moved upstream. Bump it
+          together with the identical role default; the role reinstalls the hook
+          on the next run after a bump.

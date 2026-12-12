@@ -1,0 +1,26 @@
+---
+# Install the Lody user service the way a pre-migration host has it: shared
+# storage off, so no mount guard yet. Plays as the owner because the role's
+# Lody tasks read `ansible_env.HOME` and drive `systemctl --user`.
+- name: Gather the owner's environment
+  ansible.builtin.setup:
+    gather_subset: [env]
+  become: true
+  become_user: "{{ agent_tools_fixture_owner_user }}"
+
+- name: Apply the Lody daemon tasks before shared storage exists
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: lody_daemon.yml
+    apply:
+      become: true
+      become_user: "{{ agent_tools_fixture_owner_user }}"
+  vars:
+    agent_tools_user: "{{ agent_tools_fixture_owner_user }}"
+    agent_tools_home: "{{ agent_tools_fixture_owner_home }}"
+    agent_tools_enable_lody: true
+    agent_tools_lody_auth_token: molecule-token
+    agent_tools_lody_shared_storage_enabled: false
+    agent_tools_systemd_user_environment:
+      XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"

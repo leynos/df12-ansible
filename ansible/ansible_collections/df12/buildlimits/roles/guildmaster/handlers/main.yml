@@ -1,0 +1,3 @@
+---
+- name: Restart guildmaster after draining
+  ansible.builtin.include_tasks: restart.yml

@@ -1,0 +1,140 @@
+---
+- name: Query Weave installation provenance at the canonical Cargo root
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+      - install
+      - --list
+      - --root
+      - "{{ ansible_env.HOME }}/.cargo"
+  check_mode: false
+  register: rust_crates_weave_installed_packages
+  changed_when: false
+
+- name: Inspect installed Weave executables
+  # Cargo metadata alone cannot detect a replaced or missing executable.
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/{{ 'weave' if item == 'weave-cli' else item }}"
+      - --version
+  loop:
+    - weave-cli
+    - weave-driver
+  register: rust_crates_weave_versions
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Report Weave crate install decision
+  # The source-aware guard below is a high-value decision boundary, so report
+  # its per-crate outcome at verbosity 1. The message repeats the install
+  # task's `when` verbatim, and shares `rust_crates_weave_install_pattern` with
+  # it, so the reported decision cannot drift from the executed one. It
+  # deliberately does not print the complete `cargo install --list` result.
+  ansible.builtin.debug:
+    msg: >-
+      Weave crate {{ item }} decision:
+      {{ (rust_crates_weave_installed_packages.stdout is not
+          regex(rust_crates_weave_install_pattern) or
+          (rust_crates_weave_binary_probe.rc | default(1)) != 0 or
+          (rust_crates_weave_binary_probe.stdout | default('') | trim) !=
+          rust_crates_weave_expected_version)
+         | ternary('install tagged Git source',
+                   'keep installed tagged Git source') }}
+    verbosity: 1
+  loop:
+    - weave-cli
+    - weave-driver
+  vars:
+    rust_crates_weave_install_pattern: >-
+      {{ '(?im)^' ~ item ~ ' v' ~ rust_crates_weave_version | replace('.', '[.]')
+         ~ ' [(]https://github[.]com/Ataraxy-Labs/weave([.]git)?[?]tag=v'
+         ~ rust_crates_weave_version | replace('.', '[.]')
+         ~ '#[0-9a-f]+[)]:$' }}
+    rust_crates_weave_binary_probe: >-
+      {{ rust_crates_weave_versions.results
+         | selectattr('item', 'equalto', item) | first }}
+    rust_crates_weave_expected_version: >-
+      {{ ('weave' if item == 'weave-cli' else item) ~ ' ' ~ rust_crates_weave_version }}
+
+- name: Install pinned Weave crates from GitHub
+  # Cargo can keep matching metadata after a binary is replaced. Force the
+  # reinstall only when source provenance or executable verification fails;
+  # otherwise Cargo may treat the matching package version as already present.
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+      - install
+      - --git
+      - https://github.com/Ataraxy-Labs/weave.git
+      - --tag
+      - "v{{ rust_crates_weave_version }}"
+      - --locked
+      - --force
+      - --root
+      - "{{ ansible_env.HOME }}/.cargo"
+      - "{{ item }}"
+  loop:
+    - weave-cli
+    - weave-driver
+  vars:
+    rust_crates_weave_install_pattern: >-
+      {{ '(?im)^' ~ item ~ ' v' ~ rust_crates_weave_version | replace('.', '[.]')
+         ~ ' [(]https://github[.]com/Ataraxy-Labs/weave([.]git)?[?]tag=v'
+         ~ rust_crates_weave_version | replace('.', '[.]')
+         ~ '#[0-9a-f]+[)]:$' }}
+    rust_crates_weave_binary_probe: >-
+      {{ rust_crates_weave_versions.results
+         | selectattr('item', 'equalto', item) | first }}
+    rust_crates_weave_expected_version: >-
+      {{ ('weave' if item == 'weave-cli' else item) ~ ' ' ~ rust_crates_weave_version }}
+  when: >-
+    rust_crates_weave_installed_packages.stdout is not
+    regex(rust_crates_weave_install_pattern) or
+    (rust_crates_weave_binary_probe.rc | default(1)) != 0 or
+    (rust_crates_weave_binary_probe.stdout | default('') | trim) !=
+    rust_crates_weave_expected_version
+  changed_when: true
+
+- name: Verify installed Weave executable versions
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/{{ item }}"
+      - --version
+  loop:
+    - weave
+    - weave-driver
+  register: rust_crates_weave_verified_version
+  changed_when: false
+  failed_when: >-
+    rust_crates_weave_verified_version.rc != 0
+    or (rust_crates_weave_verified_version.stdout | trim) != item ~ ' ' ~ rust_crates_weave_version
+  when: not ansible_check_mode
+
+- name: Verify the Weave check subcommand
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/weave"
+      - check
+      - --help
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Verify Weave versions on the managed PATH
+  # User-local shims precede Cargo in the managed shell and agent PATH.
+  # Report shadowing instead of deleting binaries this role does not own.
+  ansible.builtin.command:
+    argv:
+      - "{{ item }}"
+      - --version
+  environment:
+    PATH: "{{ ansible_env.HOME }}/.local/bin:{{ ansible_env.HOME }}/.cargo/bin:{{ ansible_env.PATH }}"
+  loop:
+    - weave
+    - weave-driver
+  register: rust_crates_weave_path_version
+  changed_when: false
+  failed_when: >-
+    (rust_crates_weave_path_version.rc | default(1)) != 0
+    or (rust_crates_weave_path_version.stdout | default('') | trim) != item ~ ' ' ~ rust_crates_weave_version
+  when: not ansible_check_mode

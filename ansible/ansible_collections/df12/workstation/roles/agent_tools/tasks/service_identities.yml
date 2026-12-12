@@ -1,0 +1,68 @@
+---
+# Dedicated CodeGraph engine identities.
+#
+# A root play runs this entry point before the `user` role, so the shared
+# `lody` group exists when the owner is added to it through
+# `user_supplementary_groups`. See `docs/adrs/adr-0016-codegraph-dedicated-user.md`
+# for why the engine's inotify watches must be charged to its own UID.
+#
+# The user, group, home and shell are fixed deployment constants in
+# `vars/main.yml` rather than role arguments: the systemd unit and the managed
+# launcher name the same values, so a play variable must not be able to split
+# them.
+- name: Create the shared Lody group
+  ansible.builtin.group:
+    name: "{{ agent_tools_codegraph_engine_group }}"
+    system: true
+    state: present
+
+# The shared group above is unconditional; the engine's own account exists only
+# while this role manages the engine. A hand-off keeps an existing account,
+# because the next supervisor runs the same unit as the same user.
+- name: Create the dedicated CodeGraph engine account
+  when: agent_tools_manage_codegraph_daemon | bool
+  block:
+    - name: Create the engine's primary group
+      ansible.builtin.group:
+        name: "{{ agent_tools_codegraph_engine_user }}"
+        system: true
+        state: present
+
+    # The primary group is the engine's own, so files it creates are not dropped
+    # into the shared group. `lody` is supplementary: it carries read access to the
+    # Lody data directory and connect access to the engine socket.
+    - name: Create the dedicated CodeGraph engine user
+      ansible.builtin.user:
+        name: "{{ agent_tools_codegraph_engine_user }}"
+        group: "{{ agent_tools_codegraph_engine_user }}"
+        groups:
+          - "{{ agent_tools_codegraph_engine_group }}"
+        append: true
+        system: true
+        create_home: true
+        home: "{{ agent_tools_codegraph_engine_home }}"
+        shell: /sbin/nologin
+        comment: CodeGraph resident engine
+        state: present
+
+    # `user` honours the umask when it creates the home, and the engine's state
+    # directory must not be listable by anyone outside its own UID and group. The
+    # engine writes its graph databases and embedding cache here.
+    - name: Restrict the engine home to its own UID and group
+      ansible.builtin.file:
+        path: "{{ agent_tools_codegraph_engine_home }}"
+        state: directory
+        owner: "{{ agent_tools_codegraph_engine_user }}"
+        group: "{{ agent_tools_codegraph_engine_user }}"
+        mode: '0700'
+
+- name: Report the dedicated CodeGraph engine identities
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      codegraph identities: host={{ inventory_hostname }}
+      user={{ agent_tools_codegraph_engine_user }}
+      primary_group={{ agent_tools_codegraph_engine_user }}
+      shared_group={{ agent_tools_codegraph_engine_group }}
+      home={{ agent_tools_codegraph_engine_home }}
+      shell=/sbin/nologin

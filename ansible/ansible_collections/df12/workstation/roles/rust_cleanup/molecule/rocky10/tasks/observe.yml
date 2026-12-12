@@ -1,0 +1,45 @@
+---
+# Collects what the role could have changed into one mapping, so that a case
+# which must change nothing compares two whole observations rather than a
+# hand-picked field. The result is `rust_cleanup_fx_observed`, or the variable named by
+# `rust_cleanup_fx_observed_name`.
+- name: Read the installed receipt
+  ansible.builtin.slurp:
+    src: "{{ rust_cleanup_fx_tool_dir.stdout }}/rust-cleanup/uv-receipt.toml"
+  register: rust_cleanup_fx_obs_receipt
+  failed_when: false
+
+- name: Inspect the entry point
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_fx_entrypoint }}"
+    follow: false
+  register: rust_cleanup_fx_obs_entrypoint
+
+- name: Inspect the copied source tree
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_fx_legacy_tree }}"
+  register: rust_cleanup_fx_obs_legacy
+
+- name: Read the service unit
+  ansible.builtin.slurp:
+    src: "{{ rust_cleanup_fx_units }}/rust-cleanup.service"
+  register: rust_cleanup_fx_obs_service
+
+- name: Read the timer unit
+  ansible.builtin.slurp:
+    src: "{{ rust_cleanup_fx_units }}/rust-cleanup.timer"
+  register: rust_cleanup_fx_obs_timer
+
+- name: Record the observation
+  ansible.builtin.set_fact:
+    "{{ rust_cleanup_fx_observed_name | default('rust_cleanup_fx_observed') }}":
+      receipt: "{{ (rust_cleanup_fx_obs_receipt.content | default('')) | b64decode }}"
+      entrypoint:
+        stat:
+          islnk: "{{ rust_cleanup_fx_obs_entrypoint.stat.islnk | default(false) }}"
+          lnk_source: "{{ rust_cleanup_fx_obs_entrypoint.stat.lnk_source | default('') }}"
+      legacy_tree:
+        stat:
+          exists: "{{ rust_cleanup_fx_obs_legacy.stat.exists }}"
+      service: "{{ rust_cleanup_fx_obs_service.content | b64decode }}"
+      timer: "{{ rust_cleanup_fx_obs_timer.content | b64decode }}"

@@ -1,0 +1,96 @@
+---
+# cargo-binstall reads no checksum for pg-embed-setup-unpriv: the crate's
+# binstall metadata has no `signing` section, so a corrupted or substituted
+# archive would install without error. The release publishes a `.sha256`
+# sidecar beside each archive, and `get_url` refuses an archive whose digest
+# does not match it, so nothing unverified reaches the Cargo bin directory.
+
+- name: Probe the installed pg-embed-setup-unpriv
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_crates_cargo_bin_dir }}/pg_embedded_setup_unpriv"
+      - --version
+  register: rust_crates_pg_embed_probe
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+# pg_worker reports no version of its own, so the version probe alone would
+# call a host converged while the worker is missing or unusable. The install
+# copies pg_worker first and the probed executable last, so an interrupted copy
+# leaves the probe failing and the next converge repairs it.
+- name: Stat the installed pg_worker
+  ansible.builtin.stat:
+    path: "{{ rust_crates_cargo_bin_dir }}/pg_worker"
+  register: rust_crates_pg_worker_stat
+  check_mode: false
+
+- name: Decide whether pg-embed-setup-unpriv needs installing
+  ansible.builtin.set_fact:
+    rust_crates_pg_embed_needs_install: >-
+      {{ rust_crates_pg_embed_probe.rc != 0 or
+      (rust_crates_pg_embed_probe.stdout | trim) !=
+      'pg-embed-setup-unpriv ' ~ rust_crates_pg_embed_version or
+      not (rust_crates_pg_worker_stat.stat.exists and
+      rust_crates_pg_worker_stat.stat.executable) }}
+
+# In check mode tempfile is skipped, so the staging path the install needs
+# never exists; report the pending install instead of executing it.
+- name: Report the install that check mode would perform
+  ansible.builtin.debug:
+    msg: >-
+      Would install pg-embed-setup-unpriv {{ rust_crates_pg_embed_version }}
+      from its verified release archive
+  when: rust_crates_pg_embed_needs_install and ansible_check_mode
+  changed_when: true
+
+- name: Install pg-embed-setup-unpriv from its verified release archive
+  when: rust_crates_pg_embed_needs_install and not ansible_check_mode
+  vars:
+    rust_crates_pg_embed_stem: >-
+      pg-embed-setup-unpriv-{{ rust_crates_pg_embed_targets[ansible_architecture] }}-v{{
+      rust_crates_pg_embed_version }}
+    rust_crates_pg_embed_archive_url: >-
+      {{ rust_crates_pg_embed_release_base }}/v{{ rust_crates_pg_embed_version
+      }}/{{ rust_crates_pg_embed_stem }}.tgz
+  block:
+    - name: Create a staging directory for the pg-embed-setup-unpriv archive
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: pg-embed
+      register: rust_crates_pg_embed_staging
+
+    - name: Download the pg-embed-setup-unpriv archive, checked against its sidecar
+      ansible.builtin.get_url:
+        url: "{{ rust_crates_pg_embed_archive_url }}"
+        checksum: "sha256:{{ rust_crates_pg_embed_archive_url }}.sha256"
+        dest: "{{ rust_crates_pg_embed_staging.path }}/{{ rust_crates_pg_embed_stem }}.tgz"
+        mode: '0644'
+        timeout: "{{ rust_crates_download_timeout }}"
+      register: rust_crates_pg_embed_download
+      until: rust_crates_pg_embed_download is succeeded
+      retries: "{{ rust_crates_download_retries }}"
+      delay: "{{ rust_crates_download_delay }}"
+
+    - name: Unpack the verified pg-embed-setup-unpriv archive
+      ansible.builtin.unarchive:
+        src: "{{ rust_crates_pg_embed_staging.path }}/{{ rust_crates_pg_embed_stem }}.tgz"
+        dest: "{{ rust_crates_pg_embed_staging.path }}"
+        remote_src: true
+
+    - name: Install the pg-embed-setup-unpriv executables
+      ansible.builtin.copy:
+        src: "{{ rust_crates_pg_embed_staging.path }}/{{ rust_crates_pg_embed_stem }}/{{ item }}"
+        dest: "{{ rust_crates_cargo_bin_dir }}/{{ item }}"
+        remote_src: true
+        mode: '0755'
+      loop:
+        - pg_worker
+        - pg_embedded_setup_unpriv
+
+  always:
+    - name: Remove the pg-embed-setup-unpriv staging directory
+      ansible.builtin.file:
+        path: "{{ rust_crates_pg_embed_staging.path }}"
+        state: absent
+      when: rust_crates_pg_embed_staging.path is defined

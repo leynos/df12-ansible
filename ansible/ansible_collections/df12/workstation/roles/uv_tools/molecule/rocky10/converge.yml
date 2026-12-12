@@ -1,0 +1,17 @@
+---
+- name: Converge uv_tools
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  environment:
+    UV_FAKE_LOG: /tmp/fake-uv-log/uv-commands.jsonl
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

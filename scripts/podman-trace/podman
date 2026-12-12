@@ -1,0 +1,143 @@
+#!/bin/sh
+# Trace one `podman` invocation as a single JSON line.
+#
+# The Molecule lane's only route to the container runtime is the `podman` on
+# PATH: the connection plugin resolves `ansible_podman_executable` through
+# `get_bin_path`, and Molecule's own lifecycle playbooks run the same bare
+# name. Prepending this directory to PATH therefore intercepts every call
+# without changing any configuration, and without the verbose, credential-
+# bearing logging that turning Ansible's verbosity up would produce.
+#
+# The record is deliberately poor in detail. It names the subcommand through a
+# fixed vocabulary, the direction of a copy, the exit status, the elapsed time,
+# and the scenario's instance suffix — nothing that could carry a path, an
+# argument, a file name, a credential or an environment value into a retained
+# artefact.
+#
+# `set -u` only: an unset variable here is a configuration error, and the exit
+# status of the wrapped command is this script's own product, so it must not be
+# disturbed by a trap.
+
+set -u
+
+real=${PODMAN_TRACE_REAL_BINARY:-}
+if [ -z "$real" ] || [ ! -x "$real" ]; then
+    printf 'podman-trace: PODMAN_TRACE_REAL_BINARY must name the real podman binary\n' >&2
+    exit 127
+fi
+
+trace=${PODMAN_TRACE_FILE:-}
+scenario=$(printf '%s' "${MOLECULE_INSTANCE_SUFFIX:-}" | tr -c 'A-Za-z0-9._-' '_')
+
+# The subcommand is the first argument that is not an option. `--help`,
+# `--version` and a bare `podman` are not operations this measurement follows,
+# so they collapse into `other` along with everything unrecognised: the token
+# is drawn from a closed vocabulary precisely so that no caller-supplied text
+# can reach the trace.
+subcommand=other
+for argument in "$@"; do
+    case $argument in
+    -*) continue ;;
+    esac
+    case $argument in
+    mount | unmount | cp | exec) subcommand=$argument ;;
+    esac
+    break
+done
+
+# `podman cp` carries data in one of two directions, and which one decides
+# whether a `put_file` or a `fetch_file` was taken. The rule is Podman's own:
+# an operand names a container when it does not begin with a dot or a slash and
+# contains a colon, and exactly one of the two operands does.
+direction=none
+if [ "$subcommand" = "cp" ]; then
+    source='' destination=''
+    for argument in "$@"; do
+        case $argument in
+        -*) continue ;;
+        esac
+        source=$destination
+        destination=$argument
+    done
+    case $source in
+    .* | /*) ;;
+    *:*)
+        direction=from_container
+        ;;
+    esac
+    if [ "$direction" = "none" ]; then
+        case $destination in
+        .* | /*) ;;
+        *:*)
+            direction=to_container
+            ;;
+        esac
+    fi
+fi
+
+# GNU `date` is the only sub-second clock a POSIX shell has. Where `%N` is not
+# understood the literal is not arithmetic, and an unknown elapsed time is
+# recorded as JSON `null` rather than as a plausible zero.
+all_digits() {
+    case $1 in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+started=$(date +%s%N 2>/dev/null || printf '')
+"$real" "$@"
+status=$?
+finished=$(date +%s%N 2>/dev/null || printf '')
+
+elapsed=null
+if all_digits "$started" && all_digits "$finished"; then
+    elapsed=$(((finished - started) / 1000000))
+fi
+
+# A trace that cannot be written is reported rather than silently swallowed:
+# without this, an unwritable trace produces a run of successful scenarios and
+# a missing trace file, which the summary can only call "disabled" when in fact
+# the measurement ran and was lost.
+#
+# The report is bounded to one line per run. This script runs once per `podman`
+# call and several scenarios append to one trace, so the marker is named after
+# the trace it is about: every call in the run shares one marker, and the run
+# reports the failure exactly once. The marker carries a checksum of the path
+# rather than the path itself, and the printed line names neither the path nor
+# any environment value, so no runner path reaches the log.
+#
+# Nothing here may fail the wrapper. The marker is best effort: if it cannot be
+# created, the call carries on reporting nothing, because the wrapper is `set
+# -u` and its product is the child's exit status, which the last line returns
+# unchanged whatever happened above it.
+report_append_failure() {
+    digest=$(printf '%s' "$trace" | cksum | cut -d' ' -f1)
+    marker="${TMPDIR:-/tmp}/podman-trace-append-failed.${digest}"
+    # `set -C` is POSIX noclobber: the marker is created only when it is
+    # absent, so two calls racing each other still produce exactly one report.
+    if (set -C; : >"$marker") 2>/dev/null; then
+        printf 'podman-trace: could not append to the trace file\n' >&2
+    fi
+    return 0
+}
+
+# One `printf` per call: the record is written with a single append so that
+# concurrent scenarios interleave whole lines rather than fragments of them.
+#
+# The redirection is performed inside the guarded command so that its failure
+# is visible to `if`, and its own stderr is suppressed: the diagnostic above is
+# the report, and letting the shell print its redirection error as well would
+# put the trace path into the log and make the report two lines rather than
+# one. The child's exit status is untouched: `$status` stays the last
+# statement's value and the group changes nothing else.
+if [ -n "$trace" ]; then
+    if ! {
+        printf '{"direction":"%s","elapsed_ms":%s,"scenario":"%s","status":%s,"subcommand":"%s"}\n' \
+            "$direction" "$elapsed" "$scenario" "$status" "$subcommand" >>"$trace"
+    } 2>/dev/null; then
+        report_append_failure
+    fi
+fi
+
+exit "$status"

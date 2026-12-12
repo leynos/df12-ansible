@@ -1,0 +1,132 @@
+---
+- name: Inspect infrastructure files during the dry run
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_mime: false
+  loop: "{{ infra_tools_check_paths }}"
+  register: infra_tools_check_current
+
+- name: Read the fixture-owned installed-version state
+  ansible.builtin.slurp:
+    src: /opt/infra-tools-fixture/expected-state
+  register: infra_tools_fixture_state_file
+  when: infra_tools_check_phase == 'before'
+
+- name: Select expectations from the prepared fixture state
+  ansible.builtin.set_fact:
+    infra_tools_fixture_state: >-
+      {{ infra_tools_fixture_state_file.content | b64decode | trim }}
+  when: infra_tools_check_phase == 'before'
+
+- name: Require a known fixture state
+  ansible.builtin.assert:
+    that:
+      - infra_tools_fixture_state in ['absent', 'outdated', 'pinned']
+  when: infra_tools_check_phase == 'before'
+
+- name: Set independently prepared version expectations
+  ansible.builtin.set_fact:
+    infra_tools_expected_stdout: >-
+      {{ {
+        'absent': ['', ''],
+        'outdated': ['TFLint version 0.1.0', 'Conftest: 0.1.0'],
+        'pinned': [
+          'TFLint version ' ~ infra_tools_tflint_version,
+          'Conftest: ' ~ infra_tools_conftest_version
+        ]
+      }[infra_tools_fixture_state] }}
+  when: infra_tools_check_phase == 'before'
+
+- name: Probe the prepared fixture executables before the role
+  ansible.builtin.command:
+    argv:
+      - "/usr/local/bin/{{ item }}"
+      - --version
+  loop:
+    - tflint
+    - conftest
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  register: infra_tools_fixture_probes
+  when: infra_tools_check_phase == 'before'
+
+- name: Require the prepared executables to match fixture expectations
+  ansible.builtin.assert:
+    that:
+      - >-
+        infra_tools_check_current.results[item + 2].stat.exists
+        == (infra_tools_fixture_state != 'absent')
+      - not (fixture_probe.skipped | default(false))
+      - fixture_probe.rc is defined
+      - (fixture_probe.rc == 0) == (infra_tools_fixture_state != 'absent')
+      - >-
+        fixture_probe.stdout | default('__missing__')
+        == infra_tools_expected_stdout[item]
+    fail_msg: >-
+      Prepared {{ ['TFLint', 'Conftest'][item] }} state does not match the
+      fixture marker
+  loop: "{{ range(2) | list }}"
+  vars:
+    fixture_probe: "{{ infra_tools_fixture_probes.results[item] }}"
+  when: infra_tools_check_phase == 'before'
+
+- name: Inspect infrastructure installer staging directories during the dry run
+  ansible.builtin.find:
+    paths: /tmp
+    file_type: directory
+    patterns:
+      - '*tflint'
+      - '*conftest'
+  register: infra_tools_staging_current
+
+- name: Retain infrastructure state from before the role
+  ansible.builtin.set_fact:
+    infra_tools_check_before: "{{ infra_tools_check_current }}"
+    infra_tools_staging_before: "{{ infra_tools_staging_current }}"
+  when: infra_tools_check_phase == 'before'
+
+- name: Require the dry run to leave every infrastructure path unchanged
+  ansible.builtin.assert:
+    that:
+      - >-
+        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+    fail_msg: "Infrastructure check mode changed {{ infra_tools_check_paths[item] }}"
+  loop: "{{ range(infra_tools_check_paths | length) | list }}"
+  vars:
+    before_stat: "{{ infra_tools_check_before.results[item].stat }}"
+    after_stat: "{{ infra_tools_check_current.results[item].stat }}"
+  when: infra_tools_check_phase == 'after'
+
+- name: Require accurate infrastructure plans without staging directories
+  ansible.builtin.assert:
+    that:
+      - >-
+        (infra_tools_staging_before.files | map(attribute='path') | sort)
+        == (infra_tools_staging_current.files | map(attribute='path') | sort)
+    fail_msg: A dry run must not create archive staging directories
+  when: infra_tools_check_phase == 'after'
+
+- name: Require infrastructure queries and plans to match the prepared fixture
+  ansible.builtin.assert:
+    that:
+      - not (role_query.skipped | default(false))
+      - role_query.rc is defined
+      - (role_query.rc == 0) == (infra_tools_fixture_state != 'absent')
+      - >-
+        role_query.stdout | default('__missing__')
+        == infra_tools_expected_stdout[item]
+      - role_plan.changed == (infra_tools_fixture_state != 'pinned')
+      - >-
+        (role_plan.skipped | default(false))
+        == (infra_tools_fixture_state == 'pinned')
+    fail_msg: >-
+      The {{ ['TFLint', 'Conftest'][item] }} dry-run query or plan did not match
+      the prepared fixture
+  loop: "{{ range(2) | list }}"
+  vars:
+    role_query: >-
+      {{ [infra_tools_tflint_check, infra_tools_conftest_check][item] }}
+    role_plan: "{{ [infra_tools_tflint_plan, infra_tools_conftest_plan][item] }}"
+  when: infra_tools_check_phase == 'after'

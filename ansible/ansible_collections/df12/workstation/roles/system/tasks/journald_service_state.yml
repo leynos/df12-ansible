@@ -1,0 +1,18 @@
+---
+# journald reads its configuration only at start-up. This unit is read-only:
+# it tolerates a manager that cannot report the unit, so an unreachable
+# manager does not fail provisioning on its own.
+- name: Check whether systemd-journald is active
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - systemd-journald.service
+  register: system_journald_runtime_state
+  changed_when: false
+  failed_when: false
+
+- name: Read the systemd-journald service state
+  ansible.builtin.set_fact:
+    system_journald_service_state: >-
+      {{ system_journald_runtime_state.stdout | default('') | trim }}

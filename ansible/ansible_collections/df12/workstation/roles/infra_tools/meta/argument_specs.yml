@@ -1,0 +1,85 @@
+---
+argument_specs:
+  main:
+    short_description: Install pinned TFLint and Conftest releases
+    description:
+      - Installs checksum-verified TFLint and Conftest releases for the host architecture
+        and verifies the versions they report.
+      - Pins both digests per architecture, so a tampered release cannot pass by
+        also replacing its checksum file.
+    options:
+      infra_tools_tflint_version:
+        type: str
+        default: 0.63.1
+        description: The pinned TFLint release. Bump it deliberately and refresh
+          the checksums from the release's C(checksums.txt).
+      infra_tools_tflint_arch_map:
+        type: dict
+        default:
+          x86_64: amd64
+          aarch64: arm64
+        description: Maps the host architecture to TFLint's Go-style release asset
+          suffix.
+      infra_tools_tflint_arch:
+        type: str
+        description: The TFLint asset suffix for this host, empty when the architecture
+          has no pinned build. Looked up in C(infra_tools_tflint_arch_map).
+      infra_tools_tflint_checksums:
+        type: dict
+        default:
+          amd64: sha256:8441a7d97df20431f19c9b9d27ff4c63e308c964e86660bc7cc0cf7bbe0725e8
+          arm64: sha256:6d858ca7f11858c3fe3c5e29cc746823abccb55e2d2e2da130fa7ad7ea4eecb8
+        description: Checksums of the pinned TFLint archives, keyed by asset suffix.
+      infra_tools_tflint_checksum:
+        type: str
+        description: The checksum for this host's TFLint archive. Looked up in C(infra_tools_tflint_checksums).
+      infra_tools_tflint_download_url:
+        type: str
+        description: The TFLint archive URL, built from the version and architecture.
+      infra_tools_conftest_version:
+        type: str
+        default: 0.68.2
+        description: The pinned Conftest release. Bump it deliberately and refresh
+          the checksums from the release's C(checksums.txt).
+      infra_tools_conftest_arch_map:
+        type: dict
+        default:
+          x86_64: x86_64
+          aarch64: arm64
+        description: Maps the host architecture to Conftest's release asset suffix.
+      infra_tools_conftest_arch:
+        type: str
+        description: The Conftest asset suffix for this host, empty when the architecture
+          has no pinned build. Looked up in C(infra_tools_conftest_arch_map).
+      infra_tools_conftest_archive:
+        type: str
+        description: The Conftest archive file name, built from the version and
+          architecture.
+      infra_tools_conftest_checksums:
+        type: dict
+        default:
+          x86_64: sha256:e8144c6d6d2ae0260b869caa60c7c262a1f95ac63ec1e5d2fb19be452d606347
+          arm64: sha256:4005441089655ded475384cb87d57762ae08ebef78305bada49c70530d2f4184
+        description: Checksums of the pinned Conftest archives, keyed by asset suffix.
+      infra_tools_conftest_checksum:
+        type: str
+        description: The checksum for this host's Conftest archive. Looked up in
+          C(infra_tools_conftest_checksums).
+      infra_tools_conftest_download_url:
+        type: str
+        description: The Conftest archive URL, built from the version and archive
+          name.
+      infra_tools_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+          Shared by both archives.
+      infra_tools_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+          Shared by both archives.
+      infra_tools_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts. Shared by both archives.

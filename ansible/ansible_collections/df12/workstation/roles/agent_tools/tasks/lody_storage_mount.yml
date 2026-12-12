@@ -1,0 +1,302 @@
+---
+# Mount the shared storage root at the owner's Lody directory, verify the
+# mount carries the migrated data, then remove the rollback copy and provision
+# the repository anchor.
+
+# Re-created after the `mv` moved the original aside, and created for the
+# `mount-empty` case. A bind mount hides the mount point's own metadata,
+# but if the mount ever fails to land, this directory is what
+# `AssertPathIsMountPoint=` refuses and what an operator then finds.
+# `follow: false` is the second guard behind the refusal above: a link that
+# appeared between that read and this task is reported rather than
+# re-moded. An absent path still becomes a real directory, so the ordinary
+# first converge is unaffected.
+- name: Create the owner's Lody mount point
+  ansible.builtin.file:
+    path: "{{ lody_mount_point }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+    follow: false
+
+# `state: mounted` writes the fstab entry as well as mounting. The entry is
+# the durable part: a bare `mount` would not survive a reboot. The
+# `x-systemd.requires-mounts-for=` ordering keeps the bind behind the
+# filesystem that backs the storage root.
+- name: Mount the shared storage root at the owner's Lody directory
+  ansible.posix.mount:
+    path: "{{ lody_mount_point }}"
+    src: "{{ lody_storage_root }}"
+    fstype: none
+    opts: >-
+      bind,x-systemd.requires-mounts-for={{ lody_storage_parent }}
+    state: mounted
+
+# Nothing is granted on the owner's home itself. The engine reaches the
+# data through a read-only bind inside its own mount namespace, so the home
+# keeps its private mode and the engine's UID cannot open anything under it
+# that happens to be world-readable.
+
+# -- Post-migration verification ---------------------------------------
+
+# The same device-and-inode identity the plan used, for the same reason:
+# FSROOT depends on whether the storage parent is its own filesystem.
+- name: Verify the Lody directory is now a mount point
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - --noheadings
+      - --mountpoint
+      - "{{ lody_mount_point }}"
+  register: agent_tools_lody_mount_verify
+  changed_when: false
+  when: not ansible_check_mode
+
+# Both paths are read again: on a first run the storage root did not exist
+# when the plan read it.
+- name: Read the mounted Lody directory's identity
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop:
+    - "{{ lody_mount_point }}"
+    - "{{ lody_storage_root }}"
+  register: agent_tools_lody_mounted_identity
+  when: not ansible_check_mode
+
+- name: Verify the mount now carries the storage root
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_lody_mounted_identity.results[0].stat.dev
+        == agent_tools_lody_mounted_identity.results[1].stat.dev
+      - >-
+        agent_tools_lody_mounted_identity.results[0].stat.inode
+        == agent_tools_lody_mounted_identity.results[1].stat.inode
+    fail_msg: >-
+      [lody-storage-mount-mismatch] {{ lody_mount_point }} is a mount point
+      but does not show {{ lody_storage_root }}; something else is mounted
+      there. Unmount it and converge again.
+  when: not ansible_check_mode
+
+# The quiet window that makes deleting the rollback copy safe. The live
+# tree was scanned before the copy; a process that opened it afterwards
+# kept its directory or descriptor across the rename and now works in the
+# pre-migration copy. Scanning *before* the comparison closes the gap: a
+# writer still running is refused here, and one that has already exited
+# wrote before the comparison, which therefore sees it. New sessions reach
+# the mounted storage root, not the renamed copy.
+- name: Refuse to verify a pre-migration copy that is still in use
+  ansible.builtin.include_tasks: lody_storage_in_use.yml
+  vars:
+    lody_in_use_path: "{{ lody_aside_path }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Only differences inside the tree count. Omitting `--acls`, and passing
+# `--no-group` and `--no-perms`, is what makes this a data comparison: the
+# migration just gave every entry the shared group, every directory the
+# setgid bit and the engine an ACL entry, so a metadata-aware dry run would
+# report the whole tree as changed and never pass (probed: `--archive`
+# alone itemizes every entry as `p` and `g`). Owner, size, timestamps and
+# hard links are still compared. The storage root's own mode is not
+# compared either, because `dir-to-dir` rsync does not evaluate the
+# destination root's metadata (probed: it reports `./` as differing when
+# only the root's mode differs).
+#
+# `--checksum` and `--delete` are load-bearing, not belt and braces. The
+# default size-and-mtime comparison lets two different files of the same
+# length pass when their timestamps agree, which is what an editor's
+# in-place rewrite can produce. Without `--delete`, an entry the source
+# lost is only reported when its parent directory's timestamp caught the
+# removal; a writer that adds and removes a file within one timestamp tick
+# leaves no trace at all. Both gaps matter for the short-lived writer this
+# comparison exists to catch: it runs after the second in-use scan, and a
+# wrong pass here deletes the only other copy. `--dry-run` stays, so the
+# comparison reports rather than repairs either tree.
+#
+# Two row shapes come out of `--itemize-changes`. A changed entry begins
+# with eleven flag characters and a space; a deletion begins `*deleting`
+# and padding. The regular expression below strips either prefix. It
+# deliberately keeps paths that contain spaces whole, and the `./` row for
+# the storage root itself is filtered rather than treated as a failed
+# migration. `[*]` rather than `\*` keeps the pattern free of a backslash
+# escape, which Jinja warns about when it compiles the template.
+- name: Compare the migrated data with the pre-migration copy
+  ansible.builtin.command:
+    argv:
+      - rsync
+      - --archive
+      - --no-group
+      - --no-perms
+      - --hard-links
+      - --checksum
+      - --delete
+      - --dry-run
+      - --itemize-changes
+      - "{{ lody_aside_path }}/"
+      - "{{ lody_mount_point }}/"
+  register: agent_tools_lody_migration_diff
+  changed_when: false
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+- name: Record the first difference reported by the comparison
+  ansible.builtin.set_fact:
+    agent_tools_lody_migration_first_difference: >-
+      {{ (agent_tools_lody_migration_diff.stdout_lines | default([])
+          | map('regex_replace', '^([*]deleting +|[^ ]{11} )', '')
+          | reject('equalto', './') | list) | first | default('none') }}
+
+- name: Fail when the migrated data differs from the pre-migration copy
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-migration-mismatch] The migrated data under
+      {{ lody_storage_root }} does not match the pre-migration copy in
+      {{ lody_aside_path }}; refusing to delete the rollback copy. First
+      reported difference: {{
+      agent_tools_lody_migration_first_difference }}. Compare the two trees
+      before removing either, as described in
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+    - (agent_tools_lody_migration_diff.stdout_lines | default([])
+       | map('regex_replace', '^([*]deleting +|[^ ]{11} )', '')
+       | reject('equalto', './') | list) | length > 0
+
+# `git worktree list` reads the administrative files inside `bare.git`. A
+# copy that broke a hard link or lost an entry could still satisfy the data
+# comparison, but Git would report a missing worktree. The repositories sit
+# under the mount point, so this reads the migrated copy rather than the
+# pre-migration one.
+# Found on the managed host: a lookup such as `fileglob` would read the
+# controller's filesystem, and it matches files, not `bare.git` directories.
+- name: Find every bare repository after migration
+  ansible.builtin.find:
+    paths: "{{ lody_mount_point }}/repos"
+    patterns: bare.git
+    file_type: directory
+    recurse: true
+    depth: 2
+  register: agent_tools_lody_bare_repositories
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Each failure is collected rather than raised here, so the next task can
+# name every broken repository and the rollback copy in one diagnostic. Git
+# runs as the owner: run as root inside owner-owned repositories it would
+# refuse every one as "dubious ownership", which is not the defect this
+# check looks for.
+- name: List every bare repository's worktrees after migration
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/git
+      - --git-dir
+      - "{{ item.path }}"
+      - worktree
+      - list
+  loop: "{{ agent_tools_lody_bare_repositories.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | dirname | basename }}"
+  register: agent_tools_lody_worktree_listing
+  changed_when: false
+  failed_when: false
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+- name: Fail when Git no longer lists a bare repository's worktrees
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-worktree-unreadable] `git worktree list` failed for
+      {{ item.item.path }} after migration: {{ item.stderr | default('no output')
+      }}. The pre-migration copy remains at {{ lody_aside_path }}; restore
+      it, or run `git worktree repair` in the affected repository, before
+      removing it. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  loop: "{{ agent_tools_lody_worktree_listing.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.path | default('skipped') }}"
+  when: (item.rc | default(0)) != 0
+
+- name: Remove the verified pre-migration copy
+  ansible.builtin.file:
+    path: "{{ lody_aside_path }}"
+    state: absent
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Only after verification may a generated `repos` anchor appear in the
+# destination: the strict comparison must see only copied owner data.
+# A default ACL is inherited by new entries, but the catalogue chmod removes
+# the data root's setgid bit. Pin `repos` itself before Lody can recursively
+# create its first repository, so every worktree keeps the shared owning group.
+- name: Inspect the repository anchor before provisioning
+  ansible.builtin.stat:
+    path: "{{ lody_storage_root }}/repos"
+    follow: false
+  register: agent_tools_lody_repository_anchor_identity
+  check_mode: false
+  when: not agent_tools_lody_storage_root_pending | bool
+
+# In check mode a predicted file task leaves the anchor absent. The root's
+# pending flag also covers a fresh dry run, where even the stat must be skipped.
+# A real run creates the anchor before its ACL tasks, so it never suppresses
+# those grants merely because the anchor was absent at inspection time.
+- name: Record whether this run would create the repository anchor
+  ansible.builtin.set_fact:
+    agent_tools_lody_repository_anchor_pending: >-
+      {{ ansible_check_mode
+         and (agent_tools_lody_storage_root_pending
+              or not agent_tools_lody_repository_anchor_identity.stat.exists) }}
+
+- name: Provision the shared Lody repository anchor
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}/repos"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '2750'
+    follow: false
+  when: not agent_tools_lody_storage_root_pending | bool
+
+- name: Grant inherited read access under the repository anchor
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}/repos"
+    etype: group
+    entity: "{{ lody_engine_group }}"
+    permissions: rX
+    state: present
+    default: true
+    follow: false
+  when: not agent_tools_lody_repository_anchor_pending | bool
+
+- name: Keep the repository anchor's inherited owning group read-only
+  ansible.posix.acl:
+    path: "{{ lody_storage_root }}/repos"
+    etype: group
+    entity: ""
+    permissions: rX
+    state: present
+    default: true
+    follow: false
+  when: not agent_tools_lody_repository_anchor_pending | bool
+
+# An ACL update must not re-open the catalogue parent. The engine binds only
+# `repos`, so this private mode is stable across both convergence and writes.
+- name: Keep the catalogue directory private after ACL provisioning
+  ansible.builtin.file:
+    path: "{{ lody_storage_root }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ lody_engine_group }}"
+    mode: '0700'
+  when: not agent_tools_lody_storage_root_pending | bool

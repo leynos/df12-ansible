@@ -1,0 +1,9 @@
+---
+# Custom modules shipped in-repo are loaded by short name via ANSIBLE_LIBRARY
+# (see ansible/ansible.cfg and the Makefile). ansible-lint does not consume that
+# path, so declare them here to keep module resolution working when linting from
+# the repository root.
+mock_modules:
+  - cargo_binstall
+  - bun_global
+  - uv_tool

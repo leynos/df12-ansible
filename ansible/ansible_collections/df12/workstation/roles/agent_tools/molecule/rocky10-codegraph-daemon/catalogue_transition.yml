@@ -1,0 +1,13 @@
+---
+# This runs after idempotence, against the converged bind mount and real kernel
+# namespace. The fixture writes Lody's empty catalogue shape and calls chmod
+# on its parent as the owner, then exercises old and new managed clients.
+- name: Verify catalogue writes preserve managed CodeGraph access
+  ansible.builtin.command:
+    argv: [python3, /usr/local/bin/codegraph_fixture_catalogue.py]
+  register: agent_tools_fixture_catalogue_transition
+  changed_when: true
+
+- name: Report catalogue transition evidence
+  ansible.builtin.debug:
+    msg: "{{ agent_tools_fixture_catalogue_transition.stdout }}"

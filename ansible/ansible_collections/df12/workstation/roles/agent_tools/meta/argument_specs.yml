@@ -1,0 +1,527 @@
+---
+# Argument specifications for the role's entry points.
+#
+# `main` configures the owner account's agent tooling; the others are selected
+# through `tasks_from` by a focused Molecule scenario or a site play. Each
+# declared default mirrors `defaults/main.yml`; the repository's role contract
+# tests keep the two in agreement.
+# Fixed deployment constants (engine user, group, home, unit, socket, install
+# directory) live in `vars/main.yml` and are not arguments.
+argument_specs:
+  main:
+    short_description: Configure the agent tooling of one user account
+    description:
+      - Installs the helper checkout, publishes skill repositories, registers
+        MCP servers, subagents and hooks for the supported agents, deploys the
+        goose model providers, and manages the Lody daemon user service.
+      - The role never reads the caller's secrets store. A caller passes each
+        secret as a C(no_log) argument below, and an empty secret skips the
+        configuration that needs it.
+    options:
+      agent_tools_user:
+        type: str
+        required: true
+        description:
+          - Account the tooling is configured for. It owns the user-scope files
+            the role writes, and the role runs commands as it.
+      agent_tools_install_droid:
+        type: bool
+        default: false
+        description:
+          - Whether the account runs Factory Droid. Enables its skills,
+            subagents, hooks, MCP servers, instructions and model settings.
+      agent_tools_enable_droid_server:
+        type: bool
+        default: false
+        description:
+          - Whether the Droid daemon user service runs. It implies
+            C(agent_tools_install_droid) for the Droid configuration, because
+            the daemon is not useful without the client surface.
+      agent_tools_enable_lody:
+        type: bool
+        default: false
+        description:
+          - Whether the Lody daemon user service is managed. When false the
+            role stops and disables an existing Lody daemon unit.
+      agent_tools_goose_provider_keys:
+        type: dict
+        default: {}
+        no_log: true
+        description:
+          - API key per goose model provider, keyed by the provider name used
+            in C(agent_tools_goose_model_providers).
+          - A provider without a key is neither written to the goose secrets
+            file nor configured.
+      agent_tools_agent_instructions_src:
+        type: str
+        default: ''
+        description:
+          - Path on the controller of the instructions the role copies to
+            C(~/.codex/AGENTS.md), C(~/.claude/CLAUDE.md) and, for Factory
+            Droid, C(~/.factory/AGENTS.md). An empty value installs none.
+      agent_tools_firecrawl_api_key:
+        type: str
+        default: ''
+        no_log: true
+        description:
+          - API key for the Firecrawl MCP servers of Codex, Claude Code, Cursor
+            and goose. Required whenever C(agent_tools_run_runtime_config) is
+            enabled; an empty value fails the role with a message naming this
+            argument.
+      agent_tools_deepseek_api_key:
+        type: str
+        default: ''
+        no_log: true
+        description:
+          - API key for the Factory Droid DeepSeek custom models. Required
+            whenever Factory Droid is requested and its runtime is configured;
+            an empty value fails the role with a message naming this argument.
+      agent_tools_lody_auth_token:
+        type: str
+        default: ''
+        no_log: true
+        description:
+          - Authentication token the Lody daemon logs in with. The daemon
+            service is left unmanaged while the value is empty.
+      agent_tools_lody_package_results:
+        type: list
+        elements: raw
+        default: []
+        description:
+          - Per-package results of the Bun global install that supplied the
+            C(lody) package, as registered by the role that ran it. A changed
+            C(lody) entry restarts the Lody daemon.
+      agent_tools_git_root:
+        type: path
+        description:
+          - Directory under which the helper checkout is cloned. Defaults to
+            C(git) below the home directory of the account the play runs as.
+      agent_tools_repos:
+        type: dict
+        description:
+          - Checkout path of each repository the role uses. Only
+            C(agent_helper) is read, and it defaults to C(agent-helper-scripts)
+            below C(agent_tools_git_root).
+      agent_tools_public_repositories:
+        type: list
+        elements: dict
+        description:
+          - Repositories cloned for the account. Each entry has C(repo),
+            C(dest) and an optional C(version). The default clones the helper
+            scripts that supply helper executables and the subagent manifest.
+      agent_tools_clone_remote_repos:
+        type: bool
+        default: true
+        description:
+          - Whether the role clones C(agent_tools_public_repositories). Set it
+            false when the checkout is supplied some other way.
+      agent_tools_agents:
+        type: list
+        elements: dict
+        description:
+          - Catalogue of supported agents. Each entry has C(name),
+            C(skills_dir), an optional C(enabled) and C(copy_allowed) guard,
+            and an optional C(skill_repositories) override.
+          - Entries stay data; the compound guards they reference are computed
+            in C(agent_tools_factory_droid_enabled) and
+            C(agent_tools_cursor_copy_allowed).
+      agent_tools_cursor_copy_allowed:
+        type: bool
+        description:
+          - Whether Cursor skills may be copied. In check mode this requires
+            the Cursor skills directory to exist.
+      agent_tools_factory_droid_requested:
+        type: bool
+        description:
+          - Whether the Factory Droid surface is requested, from
+            C(agent_tools_install_droid) or C(agent_tools_enable_droid_server).
+      agent_tools_factory_droid_enabled:
+        type: bool
+        description:
+          - Whether the Factory Droid catalogue entry is enabled. It needs
+            both a request and C(agent_tools_configure_factory_droid_runtime).
+      agent_tools_skill_repositories:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Skill repositories published to every agent without its own
+            C(skill_repositories). Each entry has C(url), C(version) and
+            optionally C(include) and C(refresh). The role installs none
+            unless the caller supplies them.
+      agent_tools_deepseek_skill_repositories:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Skill repositories published to DeepSeek-TUI, in the same shape as
+            C(agent_tools_skill_repositories).
+      agent_tools_skill_cache_max_age:
+        type: int
+        default: 300
+        description: Seconds a skill repository cache is reused before a fetch.
+      agent_tools_skill_conflict:
+        type: str
+        default: adopt
+        choices: [adopt, fail]
+        description:
+          - How the skill modules treat a pack that already exists unmanaged.
+      agent_tools_run_runtime_config:
+        type: bool
+        default: true
+        description:
+          - Whether the role writes agent runtime configuration, meaning MCP
+            servers, subagents, hooks and context directories.
+      agent_tools_configure_codex_features:
+        type: bool
+        default: true
+        description: Whether the role enables the Codex feature toggles it manages.
+      agent_tools_configure_factory_droid_runtime:
+        type: bool
+        default: true
+        description:
+          - Whether the role configures Factory Droid when it is requested.
+      agent_tools_install_context_pack:
+        type: bool
+        default: true
+        description:
+          - Whether the role downloads and installs the pinned C(context_pack)
+            tool.
+      agent_tools_download_timeout:
+        type: int
+        default: 30
+        description: Seconds before a stalled upstream download is cut off.
+      agent_tools_download_retries:
+        type: int
+        default: 3
+        description: Retries for a failed upstream download.
+      agent_tools_download_delay:
+        type: int
+        default: 5
+        description: Seconds between download retries.
+      agent_tools_use_codegraph_daemon:
+        type: bool
+        description:
+          - Whether managed CodeGraph MCP clients use the resident engine.
+            Defaults to C(agent_tools_manage_codegraph_daemon); set it true
+            when another component supervises the same service contract.
+      agent_tools_manage_codegraph_daemon:
+        type: bool
+        default: true
+        description:
+          - Whether this role owns the resident engine.
+      agent_tools_codegraph_launcher_path:
+        type: path
+        description:
+          - Where the managed CodeGraph MCP launcher is installed. Defaults to
+            C(.local/bin/codegraph-mcp) below the account's home.
+      agent_tools_playwright_wrapper_path:
+        type: path
+        description:
+          - Where the Playwright MCP podman wrapper is installed.
+      agent_tools_lody_daemon_tasks_max:
+        type: raw
+        default: 16384
+        description:
+          - Persistent C(TasksMax=) for the Lody daemon unit; empty leaves the
+            limit unmanaged.
+      agent_tools_lody_admission_guard_path:
+        type: path
+        default: /usr/local/libexec/codegraph-admission-guard.py
+        description:
+          - Install path of the root-owned compile-admission guard used by the
+            storage migration.
+      agent_tools_lody_manager_refresh_path:
+        type: path
+        default: /usr/local/libexec/codegraph-lody-manager-refresh.py
+        description:
+          - Install path of the root-owned user-manager refresh command used by
+            the storage migration.
+      agent_tools_systemd_user_runtime_dir:
+        type: path
+        description:
+          - Runtime directory of the account's systemd user manager. Defaults
+            to C(/run/user/<uid>).
+      agent_tools_systemd_user_environment:
+        type: dict
+        description:
+          - Environment that lets C(systemctl --user) reach the account's
+            manager and bus. Derived from C(agent_tools_systemd_user_runtime_dir).
+      agent_tools_goose_models_enabled:
+        type: bool
+        default: true
+        description:
+          - Whether the role deploys the goose model-provider catalogue for
+            providers that have a key.
+      agent_tools_goose_model_providers:
+        type: list
+        elements: dict
+        default:
+          - provider: deepseek
+            engine: anthropic
+            display_name: DeepSeek
+            description: DeepSeek Anthropic-compatible endpoint.
+            api_key_env: DEEPSEEK_API_KEY
+            base_url: https://api.deepseek.com/anthropic
+            models:
+              - name: deepseek-v4-pro
+                context_limit: 131072
+              - name: deepseek-v4-pro[1m]
+                context_limit: 1000000
+              - name: deepseek-v4-flash
+                context_limit: 131072
+          - provider: openrouter
+            engine: openai
+            display_name: OpenRouter
+            description: OpenRouter OpenAI-compatible endpoint.
+            api_key_env: OPENROUTER_API_KEY
+            base_url: https://openrouter.ai/api/v1
+            models:
+              - name: minimax/minimax-m3
+              - name: nvidia/nemotron-3-ultra-550b-a55b
+        description:
+          - Catalogue of goose language-model providers. Each entry is
+            rendered into a custom-provider document, and its API key is
+            written under C(api_key_env) when C(agent_tools_goose_provider_keys)
+            holds one for the provider.
+
+  service_identities:
+    short_description: Create the dedicated engine user and shared group
+    description:
+      - Creates the system group that carries the Lody storage and socket
+        grants, and the system user the resident CodeGraph engine runs as.
+      - The user, group, home and shell are fixed deployment constants rather
+        than role arguments, because the managed launcher and the systemd unit
+        name the same values.
+      - The shared group is always created, because the shared Lody storage
+        and the owner's supplementary groups need it even when the engine is
+        handed off.
+    options:
+      agent_tools_manage_codegraph_daemon:
+        type: bool
+        default: true
+        description:
+          - Whether this role owns the resident engine. When false the engine
+            account is neither created nor removed.
+
+  lody_storage:
+    short_description: Place the owner's Lody data on engine-readable storage
+    description:
+      - Bind-mounts a shared storage root at the owner's `~/.lody`, grants the
+        shared group read access through POSIX ACLs, and optionally migrates an
+        existing populated data directory onto that root.
+      - Refuses to run destructively unless migration is explicitly enabled,
+        and skips every mutation in check mode.
+    options:
+      agent_tools_user:
+        type: str
+        required: true
+        description:
+          - Account the tooling is configured for. It owns the user-scope files
+            the role writes, and the role runs commands as it.
+      agent_tools_home:
+        type: path
+        required: true
+        description:
+          - Home directory of C(agent_tools_user). Entry points that run as
+            root cannot read it from the environment.
+      agent_tools_lody_shared_storage_enabled:
+        type: bool
+        default: false
+        description:
+          - Whether the owner's `~/.lody` is backed by shared storage readable
+            by the dedicated engine user.
+      agent_tools_lody_shared_storage_root:
+        type: path
+        description:
+          - Group-shared directory bind-mounted at the owner's `~/.lody`. Its
+            parent must support POSIX ACLs and be ordered before the mount.
+          - Required when C(agent_tools_lody_shared_storage_enabled) is true;
+            the role has no default because the right volume is a site choice.
+            Entry-point C(required_if) is not valid in the argument-spec
+            schema, so the entry point asserts this in its first task.
+      agent_tools_lody_storage_migrate:
+        type: bool
+        default: false
+        description:
+          - Opt-in for moving an existing populated `~/.lody` onto the storage
+            root. Leave false except for the transition run.
+      agent_tools_lody_owner_manager_refresh:
+        type: bool
+        default: true
+        description:
+          - Whether a migrating run probes the owner's compile admission before
+            restarting `user@<uid>.service`, and restarts only while admission
+            is quiet. Set false only on a host that runs no compile admission,
+            because the unverified restart can interrupt admitted compilers.
+
+  codegraph_engine:
+    short_description: Stage and supervise the dedicated-user CodeGraph engine
+    description:
+      - Copies the package's native engine into a root-owned install directory,
+        renders the system unit and its resource drop-in, and reconciles the
+        system manager against the rendered definitions.
+      - Retires the superseded user-scoped service and reports any surviving
+        owner process running an engine.
+    options:
+      agent_tools_user:
+        type: str
+        required: true
+        description:
+          - Account the tooling is configured for. It owns the user-scope files
+            the role writes, and the role runs commands as it.
+      agent_tools_home:
+        type: path
+        required: true
+        description:
+          - Home directory of C(agent_tools_user). Entry points that run as
+            root cannot read it from the environment.
+      agent_tools_manage_codegraph_daemon:
+        type: bool
+        default: true
+        description:
+          - Whether this role owns the resident engine. When false the engine
+            is stopped and disabled, and the staged artefacts are kept.
+      agent_tools_codegraph_daemon_binary_arch_map:
+        type: dict
+        default:
+          x86_64: x64
+          aarch64: arm64
+        description: Host architecture to CodeGraph binary suffix.
+      agent_tools_codegraph_daemon_binary_arch:
+        type: str
+        default: >-
+          {{ agent_tools_codegraph_daemon_binary_arch_map[ansible_architecture] | default('') }}
+        description:
+          - Resolved binary suffix. An empty value fails the entry point with
+            `[codegraph-daemon-unsupported-architecture]`.
+      agent_tools_codegraph_daemon_cpu_weight:
+        type: raw
+        default: 25
+        description: Rendered as `CPUWeight=`; empty omits the directive.
+      agent_tools_codegraph_daemon_cpu_quota:
+        type: str
+        default: 800%
+        description: Rendered as `CPUQuota=`; empty omits the directive.
+      agent_tools_codegraph_daemon_nofile_limit:
+        type: raw
+        default: 4096
+        description: Rendered as `LimitNOFILE=`; empty omits the directive.
+      agent_tools_codegraph_daemon_memory_high:
+        type: str
+        default: ''
+        description:
+          - Rendered as `MemoryHigh=`; empty omits the directive.
+          - Keep it empty, the default. Above `MemoryHigh=` the kernel
+            throttles every allocation until the cgroup reclaims memory, and
+            the engine's anonymous working set cannot be reclaimed once host
+            swap is full, so the engine wedges instead of being bounded (issue
+            426). `MemoryMax=` is the hard bound that makes the kernel OOM-kill
+            it instead.
+      agent_tools_codegraph_daemon_memory_max:
+        type: str
+        default: 32G
+        description:
+          - Rendered as `MemoryMax=`; empty omits the directive.
+          - The hard ceiling. The kernel reclaims what it can at the limit and
+            OOM-kills the engine if usage cannot be brought under it;
+            `Restart=always` then attempts a restart. Repeated kills can reach
+            the start-rate limit, so an undersized ceiling can leave the
+            engine down.
+      agent_tools_codegraph_daemon_memory_swap_max:
+        type: str
+        default: '0'
+        description:
+          - Rendered as `MemorySwapMax=`; empty omits the directive.
+          - A literal `0` disables swap for the engine, so its memory stays
+            resident and reaches `MemoryMax=` instead of exhausting host swap.
+            Any other value must be a byte count with an optional single-letter
+            `K`, `M`, `G` or `T` suffix, or `infinity`; a percentage, `GB`,
+            `GiB`, `MiB` and a suffixed zero are refused. systemd 257 scales a
+            percentage `MemorySwapMax=` against physical memory, not swap, so
+            the role refuses the form rather than render a limit that would not
+            mean a share of swap.
+      agent_tools_codegraph_daemon_memory_max_above_host_allowed:
+        type: bool
+        default: false
+        description:
+          - Permit a measured `MemoryMax=` above the host's total memory.
+          - Leave false on managed hosts, because a unit limit reserves
+            nothing for other workloads. Set it true only for a deliberate
+            exception such as a disposable test fixture.
+      agent_tools_codegraph_liveness_enabled:
+        type: bool
+        default: true
+        description:
+          - Installs and starts the engine liveness timer. When false the timer
+            is stopped and disabled. The hand-off branch disables it too.
+      agent_tools_codegraph_liveness_interval:
+        type: str
+        default: 5min
+        description: Timer interval in whole `s`, `min` or `h`.
+      agent_tools_codegraph_liveness_timeout_seconds:
+        type: raw
+        default: 60
+        description: Seconds one probe may take, connection included.
+      agent_tools_codegraph_liveness_attempts:
+        type: raw
+        default: 3
+        description: Consecutive failed probes, 1-99, before a restart.
+      agent_tools_codegraph_liveness_retry_delay_seconds:
+        type: raw
+        default: 30
+        description: Seconds between probe attempts.
+      agent_tools_codegraph_liveness_startup_grace_seconds:
+        type: raw
+        default: 600
+        description: Engine uptime below which the check does not probe.
+      agent_tools_codegraph_liveness_max_restarts:
+        type: raw
+        default: 3
+        description:
+          - Restarts permitted per window. Zero only observes and reports
+            `outcome=restart-suppressed`.
+      agent_tools_codegraph_liveness_restart_window_seconds:
+        type: raw
+        default: 3600
+        description: Length of the restart budget window, in seconds.
+      agent_tools_codegraph_daemon_exclude_dirs:
+        # Typed `raw` so the entry point's own gate reports a malformed value
+        # with `[codegraph-daemon-invalid-exclude-dirs]` instead of a generic
+        # argument-spec type error.
+        type: raw
+        default:
+          - target
+          - node_modules
+          - .git
+          - dist
+          - build
+          - .venv
+          - venv
+          - __pycache__
+          - .uv-cache
+          - .cache
+          - .cargo
+          - site-packages
+          - .hypothesis
+          - .pytest_cache
+          - .ruff_cache
+          - .mypy_cache
+        description:
+          - Directory names left out of the engine's initial index, rendered as
+            one `--exclude <name>` argument each on `ExecStart`. Overriding
+            replaces the whole default list; an empty list renders none.
+            Entries are bare names of letters, digits, `.`, `_` and `-`,
+            not starting with `-`; anything else fails with
+            `[codegraph-daemon-invalid-exclude-dirs]` before any host write.
+      agent_tools_lody_shared_storage_enabled:
+        type: bool
+        default: false
+        description:
+          - Adds `RequiresMountsFor=` for the storage root and the mount point
+            to the engine unit, and gates the storage migration.
+      agent_tools_lody_shared_storage_root:
+        type: path
+        description:
+          - Storage root the engine unit waits for. Required when
+            C(agent_tools_lody_shared_storage_enabled) is true.

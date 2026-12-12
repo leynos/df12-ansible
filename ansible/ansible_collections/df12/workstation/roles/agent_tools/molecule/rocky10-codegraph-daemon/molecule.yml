@@ -1,0 +1,113 @@
+---
+# Runtime verification of the dedicated CodeGraph engine (issue 331, ADR 016).
+# Unlike the `rocky10` scenario, this platform boots systemd, so the engine's
+# system unit and resource-control drop-in, the shared Lody storage bind mount,
+# the owner's user manager and the resulting cgroup and inotify behaviour are
+# all observed on real kernel and systemd state. The owner is a non-root
+# account (`cgowner`), because the whole point of the design is that the engine
+# runs under a different UID from it. A stand-in server binary replaces the
+# CodeGraph engine and a stand-in `lody` replaces the Lody CLI, so the scenario
+# needs no Bun install or network access.
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  - name: codegraph-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10-ubi-init
+    pre_build_image: true
+    command: /usr/sbin/init
+    privileged: true
+    systemd: always
+    extra_opts:
+      - --tmpfs=/run:rw
+      - --tmpfs=/tmp:rw
+      # A private user namespace. Rootless Podman otherwise puts every
+      # container of the user in one shared namespace, where the inotify
+      # isolation proof's lowered `user.max_inotify_watches` would apply to
+      # other agents' containers too, and their UID 998 processes would count
+      # against this scenario's budget. 4096 IDs cover the owner (1500) and
+      # every system account. The kernel still charges every watch to the
+      # host account running Podman as well, so the scenario needs headroom in
+      # that account's `fs.inotify.max_user_watches` budget.
+      - --userns=auto:size=4096
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        # Declares the shared user-manager capability for the (non-root) owner;
+        # prepare creates the account with this fixed UID and bootstraps its
+        # manager. The fixture helpers under `files/` hard-code the same
+        # identity, so change them together.
+        molecule_support_user_manager_uid: 1500
+        # Bootstrap become through `su`, which root may use freely. Prepare
+        # installs sudo for the later bounded CodeGraph journal read; the
+        # owner never receives general passwordless sudo privileges.
+        ansible_become_method: ansible.builtin.su
+        agent_tools_fixture_owner_user: cgowner
+        agent_tools_fixture_owner_uid: 1500
+        agent_tools_fixture_owner_home: /home/cgowner
+        # A tmpfs backs `/data`: the container's own root filesystem
+        # may not carry POSIX ACLs, and the role refuses storage that cannot.
+        agent_tools_fixture_storage_parent: /data
+        # The role has no default storage root; the scenario names one on that
+        # filesystem. The fixture catalogue helper hard-codes the same path.
+        agent_tools_lody_shared_storage_root: "{{ agent_tools_fixture_storage_parent }}/shared-lody"
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}-${MOLECULE_SCENARIO_NAME}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+    # The container-only parser observation module is scenario-owned and is
+    # deliberately not part of a collection: it lives beside the playbook that
+    # runs it. The sibling collection module directories stay on the path, so
+    # adding the scenario library does not discard them.
+    ANSIBLE_LIBRARY: >-
+      ${MOLECULE_SCENARIO_DIRECTORY}/library:${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/packaging/plugins/modules:${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/modules
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  export ANSIBLE_COLLECTIONS_PATH=../../../..
+  export ANSIBLE_ROLES_PATH=../..
+  export ANSIBLE_LIBRARY=molecule/rocky10-codegraph-daemon/library:../../../../df12/packaging/plugins/modules:../../../../df12/agent_configs/plugins/modules
+  ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/prepare.yml
+  ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/converge.yml
+  ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/verify.yml

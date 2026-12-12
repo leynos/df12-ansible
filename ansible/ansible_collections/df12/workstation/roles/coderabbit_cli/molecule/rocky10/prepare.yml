@@ -1,0 +1,94 @@
+---
+- name: Prepare CodeRabbit CLI release fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install EPEL release for Python HTTP dependencies
+      ansible.builtin.dnf:
+        name:
+          - epel-release
+        state: present
+
+    - name: Install installer prerequisites
+      ansible.builtin.dnf:
+        name:
+          - git
+          - python3
+          - python3-httpx
+          - sudo
+        state: present
+
+    - name: Create fake CodeRabbit release archive
+      ansible.builtin.shell:
+        executable: /usr/bin/bash
+        cmd: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import os
+          import stat
+          import zipfile
+          from pathlib import Path
+
+          version = "v0.0.0-molecule"
+          # The credential the fixture binary rejects. It mirrors the value the
+          # scenario passes in its invalid-key case; the contract module pins
+          # the two together, so a rename on either side fails the suite.
+          rejected_key = "molecule-rejected-token"
+          release_base = Path("/tmp/coderabbit-releases")
+          latest_root = release_base / "latest"
+          versioned_root = release_base / version
+          build_root = Path("/tmp/coderabbit-build")
+          latest_root.mkdir(parents=True, exist_ok=True)
+          versioned_root.mkdir(parents=True, exist_ok=True)
+          build_root.mkdir(parents=True, exist_ok=True)
+
+          binary = build_root / "coderabbit"
+          # A rejected credential is the only way to reach the role's auth
+          # rescue, and the real CLI exits non-zero for one. The fixture
+          # mirrors the uv_tools sentinel convention (exit 86) so the scenario
+          # can name a status no incidental failure would share.
+          binary.write_text(
+              "#!/usr/bin/env bash\n"
+              "set -euo pipefail\n"
+              "if [ \"${1:-}\" = \"-V\" ] || [ \"${1:-}\" = \"--version\" ]; then\n"
+              "  printf 'coderabbit 0.0.0-molecule\\n'\n"
+              "  exit 0\n"
+              "fi\n"
+              "if [ \"${1:-}\" = \"auth\" ] && [ \"${2:-}\" = \"login\" ] && [ \"${3:-}\" = \"--api-key\" ]; then\n"
+              # Built by concatenation rather than an f-string, so the shell's
+              # single-braced parameter expansion survives both this Python and
+              # the Jinja pass Ansible runs over the task's `cmd`.
+              "  if [ \"${4:-}\" = \""
+              + rejected_key
+              + "\" ]; then\n"
+              "    printf 'error: invalid API key\\n' >&2\n"
+              "    exit 86\n"
+              "  fi\n"
+              "  mkdir -p \"$HOME/.coderabbit\"\n"
+              "  auth_tmp=\"$HOME/.coderabbit/auth.json.$$\"\n"
+              "  printf '{\"provider\":\"apiKey\",\"workspaceId\":\"molecule\"}\\n' > \"$auth_tmp\"\n"
+              "  mv -f \"$auth_tmp\" \"$HOME/.coderabbit/auth.json\"\n"
+              "  exit 0\n"
+              "fi\n"
+              "if [ \"${1:-}\" = \"review\" ] && [ \"${2:-}\" = \"--agent\" ]; then\n"
+              "  printf '{\"findings\":[]}\\n'\n"
+              "  exit 0\n"
+              "fi\n"
+              "printf 'fake coderabbit fixture\\n'\n",
+              encoding="utf-8",
+          )
+          binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+          for release_root in (latest_root, versioned_root):
+              archive = release_root / "coderabbit-linux-x64.zip"
+              with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  zf.write(binary, "coderabbit")
+          (latest_root / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+          PY
+      changed_when: true

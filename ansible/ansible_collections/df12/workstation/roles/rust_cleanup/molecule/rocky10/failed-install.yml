@@ -1,0 +1,17 @@
+---
+# Run by verify.yml. The revision is a well-formed commit that the repository
+# does not hold, so uv fails to fetch it after the pin check has passed. The
+# cadence differs from the installed one so that a role that went on to the
+# units would rewrite the timer.
+- name: Run rust_cleanup with a commit that does not exist
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    rust_cleanup_package_rev: "0000000000000000000000000000000000000000"
+    rust_cleanup_timer_interval: 1min
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

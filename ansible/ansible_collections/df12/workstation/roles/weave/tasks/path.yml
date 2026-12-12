@@ -1,0 +1,47 @@
+---
+# Resolve the one global attributes file Git reads, so legacy removal and
+# enrolment act on the same file (ADR 011). Both task files import this, which
+# also lets ``ansible/weave.yml`` run the legacy removal on its own. Uses only
+# builtin modules.
+- name: Read the configured global Git attributes file
+  # Git reads ``core.attributesFile`` when it is set and the XDG default
+  # otherwise. Querying outside any repository sees only system and global
+  # configuration, which is what every repository inherits.
+  ansible.builtin.command:
+    argv: [git, config, --type=path, --get, core.attributesFile]
+    chdir: /
+  register: weave_configured_attributes_file
+  changed_when: false
+  failed_when: weave_configured_attributes_file.rc not in [0, 1]
+  check_mode: false
+
+- name: Resolve the global Git attributes file Git actually reads
+  # ``XDG_CONFIG_HOME`` comes from the become environment, which does not load
+  # the owner's shell profile; an operator who exports it there must set an
+  # absolute ``core.attributesFile`` instead (see the deployment guide).
+  ansible.builtin.set_fact:
+    weave_global_attributes_path: >-
+      {{ weave_configured_attributes_file.stdout
+         if weave_configured_attributes_file.rc == 0
+            and weave_configured_attributes_file.stdout | length > 0
+         else (ansible_env.XDG_CONFIG_HOME | default('', true)
+               or ansible_env.HOME ~ '/.config') ~ '/git/attributes' }}
+
+- name: Assert the global Git attributes path is absolute
+  # A relative ``core.attributesFile`` or ``XDG_CONFIG_HOME`` resolves against
+  # each command's working directory, so no single managed file could enrol
+  # every repository.
+  ansible.builtin.assert:
+    that:
+      - weave_global_attributes_path is match('/')
+    fail_msg: >-
+      {{ weave_attributes_path_source }} yields the relative path
+      {{ weave_global_attributes_path | to_json }}; set it to an absolute
+      path so user-wide Weave enrolment has one file to manage.
+    quiet: true
+  vars:
+    weave_attributes_path_source: >-
+      {{ 'core.attributesFile'
+         if weave_configured_attributes_file.rc == 0
+            and weave_configured_attributes_file.stdout | length > 0
+         else 'XDG_CONFIG_HOME' }}

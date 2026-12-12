@@ -1,0 +1,332 @@
+---
+- name: Wait for the supervisor to report its status
+  block:
+    - name: Wait for the supervisor to report its status
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_bin_dir }}/build-limits-status"
+          - --json
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+      register: admission_status
+      until: admission_status.rc == 0
+      retries: "{{ admission_status_retries }}"
+      delay: "{{ admission_status_delay }}"
+      changed_when: false
+      failed_when: admission_status.rc != 0
+  rescue:
+    - name: Read supervisor properties after a status failure
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - buildlimits-supervisor.service
+          - --property=ActiveState,SubState,Result,ExecMainStatus,MainPID,NRestarts
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+      register: admission_status_service_state
+      changed_when: false
+      failed_when: false
+
+    - name: Read the supervisor journal after a status failure
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --user
+          - --unit
+          - buildlimits-supervisor.service
+          - --no-pager
+          - --lines
+          - "50"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+      register: admission_status_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Report the failed supervisor status query
+      ansible.builtin.fail:
+        msg: >-
+          build-limits-status failed after
+          {{ (admission_status_retries | int) + 1 }} command attempts
+          ({{ admission_status_retries }} retries configured;
+          Ansible reported {{ admission_status.attempts | default('unknown') }}
+          attempts; rc={{ admission_status.rc | default('unknown') }}).
+          stdout={{ admission_status.stdout | default('') }}
+          stderr={{ admission_status.stderr | default('') }}
+          Service properties:
+          {{ admission_status_service_state.stdout | default('unavailable') }}
+          {{ admission_status_service_state.stderr | default('') }}
+          Journal tail:
+          {{ admission_status_journal.stdout | default('unavailable') }}
+          {{ admission_status_journal.stderr | default('') }}
+          Check the supervisor service and journal before retrying provisioning.
+
+- name: Parse the supervisor status document
+  block:
+    - name: Parse supervisor status JSON
+      ansible.builtin.set_fact:
+        admission_status_document: "{{ admission_status.stdout | from_json }}"
+      changed_when: false
+  rescue:
+    - name: Report malformed supervisor status JSON
+      ansible.builtin.fail:
+        msg: >-
+          build-limits-status status output is not valid JSON.
+          stdout={{ admission_status.stdout | default('') }}
+          stderr={{ admission_status.stderr | default('') }}
+
+- name: Require a JSON object in the supervisor status
+  ansible.builtin.assert:
+    that:
+      - admission_status_document is mapping
+    fail_msg: >-
+      build-limits-status status output must be a JSON object; received
+      {{ admission_status_document | to_nice_json }}.
+    quiet: true
+
+- name: Find missing required supervisor status fields
+  ansible.builtin.set_fact:
+    admission_status_missing_fields: >-
+      {{ ['healthy', 'cache_mode']
+         | difference(admission_status_document.keys() | list) }}
+  changed_when: false
+
+- name: Require complete supervisor status fields
+  ansible.builtin.assert:
+    that:
+      - admission_status_missing_fields | length == 0
+    fail_msg: >-
+      build-limits-status status output is incomplete; missing required field(s):
+      {{ admission_status_missing_fields | join(', ') }}.
+    quiet: true
+
+- name: Require a healthy supervisor status
+  ansible.builtin.assert:
+    that:
+      - admission_status_document.healthy is sameas true
+    fail_msg: >-
+      The supervisor reports unhealthy status:
+      {{ admission_status_document | to_nice_json }}.
+      See journalctl --user --unit buildlimits-supervisor.service.
+    quiet: true
+
+# A healthy status can still come from a supervisor that never loaded the
+# retention settings. The status document reports the policy the running
+# process adopted, so this is the live proof that a config change restarted it
+# onto the requested bounds rather than leaving the previous policy in force.
+# The package reports the effective cap, not the configured zero: a segmented
+# store with no explicit cap reports none, while the legacy in-place store
+# reports its historical 10,000-row bound. The reported segmented flag is
+# itself asserted below, so it cannot excuse the wrong cap.
+- name: Require the running supervisor to report the configured retention policy
+  ansible.builtin.assert:
+    that:
+      - admission_status_document.retention is defined
+      - admission_status_document.retention.limits is defined
+      - >-
+        admission_status_document.retention.limits.max_age_days | int
+        == admission_cache_outcomes_max_age_days | int
+      - >-
+        admission_status_document.retention.limits.max_bytes | int
+        == admission_cache_outcomes_max_bytes | int
+      - >-
+        (admission_cache_outcomes_max_records | int > 0
+         and admission_status_document.retention.limits.max_records | int
+             == admission_cache_outcomes_max_records | int)
+        or (admission_cache_outcomes_max_records | int == 0
+            and ((admission_status_document.retention.limits.segmented
+                  and admission_status_document.retention.limits.max_records is none)
+                 or (not admission_status_document.retention.limits.segmented
+                     and admission_status_document.retention.limits.max_records | int
+                         == 10000)))
+      - >-
+        admission_status_document.retention.limits.headroom_bytes | int
+        == admission_cache_outcomes_archive_headroom_bytes | int
+      - >-
+        admission_status_document.retention.limits.segmented
+        == (admission_cache_outcomes_max_bytes | int == 0
+            or admission_cache_outcomes_max_bytes | int > 12582912)
+    fail_msg: >-
+      The running supervisor reports retention limits
+      {{ admission_status_document.retention.limits | default('missing') }},
+      expected age {{ admission_cache_outcomes_max_age_days }} days,
+      {{ admission_cache_outcomes_max_bytes }} logical bytes,
+      {{ admission_cache_outcomes_max_records }} configured record cap
+      (none for a segmented store, 10000 for the legacy in-place store when
+      the configured cap is zero),
+      {{ admission_cache_outcomes_archive_headroom_bytes }} headroom bytes.
+      A configuration change needs a completed supervisor restart.
+    quiet: true
+  when: admission_cache_outcomes == 'record'
+
+- name: Require the configured supervisor cache mode
+  ansible.builtin.assert:
+    that:
+      - admission_status_document.cache_mode == admission_cache_mode
+    fail_msg: >-
+      The supervisor reports cache mode
+      {{ admission_status_document.cache_mode }}, expected
+      {{ admission_cache_mode }}.
+    quiet: true
+
+- name: Read the supervisor service state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-supervisor.service
+      - --property=ActiveState,SubState,Result,ExecMainStatus,MainPID
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  register: admission_supervisor_service_state
+  changed_when: false
+
+- name: Parse the supervisor service properties
+  ansible.builtin.set_fact:
+    admission_supervisor_properties: >-
+      {{ dict(admission_supervisor_service_state.stdout
+              | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+  changed_when: false
+
+- name: Require an active supervisor process
+  ansible.builtin.assert:
+    that:
+      - admission_supervisor_properties.ActiveState == 'active'
+      - admission_supervisor_properties.MainPID not in ['', '0']
+    fail_msg: >-
+      The supervisor is not running; cannot verify
+      admission_nofile_limit={{ admission_nofile_limit | int }}.
+      ActiveState={{ admission_supervisor_properties.get('ActiveState', 'missing') }}
+      SubState={{ admission_supervisor_properties.get('SubState', 'missing') }}
+      Result={{ admission_supervisor_properties.get('Result', 'missing') }}
+      ExecMainStatus={{ admission_supervisor_properties.get('ExecMainStatus', 'missing') }}
+      MainPID={{ admission_supervisor_properties.get('MainPID', 'missing') }}.
+      See journalctl --user --unit buildlimits-supervisor.service.
+    quiet: true
+
+- name: Read the supervisor's effective resource limits
+  ansible.builtin.slurp:
+    src: "/proc/{{ admission_supervisor_properties.MainPID }}/limits"
+  register: admission_proc_limits
+
+- name: Require the running supervisor to have the requested descriptor limits
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_effective_nofile
+        == [admission_nofile_limit | int | string, admission_nofile_limit | int | string]
+    fail_msg: >-
+      The running supervisor has effective soft:hard open-file limits
+      {{ admission_effective_nofile | join(':') }}, expected
+      {{ admission_nofile_limit | int }}:{{ admission_nofile_limit | int }}.
+      Check the user manager's hard limit and service overrides; after builds
+      drain, reload the user units and restart the supervisor, then retry.
+    quiet: true
+  vars:
+    admission_effective_nofile: >-
+      {{ admission_proc_limits.content | b64decode
+         | regex_findall('(?m)^Max open files\s+(\S+)\s+(\S+)\s+files\s*$')
+         | first | default([]) | list }}
+
+- name: Read the device group's id
+  ansible.builtin.getent:
+    database: group
+    key: "{{ admission_device_group }}"
+  when: admission_device_group | length > 0
+
+- name: Read the supervisor's credentials
+  ansible.builtin.slurp:
+    src: >-
+      {{ admission_supervisor_status_path | default(
+         (admission_proc_root | default('/proc')) ~ '/'
+         ~ admission_supervisor_properties.MainPID ~ '/status') }}
+  register: admission_proc_status
+  changed_when: false
+  failed_when: false
+  when: admission_device_group | length > 0
+
+- name: Read supervisor properties after credentials could not be verified
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-supervisor.service
+      - --property=ActiveState,SubState,Result,ExecMainStatus,MainPID,NRestarts
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  register: admission_credentials_service_state
+  changed_when: false
+  failed_when: false
+  when:
+    - admission_device_group | length > 0
+    - admission_proc_status.content is not defined
+
+- name: Read the supervisor journal after credentials could not be verified
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --user
+      - --unit
+      - buildlimits-supervisor.service
+      - --no-pager
+      - --lines
+      - "50"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  register: admission_credentials_journal
+  changed_when: false
+  failed_when: false
+  when:
+    - admission_device_group | length > 0
+    - admission_proc_status.content is not defined
+
+- name: Require supervisor credentials to remain readable
+  ansible.builtin.assert:
+    that:
+      - admission_proc_status.content is defined
+    fail_msg: |-
+      The supervisor credentials could not be read during verification.
+      Read error: {{ admission_proc_status.msg | default('none reported') }}.
+      Current service properties:
+      {{ admission_credentials_service_state.stdout | default('unavailable') | trim }}
+      Service command stderr: {{ admission_credentials_service_state.stderr | default('none reported', true) | trim }}
+      Compare the read error with the service properties and journal to
+      determine whether the supervisor exited during verification or the
+      credential file could not be read for another reason.
+      See journalctl --user --unit buildlimits-supervisor.service.
+      {{ admission_credentials_journal.stdout | default('') | trim }}
+    quiet: true
+  when: admission_device_group | length > 0
+
+# Adding the owner to the group changes nothing for processes already running,
+# including a lingering user manager and every service it starts. The same
+# predicate the preflight uses decides this, so the two cannot disagree about
+# what counts as holding the group.
+- name: Require the running supervisor to hold the device group
+  ansible.builtin.assert:
+    that:
+      - >-
+        (admission_proc_status.content | b64decode)
+        | df12.buildlimits.process_has_group(admission_device_group_gid)
+    fail_msg: >-
+      The running supervisor does not hold the {{ admission_device_group }}
+      group (gid {{ admission_device_group_gid }}), so it cannot open
+      {{ admission_device }}. Its process credentials are:
+      {{ (admission_proc_status.content | b64decode).splitlines()
+         | select('match', '^(Gid|Groups):')
+         | map('trim')
+         | join('; ') }}.
+      `df12.buildlimits.guildmaster` restarts a stale user manager
+      automatically before admission starts. A standalone caller should restart
+      the owner's user manager at a quiet point with `sudo systemctl restart
+      user@{{ admission_uid.stdout }}.service`, or reboot, then run the
+      playbook again; restarting the supervisor alone does not help.
+    quiet: true
+  vars:
+    admission_device_group_gid: >-
+      {{ ansible_facts['getent_group'][admission_device_group][1] | int }}
+  when: admission_device_group | length > 0

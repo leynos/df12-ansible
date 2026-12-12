@@ -1,0 +1,16 @@
+---
+# A restart replaces the pool, so any pending one drains first. It is flushed
+# before the start below, which then only has to start a stopped service.
+- name: Apply a pending restart before starting
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start guildmaster
+  ansible.builtin.systemd_service:
+    name: guildmaster.service
+    enabled: true
+    state: started
+
+- name: Verify the running pool
+  ansible.builtin.include_tasks: verify.yml
+  # Check mode has not applied the planned service start or capacity change.
+  when: not ansible_check_mode

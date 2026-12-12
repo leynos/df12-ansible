@@ -1,0 +1,72 @@
+---
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  # Short prefix: the platform name becomes the container hostname, which
+  # is capped at 64 bytes; longer prefixes fail create with
+  # "crun: sethostname: Invalid argument" once the instance suffix lands.
+  - name: bashcomp-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10
+    pre_build_image: true
+    command: /usr/bin/sleep infinity
+    extra_opts:
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    # No `lint` step: Molecule 26 ships no `molecule.command.lint`, so listing
+    # it here aborts the scenario with ModuleNotFoundError. `make
+    # ansible-lint-site` runs ansible-lint over this scenario instead.
+    - syntax
+    - create
+    - prepare
+    # `check` runs converge with --check while the host still carries only the
+    # distro package, so the pending-install branch is exercised before the
+    # real converge installs the pinned RPM.
+    - check
+    - converge
+    - idempotence
+    # No `verify` step: what an operator observes on the provisioned host is
+    # asserted by the pytest-bdd scenarios in
+    # tests/test_bash_completion_provisioning_behaviour.py, which `make
+    # molecule` runs against this instance before destroying it.
+    - destroy
+
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  ansible-lint . molecule/rocky10
+  ANSIBLE_ROLES_PATH=../.. ansible-playbook --syntax-check molecule/rocky10/prepare.yml
+  ANSIBLE_ROLES_PATH=../.. ansible-playbook --syntax-check molecule/rocky10/converge.yml

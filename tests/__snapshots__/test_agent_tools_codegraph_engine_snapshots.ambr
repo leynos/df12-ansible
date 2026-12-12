@@ -1,0 +1,455 @@
+# serializer version: 1
+# name: test_codegraph_rendered_artefacts_match_snapshot
+  dict({
+    'dropin/default': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      LimitNOFILE=4096
+      MemoryMax=32G
+      MemorySwapMax=0
+    ''',
+    'dropin/idle-unquoted': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=idle
+      LimitNOFILE=4096
+      MemoryMax=32G
+      MemorySwapMax=0
+    ''',
+    'dropin/memory-ceiling-only': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      LimitNOFILE=4096
+      MemoryMax=80%
+      MemorySwapMax=0
+    ''',
+    'dropin/nofile-only-unset': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      MemoryMax=32G
+      MemorySwapMax=0
+    ''',
+    'dropin/swap-infinity': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      LimitNOFILE=4096
+      MemoryMax=32G
+      MemorySwapMax=infinity
+    ''',
+    'dropin/swap-numeric-zero': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      LimitNOFILE=4096
+      MemoryMax=32G
+      MemorySwapMax=0
+    ''',
+    'dropin/swap-unset': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=25
+      CPUQuota=800%
+      LimitNOFILE=4096
+      MemoryMax=32G
+    ''',
+    'dropin/tuned': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      CPUWeight=50
+      CPUQuota=200%
+      LimitNOFILE=512
+      MemoryHigh=4G
+      MemoryMax=6G
+      MemorySwapMax=1G
+    ''',
+    'dropin/unset': '''
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+    ''',
+    'managed/claude-code': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph",
+        "transport": "stdio"
+      }
+    ''',
+    'managed/codewhale': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph",
+        "transport": "stdio"
+      }
+    ''',
+    'managed/codex': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph",
+        "transport": "stdio"
+      }
+    ''',
+    'managed/cursor': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph",
+        "transport": "stdio"
+      }
+    ''',
+    'managed/factory-droid': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph",
+        "transport": "stdio"
+      }
+    ''',
+    'managed/goose': '''
+      {
+        "args": [],
+        "cmd": "<managed-codegraph-launcher>",
+        "envs": {
+          "CODEGRAPH_ENGINE": "1"
+        },
+        "name": "codegraph"
+      }
+    ''',
+    'managed/mcp-cli': '''
+      {
+        "args": [],
+        "command": "<managed-codegraph-launcher>",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        }
+      }
+    ''',
+    'unit/aarch64': '''
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [Unit]
+      Description=CodeGraph Resident Engine (dedicated user)
+      After=network.target
+      RequiresMountsFor=<owner-lody-dir> <lody-storage-root>
+      StartLimitIntervalSec=300
+      StartLimitBurst=5
+      
+      [Service]
+      Type=simple
+      User=codegraph
+      Group=lody
+      # The group carries read access to the Lody tree and access to the runtime
+      # directory. 0007 lets the engine create group-readable state without
+      # making anything it writes world-readable.
+      UMask=0007
+      ExecStart=<engine-install-dir>/codegraph-server-linux-arm64 \
+        --serve --socket <engine-socket> \
+        --exclude target \
+        --exclude node_modules \
+        --exclude .git \
+        --exclude dist \
+        --exclude build \
+        --exclude .venv \
+        --exclude venv \
+        --exclude __pycache__ \
+        --exclude .uv-cache \
+        --exclude .cache \
+        --exclude .cargo \
+        --exclude site-packages \
+        --exclude .hypothesis \
+        --exclude .pytest_cache \
+        --exclude .ruff_cache \
+        --exclude .mypy_cache
+      WorkingDirectory=<engine-home>
+      Environment=GIT_CONFIG_GLOBAL=<engine-git-config>
+      RuntimeDirectory=codegraph
+      RuntimeDirectoryMode=0750
+      # The resident engine exits successfully after its idle timeout; systemd
+      # must start it again so agent connections keep using the managed process.
+      Restart=always
+      RestartSec=5
+      # A memory throttle would let the engine sit indefinitely; the hard
+      # ceiling resolves to an OOM kill instead. `OOMPolicy=stop` makes systemd
+      # stop the unit when any process in it is killed, so the kill reaches
+      # `Restart=always` and the ceiling always resolves to one clean restart
+      # (issue #426).
+      OOMPolicy=stop
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      # The owner's home and Lody catalogue stay private. The engine sees only
+      # repositories at their original paths through a read-only bind in its
+      # own namespace; no host-side traverse grant exposes the owner home.
+      ProtectHome=tmpfs
+      BindReadOnlyPaths=<lody-storage-root>/repos:<owner-lody-dir>/repos
+      ReadWritePaths=<engine-home>
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+      
+      [Install]
+      WantedBy=multi-user.target
+    ''',
+    'unit/no-excludes': '''
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [Unit]
+      Description=CodeGraph Resident Engine (dedicated user)
+      After=network.target
+      RequiresMountsFor=<owner-lody-dir> <lody-storage-root>
+      StartLimitIntervalSec=300
+      StartLimitBurst=5
+      
+      [Service]
+      Type=simple
+      User=codegraph
+      Group=lody
+      # The group carries read access to the Lody tree and access to the runtime
+      # directory. 0007 lets the engine create group-readable state without
+      # making anything it writes world-readable.
+      UMask=0007
+      ExecStart=<engine-install-dir>/codegraph-server-linux-x64 \
+        --serve --socket <engine-socket>
+      WorkingDirectory=<engine-home>
+      Environment=GIT_CONFIG_GLOBAL=<engine-git-config>
+      RuntimeDirectory=codegraph
+      RuntimeDirectoryMode=0750
+      # The resident engine exits successfully after its idle timeout; systemd
+      # must start it again so agent connections keep using the managed process.
+      Restart=always
+      RestartSec=5
+      # A memory throttle would let the engine sit indefinitely; the hard
+      # ceiling resolves to an OOM kill instead. `OOMPolicy=stop` makes systemd
+      # stop the unit when any process in it is killed, so the kill reaches
+      # `Restart=always` and the ceiling always resolves to one clean restart
+      # (issue #426).
+      OOMPolicy=stop
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      # The owner's home and Lody catalogue stay private. The engine sees only
+      # repositories at their original paths through a read-only bind in its
+      # own namespace; no host-side traverse grant exposes the owner home.
+      ProtectHome=tmpfs
+      BindReadOnlyPaths=<lody-storage-root>/repos:<owner-lody-dir>/repos
+      ReadWritePaths=<engine-home>
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+      
+      [Install]
+      WantedBy=multi-user.target
+    ''',
+    'unit/x86_64': '''
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [Unit]
+      Description=CodeGraph Resident Engine (dedicated user)
+      After=network.target
+      RequiresMountsFor=<owner-lody-dir> <lody-storage-root>
+      StartLimitIntervalSec=300
+      StartLimitBurst=5
+      
+      [Service]
+      Type=simple
+      User=codegraph
+      Group=lody
+      # The group carries read access to the Lody tree and access to the runtime
+      # directory. 0007 lets the engine create group-readable state without
+      # making anything it writes world-readable.
+      UMask=0007
+      ExecStart=<engine-install-dir>/codegraph-server-linux-x64 \
+        --serve --socket <engine-socket> \
+        --exclude target \
+        --exclude node_modules \
+        --exclude .git \
+        --exclude dist \
+        --exclude build \
+        --exclude .venv \
+        --exclude venv \
+        --exclude __pycache__ \
+        --exclude .uv-cache \
+        --exclude .cache \
+        --exclude .cargo \
+        --exclude site-packages \
+        --exclude .hypothesis \
+        --exclude .pytest_cache \
+        --exclude .ruff_cache \
+        --exclude .mypy_cache
+      WorkingDirectory=<engine-home>
+      Environment=GIT_CONFIG_GLOBAL=<engine-git-config>
+      RuntimeDirectory=codegraph
+      RuntimeDirectoryMode=0750
+      # The resident engine exits successfully after its idle timeout; systemd
+      # must start it again so agent connections keep using the managed process.
+      Restart=always
+      RestartSec=5
+      # A memory throttle would let the engine sit indefinitely; the hard
+      # ceiling resolves to an OOM kill instead. `OOMPolicy=stop` makes systemd
+      # stop the unit when any process in it is killed, so the kill reaches
+      # `Restart=always` and the ceiling always resolves to one clean restart
+      # (issue #426).
+      OOMPolicy=stop
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      # The owner's home and Lody catalogue stay private. The engine sees only
+      # repositories at their original paths through a read-only bind in its
+      # own namespace; no host-side traverse grant exposes the owner home.
+      ProtectHome=tmpfs
+      BindReadOnlyPaths=<lody-storage-root>/repos:<owner-lody-dir>/repos
+      ReadWritePaths=<engine-home>
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+      
+      [Install]
+      WantedBy=multi-user.target
+    ''',
+    'unit/x86_64-without-shared-storage': '''
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [Unit]
+      Description=CodeGraph Resident Engine (dedicated user)
+      After=network.target
+      StartLimitIntervalSec=300
+      StartLimitBurst=5
+      
+      [Service]
+      Type=simple
+      User=codegraph
+      Group=lody
+      # The group carries read access to the Lody tree and access to the runtime
+      # directory. 0007 lets the engine create group-readable state without
+      # making anything it writes world-readable.
+      UMask=0007
+      ExecStart=<engine-install-dir>/codegraph-server-linux-x64 \
+        --serve --socket <engine-socket> \
+        --exclude target \
+        --exclude node_modules \
+        --exclude .git \
+        --exclude dist \
+        --exclude build \
+        --exclude .venv \
+        --exclude venv \
+        --exclude __pycache__ \
+        --exclude .uv-cache \
+        --exclude .cache \
+        --exclude .cargo \
+        --exclude site-packages \
+        --exclude .hypothesis \
+        --exclude .pytest_cache \
+        --exclude .ruff_cache \
+        --exclude .mypy_cache
+      WorkingDirectory=<engine-home>
+      Environment=GIT_CONFIG_GLOBAL=<engine-git-config>
+      RuntimeDirectory=codegraph
+      RuntimeDirectoryMode=0750
+      # The resident engine exits successfully after its idle timeout; systemd
+      # must start it again so agent connections keep using the managed process.
+      Restart=always
+      RestartSec=5
+      # A memory throttle would let the engine sit indefinitely; the hard
+      # ceiling resolves to an OOM kill instead. `OOMPolicy=stop` makes systemd
+      # stop the unit when any process in it is killed, so the kill reaches
+      # `Restart=always` and the ceiling always resolves to one clean restart
+      # (issue #426).
+      OOMPolicy=stop
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=read-only
+      ReadWritePaths=<engine-home>
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+      
+      [Install]
+      WantedBy=multi-user.target
+    ''',
+  })
+# ---

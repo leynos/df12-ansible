@@ -1,0 +1,268 @@
+---
+# A host that turns the archive timer off must not leave it firing, and neither
+# may a run that changes the policy leave a timer (or an already-started
+# archive command) applying a bound the running supervisor has not adopted.
+# This runs after the archive units are installed and before the supervisor
+# configuration is written, independently of admission_activate. The state is
+# read first so a host that never enabled the timer sees no mutation, and a
+# converged disable is idempotent. Activation re-enables the timer only after
+# the restarted supervisor reports the rendered policy.
+- name: Decide whether the outcome archive timer must be retired
+  ansible.builtin.set_fact:
+    admission_archive_timer_must_retire: >-
+      {{ not (admission_cache_outcomes_archive_enabled | default(false) | bool)
+         or (admission_supervisor_config_dry_run.changed | default(false)) }}
+
+# Reaching a live unit needs the owner's manager, and a link is only a fallback
+# proof of future enablement. Probe the manager without failing: a host that is
+# manager-less cannot hold a live unit, while a link that outlives the manager
+# must fail closed because it would return with the manager.
+- name: Read the owner's user id for the archive timer paths
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: admission_archive_timer_uid
+  changed_when: false
+  check_mode: false
+
+- name: Check for an enablement link of the outcome archive timer
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ admission_home }}/.config/systemd/user/timers.target.wants/buildlimits-outcome-archive.timer"
+    - "/run/user/{{ admission_archive_timer_uid.stdout }}/systemd/user/timers.target.wants/buildlimits-outcome-archive.timer"
+  register: admission_archive_timer_links
+  changed_when: false
+
+# One attempt: a manager that is still starting is the activation path's
+# concern, and retry exhaustion in `until` can fail the task even with
+# `failed_when: false` on older ansible-core. An unanswered probe fails closed
+# below instead of being mistaken for a stopped manager.
+- name: Probe the owner's user manager without failing
+  ansible.builtin.command:
+    argv:
+      - timeout
+      - "{{ admission_manager_ready_timeout }}"
+      - systemctl
+      - --user
+      - is-system-running
+      - --wait
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+  register: admission_archive_manager_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: admission_archive_timer_must_retire | bool
+
+# The user manager's private socket exists once it has run in this boot. Its
+# absence confirms that no user unit can be live, which is what makes a fresh
+# deferred install safe without a manager.
+- name: Check for the owner's user-manager socket
+  ansible.builtin.stat:
+    path: >-
+      {{ admission_manager_socket | default(
+         '/run/user/' ~ admission_archive_timer_uid.stdout ~ '/systemd/private') }}
+  register: admission_archive_manager_socket
+  changed_when: false
+
+# A missing socket path is not proof of absence: an unlinked socket can still
+# have a live process behind it. Require the manager's own process to be gone as
+# independent evidence, and reject a timeout or any other indeterminate probe.
+- name: Check for the owner's user-manager process
+  ansible.builtin.command:
+    argv: [pgrep, -u, "{{ admission_archive_timer_uid.stdout }}", -x, systemd]
+  register: admission_archive_manager_process
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Decide whether the owner's user manager is available or absent
+  ansible.builtin.set_fact:
+    admission_archive_manager_available: >-
+      {{ admission_archive_manager_state.stdout | default('') | trim
+         in ['running', 'degraded'] }}
+    admission_archive_timer_links_present: >-
+      {{ admission_archive_timer_links.results | selectattr('stat.exists')
+         | list | length > 0 }}
+    admission_archive_manager_confirmed_absent: >-
+      {{ admission_archive_manager_state.rc | default(1) | int == 1
+         and admission_archive_manager_state.stdout | default('') | trim
+             in ['', 'offline', 'unknown']
+         and admission_archive_manager_process.rc | default(0) | int == 1
+         and not admission_archive_manager_socket.stat.exists
+         and admission_archive_timer_links.results
+             | selectattr('stat.exists') | list | length == 0 }}
+
+# Without its manager no unit can be inspected or stopped, and an unresponsive
+# manager may still hold a live timer. Only a confirmed-absent manager with no
+# link is safe to skip: nothing can be live and nothing can return. Check mode
+# reports the plan instead of failing.
+- name: Require the owner's user manager before retiring the timer
+  ansible.builtin.assert:
+    that:
+      - admission_archive_manager_available | bool
+        or admission_archive_manager_confirmed_absent | bool
+    fail_msg: >-
+      Cannot retire the outcome archive timer: the owner's user manager did not
+      answer, and a live or returning unit cannot be ruled out. Start the
+      manager, then rerun before this policy change.
+    quiet: true
+  when:
+    - not ansible_check_mode
+    - admission_archive_timer_must_retire | bool
+
+# Check mode never mutates; it reports what it can know. A link proves a
+# retirement is planned, while no link still leaves a manually started timer
+# possible, so the live state is reported as unknown rather than as no change.
+- name: Report the planned outcome archive timer retirement in check mode
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Would retire buildlimits-outcome-archive.timer and stop any running
+         archive command before writing the changed policy.'
+         if admission_archive_timer_links_present | bool else
+         'The live archive timer state is unknown in check mode without an
+         enablement link; a manually started timer could be active. A real run
+         reads the live state and stops it before writing the changed policy.' }}
+  changed_when: admission_archive_timer_links_present | bool
+  when:
+    - ansible_check_mode
+    - admission_archive_timer_must_retire | bool
+
+- name: Retire the outcome archive timer when it must not keep firing
+  when:
+    - not ansible_check_mode
+    - admission_archive_timer_must_retire | bool
+    - admission_archive_manager_available | bool
+  block:
+
+    # The unit files may have just been replaced, so the manager is reloaded
+    # before its state is judged.
+    - name: Reload the owner's user manager before reading the archive timer
+      ansible.builtin.command:
+        argv: [systemctl, --user, daemon-reload]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      changed_when: false
+
+    - name: Read whether the outcome archive timer is enabled or active
+      ansible.builtin.command:
+        argv: [systemctl, --user, "{{ item }}", buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      loop:
+        - is-enabled
+        - is-active
+      register: admission_archive_timer_state
+      changed_when: false
+      failed_when: false
+
+    # `is-enabled` exits 1 for a disabled unit and `is-active` exits 3 for an
+    # inactive one. A masked unit cannot fire, so it is already in the desired
+    # state and is left alone. Any other failure means the manager or unit
+    # state could not be established, so the role must not treat it as "already
+    # disabled". The transient active states mean a stop is still wanted, which
+    # the state decision below selects.
+    - name: Require a readable outcome archive timer state
+      ansible.builtin.assert:
+        that:
+          - admission_archive_timer_state.results[0].rc | int in [0, 1, 4]
+          - >-
+            admission_archive_timer_state.results[0].stdout
+            in ['enabled', 'enabled-runtime', 'disabled', 'masked',
+            'masked-runtime', 'not-found']
+          - >-
+            admission_archive_timer_state.results[1].stdout
+            in ['active', 'activating', 'deactivating', 'reloading', 'inactive',
+            'failed']
+        fail_msg: >-
+          Cannot read the outcome archive timer state:
+          is-enabled rc={{ admission_archive_timer_state.results[0].rc | default('unknown') }}
+          stdout={{ admission_archive_timer_state.results[0].stdout | default('') }}
+          stderr={{ admission_archive_timer_state.results[0].stderr | default('') }};
+          is-active rc={{ admission_archive_timer_state.results[1].rc | default('unknown') }}
+          stdout={{ admission_archive_timer_state.results[1].stdout | default('') }}
+          stderr={{ admission_archive_timer_state.results[1].stderr | default('') }}.
+          Check the owner's user manager before retrying.
+        quiet: true
+
+    # The exit statuses do not cover every non-quiescent state (a disabled but
+    # activating unit can report both as failures), so the stop follows the
+    # reported states instead.
+    - name: Decide whether the outcome archive timer is live
+      ansible.builtin.set_fact:
+        admission_archive_timer_is_live: >-
+          {{ admission_archive_timer_state.results[0].stdout
+             in ['enabled', 'enabled-runtime']
+             or admission_archive_timer_state.results[1].stdout
+                not in ['inactive', 'failed'] }}
+
+    - name: Stop and disable a previously enabled outcome archive timer
+      ansible.builtin.systemd_service:
+        name: buildlimits-outcome-archive.timer
+        enabled: false
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      when: admission_archive_timer_is_live | bool
+
+    # A plain `disable` removes only the persistent enablement. If both forms
+    # existed, `is-enabled` reported `enabled` before the disable and the
+    # runtime link remains, so enablement is read again afterwards. This read
+    # fails closed: an unreadable or unexpected answer leaves the runtime link
+    # in place, and a later manager start would reactivate the timer.
+    - name: Re-read the outcome archive timer enablement
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      register: admission_archive_timer_reenabled
+      changed_when: false
+      failed_when: false
+
+    - name: Require a readable outcome archive timer enablement
+      ansible.builtin.assert:
+        that:
+          - admission_archive_timer_reenabled.rc | int in [0, 1, 4]
+          - >-
+            admission_archive_timer_reenabled.stdout
+            in ['enabled-runtime', 'disabled', 'masked', 'masked-runtime',
+            'not-found']
+        fail_msg: >-
+          Cannot confirm the outcome archive timer is disabled:
+          is-enabled rc={{ admission_archive_timer_reenabled.rc | default('unknown') }}
+          stdout={{ admission_archive_timer_reenabled.stdout | default('') }}
+          stderr={{ admission_archive_timer_reenabled.stderr | default('') }}.
+          The timer may still be enabled, so a later user-manager start could
+          reactivate it. Check the owner's user manager before retrying.
+        quiet: true
+
+    - name: Remove a remaining runtime enablement of the outcome archive timer
+      ansible.builtin.command:
+        argv: [systemctl, --user, disable, --runtime, buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      changed_when: true
+      when: admission_archive_timer_reenabled.stdout == 'enabled-runtime'
+
+    # Stopping the timer does not cancel a oneshot it has already started.
+    # The stop below is unconditional and blocking, so a run that was already
+    # in flight when the timer stopped still finishes before the policy is
+    # written; on an inactive unit it is a no-op. The read is for reporting
+    # only, and happens after the timer stop so a firing cannot begin behind it.
+    - name: Read whether an outcome archive command is still running
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-active, buildlimits-outcome-archive.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      register: admission_archive_service_state
+      changed_when: false
+      failed_when: false
+
+    - name: Stop any running outcome archive command before the policy changes
+      ansible.builtin.command:
+        argv: [systemctl, --user, stop, buildlimits-outcome-archive.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+      changed_when: admission_archive_service_state.stdout == 'active'
+      when: admission_archive_service_state.rc | int != 4

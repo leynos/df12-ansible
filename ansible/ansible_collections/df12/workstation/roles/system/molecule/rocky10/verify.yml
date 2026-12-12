@@ -1,0 +1,319 @@
+---
+- name: Verify system
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Read both actual hostname values through the system bus
+      ansible.builtin.command:
+        argv: [/usr/bin/timeout, --kill-after=2s, 10s, hostnamectl, "{{ item }}", status]
+      loop: [--transient, --static]
+      register: system_actual_hostnames
+      changed_when: false
+
+    - name: Assert the system role set both actual hostname values
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout | trim == inventory_hostname
+        fail_msg: "The system role did not set the actual hostname"
+      loop: "{{ system_actual_hostnames.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Read the persistent inotify allowance
+      ansible.builtin.slurp:
+        src: /etc/sysctl.d/90-dev-env-inotify.conf
+      register: system_inotify_config
+
+    - name: Assert the reboot-persistent inotify allowance
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_inotify_config.content | b64decode).splitlines()
+            == ['fs.inotify.max_user_instances=512']
+        fail_msg: "The system role did not persist the host inotify allowance"
+
+    - name: Read the persistent vm.swappiness policy
+      ansible.builtin.slurp:
+        src: /etc/sysctl.d/90-dev-env-swappiness.conf
+      register: system_swappiness_config
+
+    # Neither arm asserts the live kernel: the rootless scenario runs with
+    # `system_vm_swappiness_apply: false` because the setting is not
+    # namespaced, so only the persisted file is observable.
+    - name: Assert the group override reaches the persisted policy
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_swappiness_config.content | b64decode).splitlines()
+            == ['vm.swappiness=1']
+        fail_msg: "The system role ignored the sssd_absent group override"
+      when: "'sssd_absent' in group_names"
+
+    - name: Assert the default swappiness reaches the persisted policy
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_swappiness_config.content | b64decode).splitlines()
+            == ['vm.swappiness=10']
+        fail_msg: "The system role did not persist the default vm.swappiness"
+      when: "'sssd_absent' not in group_names"
+
+    - name: Read the persistent transparent huge page defrag policy
+      ansible.builtin.slurp:
+        src: /etc/tmpfiles.d/90-dev-env-thp.conf
+      register: system_thp_config
+
+    - name: Inspect the transparent huge page defrag drop-in
+      ansible.builtin.stat:
+        path: /etc/tmpfiles.d/90-dev-env-thp.conf
+      register: system_thp_config_file
+
+    # --dry-run parses the drop-in as boot would without writing host sysfs; a
+    # malformed line exits non-zero.
+    - name: Parse the transparent huge page drop-in as systemd-tmpfiles would
+      ansible.builtin.command:
+        argv:
+          - systemd-tmpfiles
+          - --dry-run
+          - --create
+          - /etc/tmpfiles.d/90-dev-env-thp.conf
+      register: system_thp_config_parse
+      changed_when: false
+
+    - name: Assert the reboot-persistent transparent huge page defrag policy
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_thp_config.content | b64decode).splitlines()
+            == ['w /sys/kernel/mm/transparent_hugepage/defrag - - - - defer+madvise']
+          - system_thp_config_file.stat.pw_name == 'root'
+          - system_thp_config_file.stat.gr_name == 'root'
+          - system_thp_config_file.stat.mode == '0644'
+          - system_thp_config_parse.rc == 0
+        fail_msg: "The system role did not persist the THP defrag policy"
+
+    - name: Gather installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Inspect SSSD log directory
+      ansible.builtin.stat:
+        path: /var/log/sssd
+      register: system_sssd_log_directory
+
+    - name: Read policy-default SSSD log context
+      ansible.builtin.command:
+        argv:
+          - matchpathcon
+          - -n
+          - /var/log/sssd
+      changed_when: false
+      register: system_sssd_policy_context
+      when: "'sssd_installed' in group_names"
+
+    - name: Read live SSSD log context
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -Zd
+          - /var/log/sssd
+      changed_when: false
+      register: system_sssd_live_context
+      when:
+        - "'sssd_installed' in group_names"
+        - ansible_facts.selinux.status == 'enabled'
+
+    - name: Assert installed SSSD directory contract
+      ansible.builtin.assert:
+        that:
+          - "'sssd-common' in ansible_facts.packages"
+          - system_sssd_log_directory.stat.isdir
+          - system_sssd_log_directory.stat.pw_name == 'sssd'
+          - system_sssd_log_directory.stat.gr_name == 'sssd'
+          - system_sssd_log_directory.stat.mode == '0770'
+          - "'sssd_var_log_t' in system_sssd_policy_context.stdout"
+        fail_msg: "The system role did not restore the RPM-owned SSSD log directory"
+      when: "'sssd_installed' in group_names"
+
+    - name: Assert live SSSD context matches policy when SELinux is enabled
+      ansible.builtin.assert:
+        that:
+          - system_sssd_policy_context.stdout in system_sssd_live_context.stdout
+        fail_msg: "The SSSD log directory does not use its policy-default context"
+      when:
+        - "'sssd_installed' in group_names"
+        - ansible_facts.selinux.status == 'enabled'
+
+    - name: Assert hosts without SSSD remain untouched
+      ansible.builtin.assert:
+        that:
+          - "'sssd-common' not in ansible_facts.packages"
+          - not system_sssd_log_directory.stat.exists
+        fail_msg: "The system role changed a host without SSSD installed"
+      when: "'sssd_absent' in group_names"
+
+    - name: Read the managed journald retention drop-in
+      ansible.builtin.slurp:
+        src: /etc/systemd/journald.conf.d/60-dev-env-retention.conf
+      register: system_journald_dropin
+
+    - name: Inspect the managed journald retention drop-in
+      ansible.builtin.stat:
+        path: /etc/systemd/journald.conf.d/60-dev-env-retention.conf
+      register: system_journald_dropin_file
+
+    - name: Inspect the journald drop-in directory
+      ansible.builtin.stat:
+        path: /etc/systemd/journald.conf.d
+      register: system_journald_dropin_directory
+
+    - name: Read the seeded operator journald fixture
+      ansible.builtin.slurp:
+        src: /etc/systemd/journald.conf.d/10-fixture-operator.conf
+      register: system_journald_fixture
+
+    - name: Set the expected journald limits and fixture content
+      ansible.builtin.set_fact:
+        system_journald_expected_limits:
+          max_use: "{{ '16G' if 'sssd_absent' in group_names else '32G' }}"
+          keep_free: "{{ '50G' if 'sssd_absent' in group_names else '100G' }}"
+          max_file_size: "{{ '512M' if 'sssd_absent' in group_names else '1G' }}"
+          max_files: "{{ '200' if 'sssd_absent' in group_names else '100' }}"
+        system_journald_fixture_content: |
+          [Journal]
+          SystemMaxUse=1G
+          SystemKeepFree=2G
+          MaxRetentionSec=0
+
+    - name: Assert the persisted journald drop-in and its metadata
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_journald_dropin.content | b64decode).splitlines()
+            == ['# Managed by the dev-env-rocky system role; change the role variables instead.',
+                '[Journal]',
+                'SystemMaxUse=' ~ system_journald_expected_limits.max_use,
+                'SystemKeepFree=' ~ system_journald_expected_limits.keep_free,
+                'SystemMaxFileSize=' ~ system_journald_expected_limits.max_file_size,
+                'SystemMaxFiles=' ~ system_journald_expected_limits.max_files]
+          - system_journald_dropin_file.stat.pw_name == 'root'
+          - system_journald_dropin_file.stat.gr_name == 'root'
+          - system_journald_dropin_file.stat.mode == '0644'
+          - system_journald_dropin_directory.stat.isdir
+          - system_journald_dropin_directory.stat.pw_name == 'root'
+          - system_journald_dropin_directory.stat.gr_name == 'root'
+          - system_journald_dropin_directory.stat.mode == '0755'
+        fail_msg: "The system role did not persist the journald retention contract"
+
+    - name: Assert the operator fixture remains byte-for-byte unchanged
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_journald_fixture.content | b64decode)
+            == system_journald_fixture_content
+        fail_msg: "The system role changed an operator-owned journald drop-in"
+
+    - name: Require systemd-analyze for the configuration-source check
+      ansible.builtin.command:
+        argv: [systemd-analyze, --version]
+      register: system_journald_analyze_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Fail explicitly when systemd-analyze is unavailable
+      ansible.builtin.assert:
+        that:
+          - system_journald_analyze_probe.rc | default(1) == 0
+        fail_msg: >-
+          systemd-analyze is required to verify journald configuration
+          precedence, but it is absent or unusable on this host
+
+    - name: Read the merged journald configuration sources
+      ansible.builtin.command:
+        argv: [systemd-analyze, cat-config, systemd/journald.conf]
+      register: system_journald_cat_config
+      changed_when: false
+
+    - name: Locate the operator fixture and managed drop-in in the merge order
+      ansible.builtin.set_fact:
+        system_journald_fixture_offset: >-
+          {{ (system_journald_cat_config.stdout | default('')).find(
+             '# /etc/systemd/journald.conf.d/10-fixture-operator.conf') }}
+        system_journald_managed_offset: >-
+          {{ (system_journald_cat_config.stdout | default('')).find(
+             '# /etc/systemd/journald.conf.d/60-dev-env-retention.conf') }}
+
+    - name: Derive the last assignment of each managed journald directive
+      ansible.builtin.set_fact:
+        system_journald_effective_limits:
+          max_use: >-
+            {{ (system_journald_cat_config.stdout | default('')).splitlines()
+               | select('match', '^SystemMaxUse=') | list | last
+               | default('missing') | regex_replace('^SystemMaxUse=', '') }}
+          keep_free: >-
+            {{ (system_journald_cat_config.stdout | default('')).splitlines()
+               | select('match', '^SystemKeepFree=') | list | last
+               | default('missing') | regex_replace('^SystemKeepFree=', '') }}
+          max_file_size: >-
+            {{ (system_journald_cat_config.stdout | default('')).splitlines()
+               | select('match', '^SystemMaxFileSize=') | list | last
+               | default('missing') | regex_replace('^SystemMaxFileSize=', '') }}
+          max_files: >-
+            {{ (system_journald_cat_config.stdout | default('')).splitlines()
+               | select('match', '^SystemMaxFiles=') | list | last
+               | default('missing') | regex_replace('^SystemMaxFiles=', '') }}
+
+    # This proves source precedence in the merged configuration. It does not
+    # prove which values the running daemon consumed, how long retention
+    # actually lasts, or that the drop-in survives a reboot; those remain
+    # operator checks documented in docs/users-guide.md.
+    - name: Assert the managed drop-in supplies the effective journald limits
+      ansible.builtin.assert:
+        that:
+          - system_journald_cat_config.rc == 0
+          - system_journald_fixture_offset | int >= 0
+          - >-
+            system_journald_managed_offset | int
+            > system_journald_fixture_offset | int
+          - >-
+            system_journald_effective_limits.max_use
+            == system_journald_expected_limits.max_use
+          - >-
+            system_journald_effective_limits.keep_free
+            == system_journald_expected_limits.keep_free
+          - >-
+            system_journald_effective_limits.max_file_size
+            == system_journald_expected_limits.max_file_size
+          - >-
+            system_journald_effective_limits.max_files
+            == system_journald_expected_limits.max_files
+        fail_msg: >-
+          The merged journald configuration does not show the managed drop-in
+          sorted after the operator fixture with the group's limits last.
+          Sources were: {{ system_journald_cat_config.stdout | default('') }}
+
+    - name: Read the pre-convergence journal daemon state
+      ansible.builtin.slurp:
+        src: /var/tmp/system-journald-before
+      register: system_journald_before
+
+    - name: Probe the journal daemon after convergence
+      ansible.builtin.command:
+        argv: [systemctl, is-active, systemd-journald.service]
+      register: system_journald_after
+      changed_when: false
+      failed_when: false
+
+    - name: Assert an active journal daemon stayed active
+      ansible.builtin.assert:
+        that:
+          - >-
+            (system_journald_before.content | b64decode | trim) != 'active'
+            or system_journald_after.rc | default(1) == 0
+        fail_msg: >-
+          systemd-journald was active before convergence but is not active
+          after it

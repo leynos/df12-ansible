@@ -1,0 +1,58 @@
+---
+argument_specs:
+  main:
+    short_description: Install a pinned, checksummed ShellCheck release
+    description:
+      - Installs the official ShellCheck static binary under a versioned directory,
+        verifies its checksum and version, and publishes a stable symlink onto PATH.
+        Removes a legacy DNF-managed ShellCheck RPM.
+    options:
+      shellcheck_version:
+        type: str
+        default: 0.10.0
+        description: The pinned ShellCheck release.
+      shellcheck_arch_map:
+        type: dict
+        default:
+          x86_64: x86_64
+          aarch64: aarch64
+        description: Maps the host architecture to the release asset suffix. An
+          unsupported architecture resolves to an empty suffix, which fails the
+          role's architecture assertion with a clear message.
+      shellcheck_arch:
+        type: str
+        description: The asset suffix for this host. Looked up in C(shellcheck_arch_map).
+      shellcheck_checksums:
+        type: dict
+        default:
+          x86_64: sha256:6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
+          aarch64: sha256:324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb
+        description: Checksums of the official C(linux.<arch>.tar.xz) assets, keyed
+          by architecture. Update them together with C(shellcheck_version).
+      shellcheck_checksum:
+        type: str
+        description: The checksum for this host's asset. Looked up in C(shellcheck_checksums).
+      shellcheck_download_url:
+        type: str
+        description: The release asset URL, built from the version and architecture.
+      shellcheck_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      shellcheck_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      shellcheck_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.
+      shellcheck_install_root:
+        type: str
+        default: /opt/shellcheck
+        description: The directory holding one subdirectory per installed release,
+          so several releases can coexist.
+      shellcheck_bin_dir:
+        type: str
+        default: /usr/local/bin
+        description: The directory that receives the stable C(shellcheck) symlink.

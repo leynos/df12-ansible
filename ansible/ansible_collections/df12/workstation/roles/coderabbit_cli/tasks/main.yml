@@ -1,0 +1,229 @@
+---
+# Installs the CodeRabbit CLI binary and cr alias for a single user account,
+# then optionally authenticates with a vaulted API key.
+- name: Install and validate CodeRabbit CLI as the managed owner
+  become: true
+  become_user: "{{ coderabbit_cli_user }}"
+  block:
+    - name: Install CodeRabbit CLI transaction
+      block:
+        - name: Install and validate CodeRabbit CLI
+          df12.agent_configs.coderabbit_cli:
+            home_dir: "{{ coderabbit_cli_home_dir }}"
+            install_dir: "{{ coderabbit_cli_install_dir }}"
+            download_url: "{{ coderabbit_cli_download_url }}"
+            version: "{{ coderabbit_cli_version | default(omit, true) }}"
+            channel: "{{ coderabbit_cli_channel | default(omit, true) }}"
+            download_retries: "{{ coderabbit_cli_download_retries }}"
+            download_timeout: "{{ coderabbit_cli_download_timeout }}"
+          register: coderabbit_cli_install
+          # The module reports its own failures, but a result without a
+          # binary_path cannot satisfy the alias and assertion tasks below.
+          # Treat that shape as a failure so the rescue block reports it.
+          failed_when: >-
+            coderabbit_cli_install.failed | default(false)
+            or coderabbit_cli_install.binary_path is not defined
+
+        - name: Ensure CodeRabbit CLI alias points at managed binary
+          ansible.builtin.file:
+            src: coderabbit
+            dest: "{{ coderabbit_cli_install.alias_path }}"
+            state: link
+            force: true
+
+        - name: Check CodeRabbit CLI binary after installation
+          ansible.builtin.stat:
+            path: "{{ coderabbit_cli_install.binary_path }}"
+          register: coderabbit_cli_binary
+          when: not ansible_check_mode
+
+        - name: Check CodeRabbit CLI alias after installation
+          ansible.builtin.stat:
+            path: "{{ coderabbit_cli_install.alias_path }}"
+          register: coderabbit_cli_alias
+          when: not ansible_check_mode
+
+        - name: Assert CodeRabbit CLI installation invariants
+          ansible.builtin.assert:
+            that:
+              - coderabbit_cli_binary.stat.exists
+              - coderabbit_cli_binary.stat.executable
+              - coderabbit_cli_alias.stat.islnk
+              - coderabbit_cli_alias.stat.lnk_source == coderabbit_cli_install.binary_path
+            fail_msg: >-
+              CodeRabbit CLI installation did not create the expected executable
+              and alias under {{ coderabbit_cli_install.install_dir }}.
+          when: not ansible_check_mode
+      rescue:
+        # `failed_when` can trip on a module result that has neither `msg` nor
+        # `binary_path`, so name that shape instead of reporting no message.
+        - name: Record CodeRabbit CLI installation failure message
+          ansible.builtin.set_fact:
+            coderabbit_cli_failure_message: >-
+              {{ ansible_failed_result.msg
+                 | default(coderabbit_cli_install.msg | default(''), true)
+                 | default('module result did not return binary_path'
+                             if coderabbit_cli_install.binary_path is not defined
+                             else 'no failure message', true) }}
+
+        - name: Report CodeRabbit CLI installation failure
+          ansible.builtin.debug:
+            msg:
+              - "CodeRabbit CLI installation failed on {{ inventory_hostname }}"
+              - "install_dir={{ coderabbit_cli_install.install_dir | default(coderabbit_cli_install_dir) }}"
+              - "binary_path={{ coderabbit_cli_install.binary_path | default('not reported') }}"
+              - "alias_path={{ coderabbit_cli_install.alias_path | default('not reported') }}"
+              - "rc={{ coderabbit_cli_install.rc | default('unavailable') }}"
+              - "message={{ coderabbit_cli_failure_message }}"
+
+        - name: Fail with CodeRabbit CLI installation diagnostics
+          ansible.builtin.fail:
+            msg: >-
+              CodeRabbit CLI installation failed for {{ inventory_hostname }}.
+              install_dir={{ coderabbit_cli_install.install_dir | default(coderabbit_cli_install_dir) }}
+              rc={{ coderabbit_cli_install.rc | default('unavailable') }}
+              message={{ coderabbit_cli_failure_message }}
+
+    - name: Ensure CodeRabbit CLI auth directory exists
+      ansible.builtin.file:
+        path: "{{ coderabbit_cli_install.home_dir }}/.coderabbit"
+        state: directory
+        mode: '0700'
+      when: coderabbit_cli_api_key | length > 0
+
+    # `chmod` sets a directory's access ACL but leaves its default ACL
+    # untouched, and a default ACL overrides `umask` for files created inside
+    # it. A permissive default ACL inherited from the home directory would
+    # therefore create auth.json with group or other bits even under
+    # `umask 077`. Probe the inheritance, clear it, then probe again: the
+    # first probe reports whether clearing changed anything, and the second
+    # proves the directory is safe before the CLI writes the credential.
+    - name: Clear inherited default ACLs on the CodeRabbit CLI auth directory
+      when:
+        - coderabbit_cli_api_key | length > 0
+        - not ansible_check_mode
+      block:
+        # The probe writes and deletes a temporary file inside `.coderabbit`
+        # and prints the mode that file was created with.
+        - name: Probe .coderabbit ACL inheritance (writes and deletes a temporary file)
+          ansible.builtin.script:
+            cmd: >-
+              "{{ role_path }}/files/acl_probe.sh"
+              "{{ coderabbit_cli_install.home_dir }}/.coderabbit/.acl-probe"
+          register: coderabbit_cli_acl_probe_before
+          changed_when: false
+
+        # `setfacl` ships in the `acl` package and may be absent. The command
+        # says so on standard output, and the change report reflects that it
+        # only ran when the first probe proved an inherited default ACL.
+        - name: Clear inherited default ACLs on .coderabbit
+          ansible.builtin.command:
+            argv:
+              - /bin/sh
+              - -c
+              - >-
+                if command -v setfacl >/dev/null 2>&1;
+                then exec setfacl --remove-default "$1"; fi;
+                printf 'setfacl-unavailable\n'
+              - sh
+              - "{{ coderabbit_cli_install.home_dir }}/.coderabbit"
+          register: coderabbit_cli_acl_clear
+          changed_when: "'setfacl-unavailable' not in coderabbit_cli_acl_clear.stdout"
+          when: >-
+            (coderabbit_cli_acl_probe_before.stdout.split()[0] | int(base=8))
+            != 0 and
+            (coderabbit_cli_acl_probe_before.stdout.split()[0] | int(base=8))
+            is not divisibleby 64
+
+        # The second probe writes and deletes its own temporary file. Its
+        # mode is the guarantee: inheritance applies at creation and cannot
+        # be undone afterwards.
+        - name: Re-probe .coderabbit ACL inheritance (writes and deletes a temporary file)
+          ansible.builtin.script:
+            cmd: >-
+              "{{ role_path }}/files/acl_probe.sh"
+              "{{ coderabbit_cli_install.home_dir }}/.coderabbit/.acl-probe"
+          register: coderabbit_cli_acl_probe_after
+          changed_when: false
+
+        - name: Fail when .coderabbit still grants group or other access
+          ansible.builtin.fail:
+            msg: >-
+              [coderabbit-cli-auth-acl] A file created in
+              {{ coderabbit_cli_install.home_dir }}/.coderabbit under
+              `umask 077` still came out as mode
+              {{ coderabbit_cli_acl_probe_after.stdout.split()[0] }}. A default
+              POSIX ACL inherited from an ancestor directory overrides the
+              umask, so auth.json would be readable by other users from its
+              first write. Install the `acl` package and run
+              `setfacl --remove-default
+              {{ coderabbit_cli_install.home_dir }}/.coderabbit`, or remove
+              the default ACL from the home directory, then run the role
+              again.
+          # A zero measurement is either a permissive `0000` or an
+          # unparseable result; neither proves the directory private, so both
+          # must refuse rather than lean on Jinja's zero default.
+          when: >-
+            (coderabbit_cli_acl_probe_after.stdout.split()[0] | int(base=8))
+            == 0 or
+            (coderabbit_cli_acl_probe_after.stdout.split()[0] | int(base=8))
+            is not divisibleby 64
+
+    - name: Authenticate CodeRabbit CLI with vaulted API key
+      when: coderabbit_cli_api_key | length > 0
+      block:
+        # The CLI writes auth.json itself, so the only way to keep the file
+        # private from its first write is to hand the process a restrictive
+        # umask. `command` has no umask option, so run the binary through a
+        # POSIX shell that sets umask 077 and then execs it. The later `file`
+        # task is a defensive backstop, not the primary guarantee.
+        - name: Run CodeRabbit CLI auth login
+          ansible.builtin.command:
+            argv:
+              - /bin/sh
+              - -c
+              - 'umask 077; exec "$@"'
+              - sh
+              - "{{ coderabbit_cli_install.binary_path }}"
+              - auth
+              - login
+              - --api-key
+              - "{{ coderabbit_cli_api_key }}"
+          args:
+            creates: "{{ coderabbit_cli_install.home_dir }}/.coderabbit/auth.json"
+          environment:
+            HOME: "{{ coderabbit_cli_install.home_dir }}"
+          register: coderabbit_cli_auth_result
+          no_log: true
+      rescue:
+        # Deliberately omit stdout and stderr: the command line carries the
+        # API key, and the CLI may echo it back on failure. Report only the
+        # non-secret context needed to diagnose the failure.
+        - name: Show CodeRabbit CLI auth failure context
+          ansible.builtin.debug:
+            msg:
+              - "CodeRabbit CLI authentication failed on {{ inventory_hostname }}"
+              - "install_dir={{ coderabbit_cli_install.install_dir }}"
+              - "home={{ coderabbit_cli_install.home_dir }}"
+              - "auth_file={{ coderabbit_cli_install.home_dir }}/.coderabbit/auth.json"
+              - "rc={{ coderabbit_cli_auth_result.rc | default('unavailable') }}"
+
+        - name: Report CodeRabbit CLI auth failure
+          ansible.builtin.fail:
+            msg: >-
+              CodeRabbit CLI authentication failed for {{ inventory_hostname }}.
+              install_dir={{ coderabbit_cli_install.install_dir }}
+              home={{ coderabbit_cli_install.home_dir }} auth_file={{
+              coderabbit_cli_install.home_dir }}/.coderabbit/auth.json
+              rc={{ coderabbit_cli_auth_result.rc | default('unavailable') }}
+
+    - name: Check for existing CodeRabbit CLI auth file
+      ansible.builtin.stat:
+        path: "{{ coderabbit_cli_install.home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_auth_file
+
+    - name: Restrict CodeRabbit CLI credential file permissions
+      ansible.builtin.file:
+        path: "{{ coderabbit_cli_install.home_dir }}/.coderabbit/auth.json"
+        mode: '0600'
+      when: coderabbit_cli_auth_file.stat.exists | default(false)

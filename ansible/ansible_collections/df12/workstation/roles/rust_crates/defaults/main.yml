@@ -1,0 +1,28 @@
+---
+# pg-embed-setup-unpriv is pinned rather than left to follow its latest
+# release: the repositories whose database tests run on it pin the same
+# version, so a workstation reproduces what their CI provisions. Move this
+# with them, in the estate's consumer round, never ahead of them.
+rust_crates_pg_embed_version: "0.5.2"
+
+# Where the release archives and their `.sha256` sidecars are published. The
+# Molecule scenarios point this at a local fixture directory.
+rust_crates_pg_embed_release_base: https://github.com/leynos/pg-embed-setup-unpriv/releases/download
+
+# The release's Linux targets, keyed by `ansible_architecture`.
+rust_crates_pg_embed_targets:
+  x86_64: x86_64-unknown-linux-gnu
+  aarch64: aarch64-unknown-linux-gnu
+
+# The estate's bounded-download policy (tests/test_download_retry_policy.py).
+rust_crates_download_timeout: 30
+rust_crates_download_retries: 3
+rust_crates_download_delay: 5
+
+rust_crates_cargo_bin_dir: "{{ ansible_env.HOME }}/.cargo/bin"
+
+# The one place the Weave pin lives. `weave-cli` and `weave-driver` are
+# installed from the upstream `v<version>` Git tag, and both the provenance
+# regex and the executable version probes derive from this value. Move it
+# together with the `weave-git-merge` skill, never ahead of it.
+rust_crates_weave_version: "0.7.1"

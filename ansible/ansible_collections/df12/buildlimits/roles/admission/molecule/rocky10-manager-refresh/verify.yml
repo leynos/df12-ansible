@@ -1,0 +1,1184 @@
+---
+# This verification is single-use by design: it replaces the manager in its
+# later plays, so it expects the instance a fresh converge produced. Run it
+# through `molecule test`; a standalone `molecule verify` on a retained
+# instance from an earlier run compares against that run's saved process.
+- name: Verify the refreshed manager and its untouched bystander
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_gid: 4400
+    admission_mgr_run_dir: /run/user/4200
+    admission_mgr_bin_dir: /home/builder/.local/bin
+    admission_mgr_supervisor_unit: buildlimits-supervisor.service
+    admission_mgr_sccache_unit: buildlimits-sccache.service
+
+  tasks:
+    - name: Read the account's identity
+      ansible.builtin.command:
+        argv: [id, builder]
+      register: admission_mgr_account_id
+      changed_when: false
+
+    - name: Read the account's group names
+      ansible.builtin.command:
+        argv: [id, -nG, builder]
+      register: admission_mgr_account_groups
+      changed_when: false
+
+    - name: Read the account's group identifiers
+      ansible.builtin.command:
+        argv: [id, -G, builder]
+      register: admission_mgr_account_gids
+      changed_when: false
+
+    - name: Read the initial manager process recorded by prepare
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-initial-manager-pid
+      register: admission_mgr_initial_manager
+      changed_when: false
+
+    - name: Read the replacement manager recorded by converge
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-replaced-manager-pid
+      register: admission_mgr_recorded_manager
+      changed_when: false
+
+    - name: Read the initial bystander process recorded by prepare
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-initial-bystander-pid
+      register: admission_mgr_initial_bystander
+      changed_when: false
+
+    - name: Read the bystander process recorded before the idempotence converge
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-bystander-pid
+      register: admission_mgr_recorded_bystander
+      changed_when: false
+
+    - name: Read the supervisor process recorded by converge
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-supervisor-pid
+      register: admission_mgr_recorded_supervisor
+      changed_when: false
+
+    - name: Read the first converge's manager start count
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-converge-starts
+      register: admission_mgr_recorded_starts
+      changed_when: false
+
+    - name: Read the running manager process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_manager_pid
+      changed_when: false
+
+    - name: Read the manager's credentials
+      ansible.builtin.slurp:
+        src: "/proc/{{ admission_mgr_manager_pid.stdout | trim }}/status"
+      register: admission_mgr_manager_status
+      changed_when: false
+
+    - name: Read the running supervisor service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - "{{ admission_mgr_supervisor_unit }}"
+          - --property=MainPID,ActiveState
+      register: admission_mgr_supervisor_service
+      changed_when: false
+
+    - name: Read the supervisor's credentials
+      ansible.builtin.slurp:
+        src: >-
+          /proc/{{ admission_mgr_recorded_supervisor.content
+                   | b64decode | trim }}/status
+      register: admission_mgr_supervisor_status
+      changed_when: false
+
+    - name: Read the running bystander service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - bystander.service
+          - --property=MainPID,ActiveState
+      register: admission_mgr_bystander_service
+      changed_when: false
+
+    - name: Wait for the supervisor to report healthy
+      ansible.builtin.command:
+        argv: ["{{ admission_mgr_bin_dir }}/build-limits-status", --json]
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      register: admission_mgr_status
+      changed_when: false
+      until: >-
+        admission_mgr_status.rc == 0
+        and admission_mgr_status.stdout | length > 0
+        and (admission_mgr_status.stdout | from_json).healthy
+      retries: 30
+      delay: 2
+
+    - name: Name the observed service properties
+      ansible.builtin.set_fact:
+        admission_mgr_supervisor_properties: >-
+          {{ dict(admission_mgr_supervisor_service.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+        admission_mgr_bystander_properties: >-
+          {{ dict(admission_mgr_bystander_service.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+
+    - name: Require the account, manager and supervisor to hold the device group
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_account_id.stdout is search('uid=4200[(]builder[)]')
+          - "'guild' in admission_mgr_account_groups.stdout.split()"
+          - "'4400' in admission_mgr_account_gids.stdout.split()"
+          - >-
+            (admission_mgr_manager_status.content | b64decode)
+            | df12.buildlimits.process_has_group(admission_mgr_gid)
+          - >-
+            (admission_mgr_supervisor_status.content | b64decode)
+            | df12.buildlimits.process_has_group(admission_mgr_gid)
+        fail_msg: >-
+          account {{ admission_mgr_account_id.stdout }};
+          manager credentials
+          {{ (admission_mgr_manager_status.content | b64decode).splitlines()
+             | select('match', '^(Gid|Groups):') | map('trim') | join('; ') }};
+          supervisor credentials
+          {{ (admission_mgr_supervisor_status.content | b64decode).splitlines()
+             | select('match', '^(Gid|Groups):') | map('trim') | join('; ') }}
+
+    - name: Require the replacement manager and supervisor to be the recorded ones
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_manager_pid.stdout | trim
+            == (admission_mgr_recorded_manager.content | b64decode | trim)
+          - admission_mgr_recorded_manager.content | b64decode | trim
+            != (admission_mgr_initial_manager.content | b64decode | trim)
+          - admission_mgr_supervisor_properties.MainPID | string
+            == (admission_mgr_recorded_supervisor.content | b64decode | trim)
+          - admission_mgr_supervisor_properties.ActiveState == 'active'
+        fail_msg: >-
+          manager {{ admission_mgr_manager_pid.stdout | trim }},
+          recorded {{ admission_mgr_recorded_manager.content | b64decode | trim }},
+          initial {{ admission_mgr_initial_manager.content | b64decode | trim }};
+          supervisor {{ admission_mgr_supervisor_properties }}
+
+    - name: Require the idempotence converge to leave manager and bystander alone
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_manager_pid.stdout | trim
+            == (admission_mgr_recorded_manager.content | b64decode | trim)
+          - admission_mgr_bystander_properties.MainPID | string
+            == (admission_mgr_recorded_bystander.content | b64decode | trim)
+          - admission_mgr_recorded_bystander.content | b64decode | trim
+            != (admission_mgr_initial_bystander.content | b64decode | trim)
+          - admission_mgr_bystander_properties.ActiveState == 'active'
+          - admission_mgr_recorded_starts.content | b64decode | trim == '1'
+        fail_msg: >-
+          manager {{ admission_mgr_manager_pid.stdout | trim }},
+          bystander {{ admission_mgr_bystander_properties }},
+          recorded bystander
+          {{ admission_mgr_recorded_bystander.content | b64decode | trim }},
+          initial bystander
+          {{ admission_mgr_initial_bystander.content | b64decode | trim }},
+          first-converge starts
+          {{ admission_mgr_recorded_starts.content | b64decode | trim }}
+
+    - name: Require a healthy supervisor on the configured cache
+      ansible.builtin.assert:
+        that:
+          - (admission_mgr_status.stdout | from_json).healthy is sameas true
+          - (admission_mgr_status.stdout | from_json).cache_mode == 'sccache'
+        fail_msg: "{{ admission_mgr_status.stdout }}"
+
+- name: Prove check mode and the drained replacement on a stale manager
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_gid: 4400
+    admission_mgr_run_dir: /run/user/4200
+    admission_mgr_bin_dir: /home/builder/.local/bin
+    admission_mgr_supervisor_unit: buildlimits-supervisor.service
+    admission_mgr_sccache_unit: buildlimits-sccache.service
+
+  tasks:
+    - name: Recreate the stale manager for the check-mode case
+      ansible.builtin.include_tasks: tasks/recreate_staleness.yml
+
+    - name: Read the manager process before the check-mode run
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_check_before
+      changed_when: false
+
+    - name: Flush the journal before this baseline
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Capture the manager journal cursor before the check-mode run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_check_cursor
+      changed_when: false
+
+    # A real --check invocation of the production entry point, so the reported
+    # change is Ansible's own result and not a fixture assertion.
+    - name: Run the clients entry point in check mode
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - --check
+          - --inventory
+          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - --limit
+          - "{{ inventory_hostname }}"
+          - "{{ lookup('env', 'MOLECULE_SCENARIO_DIRECTORY') }}/check-mode.yml"
+      environment:
+        ANSIBLE_NOCOLOR: '1'
+        ANSIBLE_FORCE_COLOR: '0'
+        ANSIBLE_STDOUT_CALLBACK: default
+        ANSIBLE_COLLECTIONS_PATH: >-
+          {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../../../..' }}:{{
+          lookup('env', 'HOME') }}/.ansible/collections:/usr/share/ansible/collections
+      delegate_to: localhost
+      become: false
+      register: admission_mgr_check_run
+      changed_when: false
+
+    - name: Read the manager process after the check-mode run
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_check_after
+      changed_when: false
+
+    - name: Read the manager starts the check-mode run caused
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - "--after-cursor={{ admission_mgr_check_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_check_journal
+      changed_when: false
+
+    - name: Require check mode to report, but not make, the manager replacement
+      vars:
+        admission_mgr_check_output: >-
+          {{ admission_mgr_check_run.stdout
+             | regex_replace('\x1b\[[0-9;]*m', '') }}
+        admission_mgr_check_starts: >-
+          {{ admission_mgr_check_journal.stdout_lines
+             | select('search', '^Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_check_run.rc == 0
+          - >-
+            admission_mgr_check_output is search(
+            '(?s)TASK \[[^\n]*Report the manager replacement in check mode[^\n]*\n(?:[^\n]*\n){0,2}changed: \[')
+          - >-
+            (admission_mgr_check_output
+             | regex_findall('(?m)^\S+\s+: ok=\d+\s+changed=(\d+)'))
+            == ['1']
+          - admission_mgr_check_output is search('failed=0')
+          - admission_mgr_check_after.stdout | trim
+            == admission_mgr_check_before.stdout | trim
+          - admission_mgr_check_starts | int == 0
+        fail_msg: "{{ admission_mgr_check_output[-4000:] }}"
+
+    # A transient unit in the admission slice stands in for work started
+    # outside the configured drain list. The replacement manager terminates it,
+    # which is what the scenario asserts after recovery.
+    - name: Start a transient unit in the admission slice
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --user
+          - --slice=buildlimits.slice
+          - --unit=manager-refresh-transient
+          - /usr/bin/sleep
+          - infinity
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      changed_when: true
+
+    - name: Read the transient unit
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - manager-refresh-transient.service
+          - --property=ActiveState,MainPID,Slice
+      register: admission_mgr_transient
+      changed_when: false
+
+    - name: Name the transient unit's properties
+      ansible.builtin.set_fact:
+        admission_mgr_transient_properties: >-
+          {{ dict(admission_mgr_transient.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+
+    - name: Require the transient unit to be active in the admission slice
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_transient_properties.ActiveState == 'active'
+          - admission_mgr_transient_properties.Slice == 'buildlimits.slice'
+          - admission_mgr_transient_properties.MainPID | int > 0
+        fail_msg: "{{ admission_mgr_transient_properties | to_nice_json }}"
+
+    - name: Read the manager process before the drained refresh
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_drain_before
+      changed_when: false
+
+    # The manager is stale, so the group-dependent supervisor cannot stay up
+    # and the supervisor stops the cache under its restart barrier. The drain
+    # fixture needs no device group, so it is the unit whose stop proves the
+    # role drained before the replacement rather than during the old manager's
+    # own shutdown.
+    - name: Require the drain fixture to be running before the drain
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - is-active
+          - drain-fixture.service
+      register: admission_mgr_drain_fixture_state
+      changed_when: false
+      until: admission_mgr_drain_fixture_state.stdout | trim == 'active'
+      retries: 30
+      delay: 1
+
+    - name: Flush the journal before capturing the drained baseline
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Capture the manager journal cursor before the drained refresh
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_drain_cursor
+      changed_when: false
+
+    - name: Refresh the stale manager and drain the admission services
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients
+      vars:
+        guildmaster_clients:
+          - builder
+        guildmaster_activate: true
+        guildmaster_client_manager_timeout: 120
+        guildmaster_drain_timeout: 120
+        guildmaster_drain_user_units:
+          - user: builder
+            unit: drain-fixture.service
+          - user: builder
+            unit: buildlimits-sccache.service
+          - user: builder
+            unit: buildlimits-supervisor.service
+
+    - name: Read the manager process after the drained refresh
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_drain_after
+      changed_when: false
+
+    - name: Flush the journal before reading the drained records
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Read the manager journal for the drained refresh
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=short-unix
+          - "--after-cursor={{ admission_mgr_drain_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_drain_journal
+      changed_when: false
+      until: >-
+        (admission_mgr_drain_journal.stdout_lines
+         | select('search', 'Started user@' ~ admission_mgr_uid
+                           ~ '[.]service - User Manager for UID '
+                           ~ admission_mgr_uid) | list | length) > 0
+        and (admission_mgr_drain_journal.stdout_lines
+             | select('search', 'systemd\['
+                               ~ (admission_mgr_drain_after.stdout | trim)
+                               ~ '\]: .*Started drain-fixture[.]service')
+             | list | length) > 0
+        and (admission_mgr_drain_journal.stdout_lines
+             | select('search', 'Started buildlimits-supervisor[.]service')
+             | list | length) > 0
+        and (admission_mgr_drain_journal.stdout_lines
+             | select('search', 'Started buildlimits-sccache[.]service')
+             | list | length) > 0
+      retries: 30
+      delay: 1
+
+    - name: Wait for the supervisor to report healthy again
+      ansible.builtin.command:
+        argv: ["{{ admission_mgr_bin_dir }}/build-limits-status", --json]
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      register: admission_mgr_drain_status
+      changed_when: false
+      until: >-
+        admission_mgr_drain_status.rc == 0
+        and admission_mgr_drain_status.stdout | length > 0
+        and (admission_mgr_drain_status.stdout | from_json).healthy
+      retries: 45
+      delay: 2
+
+    - name: Read each managed unit's active state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - is-active
+          - "{{ item }}"
+      loop:
+        - buildlimits-supervisor.service
+        - buildlimits-sccache.service
+      register: admission_mgr_drained_units
+      changed_when: false
+
+    - name: Read the transient unit after the manager replacement
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - manager-refresh-transient.service
+          - --property=LoadState
+      register: admission_mgr_transient_after
+      changed_when: false
+
+    - name: Read the transient process's remaining path
+      ansible.builtin.stat:
+        path: "/proc/{{ admission_mgr_transient_properties.MainPID }}"
+      register: admission_mgr_transient_process
+      changed_when: false
+
+    - name: Require the drained refresh to replace the manager exactly once
+      vars:
+        admission_mgr_drain_starts: >-
+          {{ admission_mgr_drain_journal.stdout_lines
+             | select('search', 'Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_drain_after.stdout | trim
+            != admission_mgr_drain_before.stdout | trim
+          - admission_mgr_drain_starts | int == 1
+          - admission_mgr_drained_units.results | map(attribute='stdout')
+            | select('equalto', 'active') | list | length == 2
+          - admission_mgr_transient_after.stdout is search('LoadState=not-found')
+          - not admission_mgr_transient_process.stat.exists
+          - (admission_mgr_drain_status.stdout | from_json).healthy is sameas true
+        fail_msg: >-
+          manager {{ admission_mgr_drain_before.stdout | trim }} ->
+          {{ admission_mgr_drain_after.stdout | trim }};
+          starts {{ admission_mgr_drain_starts }};
+          units {{ admission_mgr_drained_units.results
+                   | map(attribute='stdout') | list }};
+          transient {{ admission_mgr_transient_after.stdout | trim }};
+          status {{ admission_mgr_drain_status.stdout }}
+
+    - name: Require the journal to record the managed stops before the restart
+      vars:
+        admission_mgr_fixture_stops: >-
+          {{ admission_mgr_drain_journal.stdout_lines
+             | select('search', 'Stopped drain-fixture[.]service')
+             | list }}
+        # The old manager's own shutdown is what stops enabled units when the
+        # role skips the drain. The fixture's stop must precede it, or the
+        # replacement's restart of it would make the check vacuous.
+        admission_mgr_manager_stops: >-
+          {{ admission_mgr_drain_journal.stdout_lines
+             | select('search', 'Stopping user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list }}
+        admission_mgr_manager_stop_epoch: >-
+          {{ admission_mgr_manager_stops
+             | map('regex_findall', '^(\S+)') | map('first') | map('float') | min }}
+        admission_mgr_fixture_stop_epoch: >-
+          {{ admission_mgr_fixture_stops
+             | map('regex_findall', '^(\S+)') | map('first') | map('float') | max }}
+        # A user unit's start is logged by the manager process that started it,
+        # and that record can arrive after the unit itself. Attribute each
+        # restored unit to the replacement manager's process rather than
+        # comparing journal timestamps with the manager's own start record.
+        admission_mgr_new_manager: >-
+          {{ 'systemd\[' ~ (admission_mgr_drain_after.stdout | trim) ~ '\]:' }}
+        admission_mgr_restored_units: >-
+          {{ admission_mgr_drain_journal.stdout_lines
+             | map('regex_findall',
+                   admission_mgr_new_manager ~ ' .*Started ([^ ]+)[.]service')
+             | flatten | unique }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_drain_fixture_state.stdout | trim == 'active'
+          - admission_mgr_fixture_stops | length > 0
+          - admission_mgr_manager_stops | length > 0
+          - "'drain-fixture' in admission_mgr_restored_units"
+          - "'buildlimits-supervisor' in admission_mgr_restored_units"
+          - "'buildlimits-sccache' in admission_mgr_restored_units"
+          - admission_mgr_fixture_stop_epoch
+            < admission_mgr_manager_stop_epoch
+        fail_msg: >-
+          journal since the cursor:
+          {{ admission_mgr_drain_journal.stdout_lines[-40:] }}
+
+- name: Require a bounded failure when the replacement never appears
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_gid: 4400
+    admission_mgr_run_dir: /run/user/4200
+    admission_mgr_bin_dir: /home/builder/.local/bin
+    admission_mgr_fault_proc_root: /var/tmp/manager-refresh-fault-proc
+
+  tasks:
+    - name: Recreate the stale manager for the failure case
+      ansible.builtin.include_tasks: tasks/recreate_staleness.yml
+
+    - name: Create the frozen proc root
+      ansible.builtin.file:
+        path: "{{ admission_mgr_fault_proc_root }}/{{ admission_mgr_stale_pid.stdout | trim }}"
+        state: directory
+        mode: '0755'
+
+    # An empty tree would report the manager as not running, so the decision
+    # would skip the refresh. Holding the stale manager's own status keeps the
+    # decision stale while the replacement process can never appear.
+    - name: Freeze the stale manager's credentials
+      ansible.builtin.copy:
+        src: "/proc/{{ admission_mgr_stale_pid.stdout | trim }}/status"
+        dest: "{{ admission_mgr_fault_proc_root }}/{{ admission_mgr_stale_pid.stdout | trim }}/status"
+        remote_src: true
+        mode: '0644'
+
+    - name: Flush the journal before this baseline
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Capture the manager journal cursor before the failing refresh
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_fault_cursor
+      changed_when: false
+
+    - name: Record when the failing refresh started
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: admission_mgr_fault_start
+      changed_when: false
+
+    # A separate, deadline-bounded invocation. If the role ever waited without
+    # a bound, `timeout` kills it and the assertion below reports the expiry
+    # instead of letting the scenario hang.
+    - name: Refresh with a replacement the scenario can never observe
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - --kill-after=10s
+          - '180'
+          - ansible-playbook
+          - --inventory
+          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - --limit
+          - "{{ inventory_hostname }}"
+          - --extra-vars
+          - "admission_mgr_fault_proc_root={{ admission_mgr_fault_proc_root }}"
+          - "{{ lookup('env', 'MOLECULE_SCENARIO_DIRECTORY') }}/fault.yml"
+      environment:
+        ANSIBLE_NOCOLOR: '1'
+        ANSIBLE_FORCE_COLOR: '0'
+        ANSIBLE_STDOUT_CALLBACK: default
+        ANSIBLE_COLLECTIONS_PATH: >-
+          {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../../../..' }}:{{
+          lookup('env', 'HOME') }}/.ansible/collections:/usr/share/ansible/collections
+      delegate_to: localhost
+      become: false
+      register: admission_mgr_fault_run
+      changed_when: false
+      failed_when: false
+
+    - name: Record when the failing refresh ended
+      ansible.builtin.command:
+        argv: [date, +%s]
+      register: admission_mgr_fault_end
+      changed_when: false
+
+    - name: Read the manager starts the failing refresh caused
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - "--after-cursor={{ admission_mgr_fault_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_fault_journal
+      changed_when: false
+
+    - name: Require a bounded failure that names the operator action
+      vars:
+        admission_mgr_fault_failure: >-
+          {{ (admission_mgr_fault_run.stdout
+              ~ admission_mgr_fault_run.stderr)
+             | regex_replace('\x1b\[[0-9;]*m', '') }}
+        admission_mgr_fault_seconds: >-
+          {{ admission_mgr_fault_end.stdout | int
+             - admission_mgr_fault_start.stdout | int }}
+        admission_mgr_fault_starts: >-
+          {{ admission_mgr_fault_journal.stdout_lines
+             | select('search', '^Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_fault_run.rc != 0
+          - admission_mgr_fault_run.rc != 124
+          - admission_mgr_fault_run.rc != 137
+          - "'Operator action' in admission_mgr_fault_failure"
+          - "('user@' ~ admission_mgr_uid ~ '.service') in admission_mgr_fault_failure"
+          - "'guild' in admission_mgr_fault_failure"
+          - admission_mgr_fault_seconds | int < 60
+          - admission_mgr_fault_starts | int == 1
+        fail_msg: >-
+          rc {{ admission_mgr_fault_run.rc }};
+          {{ admission_mgr_fault_failure | default('the refresh did not fail') }}
+          {{ admission_mgr_fault_run.stdout[-3000:] }}
+          {{ admission_mgr_fault_run.stderr[-1000:] }}
+
+    - name: Remove the frozen proc root
+      ansible.builtin.file:
+        path: "{{ admission_mgr_fault_proc_root }}"
+        state: absent
+
+    - name: Read the manager the failed refresh left running
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_fault_manager
+      changed_when: false
+
+    - name: Read the restored manager's credentials
+      ansible.builtin.slurp:
+        src: "/proc/{{ admission_mgr_fault_manager.stdout | trim }}/status"
+      register: admission_mgr_fault_status
+      changed_when: false
+
+    - name: Require the failed refresh to have left a current manager
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_fault_manager.stdout | trim | int > 0
+          - >-
+            (admission_mgr_fault_status.content | b64decode)
+            | df12.buildlimits.process_has_group(admission_mgr_gid)
+        fail_msg: >-
+          manager {{ admission_mgr_fault_manager.stdout | trim }} credentials
+          {{ (admission_mgr_fault_status.content | b64decode).splitlines()
+             | select('match', '^(Gid|Groups):') | map('trim') | join('; ') }}
+
+    - name: Wait for the supervisor to recover from the failed refresh
+      ansible.builtin.command:
+        argv: ["{{ admission_mgr_bin_dir }}/build-limits-status", --json]
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      register: admission_mgr_fault_health
+      changed_when: false
+      until: >-
+        admission_mgr_fault_health.rc == 0
+        and admission_mgr_fault_health.stdout | length > 0
+        and (admission_mgr_fault_health.stdout | from_json).healthy
+      retries: 45
+      delay: 2
+
+- name: Require disabled activation to leave a stale manager alone
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_gid: 4400
+    admission_mgr_run_dir: /run/user/4200
+    admission_mgr_bin_dir: /home/builder/.local/bin
+
+  tasks:
+    - name: Recreate the stale manager for the disabled-activation case
+      ansible.builtin.include_tasks: tasks/recreate_staleness.yml
+
+    # The helper restores the account's membership. Remove it again so the
+    # disabled run has an observable grant to perform: the grant is ungated,
+    # and only the manager recovery is gated. Without this, an entry point that
+    # did nothing at all would pass.
+    - name: Remove the client from the device group before the disabled run
+      ansible.builtin.command:
+        argv: [gpasswd, -d, builder, guild]
+      changed_when: true
+
+    - name: Require the account to start outside the device group
+      ansible.builtin.command:
+        argv: [id, -nG, builder]
+      register: admission_mgr_disabled_before
+      changed_when: false
+      failed_when: >-
+        'guild' in admission_mgr_disabled_before.stdout.split()
+
+    - name: Capture the manager journal cursor before the disabled run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_disabled_cursor
+      changed_when: false
+
+    - name: Run the clients entry point with activation disabled
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients
+      vars:
+        guildmaster_clients:
+          - builder
+        guildmaster_activate: false
+        guildmaster_client_manager_timeout: 120
+        guildmaster_drain_user_units: []
+
+    - name: Read the manager process after the disabled run
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_disabled_manager
+      changed_when: false
+
+    - name: Read the manager journal for the disabled run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - "--after-cursor={{ admission_mgr_disabled_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_disabled_journal
+      changed_when: false
+      # This run must not start the manager at all, so the read is a single
+      # sample and the assertion requires zero starts.
+
+    - name: Read the account's groups after the disabled run
+      ansible.builtin.command:
+        argv: [id, -nG, builder]
+      register: admission_mgr_disabled_after
+      changed_when: false
+
+    - name: Read the manager's credentials after the disabled run
+      ansible.builtin.slurp:
+        src: "/proc/{{ admission_mgr_disabled_manager.stdout | trim }}/status"
+      register: admission_mgr_disabled_status
+      changed_when: false
+
+    # The contract that a stopped manager is *started*, never *restarted*, is
+    # pinned at the systemd adapter boundary by
+    # tests/test_buildlimits_manager_contracts.py, which reads the
+    # `systemd_service` state for the stopped list. Here the acceptance is the
+    # recovery itself: one start, no stop, and a manager that holds the group.
+    - name: Require disabled activation to grant the account and restart nothing
+      vars:
+        admission_mgr_disabled_starts: >-
+          {{ admission_mgr_disabled_journal.stdout_lines
+             | select('search', '^Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+        admission_mgr_disabled_account: >-
+          {{ admission_mgr_disabled_after.stdout.split() }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_disabled_manager.stdout | trim
+            == admission_mgr_stale_pid.stdout | trim
+          - admission_mgr_disabled_starts | int == 0
+          - "'guild' in admission_mgr_disabled_account"
+          - not ((admission_mgr_disabled_status.content | b64decode)
+                 | df12.buildlimits.process_has_group(admission_mgr_gid))
+        fail_msg: >-
+          manager {{ admission_mgr_stale_pid.stdout | trim }} ->
+          {{ admission_mgr_disabled_manager.stdout | trim }};
+          starts {{ admission_mgr_disabled_starts }};
+          account {{ admission_mgr_disabled_account }};
+          manager credentials
+          {{ (admission_mgr_disabled_status.content | b64decode).splitlines()
+             | select('match', '^(Gid|Groups):') | map('trim') | join('; ') }}
+
+    # Restore the manager so the stopped-manager case starts from a current
+    # process.
+    - name: Restore a current manager through the production entry point
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients
+      vars:
+        guildmaster_clients:
+          - builder
+        guildmaster_activate: true
+        guildmaster_client_manager_timeout: 120
+        guildmaster_drain_user_units: []
+
+    - name: Read the restored manager process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_disabled_restored
+      changed_when: false
+
+    - name: Read the restored manager's credentials
+      ansible.builtin.slurp:
+        src: "/proc/{{ admission_mgr_disabled_restored.stdout | trim }}/status"
+      register: admission_mgr_disabled_restored_status
+      changed_when: false
+
+    - name: Require the restore to replace the stale manager
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_disabled_restored.stdout | trim
+            != admission_mgr_stale_pid.stdout | trim
+          - >-
+            (admission_mgr_disabled_restored_status.content | b64decode)
+            | df12.buildlimits.process_has_group(admission_mgr_gid)
+        fail_msg: >-
+          manager {{ admission_mgr_stale_pid.stdout | trim }} ->
+          {{ admission_mgr_disabled_restored.stdout | trim }}
+
+    - name: Wait for the supervisor after the restore
+      ansible.builtin.command:
+        argv: ["{{ admission_mgr_bin_dir }}/build-limits-status", --json]
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      register: admission_mgr_disabled_health
+      changed_when: false
+      until: >-
+        admission_mgr_disabled_health.rc == 0
+        and admission_mgr_disabled_health.stdout | length > 0
+        and (admission_mgr_disabled_health.stdout | from_json).healthy
+      retries: 45
+      delay: 2
+
+- name: Start a stopped lingering manager
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_gid: 4400
+    admission_mgr_run_dir: /run/user/4200
+    admission_mgr_bin_dir: /home/builder/.local/bin
+
+  tasks:
+    - name: Require the owner's linger marker
+      ansible.builtin.stat:
+        path: /var/lib/systemd/linger/builder
+      register: admission_mgr_linger
+      changed_when: false
+
+    - name: Require the manager to be current before stopping it
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID,ActiveState
+      register: admission_mgr_stopped_before
+      changed_when: false
+
+    - name: Stop the owner's user manager
+      ansible.builtin.systemd_service:
+        name: "user@{{ admission_mgr_uid }}.service"
+        state: stopped
+
+    - name: Read the stopped manager's state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID,ActiveState
+      register: admission_mgr_stopped_state
+      changed_when: false
+
+    - name: Require the manager to be stopped while the account still lingers
+      vars:
+        admission_mgr_stopped_properties: >-
+          {{ dict(admission_mgr_stopped_state.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_linger.stat.exists
+          - admission_mgr_stopped_properties.ActiveState in ['inactive', 'failed']
+          - admission_mgr_stopped_properties.MainPID | int == 0
+        fail_msg: >-
+          linger {{ admission_mgr_linger.stat.exists }};
+          manager {{ admission_mgr_stopped_properties }}
+
+    - name: Flush the journal before this baseline
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Capture the manager journal cursor before the stopped-manager run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_stopped_cursor
+      changed_when: false
+
+    - name: Run the clients entry point for the stopped manager
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients
+      vars:
+        guildmaster_clients:
+          - builder
+        guildmaster_activate: true
+        guildmaster_client_manager_timeout: 120
+        guildmaster_drain_user_units: []
+
+    - name: Read the started manager's state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID,ActiveState
+      register: admission_mgr_started_state
+      changed_when: false
+
+    - name: Read the started manager's credentials
+      ansible.builtin.slurp:
+        src: >-
+          /proc/{{ dict(admission_mgr_started_state.stdout
+                        | regex_findall('(?m)^([^=]+)=(.*)$')).MainPID }}/status
+      register: admission_mgr_started_status
+      changed_when: false
+
+    - name: Read the manager journal for the stopped-manager run
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - "--after-cursor={{ admission_mgr_stopped_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_stopped_journal
+      changed_when: false
+      # The manager can answer before its start record is visible.
+      until: >-
+        (admission_mgr_stopped_journal.stdout_lines
+         | select('search', '^Started user@' ~ admission_mgr_uid
+                           ~ '[.]service - User Manager for UID '
+                           ~ admission_mgr_uid)
+         | list | length) > 0
+      retries: 30
+      delay: 1
+
+    - name: Require the stopped manager to be started, not restarted
+      vars:
+        admission_mgr_started_properties: >-
+          {{ dict(admission_mgr_started_state.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+        admission_mgr_stopped_starts: >-
+          {{ admission_mgr_stopped_journal.stdout_lines
+             | select('search', '^Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+        admission_mgr_stopped_stops: >-
+          {{ admission_mgr_stopped_journal.stdout_lines
+             | select('search', '^Stopping user@' ~ admission_mgr_uid
+                               ~ '[.]service')
+             | list | length }}
+        admission_mgr_stopped_properties: >-
+          {{ dict(admission_mgr_stopped_state.stdout
+                  | regex_findall('(?m)^([^=]+)=(.*)$')) }}
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_started_properties.ActiveState == 'active'
+          - admission_mgr_started_properties.MainPID | int > 0
+          - admission_mgr_started_properties.MainPID
+            != dict(admission_mgr_stopped_before.stdout
+                    | regex_findall('(?m)^([^=]+)=(.*)$')).MainPID
+          - admission_mgr_stopped_starts | int == 1
+          - admission_mgr_stopped_stops | int == 0
+          - >-
+            (admission_mgr_started_status.content | b64decode)
+            | df12.buildlimits.process_has_group(admission_mgr_gid)
+        fail_msg: >-
+          manager {{ admission_mgr_stopped_properties | default('') }}
+          -> {{ admission_mgr_started_properties }};
+          starts {{ admission_mgr_stopped_starts }},
+          stops {{ admission_mgr_stopped_stops }};
+          journal {{ admission_mgr_stopped_journal.stdout_lines[-20:] }}
+
+    - name: Wait for the supervisor after the stopped manager started
+      ansible.builtin.command:
+        argv: ["{{ admission_mgr_bin_dir }}/build-limits-status", --json]
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_mgr_run_dir }}"
+      register: admission_mgr_stopped_health
+      changed_when: false
+      until: >-
+        admission_mgr_stopped_health.rc == 0
+        and admission_mgr_stopped_health.stdout | length > 0
+        and (admission_mgr_stopped_health.stdout | from_json).healthy
+      retries: 45
+      delay: 2
+
+    - name: Report the observed manager and service transitions
+      ansible.builtin.debug:
+        msg:
+          initial_manager: >-
+            {{ (admission_mgr_initial_manager.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          replacement_manager: >-
+            {{ (admission_mgr_recorded_manager.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          initial_bystander: >-
+            {{ (admission_mgr_initial_bystander.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          bystander: >-
+            {{ (admission_mgr_recorded_bystander.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          supervisor: >-
+            {{ (admission_mgr_recorded_supervisor.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          first_converge_starts: >-
+            {{ (admission_mgr_recorded_starts.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+          drained_manager: >-
+            {{ admission_mgr_drain_before.stdout | default('unrecorded') | trim }} ->
+            {{ admission_mgr_drain_after.stdout | default('unrecorded') | trim }}
+          stopped_manager: >-
+            {{ dict(admission_mgr_stopped_before.stdout
+                    | regex_findall('(?m)^([^=]+)=(.*)$')).MainPID }} ->
+            {{ dict(admission_mgr_started_state.stdout
+                    | regex_findall('(?m)^([^=]+)=(.*)$')).MainPID }}

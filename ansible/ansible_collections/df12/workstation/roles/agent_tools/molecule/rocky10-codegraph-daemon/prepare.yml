@@ -1,0 +1,364 @@
+---
+# Build the pre-migration host the role is meant to converge: a non-root owner
+# with a running user manager, a populated `~/.lody`, an installed Lody daemon,
+# a retired user-scoped CodeGraph unit, a stand-in engine package in the owner's
+# Bun tree, and an ACL-capable filesystem at `/data`.
+- name: Prepare CodeGraph engine runtime fixture
+  hosts: all
+  gather_facts: false
+
+  vars:
+    agent_tools_fixture_package_bin: >-
+      {{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin
+    agent_tools_fixture_owner_runtime_env:
+      HOME: "{{ agent_tools_fixture_owner_home }}"
+      XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
+  tasks:
+    # `acl` is also what lets Ansible become an unprivileged user without
+    # world-readable module temp files.
+    - name: Install the fixture's host tooling
+      ansible.builtin.dnf:
+        name:
+          - git
+          - acl
+          - rsync
+          - procps-ng
+          - util-linux
+          - sudo
+        state: present
+
+    # An explicit UID and GID: the user manager bootstrap, the Python helpers
+    # and the verifier all name the owner by number.
+    - name: Create the owner's primary group
+      ansible.builtin.group:
+        name: "{{ agent_tools_fixture_owner_user }}"
+        gid: "{{ agent_tools_fixture_owner_uid }}"
+
+    - name: Create the non-root owner account
+      ansible.builtin.user:
+        name: "{{ agent_tools_fixture_owner_user }}"
+        uid: "{{ agent_tools_fixture_owner_uid }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        home: "{{ agent_tools_fixture_owner_home }}"
+        shell: /bin/bash
+        create_home: true
+
+    # Passwordless sudo still runs PAM's account phase. Rootless backends
+    # can prevent its unix_chkpwd helper from reading shadow entries, as in
+    # the shared user-manager bootstrap. Keep the vendor authentication,
+    # password and session stacks, and exercise the real sudoers policy.
+    - name: Avoid the rootless shadow helper in the fixture sudo account phase
+      ansible.builtin.replace:
+        path: /etc/pam.d/sudo
+        regexp: '^[ \t]*-?account[ \t]+.*$'
+        replace: account required pam_permit.so
+
+    # The role reads the owner's home from the password database, so the home
+    # must be a real, owner-only directory rather than an unset or shared one.
+    - name: Restrict the owner's home to the owner
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_owner_home }}"
+        state: directory
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0700'
+
+    # The shared bootstrap resolves the non-root owner from its UID, enables
+    # linger so the manager outlives the `runuser` and `su` sessions below, and
+    # proves readiness as the owner.
+    - name: Bootstrap the owner's systemd user manager
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: user_manager_bootstrap
+
+    # -- ACL-capable shared storage parent ---------------------------------
+
+    - name: Check whether the storage parent is already a mount point
+      ansible.builtin.command:
+        argv: [findmnt, --noheadings, --mountpoint, "{{ agent_tools_fixture_storage_parent }}"]
+      register: agent_tools_fixture_storage_mount
+      changed_when: false
+      failed_when: false
+
+    - name: Create the storage parent directory
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_storage_parent }}"
+        state: directory
+        mode: '0755'
+
+    # tmpfs carries POSIX ACLs when the kernel is built with
+    # CONFIG_TMPFS_POSIX_ACL. The role's own ACL probe fails the converge
+    # loudly if this one does not, so there is no silent fallback here.
+    - name: Mount a tmpfs as the ACL-capable storage parent
+      ansible.builtin.command:
+        argv:
+          - mount
+          - -t
+          - tmpfs
+          - -o
+          - size=512m,mode=0755
+          - tmpfs
+          - "{{ agent_tools_fixture_storage_parent }}"
+      changed_when: true
+      when: agent_tools_fixture_storage_mount.rc != 0
+
+    # -- Stand-in engine package in the owner's Bun tree --------------------
+
+    - name: Create the owner's Bun package directories
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_owner_home }}/{{ item }}"
+        state: directory
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0755'
+      loop:
+        - .bun
+        - .bun/bin
+        - .bun/install
+        - .bun/install/global
+        - .bun/install/global/node_modules
+        - .bun/install/global/node_modules/@astudioplus
+        - .bun/install/global/node_modules/@astudioplus/codegraph-mcp
+        - .bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin
+        - .local
+        - .local/bin
+        - .codegraph
+        - .codegraph/fastembed_cache
+        - .config
+        - .config/systemd
+        - .config/systemd/user
+        - .config/systemd/user/codegraph-daemon.service.d
+
+    - name: Install the pinned CodeGraph engine contract marker
+      ansible.builtin.copy:
+        dest: "{{ agent_tools_fixture_package_bin }}/.engine-version"
+        content: "0.21.0\n"
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0644'
+
+    # The role selects the binary by architecture; install the same harmless
+    # socket server at both names so either supported host can use the fixture.
+    # The stand-in is a script, so converge pins its checksum instead of the
+    # published one; `ldd` on it exits non-zero, which the role tolerates.
+    - name: Install stand-in CodeGraph server binaries
+      ansible.builtin.copy:
+        dest: "{{ agent_tools_fixture_package_bin }}/codegraph-server-linux-{{ item }}"
+        src: files/codegraph_engine.py
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0755'
+      loop:
+        - x64
+        - arm64
+
+    - name: Create root-owned stand-in engine support directory
+      ansible.builtin.file:
+        path: /opt/codegraph/fixture-support
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install stand-in CodeGraph request helper outside the owner's home
+      ansible.builtin.copy:
+        dest: /opt/codegraph/fixture-support/codegraph_fixture_requests.py
+        src: files/codegraph_fixture_requests.py
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Copy stand-in engine without its sibling helper
+      ansible.builtin.copy:
+        dest: /tmp/codegraph-fixture-standalone-engine
+        src: files/codegraph_engine.py
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Verify the standalone engine imports its root-owned helper
+      ansible.builtin.command:
+        argv: [python3, /tmp/codegraph-fixture-standalone-engine, --help]
+      register: agent_tools_fixture_standalone_help
+      changed_when: false
+      failed_when: >-
+        agent_tools_fixture_standalone_help.rc != 0 or
+        'usage:' not in agent_tools_fixture_standalone_help.stdout
+
+    # Exercises the role's one-time seeding of the engine's embedding cache.
+    - name: Create the owner's embedding cache
+      ansible.builtin.copy:
+        dest: "{{ agent_tools_fixture_owner_home }}/.codegraph/fastembed_cache/model.bin"
+        content: "fixture embedding model\n"
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0644'
+
+    - name: Install the stand-in Lody CLI
+      ansible.builtin.copy:
+        src: files/fake-lody.sh
+        dest: "{{ agent_tools_fixture_owner_home }}/.bun/bin/lody"
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0755'
+
+    # -- Populated ~/.lody, as an existing deployment has it ----------------
+
+    - name: Install the Lody tree seeding script
+      ansible.builtin.copy:
+        src: files/seed-lody-tree.sh
+        dest: /usr/local/bin/seed-lody-tree
+        mode: '0755'
+
+    - name: Check whether the Lody tree is already seeded
+      ansible.builtin.stat:
+        path: "{{ agent_tools_fixture_owner_home }}/.lody/repos"
+      register: agent_tools_fixture_lody_seeded
+
+    - name: Seed the owner's Lody tree
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ agent_tools_fixture_owner_user }}"
+          - --
+          - /usr/local/bin/seed-lody-tree
+      changed_when: true
+      when: not agent_tools_fixture_lody_seeded.stat.exists
+
+    # Recorded outside the migrated tree so verify can compare after the move.
+    # Hard-link identity is compared by name and count, never by inode number,
+    # because a copy legitimately allocates new inodes.
+    - name: Record the pre-migration worktree listings
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          for bare in "$HOME"/.lody/repos/*/bare.git; do
+            printf '## %s\n' "${bare}"
+            git --git-dir="${bare}" worktree list
+          done
+        executable: /bin/bash
+      environment: "{{ agent_tools_fixture_owner_runtime_env }}"
+      become: true
+      become_user: "{{ agent_tools_fixture_owner_user }}"
+      register: agent_tools_fixture_worktree_listing
+      changed_when: false
+
+    - name: Record the pre-migration hard-link counts
+      ansible.builtin.command:
+        argv:
+          - find
+          - "{{ agent_tools_fixture_owner_home }}/.lody"
+          - -type
+          - f
+          - -links
+          - +1
+          - -printf
+          - '%P %n\n'
+      register: agent_tools_fixture_link_counts
+      changed_when: false
+
+    - name: Create the migration baseline directory
+      ansible.builtin.file:
+        path: /root/migration-baseline
+        state: directory
+        mode: '0700'
+
+    - name: Write the migration baseline
+      ansible.builtin.copy:
+        dest: "/root/migration-baseline/{{ item.name }}"
+        content: "{{ item.content }}\n"
+        mode: '0600'
+      loop:
+        - name: worktrees.txt
+          content: "{{ agent_tools_fixture_worktree_listing.stdout }}"
+        - name: links.txt
+          content: "{{ agent_tools_fixture_link_counts.stdout_lines | sort | join('\n') }}"
+
+    - name: Require a baseline with worktrees and a hard-linked pair
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_worktree_listing.stdout_lines | select('search', 'alpha tree') | list | length == 1
+          - agent_tools_fixture_link_counts.stdout_lines | length >= 2
+        fail_msg: >-
+          The seeded Lody tree is not the shape the migration check needs:
+          {{ agent_tools_fixture_worktree_listing.stdout_lines }}
+          {{ agent_tools_fixture_link_counts.stdout_lines }}
+
+    # -- Existing Lody daemon and retired CodeGraph user unit --------------
+
+    - name: Install the retired user-scoped CodeGraph unit
+      ansible.builtin.copy:
+        dest: "{{ agent_tools_fixture_owner_home }}/.config/systemd/user/{{ item.path }}"
+        content: "{{ item.content }}"
+        owner: "{{ agent_tools_fixture_owner_user }}"
+        group: "{{ agent_tools_fixture_owner_user }}"
+        mode: '0644'
+      loop:
+        - path: codegraph-daemon.service
+          content: |
+            [Unit]
+            Description=Retired CodeGraph daemon (fixture)
+
+            [Service]
+            ExecStart=/usr/bin/sleep infinity
+        - path: codegraph-daemon.service.d/resources.conf
+          content: |
+            [Service]
+            CPUWeight=25
+
+    - name: Start the retired user-scoped CodeGraph unit
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ agent_tools_fixture_owner_user }}"
+          - --
+          - systemctl
+          - --user
+          - start
+          - codegraph-daemon.service
+      environment: "{{ agent_tools_fixture_owner_runtime_env }}"
+      changed_when: true
+
+    # The pre-migration Lody daemon: installed by the role with shared storage
+    # off, so converge starts from the state a real host is in and the
+    # migration has a running daemon to stop.
+    - name: Install and start the existing Lody daemon as the owner
+      ansible.builtin.include_tasks: prepare_lody_daemon.yml
+
+    - name: Install the isolated managed-engine failure-sequence verifier
+      ansible.builtin.copy:
+        src: files/verify_failure_sequence.py
+        dest: /usr/local/bin/verify-codegraph-failure-sequence
+        mode: '0755'
+
+    - name: Install the CodeGraph fixture support modules
+      ansible.builtin.copy:
+        src: "files/{{ item }}.py"
+        dest: "/usr/local/bin/{{ item }}.py"
+        mode: '0644'
+      loop:
+        - codegraph_fixture_support
+        - codegraph_fixture_clients
+        - codegraph_fixture_catalogue
+        - codegraph_fixture_systemd
+        - codegraph_fixture_processes
+        - codegraph_fixture_observation
+        - codegraph_fixture_procfs
+        - codegraph_fixture_queries
+        - codegraph_fixture_timing
+        - codegraph_fixture_history
+        - codegraph_fixture_journal
+        - codegraph_fixture_liveness
+        - codegraph_fixture_liveness_query
+        - codegraph_fixture_diagnostics
+        - codegraph_fixture_ownership
+        - codegraph_fixture_repositories
+        - codegraph_fixture_scopes
+        - codegraph_fixture_owner
+        - codegraph_fixture_down_state
+        - codegraph_fixture_inotify
+        - codegraph_fixture_watches

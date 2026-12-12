@@ -1,0 +1,148 @@
+---
+- name: Reload the owner's user manager
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  when: admission_units.changed or admission_sccache_unit.changed
+
+- name: Read whether the managed sccache server is running
+  ansible.builtin.command:
+    argv: [systemctl, --user, is-active, buildlimits-sccache.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  register: admission_sccache_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read whether the supervisor is running
+  ansible.builtin.command:
+    argv: [systemctl, --user, is-active, buildlimits-supervisor.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  register: admission_supervisor_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a stopped cache before disabling caching
+  ansible.builtin.assert:
+    that:
+      - admission_sccache_state.stdout in ['inactive', 'failed']
+    fail_msg: >-
+      Refusing to stop an active or unverified managed cache. Coordinate a quiet
+      point, drain admission and stop its services before changing cache mode;
+      do not interrupt active compiler groups.
+    quiet: true
+  when: admission_cache_mode == 'direct'
+
+- name: Require a stopped cache before starting admission
+  ansible.builtin.assert:
+    that:
+      - admission_sccache_state.stdout in ['inactive', 'failed']
+    fail_msg: >-
+      Refusing to start admission while a previous managed cache is active or
+      unverified. Coordinate a quiet point, let cached work drain, stop the
+      managed cache, then rerun provisioning; do not interrupt active compiler
+      groups.
+    quiet: true
+  when:
+    - admission_cache_mode == 'sccache'
+    - admission_supervisor_state.stdout != 'active'
+
+- name: Check whether a supervisor restart is still pending
+  ansible.builtin.include_tasks: supervisor_adoption.yml
+  vars:
+    admission_adoption_mode: notify
+
+# A changed package, configuration or unit restarts the supervisor here,
+# through the graceful restart handler. The two refusals above run first
+# because the restart would otherwise start admission over a live cache that
+# nothing has proved safe, or switch to direct mode under one.
+- name: Apply pending service changes with a graceful supervisor restart
+  ansible.builtin.meta: flush_handlers
+
+# Cache startup belongs to the supervisor's Wants/Before transaction: starting
+# it independently would make previous detached work impossible to account for.
+- name: Enable the managed sccache server
+  ansible.builtin.systemd_service:
+    name: buildlimits-sccache.service
+    enabled: "{{ admission_cache_mode == 'sccache' }}"
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+
+- name: Keep the managed cache stopped in direct mode
+  ansible.builtin.systemd_service:
+    name: buildlimits-sccache.service
+    state: stopped
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  when: admission_cache_mode == 'direct'
+
+- name: Enable and start the supervisor
+  ansible.builtin.systemd_service:
+    name: buildlimits-supervisor.service
+    enabled: true
+    state: started
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+
+- name: Verify the supervisor
+  ansible.builtin.include_tasks: verify.yml
+  when: not ansible_check_mode
+
+# The timer reads the same supervisor.toml as the running supervisor. Verification
+# above has proved that process adopted the policy, so enabling the timer here
+# cannot make it enforce a bound the supervisor has not loaded. The reload runs
+# only when the timer is wanted: a deferred activation may not have loaded a
+# unit file an earlier run installed, and a reload is not a unit mutation.
+- name: Reload the owner's user manager before enabling the archive timer
+  ansible.builtin.command:
+    argv: [systemctl, --user, daemon-reload]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  changed_when: false
+  when: admission_cache_outcomes_archive_enabled | bool
+
+# Check mode has not written the unit file, so the module would fail its
+# missing-unit check. It cannot read the live state either, so the enablement
+# is reported as unknown rather than claiming a change on a converged host.
+- name: Report the unread outcome archive timer enablement in check mode
+  ansible.builtin.debug:
+    msg: >-
+      The live buildlimits-outcome-archive.timer state is not read in check
+      mode; a real run enables and starts it after the running supervisor
+      reports the rendered policy.
+  changed_when: false
+  when:
+    - ansible_check_mode
+    - admission_cache_outcomes_archive_enabled | bool
+
+- name: Enable and start the outcome archive timer
+  ansible.builtin.systemd_service:
+    name: buildlimits-outcome-archive.timer
+    enabled: true
+    state: started
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  when:
+    - not ansible_check_mode
+    - admission_cache_outcomes_archive_enabled | bool
+
+# Only a supervisor that is running the new code and has proved itself healthy
+# lets the vendored package's environment go; see retire_legacy.yml. Health
+# cannot show which code runs, so the pending-restart marker must be gone.
+- name: Require that no supervisor restart is pending
+  ansible.builtin.include_tasks: supervisor_adoption.yml
+  vars:
+    admission_adoption_mode: require
+  when: not ansible_check_mode
+
+- name: Retire the vendored package's tool environment
+  ansible.builtin.include_tasks: retire_legacy.yml

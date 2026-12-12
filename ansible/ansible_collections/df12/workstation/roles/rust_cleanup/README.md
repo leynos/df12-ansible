@@ -1,0 +1,77 @@
+# rust_cleanup role
+
+The `rust_cleanup` role installs the `rust-cleanup` package as a user-scoped
+`uv` tool and enables a user systemd timer. The package is developed in
+[leynos/rust-cleanup](https://github.com/leynos/rust-cleanup); the role
+installs it from that repository at one pinned commit. Its default
+`rust_cleanup_timer_interval` is `5min`. Each activation invokes the cleaner
+once with no positional root, so the sweep resolves the roots from its
+configuration file or, when none exists, from its built-in defaults
+(`~/.lody/repos` and `~/Projects`). A single process then groups every
+discovered target by backing filesystem and reclaims cache in oldest-first
+order. The timer sets both `OnActiveSec={{ rust_cleanup_timer_interval }}` and
+`OnUnitActiveSec={{ rust_cleanup_timer_interval }}`, using the same
+configurable interval for its first deadline after activation and for later
+runs. It no longer uses `OnBootSec` or `Persistent=true`: persistent catch-up
+applies only to `OnCalendar` timers. A user-manager restart removes the
+service's monotonic activation base, so the old timer could remain elapsed
+without a future deadline. Provisioning reloads the user manager when either
+unit changes, restarts an already-running timer to rearm its deadline, and
+starts a stopped timer. Unchanged provisioning preserves the existing schedule,
+and check mode makes no changes.
+
+The service retains `Nice=10` and `IOSchedulingClass=idle` to avoid competing
+with active development work. The command protects active Linux Rust builds,
+uses an XDG runtime lock to prevent manual overlap, and records hysteretic
+filesystem pressure state at
+`${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup/state.json`.
+
+## Variables
+
+`rust_cleanup_home` and `rust_cleanup_entrypoint` locate the managed user's
+installation. `rust_cleanup_timer_interval` sets the timer cadence.
+
+The package source is a pin:
+
+| Variable                          | Default                                  | Meaning                                       |
+| --------------------------------- | ---------------------------------------- | --------------------------------------------- |
+| `rust_cleanup_package_repository` | `https://github.com/leynos/rust-cleanup` | Git repository the package is installed from. |
+| `rust_cleanup_package_rev`        | the full commit in `defaults/main.yml`   | The one commit that is installed.             |
+
+The role asserts that `rust_cleanup_package_rev` is a full 40-digit lower-case
+commit before it changes the host: a branch, a tag or an abbreviated SHA would
+move under the host. It reads uv's receipt for the `rust-cleanup` tool to
+decide whether to install, so a second run and a check-mode run change nothing.
+A host that still has the earlier copied-source install is upgraded on its
+first run, and the copied tree under `~/.local/src/rust-cleanup` is then
+removed. The install runs before the service and timer tasks, so a failed
+install leaves the previous entry point in place. To adopt a newer release,
+change `rust_cleanup_package_rev` and run the role. The package needs Python
+3.14, which uv obtains for the tool environment, and the host needs `git`.
+
+Root management is opt-in:
+
+| Variable                         | Default                           | Meaning                                         |
+| -------------------------------- | --------------------------------- | ----------------------------------------------- |
+| `rust_cleanup_manage_scan_roots` | `false`                           | Write a `scan.roots` list the service reads.    |
+| `rust_cleanup_scan_roots`        | `["~/.lody/repos", "~/Projects"]` | Root expressions written when management is on. |
+| `rust_cleanup_config_path`       | XDG config path                   | File the role writes and the service reads.     |
+| `rust_cleanup_config_mode`       | `0644`                            | Mode of the managed file.                       |
+
+When `rust_cleanup_manage_scan_roots` is true the role writes only
+`scan.roots`, leaving any `[cleanup.*]` retention tables in the same file
+untouched, and the service passes `--config` so the sweep reads that file.
+Turning management off writes and deletes nothing, so a file the operator owns
+stays exactly as it is. The service still resolves the XDG configuration, so
+the built-in defaults apply only when that file holds no effective `scan.roots`
+list; a list written by an earlier managed run keeps overriding them.
+
+Operators can customize the retention thresholds in
+`${XDG_CONFIG_HOME:-$HOME/.config}/rust-cleanup/config.toml`; see the
+[rust-cleanup users' guide](https://github.com/leynos/rust-cleanup/blob/main/docs/users-guide.md)
+for the schema and precedence. A configured root list replaces the built-in
+defaults rather than extending them, so repeat any default that should stay
+covered. An unresolved pressure or critical condition exits with status 3 and
+is intentionally visible in the user service journal. Treat that as an
+emergency capacity warning; it does not replace a separate, hard-bounded
+filesystem for disposable build output.

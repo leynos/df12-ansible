@@ -1,0 +1,268 @@
+name: lint-test
+
+# Non-Podman quality gate. Runs the formatting, Python lint/typecheck, unit and
+# role-contract tests, example-playbook plus Molecule ansible-lint, and Markdown
+# lint sequentially. Podman-backed Molecule (`make test-podman`) is out of scope
+# here and runs in the Molecule workflow.
+#
+# The lane runs on a GitHub-hosted runner and needs no secret, so it runs
+# unchanged in a public repository. GitHub-hosted images vary between releases,
+# so every tool the gates need is installed explicitly and pinned rather than
+# assumed present. The site's own gates (the inventory-backed playbook lint and
+# the export rehearsal) run in the private `site-lint` workflow. See
+# docs/developers-guide.md, "Continuous integration".
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-test:
+    # The repository variable `CI_RUNNER_LABEL` names the runner when a
+    # repository sets it, and the hosted default otherwise. A fork's pull
+    # request always takes the hosted default, because a fork cannot obtain a
+    # repository's own runner. Read the expression as: when the pull request is
+    # not from a fork, use the variable if it is set, else use the hosted label.
+    runs-on: >-
+      ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER_LABEL)
+      || 'ubuntu-latest' }}
+    # Sized from run history on a 2 vCPU runner: on 4 December 2026 the unit and
+    # role-contract step alone took 29.9 minutes, and the final ansible-lint
+    # step needed about two more, so a 40-minute ceiling cancelled a passing
+    # run. The 60-minute ceiling keeps the 15-minute margin over that total.
+    # The hosted runner has not been timed for this gate; revisit the ceiling
+    # from the first runs.
+    timeout-minutes: 60
+    # Pin the CI tool versions so the gate is reproducible and a new upstream
+    # release cannot change formatting/lint behaviour out from under a PR. Bump
+    # these together with the local toolchain.
+    env:
+      # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the first
+      # release with `--check` and `--git`.
+      MDTABLEFIX_VERSION: "0.6.1"
+      RUFF_VERSION: "0.16.4"
+      INTERROGATE_VERSION: "1.7.0"
+      TY_VERSION: "0.0.74"
+      ANSIBLE_CORE_VERSION: "2.20.5"
+      ANSIBLE_LINT_VERSION: "26.4.0"
+      PYTHON_VERSION: "3.12"
+      NODE_VERSION: "20"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      # Give the workflow's own uv invocations a store, tool directory, and
+      # shim directory that nothing else on the runner writes, so one cache
+      # step owns all three. The Makefile's own gates override UV_CACHE_DIR and
+      # UV_TOOL_DIR to in-tree paths, which the separate `.uv-cache` owner
+      # below covers.
+      - name: Declare the CI uv layout
+        run: |
+          {
+            printf 'UV_CACHE_DIR=%s\n' "${HOME}/.cache/uv-ci"
+            printf 'UV_TOOL_DIR=%s\n' "${HOME}/.local/share/uv-ci-tools"
+            printf 'UV_TOOL_BIN_DIR=%s\n' "${HOME}/.local/share/uv-ci-bin"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "${HOME}/.local/share/uv-ci-bin" >> "$GITHUB_PATH"
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # A digest-verified prebuilt release, which the action caches itself (its
+      # key folds in the pinned digest, which only it knows), so this job owns no
+      # makeutil cache and builds nothing from source.
+      - name: Install makeutil
+        id: makeutil
+        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
+
+      - name: Verify makeutil
+        # Prove the installed binary runs, matches the release the action
+        # reports, and reads this repository's Makefile completely.
+        shell: bash
+        env:
+          INSTALLED_VERSION: ${{ steps.makeutil.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(makeutil --version)" = "makeutil ${INSTALLED_VERSION}"
+          makeutil parse Makefile | python3 -c \
+            'import json, sys; assert json.load(sys.stdin)["parse"]["status"] == "complete"'
+
+      # Cache owner: every uv layer the workflow itself writes, plus the Galaxy
+      # collection tree. Restoring only the tool environments would leave
+      # `uv tool install` reporting success with the shim absent, so the store,
+      # the environments, and the shim directory travel together.
+      - name: Restore Ansible tooling
+        id: ansible-tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv-ci
+            ~/.local/share/uv-ci-tools
+            ~/.local/share/uv-ci-bin
+            ~/.ansible/collections
+          key: ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-core${{ env.ANSIBLE_CORE_VERSION }}-lint${{ env.ANSIBLE_LINT_VERSION }}-${{ hashFiles('ansible/requirements.yml') }}
+          restore-keys: |
+            ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-
+
+      # Cache owner: the in-tree uv download store the Makefile gates use
+      # (UV_CACHE_DIR=.uv-cache in UV_ENV). Keyed on every file that pins a
+      # dependency for those gates, so a pin bump starts a new generation.
+      - name: Restore gate uv store
+        id: gate-uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: gate-uv-lint-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('Makefile', 'pyproject.toml') }}
+          restore-keys: |
+            gate-uv-lint-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-
+
+      - name: Install mdtablefix
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        with:
+          version: ${{ env.MDTABLEFIX_VERSION }}
+
+      # ansible-lint and ansible-core are installed as uv tools so `ansible-lint`
+      # and `ansible-galaxy` are on PATH. The lint profile resolves the in-repo
+      # custom modules via the paths the Make target exports; community.general
+      # is installed into ~/.ansible/collections, which that path includes.
+      - name: Install ansible-lint, ansible-core, and collections
+        run: |
+          uv tool install "ansible-core==${ANSIBLE_CORE_VERSION}"
+          uv tool install "ansible-lint==${ANSIBLE_LINT_VERSION}" \
+            --with "ansible-core==${ANSIBLE_CORE_VERSION}"
+          ansible-galaxy collection install -r ansible/requirements.yml
+
+      - name: Record the installed tool versions
+        run: |
+          uv --version
+          node --version
+          ansible-lint --version
+
+      # The profiling suite is the only proof that the callback seam produces
+      # per-task timings, and it is skipped by `make test` because it needs the
+      # uv-managed Molecule the container lane installs. Run it here, on its
+      # own, so a collected-but-skipped suite is not mistaken for coverage. The
+      # fixture runs against the localhost, so it neither needs Podman nor
+      # joins the scheduled scenario inventory.
+      - name: Prove the task-profile callback from a real run
+        run: make test-molecule-profiling
+
+      # The admission transition suite runs the real production install, unit,
+      # activation, handler, verification and retirement tasks against a
+      # disposable role, plus its anchored mutant controls. `make test` imports
+      # the suite module for doctests but excludes its test functions from
+      # collection, so this step is the only place the transitions execute.
+      - name: Exercise admission restart-intent transitions
+        run: make test-admission-transitions
+
+      # check-fmt and lint run Ruff through uv pinned to RUFF_VERSION, lint
+      # runs Interrogate pinned to INTERROGATE_VERSION, and typecheck runs ty
+      # pinned to TY_VERSION (see the Makefile), so the env vars above
+      # override the Makefile defaults and keep CI authoritative.
+      - name: Check Python and Markdown formatting
+        run: make check-fmt
+
+      - name: Lint Markdown
+        # The upstream action rather than an installation of our own: its
+        # release carries the linter's whole dependency graph, so nothing is
+        # resolved from the registry at run time, and Dependabot manages the
+        # pin alongside the other actions. It reads .markdownlint-cli2.jsonc
+        # from the workspace, so the rules and ignores match `make
+        # markdownlint`.
+        uses: DavidAnson/markdownlint-cli2-action@21c1be1b93ad9ed58fa840aacc3f279cde2a72ff  # v24.2.0
+        with:
+          globs: '**/*.md'
+
+      - name: Lint Python
+        run: make lint
+
+      - name: Dead-code gate
+        uses: leynos/shared-actions/.github/actions/df12-skylos@88ac795de687eda016db24983f87a25d6db49fdb
+
+      - name: Duplication gate
+        uses: leynos/shared-actions/.github/actions/df12-duplication@88ac795de687eda016db24983f87a25d6db49fdb
+
+      - name: Typecheck Python
+        run: make typecheck
+
+      # The CodeRabbit CLI role's tests exercise POSIX ACL inheritance with
+      # `setfacl`. A test that cannot run proves nothing, so install the
+      # package rather than let those tests narrow to a skip.
+      - name: Install POSIX ACL tools
+        run: |
+          if ! command -v setfacl >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y acl
+          fi
+
+      - name: Run unit and role-contract tests
+        run: make test
+
+      - name: Lint the example playbook and Molecule scenarios
+        run: make ansible-lint
+
+      - name: Check for whitespace errors
+        run: git diff --check
+
+      - name: Save Ansible tooling
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.ansible-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv-ci
+            ~/.local/share/uv-ci-tools
+            ~/.local/share/uv-ci-bin
+            ~/.ansible/collections
+          key: ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-core${{ env.ANSIBLE_CORE_VERSION }}-lint${{ env.ANSIBLE_LINT_VERSION }}-${{ hashFiles('ansible/requirements.yml') }}
+
+      - name: Save gate uv store
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.gate-uv-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: gate-uv-lint-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('Makefile', 'pyproject.toml') }}
+
+      # Read the hit results through env so the shell never evaluates a
+      # workflow expression, and so an unset output reads as `unset` rather
+      # than vanishing into an empty argument.
+      - name: Record cache observations
+        if: always()
+        env:
+          MAKEUTIL_RESULT: ${{ steps.makeutil.outputs.result }}
+          ANSIBLE_TOOLS_CACHE_HIT: ${{ steps.ansible-tools-cache.outputs.cache-hit }}
+          GATE_UV_CACHE_HIT: ${{ steps.gate-uv-cache.outputs.cache-hit }}
+        run: |
+          {
+            printf "### Cache observations\n\n"
+            printf -- "- makeutil result: \`%s\`\n" "${MAKEUTIL_RESULT:-unset}"
+            printf -- "- ansible tooling hit: \`%s\`\n" "${ANSIBLE_TOOLS_CACHE_HIT:-unset}"
+            printf -- "- gate uv store hit: \`%s\`\n" "${GATE_UV_CACHE_HIT:-unset}"
+            printf -- "- gate uv store size: \`%s\`\n" \
+              "$(du -sh .uv-cache 2>/dev/null || printf 'absent')"
+            printf -- "- disk: \`%s\`\n" "$(df -h --output=used,avail / | tail -1)"
+          } >> "$GITHUB_STEP_SUMMARY"

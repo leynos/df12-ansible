@@ -1,0 +1,200 @@
+---
+# `lody-daemon.service` carries `AssertPathIsMountPoint=%h/.lody`, so a missing
+# bind mount must refuse the start rather than let Lody write into the
+# unmounted mount point and strand its data. That assertion is checked only
+# when the unit starts, so the unit also carries `BindsTo=` on the owner's
+# mount unit: losing the mount underneath a *running* daemon must stop it.
+# Both directions are exercised here, and the mount is restored whatever
+# happens, because the rest of the host depends on it.
+- name: Skip the mount guard checks without bind mounts
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED Lody mount guard checks: the capability probe found that bind
+      mounts cannot be created and removed in this container.
+  when: not agent_tools_fixture_can_bind | bool
+
+- name: Guard the Lody daemon against a missing or lost storage mount
+  when: agent_tools_fixture_can_bind | bool
+  block:
+    - name: Stop the Lody daemon
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'stop', 'lody-daemon.service'] }}"
+      changed_when: true
+
+    - name: Unmount the owner's Lody directory
+      ansible.builtin.command:
+        argv: [umount, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      changed_when: true
+
+    - name: Try to start the Lody daemon without its mount
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'start', 'lody-daemon.service'] }}"
+      register: agent_tools_fixture_guarded_start
+      changed_when: false
+      failed_when: false
+
+    - name: Read the daemon state after the refused start
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service', '--property=ActiveState,Result'] }}"
+      register: agent_tools_fixture_guarded_state
+      changed_when: false
+
+    # Two refusal shapes are correct, and which one appears depends on how far
+    # the user manager has got in retiring the mount unit. A failed
+    # `AssertPathIsMountPoint=` names an assertion; once the unmounted path has
+    # dropped out of `/proc/self/mountinfo` the user manager no longer has the
+    # synthesized mount unit at all, so `BindsTo=` fails the dependency job
+    # first and the assertion is never reached. Both mean the unit refused to
+    # start because its mount is gone, which is the contract; a `systemctl`
+    # that failed for an unrelated reason says "control process exited"
+    # instead, and that must not pass.
+    - name: Assert the start was refused by the unit's mount guard
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_guarded_start.rc != 0
+          - >-
+            (agent_tools_fixture_guarded_start.stderr ~ agent_tools_fixture_guarded_start.stdout)
+            is search('(?i)assertion|a dependency job for lody-daemon\.service failed')
+          - "'ActiveState=active' not in agent_tools_fixture_guarded_state.stdout"
+        fail_msg: >-
+          The daemon was not refused without its mount: rc={{ agent_tools_fixture_guarded_start.rc }}
+          stderr={{ agent_tools_fixture_guarded_start.stderr }} state={{ agent_tools_fixture_guarded_state.stdout }}
+
+    # The refused start proves only the start-time half. A mount that
+    # disappears under a daemon which is already running is the case neither
+    # start-time directive can see, so it is exercised separately: the mount is
+    # restored, the daemon is started on it, the mount is removed out of band,
+    # and the binding must stop the daemon.
+    - name: Restore the owner's Lody mount before the running-unmount check
+      ansible.builtin.command:
+        argv: [mount, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      changed_when: true
+
+    - name: Start the Lody daemon on its mount
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'start', 'lody-daemon.service'] }}"
+      register: agent_tools_fixture_mounted_start
+      changed_when: true
+      # The user manager synthesizes a mount unit from `/proc/self/mountinfo`,
+      # so the unit the binding names may not exist for a moment after
+      # `mount` returns. A start inside that window fails its dependency job
+      # for the wrong reason, so the start is retried until the binding
+      # resolves; a guard that really is broken never succeeds and still fails
+      # the assertion below.
+      until: agent_tools_fixture_mounted_start.rc == 0
+      retries: 20
+      delay: 1
+
+    - name: Read the running daemon's main process
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service', '--property=MainPID', '--value'] }}"
+      register: agent_tools_fixture_daemon_pid
+      changed_when: false
+
+    - name: Read the daemon's worker process
+      ansible.builtin.command:
+        argv: [ps, -o, pid=, --ppid, "{{ agent_tools_fixture_daemon_pid.stdout | trim }}"]
+      register: agent_tools_fixture_daemon_worker_pid
+      changed_when: false
+      # The supervisor forks its worker just after systemd reports the start.
+      until: (agent_tools_fixture_daemon_worker_pid.stdout | trim) is match('[1-9][0-9]*')
+      retries: 10
+      delay: 1
+
+    - name: Assert the daemon is running before the unmount
+      ansible.builtin.assert:
+        that:
+          - (agent_tools_fixture_daemon_pid.stdout | trim) is match('[1-9][0-9]*')
+          - (agent_tools_fixture_daemon_worker_pid.stdout | trim) is match('[1-9][0-9]*')
+        fail_msg: >-
+          The daemon did not come up on its mount, so the running-unmount check
+          would prove nothing: MainPID=
+          {{ agent_tools_fixture_daemon_pid.stdout | trim }}
+
+    - name: Unmount the owner's Lody directory under the running daemon
+      ansible.builtin.command:
+        argv: [umount, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      changed_when: true
+
+    - name: Wait for the daemon to be stopped by its lost mount
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service', '--property=ActiveState'] }}"
+      register: agent_tools_fixture_lost_mount_state
+      changed_when: false
+      # A `BindsTo=` stop is asynchronous: systemd notices the mount unit go
+      # inactive and then stops this unit. Polling is the only honest check,
+      # because a single read right after `umount` races that transition. A
+      # unit still `deactivating` is mid-stop, so keep waiting until it is
+      # `inactive` or `failed`; the budget covers its `TimeoutStopSec=90`.
+      until: >-
+        agent_tools_fixture_lost_mount_state.stdout | trim
+        in ['ActiveState=inactive', 'ActiveState=failed']
+      retries: 100
+      delay: 1
+
+    - name: Assert the daemon's process did not survive the unmount
+      ansible.builtin.command:
+        argv:
+          - ps
+          - -o
+          - pid=
+          - -p
+          - "{{ agent_tools_fixture_daemon_pid.stdout | trim }},{{ agent_tools_fixture_daemon_worker_pid.stdout | trim | default('0', true) }}"
+      register: agent_tools_fixture_surviving_daemon
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the daemon stopped and left no process behind
+      ansible.builtin.assert:
+        that:
+          - >-
+            agent_tools_fixture_lost_mount_state.stdout | trim
+            in ['ActiveState=inactive', 'ActiveState=failed']
+          - (agent_tools_fixture_surviving_daemon.stdout | trim) == ''
+        fail_msg: >-
+          The daemon survived losing its mount: state=
+          {{ agent_tools_fixture_lost_mount_state.stdout }}
+          process={{ agent_tools_fixture_surviving_daemon.stdout | trim }}
+          (MainPID {{ agent_tools_fixture_daemon_pid.stdout | trim }}).
+          Without `BindsTo=`, Lody keeps writing into the unmounted mount
+          point while its real data sits on the storage root.
+  always:
+    - name: Check whether the owner's Lody directory is mounted
+      ansible.builtin.command:
+        argv: [findmnt, --noheadings, --mountpoint, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      register: agent_tools_fixture_guard_mounted
+      changed_when: false
+      failed_when: false
+
+    - name: Remount the owner's Lody directory from its fstab entry
+      ansible.builtin.command:
+        argv: [mount, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      changed_when: true
+      when: agent_tools_fixture_guard_mounted.rc != 0
+
+    - name: Restart the Lody daemon
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'start', 'lody-daemon.service'] }}"
+      register: agent_tools_fixture_guard_restart
+      changed_when: true
+      # The remount above reopens the same synthesis window the mounted start
+      # documents: the user manager may not have registered the mount unit
+      # yet, and a start inside that window fails its dependency job for the
+      # wrong reason. A guard that really is broken never succeeds and still
+      # fails the assertion below.
+      until: agent_tools_fixture_guard_restart.rc == 0
+      retries: 20
+      delay: 1
+
+    - name: Confirm the mount and the daemon are back
+      ansible.builtin.command:
+        argv: [findmnt, --noheadings, --mountpoint, "{{ agent_tools_fixture_owner_home }}/.lody"]
+      changed_when: false
+
+    # `findmnt` alone would let a restart that lost the race pass, and the
+    # failure would surface later in `verify_failure_sequence.yml` as though
+    # the guard were wrong.
+    - name: Confirm the Lody daemon is active again
+      ansible.builtin.command:
+        argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'is-active', 'lody-daemon.service'] }}"
+      changed_when: false

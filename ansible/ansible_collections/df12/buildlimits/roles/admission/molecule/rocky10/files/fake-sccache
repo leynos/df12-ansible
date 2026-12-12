@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stand in for sccache with its process model: as the managed server (started
+# with SCCACHE_START_SERVER=1 and no arguments) it runs each request as its own
+# child; as a client it forwards the compiler vector to that server.
+fake=/usr/local/lib/buildlimits-fixture/fake_sccache.py
+if [ "${SCCACHE_START_SERVER:-}" = 1 ] && [ "$#" -eq 0 ]; then
+    exec /usr/bin/python3 "$fake" server
+fi
+exec /usr/bin/python3 "$fake" client "$@"

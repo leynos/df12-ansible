@@ -1,0 +1,51 @@
+---
+# A disposable scenario, not one of the repository's Podman scenarios. It runs
+# against the localhost, so the suite can prove the callback seam produces real
+# timing output without a container runtime. Every difference from a production
+# scenario is deliberate and is asserted by tests/test_molecule_profiling_contract.py:
+# the `default` driver, `managed: false`, the localhost connection, the absent
+# platform image, and the two-play sequence.
+dependency:
+  name: galaxy
+
+driver:
+  name: default
+  options:
+    managed: false
+    ansible_connection_options:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3
+
+platforms:
+  - name: profiling-probe-${MOLECULE_INSTANCE_SUFFIX}
+    groups:
+      - profiling_probe
+
+scenario:
+  test_sequence:
+    - dependency
+    - syntax
+    - converge
+    - verify
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+      gathering: smart
+      fact_caching: jsonfile
+      # Under the scenario's ephemeral directory, which the suite points at
+      # its own temporary directory, so no run of this suite can read or
+      # write a cache another run or a developer session owns.
+      fact_caching_connection: >-
+        ${MOLECULE_EPHEMERAL_DIRECTORY}/facts-${MOLECULE_INSTANCE_SUFFIX}
+      fact_caching_timeout: 3600
+      callbacks_enabled: ansible.posix.profile_tasks
+  playbooks:
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible

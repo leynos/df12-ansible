@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: Leynos Project
+  description: >-
+    Hand compiler-wrapper settings over to compile admission, and give them
+    back, keeping each file's single structured writer.
+  license: ISC
+  min_ansible_version: "2.18"
+  platforms:
+    - name: EL
+      versions:
+        - "10"
+    - name: Fedora
+      versions:
+        - "43"
+dependencies: []

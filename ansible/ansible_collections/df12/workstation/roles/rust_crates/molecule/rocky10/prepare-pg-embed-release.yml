@@ -1,0 +1,65 @@
+---
+# A local stand-in for the pg-embed-setup-unpriv release: one archive for this
+# host's target, with a `.sha256` sidecar in `sha256sum` format, served over
+# file:// so the role's verified install runs for real without the network.
+# Imported by the rust_crates and mcp_cli scenarios, whose converges point
+# `rust_crates_pg_embed_release_base` here.
+
+- name: Install tar, which packs the fixture and which unarchive needs
+  ansible.builtin.dnf:
+    name: tar
+    state: present
+
+- name: Gather the architecture the fixture archive is named for
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+
+- name: Name the fixture pg-embed-setup-unpriv archive
+  ansible.builtin.set_fact:
+    rust_crates_fixture_pg_embed_dir: /tmp/pg-embed-release/v0.5.2
+    rust_crates_fixture_pg_embed_stem: >-
+      pg-embed-setup-unpriv-{{ {'x86_64': 'x86_64-unknown-linux-gnu',
+      'aarch64': 'aarch64-unknown-linux-gnu'}[ansible_architecture] }}-v0.5.2
+
+- name: Create the fixture archive's contents directory
+  ansible.builtin.file:
+    path: "{{ rust_crates_fixture_pg_embed_dir }}/{{ rust_crates_fixture_pg_embed_stem }}"
+    state: directory
+    mode: '0755'
+
+- name: Write the fixture pg-embed-setup-unpriv executables
+  ansible.builtin.copy:
+    dest: "{{ rust_crates_fixture_pg_embed_dir }}/{{ rust_crates_fixture_pg_embed_stem }}/{{ item }}"
+    mode: '0755'
+    content: |
+      #!/usr/bin/env sh
+      echo "pg-embed-setup-unpriv 0.5.2"
+  loop:
+    - pg_embedded_setup_unpriv
+    - pg_worker
+
+- name: Pack the fixture archive
+  ansible.builtin.command:
+    argv:
+      - tar
+      - -czf
+      - "{{ rust_crates_fixture_pg_embed_stem }}.tgz"
+      - "{{ rust_crates_fixture_pg_embed_stem }}"
+    chdir: "{{ rust_crates_fixture_pg_embed_dir }}"
+    creates: "{{ rust_crates_fixture_pg_embed_dir }}/{{ rust_crates_fixture_pg_embed_stem }}.tgz"
+
+- name: Digest the fixture archive
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - "{{ rust_crates_fixture_pg_embed_stem }}.tgz"
+    chdir: "{{ rust_crates_fixture_pg_embed_dir }}"
+  register: rust_crates_fixture_pg_embed_digest
+  changed_when: false
+
+- name: Write the fixture archive's sidecar
+  ansible.builtin.copy:
+    dest: "{{ rust_crates_fixture_pg_embed_dir }}/{{ rust_crates_fixture_pg_embed_stem }}.tgz.sha256"
+    content: "{{ rust_crates_fixture_pg_embed_digest.stdout }}\n"
+    mode: '0644'

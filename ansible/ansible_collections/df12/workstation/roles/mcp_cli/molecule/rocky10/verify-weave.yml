@@ -1,0 +1,306 @@
+---
+# Also runs during idempotence: every assertion is read-only, and the fake
+# Cargo installation log must still contain exactly one repair per binary.
+- name: Read the migrated global attributes
+  ansible.builtin.slurp:
+    src: /root/.config/git/attributes
+  register: mcp_cli_weave_attributes
+
+- name: Assert the global attributes hold operator lines and the enrolment block
+  # The legacy marked block is gone whole. Markerless legacy lines survive only
+  # for extensions that are still enrolled, where they duplicate the managed
+  # block; the data, Markdown and other legacy lines are removed from every
+  # markerless copy. Every operator line is byte-for-byte untouched, and the
+  # managed block follows.
+  ansible.builtin.assert:
+    that:
+      - (mcp_cli_weave_attributes.content | b64decode) == mcp_cli_weave_expected_attributes
+  vars:
+    mcp_cli_weave_expected_attributes: |
+      # Operator-owned before
+      *.txt text eol=lf
+      # Operator-owned markerless legacy activation follows
+      *.ts merge=weave
+      *.tsx merge=weave
+      *.py merge=weave
+      *.rs merge=weave
+      # A second markerless copy from an interrupted conversion
+      *.ts merge=weave
+      *.tsx merge=weave
+      *.py merge=weave
+      *.rs merge=weave
+      # Operator-owned after
+      *.bin binary
+      # Operator-owned near-match: another driver, not Weave activation
+      *.txt merge=weave-custom
+      # BEGIN ANSIBLE MANAGED BLOCK - weave user-wide enrolment
+      *.rs merge=weave
+      *.py merge=weave
+      *.ts merge=weave
+      *.tsx merge=weave
+      # END ANSIBLE MANAGED BLOCK - weave user-wide enrolment
+
+- name: Assert only reviewed source types are enrolled globally
+  # Byte-for-byte equality above already proves it for this fixture. This check
+  # states the policy directly so a future fixture cannot quietly enrol data or
+  # Markdown user-wide. The pattern matches ``merge=weave`` as a complete
+  # attribute token, so the operator's near-match is not counted.
+  ansible.builtin.assert:
+    that:
+      - mcp_cli_weave_active_lines | length > 0
+      - mcp_cli_weave_active_lines | difference(mcp_cli_weave_enrolled_lines) | length == 0
+    fail_msg: >-
+      /root/.config/git/attributes enrols
+      {{ mcp_cli_weave_active_lines | to_json }}; user-wide enrolment must be
+      exactly {{ mcp_cli_weave_enrolled_lines | to_json }}.
+  vars:
+    mcp_cli_weave_enrolled_lines:
+      - "*.rs merge=weave"
+      - "*.py merge=weave"
+      - "*.ts merge=weave"
+      - "*.tsx merge=weave"
+    mcp_cli_weave_active_lines: >-
+      {{ (mcp_cli_weave_attributes.content | b64decode).splitlines()
+         | reject('match', '^[ \t]*#')
+         | select('search', '(^|[ \t])merge=weave([ \t]|$)') | list }}
+
+- name: Resolve effective merge attributes in ordinary and bypassing repositories
+  # One module invocation answers every case in all three repositories. The
+  # module still runs one Git process per repository, down from one per path.
+  # Expected values stay in the play below, so the scenario remains their
+  # independent oracle rather than asking the observer what it should see.
+  df12.agent_configs.git_attribute_info:
+    queries:
+      - id: ordinary
+        repository: /tmp/weave-ordinary
+        attributes: [merge]
+        paths:
+          - test.rs
+          - src/nested/test.rs
+          - test.py
+          - test.ts
+          - test.tsx
+          - test.go
+          - config.toml
+          - config.json
+          - config.yaml
+          - config.yml
+          - guide.md
+          - Cargo.lock
+      - id: bypassed-info
+        repository: /tmp/weave-bypassed-info
+        attributes: [merge]
+        paths: [test.rs, test.py]
+      - id: bypassed-text
+        repository: /tmp/weave-bypassed-text
+        attributes: [merge]
+        paths: [test.rs, test.py]
+  register: mcp_cli_weave_observed_attributes
+
+- name: Assert every effective merge attribute matches the seeded fixture
+  # Full-record equality, in caller order, for all sixteen cases. A missing,
+  # duplicated or reordered observation fails here, as does a driver name that
+  # merely starts with the expected one.
+  ansible.builtin.assert:
+    that:
+      - >-
+        mcp_cli_weave_observed_attributes.observations
+        == mcp_cli_weave_expected_merge_attributes
+    fail_msg: >-
+      Observed {{ mcp_cli_weave_observed_attributes.observations | to_json }};
+      expected {{ mcp_cli_weave_expected_merge_attributes | to_json }}.
+  vars:
+    mcp_cli_weave_expected_merge_attributes:
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: test.rs
+        attribute: merge
+        state: value
+        value: weave
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: src/nested/test.rs
+        attribute: merge
+        state: value
+        value: weave
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: test.py
+        attribute: merge
+        state: value
+        value: weave
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: test.ts
+        attribute: merge
+        state: value
+        value: weave
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: test.tsx
+        attribute: merge
+        state: value
+        value: weave
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: test.go
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: config.toml
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: config.json
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: config.yaml
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: config.yml
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: guide.md
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: ordinary
+        repository: /tmp/weave-ordinary
+        path: Cargo.lock
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: bypassed-info
+        repository: /tmp/weave-bypassed-info
+        path: test.rs
+        attribute: merge
+        state: unspecified
+        value: unspecified
+      - query: bypassed-info
+        repository: /tmp/weave-bypassed-info
+        path: test.py
+        attribute: merge
+        state: value
+        value: weave
+      - query: bypassed-text
+        repository: /tmp/weave-bypassed-text
+        path: test.rs
+        attribute: merge
+        state: value
+        value: text
+      - query: bypassed-text
+        repository: /tmp/weave-bypassed-text
+        path: test.py
+        attribute: merge
+        state: value
+        value: weave
+
+- name: Read the registered driver name
+  ansible.builtin.command:
+    argv: [git, config, --global, --get, merge.weave.name]
+  register: mcp_cli_weave_driver_name
+  changed_when: false
+  failed_when: >-
+    mcp_cli_weave_driver_name.rc != 0
+    or mcp_cli_weave_driver_name.stdout !=
+       'Entity-level semantic merge (user-wide enrolment)'
+
+- name: Read the configured conflict presentation
+  ansible.builtin.command:
+    argv: [git, config, --global, --get, merge.conflictStyle]
+  register: mcp_cli_weave_conflict_style
+  changed_when: false
+  failed_when: >-
+    mcp_cli_weave_conflict_style.rc != 0
+    or mcp_cli_weave_conflict_style.stdout != 'zdiff3'
+
+- name: Read the registered driver command
+  ansible.builtin.command:
+    argv: [git, config, --global, --get, merge.weave.driver]
+  register: mcp_cli_weave_driver_command
+  changed_when: false
+  failed_when: >-
+    mcp_cli_weave_driver_command.rc != 0
+    or mcp_cli_weave_driver_command.stdout !=
+       'WEAVE_EVENT=1 /root/.cargo/bin/weave-driver %O %A %B %L %P'
+
+- name: Check the Weave fixture installation log exists
+  ansible.builtin.stat:
+    path: /tmp/mcp-cli-fake-cargo.log
+  register: mcp_cli_weave_cargo_log_stat
+
+- name: Fail when the Weave fixture installation log is missing
+  ansible.builtin.fail:
+    msg: >-
+      The fake Cargo log was not produced at /tmp/mcp-cli-fake-cargo.log
+  when: not mcp_cli_weave_cargo_log_stat.stat.exists
+
+- name: Decode the Weave fixture installation log as JSON Lines
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - >-
+        import json, pathlib;
+        path = pathlib.Path('/tmp/mcp-cli-fake-cargo.log');
+        print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+  changed_when: false
+  register: mcp_cli_weave_decoded_log
+
+- name: Parse the decoded Weave fixture installation log
+  ansible.builtin.set_fact:
+    mcp_cli_weave_cargo_entries: "{{ mcp_cli_weave_decoded_log.stdout | from_json }}"
+
+- name: Assert each Weave crate was repaired exactly once
+  ansible.builtin.assert:
+    that:
+      - >-
+        mcp_cli_weave_cargo_entries
+        | selectattr('argv', 'equalto', mcp_cli_weave_expected_argv)
+        | list | length == 1
+    fail_msg: >-
+      Expected exactly one repair of {{ item }} with argv
+      {{ mcp_cli_weave_expected_argv | to_json }}, but the fake Cargo log
+      recorded {{ mcp_cli_weave_cargo_entries | to_json }}
+  vars:
+    mcp_cli_weave_expected_argv:
+      - install
+      - --git
+      - https://github.com/Ataraxy-Labs/weave.git
+      - --tag
+      - v0.7.1
+      - --locked
+      - --force
+      - --root
+      - /root/.cargo
+      - "{{ item }}"
+  loop:
+    - weave-cli
+    - weave-driver
+
+- name: Assert the log holds exactly two Weave repair invocations
+  ansible.builtin.assert:
+    that:
+      - >-
+        mcp_cli_weave_cargo_entries
+        | selectattr('argv', 'contains', mcp_cli_weave_weave_git_url)
+        | list | length == 2
+    fail_msg: >-
+      Expected exactly two Weave installation invocations against
+      {{ mcp_cli_weave_weave_git_url }}, but the fake Cargo log recorded
+      {{ mcp_cli_weave_cargo_entries | to_json }}
+  vars:
+    mcp_cli_weave_weave_git_url: https://github.com/Ataraxy-Labs/weave.git

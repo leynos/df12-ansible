@@ -1,0 +1,343 @@
+---
+# Shared Lody storage: ownership, ACLs, mount identity, migration integrity,
+# and what the engine's UID may and may not do with the migrated tree.
+- name: Inspect the storage root, the mount point and a migrated worktree
+  ansible.builtin.command:
+    argv:
+      - stat
+      - --format
+      - '%U:%G %a %d:%i'
+      - "{{ agent_tools_lody_shared_storage_root }}"
+      - "{{ agent_tools_fixture_owner_home }}/.lody"
+      - "{{ agent_tools_lody_shared_storage_root }}/repos"
+      - "{{ agent_tools_fixture_alpha }}"
+  register: agent_tools_fixture_stat
+  changed_when: false
+
+- name: Check that the owner's Lody directory is a mount point
+  ansible.builtin.command:
+    argv: [findmnt, --noheadings, --mountpoint, "{{ agent_tools_fixture_owner_home }}/.lody"]
+  register: agent_tools_fixture_findmnt
+  changed_when: false
+
+- name: Look for a leftover pre-migration copy
+  ansible.builtin.stat:
+    path: "{{ agent_tools_fixture_owner_home }}/.lody-pre-migration"
+  register: agent_tools_fixture_aside
+
+- name: Assert the catalogue root is private and repositories keep the shared group
+  vars:
+    agent_tools_fixture_root: "{{ agent_tools_fixture_stat.stdout_lines[0].split() }}"
+    agent_tools_fixture_mount: "{{ agent_tools_fixture_stat.stdout_lines[1].split() }}"
+    agent_tools_fixture_repos: "{{ agent_tools_fixture_stat.stdout_lines[2].split() }}"
+    agent_tools_fixture_worktree: "{{ agent_tools_fixture_stat.stdout_lines[3].split() }}"
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_root[0] == 'cgowner:lody'
+      - agent_tools_fixture_root[1] == '700'
+      - agent_tools_fixture_findmnt.rc == 0
+      - agent_tools_fixture_mount[2] == agent_tools_fixture_root[2]
+      - not agent_tools_fixture_aside.stat.exists
+      - agent_tools_fixture_repos[0] == 'cgowner:lody'
+      - agent_tools_fixture_repos[1] == '2750'
+      - agent_tools_fixture_worktree[0] == 'cgowner:lody'
+      - agent_tools_fixture_worktree[1] is regex('^2[0-7]{3}$')
+    fail_msg: >-
+      Shared storage is not as migrated: root={{ agent_tools_fixture_root }}
+      mount={{ agent_tools_fixture_mount }} repos={{ agent_tools_fixture_repos }}
+      worktree={{ agent_tools_fixture_worktree }}
+      findmnt rc={{ agent_tools_fixture_findmnt.rc }}
+      aside={{ agent_tools_fixture_aside.stat.exists }}
+
+- name: Skip ACL checks when the filesystem cannot carry ACLs
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED ACL checks: the capability probe found no POSIX ACL support on
+      {{ agent_tools_fixture_storage_parent }}.
+  when: not agent_tools_fixture_can_acl | bool
+
+- name: Verify the shared-group ACLs
+  when: agent_tools_fixture_can_acl | bool
+  block:
+    - name: Read the ACLs of the storage root, a migrated directory and the home
+      ansible.builtin.command:
+        argv: [getfacl, --absolute-names, "{{ item }}"]
+      loop:
+        - "{{ agent_tools_lody_shared_storage_root }}"
+        - "{{ agent_tools_lody_shared_storage_root }}/repos"
+        - "{{ agent_tools_fixture_alpha }}"
+        - "{{ agent_tools_fixture_owner_home }}"
+      register: agent_tools_fixture_acls
+      changed_when: false
+
+    # `default:group::r-x` is the guard: without it the owning-group entry of
+    # every new entry is seeded from the owner's umask and would let the engine
+    # (a `lody` member) write.
+    #
+    # The home carries no shared-group entry at all. The engine reaches the
+    # tree through a read-only bind in its own mount namespace, so a
+    # traverse grant here would only widen what its UID can open by name under
+    # the private home.
+    - name: Assert the shared group has read-only access and no grant on the home
+      vars:
+        agent_tools_fixture_root_acl: "{{ agent_tools_fixture_acls.results[0].stdout }}"
+        agent_tools_fixture_repos_acl: "{{ agent_tools_fixture_acls.results[1].stdout }}"
+        agent_tools_fixture_worktree_acl: "{{ agent_tools_fixture_acls.results[2].stdout }}"
+        agent_tools_fixture_home_acl: "{{ agent_tools_fixture_acls.results[3].stdout }}"
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_root_acl is regex('(?m)^default:group:lody:r-x')
+          - agent_tools_fixture_root_acl is regex('(?m)^default:group::r-x')
+          - agent_tools_fixture_repos_acl is regex('(?m)^group::r-x')
+          - agent_tools_fixture_repos_acl is regex('(?m)^default:group:lody:r-x')
+          - agent_tools_fixture_repos_acl is regex('(?m)^default:group::r-x')
+          - agent_tools_fixture_worktree_acl is regex('(?m)^group:lody:r-x')
+          - agent_tools_fixture_worktree_acl is regex('(?m)^default:group::r-x')
+          - agent_tools_fixture_home_acl is not search('(?m)^(default:)?group:lody:')
+        fail_msg: "Unexpected ACLs: {{ agent_tools_fixture_acls.results | map(attribute='stdout') | list }}"
+
+- name: Read the recorded pre-migration baseline
+  ansible.builtin.slurp:
+    src: "/root/migration-baseline/{{ item }}"
+  loop: [worktrees.txt, links.txt]
+  register: agent_tools_fixture_baseline
+
+- name: List every bare repository's worktrees after migration
+  ansible.builtin.command:
+    expand_argument_vars: false
+    argv: >-
+      {{ agent_tools_fixture_owner_exec + ['bash', '-c', agent_tools_fixture_list_worktrees] }}
+  vars:
+    agent_tools_fixture_list_worktrees: |
+      for bare in "$HOME"/.lody/repos/*/bare.git; do
+        printf '## %s\n' "${bare}"
+        git --git-dir="${bare}" worktree list
+      done
+  register: agent_tools_fixture_worktree_after
+  changed_when: false
+
+- name: Count hard links after migration
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ agent_tools_fixture_owner_home }}/.lody"
+      - -type
+      - f
+      - -links
+      - +1
+      - -printf
+      - '%P %n\n'
+  register: agent_tools_fixture_links_after
+  changed_when: false
+
+- name: Compare an inode pair to prove the hard link survived
+  ansible.builtin.command:
+    argv:
+      - stat
+      - --format
+      - '%i'
+      - "{{ agent_tools_fixture_alpha }}/tracked.txt"
+      - "{{ agent_tools_fixture_alpha }}/tracked-link.txt"
+  register: agent_tools_fixture_link_inodes
+  changed_when: false
+
+- name: Assert the migration preserved worktrees and hard links
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_fixture_baseline.results[0].content | b64decode | trim)
+        == (agent_tools_fixture_worktree_after.stdout | trim)
+      - >-
+        (agent_tools_fixture_baseline.results[1].content | b64decode | trim).splitlines() | sort
+        == agent_tools_fixture_links_after.stdout_lines | sort
+      - agent_tools_fixture_link_inodes.stdout_lines | unique | length == 1
+    fail_msg: >-
+      Migration changed the tree. baseline worktrees:
+      {{ agent_tools_fixture_baseline.results[0].content | b64decode }}
+      after: {{ agent_tools_fixture_worktree_after.stdout }}
+      links before: {{ agent_tools_fixture_baseline.results[1].content | b64decode }}
+      links after: {{ agent_tools_fixture_links_after.stdout }}
+
+- name: Skip engine access checks without a second UID
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED engine read/write checks: the capability probe could not run a
+      command as the codegraph UID.
+  when: not agent_tools_fixture_can_second_uid | bool
+
+- name: Verify what the codegraph UID may do with the migrated tree
+  when: agent_tools_fixture_can_second_uid | bool
+  # The engine has no host-side grant on the owner's home: the unit replaces
+  # every home with a tmpfs and binds the storage root back at the path the
+  # agents use. Probing the host path as `codegraph` would therefore test an
+  # access path the engine does not have, so each probe enters the engine's own
+  # mount namespace first and must still run as the engine's UID.
+  vars:
+    agent_tools_fixture_engine_exec:
+      - nsenter
+      - "--target={{ agent_tools_fixture_engine.MainPID }}"
+      - --mount
+      - --
+      - runuser
+      - -u
+      - codegraph
+      - --
+  block:
+    - name: Read a worktree file as codegraph
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_tools_fixture_engine_exec
+             + ['cat', agent_tools_fixture_alpha ~ '/tracked.txt'] }}
+      register: agent_tools_fixture_engine_read
+      changed_when: false
+
+    - name: Try to write into the worktree as codegraph
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_tools_fixture_engine_exec
+             + ['touch', agent_tools_fixture_alpha ~ '/engine-write-probe'] }}
+      register: agent_tools_fixture_engine_write
+      changed_when: false
+      failed_when: false
+
+    # The owner commonly runs with umask 002. The default ACL, not the umask,
+    # decides what a new file gets, so it must not be group-writable.
+    - name: Create a file as the owner with umask 002
+      ansible.builtin.command:
+        expand_argument_vars: false
+        argv: >-
+          {{ agent_tools_fixture_owner_exec
+             + ['sh', '-c', 'umask 002 && printf "owner-created\\n" > "$1"', '_',
+                agent_tools_fixture_alpha ~ '/owner-created.txt'] }}
+      changed_when: true
+
+    # The mode is read on the host, where the owner's own view is the one the
+    # default ACL shaped; the content is read in the engine's namespace, which
+    # is the only place the engine can see the file at all.
+    - name: Inspect the owner-created file
+      ansible.builtin.command:
+        argv:
+          - stat
+          - --format
+          - '%a %G'
+          - "{{ agent_tools_fixture_alpha }}/owner-created.txt"
+      register: agent_tools_fixture_new_file_stat
+      changed_when: false
+
+    - name: Read the owner-created file as the engine sees it
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_tools_fixture_engine_exec
+             + ['cat', agent_tools_fixture_alpha ~ '/owner-created.txt'] }}
+      register: agent_tools_fixture_new_file_read
+      changed_when: false
+
+    # The engine runs Git in owner-owned repositories. Git refuses that as
+    # "dubious ownership" unless the path is trusted, and the trust lives in
+    # the root-owned config the unit passes through `GIT_CONFIG_GLOBAL`. Run
+    # Git as codegraph with that environment, then with an empty global config,
+    # to prove the grant is what makes the worktree readable.
+    - name: Read the engine unit's environment
+      ansible.builtin.command:
+        argv: [systemctl, show, --property=Environment, --value, codegraph-engine.service]
+      register: agent_tools_fixture_engine_environment
+      changed_when: false
+
+    - name: Run Git as codegraph with the engine's Git configuration
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_tools_fixture_engine_exec + [
+               'env',
+               'GIT_CONFIG_GLOBAL=/etc/codegraph/gitconfig',
+               'HOME=/var/lib/codegraph',
+               'git',
+               '-C',
+               agent_tools_fixture_alpha,
+               'rev-parse',
+               '--show-toplevel',
+             ] }}
+      register: agent_tools_fixture_engine_git
+      changed_when: false
+      failed_when: false
+
+    - name: Run Git as codegraph without the engine's Git configuration
+      ansible.builtin.command:
+        argv: >-
+          {{ agent_tools_fixture_engine_exec + [
+               'env',
+               'GIT_CONFIG_GLOBAL=/dev/null',
+               'HOME=/var/lib/codegraph',
+               'git',
+               '-C',
+               agent_tools_fixture_alpha,
+               'rev-parse',
+               '--show-toplevel',
+             ] }}
+      register: agent_tools_fixture_engine_git_untrusted
+      changed_when: false
+      failed_when: false
+
+    - name: Assert Git trusts the Lody tree only through the engine's config
+      ansible.builtin.assert:
+        that:
+          - >-
+            'GIT_CONFIG_GLOBAL=/etc/codegraph/gitconfig'
+            in agent_tools_fixture_engine_environment.stdout.split()
+          - agent_tools_fixture_engine_git.rc == 0
+          - agent_tools_fixture_engine_git_untrusted.rc != 0
+          - "'dubious ownership' in agent_tools_fixture_engine_git_untrusted.stderr"
+        fail_msg: >-
+          Git trust is wrong: unit environment={{
+          agent_tools_fixture_engine_environment.stdout }} trusted={{
+          agent_tools_fixture_engine_git }} untrusted={{
+          agent_tools_fixture_engine_git_untrusted }}
+
+    - name: Assert the engine reads but never writes
+      vars:
+        agent_tools_fixture_new_mode: >-
+          {{ agent_tools_fixture_new_file_stat.stdout.split()[0] }}
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_engine_read.stdout == 'fixture'
+          - agent_tools_fixture_engine_write.rc != 0
+          # The group digit is the middle one; bit 2 is write, so only 0, 1,
+          # 4 and 5 are write-free.
+          - (agent_tools_fixture_new_mode[-2] | int) in [0, 1, 4, 5]
+          - agent_tools_fixture_new_file_stat.stdout.split()[1] == 'lody'
+          - agent_tools_fixture_new_file_read.stdout == 'owner-created'
+        fail_msg: >-
+          Engine access is wrong: read={{ agent_tools_fixture_engine_read }}
+          write rc={{ agent_tools_fixture_engine_write.rc }}
+          new file={{ agent_tools_fixture_new_file_stat.stdout }}
+          owner-created read={{ agent_tools_fixture_new_file_read.stdout }}
+  always:
+    - name: Remove the files this check created
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_alpha }}/{{ item }}"
+        state: absent
+      loop: [owner-created.txt, engine-write-probe]
+
+- name: Inspect the retired user unit and the Lody daemon
+  ansible.builtin.command:
+    argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'is-active', item] }}"
+  loop: [codegraph-daemon.service, lody-daemon.service]
+  register: agent_tools_fixture_user_units
+  changed_when: false
+  failed_when: false
+
+- name: Check the retired unit file
+  ansible.builtin.stat:
+    path: "{{ agent_tools_fixture_owner_home }}/.config/systemd/user/{{ item }}"
+  loop: [codegraph-daemon.service, codegraph-daemon.service.d]
+  register: agent_tools_fixture_retired_files
+
+- name: Assert the retired unit is gone and the Lody daemon runs behind its guard
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_user_units.results[0].stdout | trim != 'active'
+      - agent_tools_fixture_user_units.results[1].stdout | trim == 'active'
+      - not (agent_tools_fixture_retired_files.results | map(attribute='stat.exists') | select | list)
+    fail_msg: >-
+      retired unit state={{ agent_tools_fixture_user_units.results[0].stdout }}
+      lody state={{ agent_tools_fixture_user_units.results[1].stdout }}
+      files={{ agent_tools_fixture_retired_files.results | map(attribute='stat.exists') | list }}

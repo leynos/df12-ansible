@@ -1,0 +1,23 @@
+---
+# Opt-in management of the root list the sweep reads. The sweep already scans
+# the built-in defaults when no configuration file exists, so this file only
+# writes anything when ``rust_cleanup_manage_scan_roots`` is true. It writes
+# ``scan.roots`` alone: retention policy in the same TOML file belongs to the
+# operator, and ``toml_file`` replaces only the addressed key. There is
+# deliberately no removal task - turning management off must leave a
+# user-written file exactly as it was.
+- name: Ensure the rust-cleanup configuration directory exists
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_config_path | dirname }}"
+    state: directory
+    mode: '0755'
+  when: rust_cleanup_manage_scan_roots | bool
+
+- name: Configure the rust-cleanup scan roots
+  df12.agent_configs.toml_file:
+    path: "{{ rust_cleanup_config_path }}"
+    key: scan.roots
+    value: "{{ rust_cleanup_scan_roots }}"
+    state: present
+    mode: "{{ rust_cleanup_config_mode }}"
+  when: rust_cleanup_manage_scan_roots | bool

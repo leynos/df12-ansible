@@ -1,0 +1,149 @@
+# serializer version: 1
+# name: test_repository_public_result_lifecycle_snapshot
+  dict({
+    'cold': dict({
+      'changed': True,
+      'directory': '<SKILLS_ROOT>',
+      'ignored': list([
+      ]),
+      'owner': 'codex',
+      'packs': list([
+        dict({
+          'name': None,
+          'repository': '<SOURCE_URL>',
+          'state': 'pending',
+        }),
+      ]),
+      'removed': list([
+      ]),
+      'repositories': list([
+        dict({
+          'cache_changed': True,
+          'cache_path': '<CACHE_ROOT>/<REPOSITORY_SLUG>',
+          'cache_state': 'missing',
+          'commit': '<INITIAL_COMMIT>',
+          'fetched': False,
+          'slug': '<REPOSITORY_SLUG>',
+          'url': '<SOURCE_URL>',
+          'version': 'HEAD',
+        }),
+      ]),
+      'scope': 'user',
+      'state': 'present',
+    }),
+    'present': dict({
+      'changed': True,
+      'directory': '<SKILLS_ROOT>',
+      'ignored': list([
+        '<SOURCE_URL>:skills/notes',
+      ]),
+      'owner': 'codex',
+      'packs': list([
+        dict({
+          'name': 'demo',
+          'repository': '<SOURCE_URL>',
+          'state': 'created',
+        }),
+      ]),
+      'removed': list([
+      ]),
+      'repositories': list([
+        dict({
+          'cache_changed': True,
+          'cache_path': '<CACHE_ROOT>/<REPOSITORY_SLUG>',
+          'cache_state': 'ready',
+          'commit': '<INITIAL_COMMIT>',
+          'fetched': True,
+          'slug': '<REPOSITORY_SLUG>',
+          'url': '<SOURCE_URL>',
+          'version': 'HEAD',
+        }),
+      ]),
+      'scope': 'user',
+      'state': 'present',
+    }),
+    'removed': dict({
+      'changed': True,
+      'directory': '<SKILLS_ROOT>',
+      'ignored': list([
+      ]),
+      'owner': 'codex',
+      'packs': list([
+        dict({
+          'name': 'demo',
+          'repository': '<SOURCE_URL>',
+          'state': 'removed',
+        }),
+      ]),
+      'removed': list([
+        'demo',
+      ]),
+      'repositories': list([
+      ]),
+      'scope': 'user',
+      'state': 'absent',
+    }),
+    'unchanged': dict({
+      'changed': False,
+      'directory': '<SKILLS_ROOT>',
+      'ignored': list([
+        '<SOURCE_URL>:skills/notes',
+      ]),
+      'owner': 'codex',
+      'packs': list([
+        dict({
+          'name': 'demo',
+          'repository': '<SOURCE_URL>',
+          'state': 'unchanged',
+        }),
+      ]),
+      'removed': list([
+      ]),
+      'repositories': list([
+        dict({
+          'cache_changed': False,
+          'cache_path': '<CACHE_ROOT>/<REPOSITORY_SLUG>',
+          'cache_state': 'ready',
+          'commit': '<INITIAL_COMMIT>',
+          'fetched': True,
+          'slug': '<REPOSITORY_SLUG>',
+          'url': '<SOURCE_URL>',
+          'version': 'HEAD',
+        }),
+      ]),
+      'scope': 'user',
+      'state': 'present',
+    }),
+    'updated': dict({
+      'changed': True,
+      'directory': '<SKILLS_ROOT>',
+      'ignored': list([
+        '<SOURCE_URL>:skills/notes',
+      ]),
+      'owner': 'codex',
+      'packs': list([
+        dict({
+          'name': 'demo',
+          'repository': '<SOURCE_URL>',
+          'state': 'updated',
+        }),
+      ]),
+      'removed': list([
+      ]),
+      'repositories': list([
+        dict({
+          'cache_changed': True,
+          'cache_path': '<CACHE_ROOT>/<REPOSITORY_SLUG>',
+          'cache_state': 'ready',
+          'commit': '<UPDATED_COMMIT>',
+          'fetched': True,
+          'slug': '<REPOSITORY_SLUG>',
+          'url': '<SOURCE_URL>',
+          'version': 'HEAD',
+        }),
+      ]),
+      'scope': 'user',
+      'state': 'present',
+    }),
+  })
+# ---

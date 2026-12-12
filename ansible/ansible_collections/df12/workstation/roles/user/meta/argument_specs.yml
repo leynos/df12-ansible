@@ -1,0 +1,39 @@
+---
+argument_specs:
+  main:
+    short_description: Create the managed user and authorize SSH keys
+    description:
+      - Creates one managed account with a home directory, adds it to the
+        supplementary groups, and appends the authorized SSH keys to both that
+        account's and root's C(authorized_keys) files.
+      - The account's primary group is assumed to share its name.
+    options:
+      user_name:
+        type: str
+        required: true
+        description: The login name of the managed account.
+      user_home:
+        type: str
+        description:
+          - The managed account's home directory.
+          - Defaults to C(/home/) followed by C(user_name).
+      user_authorized_keys:
+        type: list
+        elements: str
+        default: []
+        description:
+          - SSH public key lines appended to the managed account's and root's
+            C(authorized_keys) files. Each line is written verbatim and must be
+            a well-formed key line.
+      user_supplementary_groups:
+        type: list
+        elements: str
+        default:
+          - mock
+        description:
+          - Groups the managed account joins in addition to its primary group.
+            Existing membership is kept, so the role appends and never
+            replaces.
+          - C(mock) is required because mock refuses to build for accounts
+            outside its group. In check mode only groups that already exist
+            are modelled.

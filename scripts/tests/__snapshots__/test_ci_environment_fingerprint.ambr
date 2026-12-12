@@ -1,0 +1,31 @@
+# serializer version: 1
+# name: test_the_published_section_keeps_its_shape
+  '''
+  ### Molecule environment fingerprint
+  
+  - `run_id`: `"<run_id>"`
+  - `run_attempt`: `"<run_attempt>"`
+  - `workflow`: `"<workflow>"`
+  - `job`: `"<job>"`
+  - `runner_os`: `"<runner_os>"`
+  - `runner_arch`: `"<runner_arch>"`
+  - `runner_environment`: `"<runner_environment>"`
+  - `runner_class`: `"<runner_class>"`
+  - `processor_count`: `"<processor_count>"`
+  - `worker_limit`: `"<worker_limit>"`
+  - `molecule_driver`: `"<molecule_driver>"`
+  - `ansible_core_version`: `"<ansible_core_version>"`
+  - `ansible_core_pin`: `"<ansible_core_pin>"`
+  - `python_version`: `"<python_version>"`
+  - `python_version_pin`: `"<python_version_pin>"`
+  - `executed_harness`: `"<executed_harness>"`
+  - `collection_versions`: `"<collection_versions>"`
+  - `collection_pins`: `"<collection_pins>"`
+  - `scenario_inventory`: `"<scenario_inventory>"`
+  - `scenario_images`: `"<scenario_images>"`
+  - `scenario_image_identities`: `"<scenario_image_identities>"`
+  - `commit`: `"<commit>"`
+  - `default_branch`: `"<default_branch>"`
+  
+  '''
+# ---

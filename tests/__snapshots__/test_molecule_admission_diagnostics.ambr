@@ -1,0 +1,106 @@
+# serializer version: 1
+# name: test_full_cached_verification_region_keeps_order_and_body
+  list([
+    dict({
+      'ansible.builtin.command': dict({
+        'argv': list([
+          '/bin/sh',
+          '-c',
+          'ulimit -Sn 1024; exec "$@"',
+          'controlled-caller',
+          '{{ admission_verify_bin }}/build-limits-rustc',
+          '/bin/sh',
+          '-c',
+          '<cached-compiler-cgroup-query>',
+        ]),
+      }),
+      'changed_when': False,
+      'environment': dict({
+        'XDG_RUNTIME_DIR': '/run/user/{{ admission_verify_uid.stdout }}',
+      }),
+      'failed_when': 'admission_verify_cached.rc != 3',
+      'name': 'Compile through the adapter with the cache',
+      'register': 'admission_verify_cached',
+    }),
+    dict({
+      'ansible.builtin.slurp': dict({
+        'src': '<owner-supervisor-unit>',
+      }),
+      'name': 'Read the rendered supervisor unit',
+      'register': 'admission_verify_unit',
+    }),
+    dict({
+      'ansible.builtin.assert': dict({
+        'that': list([
+          '''
+            'LimitNOFILE=65536:65536
+            ' in (admission_verify_unit.content | b64decode)
+          ''',
+        ]),
+      }),
+      'name': 'Require explicit fixture soft and hard descriptor limits',
+    }),
+    dict({
+      'ansible.builtin.command': dict({
+        'argv': list([
+          'systemctl',
+          '--user',
+          'show',
+          '{{ item }}',
+          '--property=MainPID,LimitNOFILE,LimitNOFILESoft',
+        ]),
+      }),
+      'changed_when': False,
+      'environment': dict({
+        'XDG_RUNTIME_DIR': '/run/user/{{ admission_verify_uid.stdout }}',
+      }),
+      'loop': list([
+        'buildlimits-supervisor.service',
+        'buildlimits-sccache.service',
+      ]),
+      'name': "Read each service's process and configured descriptor limits",
+      'register': 'admission_verify_service_limits',
+    }),
+    dict({
+      'ansible.builtin.slurp': dict({
+        'src': "/proc/{{ item.stdout | regex_findall('(?m)^MainPID=([0-9]+)$') | first }}/limits",
+      }),
+      'loop': '{{ admission_verify_service_limits.results }}',
+      'loop_control': dict({
+        'label': '{{ item.item }}',
+      }),
+      'name': "Read each service's effective process limits",
+      'register': 'admission_verify_process_limits',
+    }),
+    dict({
+      'ansible.builtin.assert': dict({
+        'fail_msg': '{{ admission_verify_service_limits.results[0].stdout }}',
+        'that': list([
+          "admission_verify_process_limits.results[0].content | b64decode is search('(?m)^Max open files\\s+65536\\s+65536\\s+files\\s*$')",
+        ]),
+      }),
+      'name': "Require the provisioned supervisor's effective descriptor headroom",
+    }),
+    dict({
+      'ansible.builtin.debug': dict({
+        'msg': dict({
+          'configured': '{{ admission_verify_service_limits.results[1].stdout }}',
+          'effective': '''
+            {{ admission_verify_process_limits.results[1].content | b64decode
+               | regex_findall('(?m)^Max open files.*$') }}
+          ''',
+        }),
+      }),
+      'name': "Report the server's independently observed limits",
+    }),
+    dict({
+      'ansible.builtin.assert': dict({
+        'fail_msg': 'The compiler ran in {{ admission_verify_cached.stdout }}; {{ admission_verify_cached.stderr }}',
+        'that': list([
+          "admission_verify_cached.stdout is search('/buildlimits-sccache[.]service$', multiline=True)",
+        ]),
+      }),
+      'name': 'Require the cached compile to have run in the managed server',
+    }),
+  ])
+# ---

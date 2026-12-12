@@ -1,0 +1,25 @@
+---
+- name: Converge node_packages
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+    - env
+
+  vars:
+    node_packages_install_lody: false
+    node_packages_install_acp_extension_codex: false
+    node_packages_install_droid: false
+    node_packages_install_puppeteer: false
+    fake_bun_log_dir: /tmp/fake-bun-log
+
+  environment:
+    BUN_FAKE_LOG: "{{ fake_bun_log_dir }}/bun-commands.jsonl"
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

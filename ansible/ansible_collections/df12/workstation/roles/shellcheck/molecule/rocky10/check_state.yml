@@ -1,0 +1,37 @@
+---
+- name: Inspect the managed ShellCheck paths during the dry run
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_mime: false
+  loop: "{{ shellcheck_check_paths }}"
+  register: shellcheck_check_current
+
+- name: Retain ShellCheck state from before the role
+  ansible.builtin.set_fact:
+    shellcheck_check_before: "{{ shellcheck_check_current }}"
+  when: shellcheck_check_phase == 'before'
+
+- name: Require the dry run to leave every managed ShellCheck path unchanged
+  ansible.builtin.assert:
+    that:
+      # Reading a binary or computing its checksum may update atime.
+      - >-
+        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+    fail_msg: "ShellCheck check mode changed {{ shellcheck_check_paths[item] }}"
+  loop: "{{ range(shellcheck_check_paths | length) | list }}"
+  vars:
+    before_stat: "{{ shellcheck_check_before.results[item].stat }}"
+    after_stat: "{{ shellcheck_check_current.results[item].stat }}"
+  when: shellcheck_check_phase == 'after'
+
+- name: Require ShellCheck to report the pending installation accurately
+  ansible.builtin.assert:
+    that:
+      - >-
+        shellcheck_pending_install.changed
+        == (not (shellcheck_check_before.results
+        | selectattr('item', 'equalto', shellcheck_install_root ~ '/' ~ shellcheck_version ~ '/shellcheck')
+        | first).stat.exists)
+    fail_msg: The ShellCheck dry run must report installation only while the pinned binary is missing
+  when: shellcheck_check_phase == 'after'

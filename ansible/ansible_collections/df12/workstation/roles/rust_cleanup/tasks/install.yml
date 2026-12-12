@@ -1,0 +1,152 @@
+---
+# The package is developed in leynos/rust-cleanup and installed from there at
+# one pinned commit. uv fetches and builds the commit on the managed host, so
+# there is nothing to stage from the controller and nothing to keep in step
+# with it.
+#
+# The pin is validated before anything runs: a branch, a tag or an abbreviated
+# SHA would move under the host, and an upper-case SHA would never match the
+# receipt that uv writes, so every run would reinstall.
+- name: Require a pinned rust-cleanup package source
+  ansible.builtin.assert:
+    that:
+      - rust_cleanup_package_rev is match('^[0-9a-f]{40}$')
+      - rust_cleanup_package_repository | length > 0
+    fail_msg: >-
+      rust_cleanup_package_rev must be the full 40-digit lower-case commit of
+      rust_cleanup_package_repository to install.
+    quiet: true
+
+- name: Read the uv tool directory
+  ansible.builtin.command:
+    argv: ["{{ rust_cleanup_uv }}", tool, dir]
+  environment:
+    PATH: "{{ rust_cleanup_uv | dirname }}:{{ ansible_env.PATH }}"
+  register: rust_cleanup_uv_tool_dir
+  check_mode: false
+  changed_when: false
+
+# `stat.lnk_source` reports the link target as written, but `uv tool dir` may
+# name a symlinked directory. Resolve it even before the first install creates
+# it.
+- name: Resolve the uv tool directory for link comparison
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ rust_cleanup_uv_tool_dir.stdout }}"]
+  register: rust_cleanup_uv_tool_dir_realpath
+  check_mode: false
+  changed_when: false
+
+# uv records what it installed in the tool environment's receipt: the
+# requirement (`git = "<repository>?rev=<commit>"`, or `directory = ...` for the
+# copied source the earlier role installed) and the interpreter version. The
+# receipt, not a separate marker, therefore says whether the pinned package is
+# the installed one, and it cannot drift from the install. The module only
+# reads, so it runs in check mode too; a receipt that exists but cannot be read
+# fails the run rather than being replaced unseen.
+- name: Read the installed rust-cleanup receipt
+  df12.packaging.uv_tool_receipt_info:
+    tool_dir: "{{ rust_cleanup_uv_tool_dir.stdout }}"
+    tools: [rust-cleanup]
+  register: rust_cleanup_receipts
+
+# The console script is the service's entry point. It must be a link into this
+# tool's own environment (a link into another tool's environment resolves, yet
+# is not this package), and what it leads to must be an executable file.
+- name: Inspect the rust-cleanup entry point
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_entrypoint }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_entrypoint_stat
+
+- name: Inspect the installed rust-cleanup script
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_uv_tool_dir_realpath.stdout }}/rust-cleanup/bin/rust-cleanup"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_tool_script_stat
+
+- name: Decide whether the pinned rust-cleanup package is installed
+  ansible.builtin.set_fact:
+    rust_cleanup_install_is_current: >-
+      {{
+        rust_cleanup_receipts.receipts[0].content
+        is search('git = "' ~ (rust_cleanup_package_repository | regex_escape)
+                  ~ '[?]rev=' ~ rust_cleanup_package_rev ~ '"')
+        and rust_cleanup_receipts.receipts[0].content
+        is search('(?m)^python = "' ~ (rust_cleanup_python | regex_escape) ~ '"$')
+        and rust_cleanup_entrypoint_stat.stat.islnk | default(false)
+        and rust_cleanup_entrypoint_stat.stat.lnk_source | default('')
+        == rust_cleanup_uv_tool_dir_realpath.stdout ~ '/rust-cleanup/bin/rust-cleanup'
+        and rust_cleanup_tool_script_stat.stat.isreg | default(false)
+        and rust_cleanup_tool_script_stat.stat.xusr | default(false)
+      }}
+
+# uv fetches a Git requirement with the git client, so a host without one cannot
+# install the pin. Say so, with the remedy, before uv starts and fails with its
+# own message. A current install needs no client, so the check waits for need.
+- name: Check the Git client
+  ansible.builtin.command:
+    argv: [git, --version]
+  environment:
+    PATH: "{{ rust_cleanup_uv | dirname }}:{{ ansible_env.PATH }}"
+  register: rust_cleanup_git_check
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not rust_cleanup_install_is_current
+
+- name: Require a Git client to install the package
+  ansible.builtin.assert:
+    that:
+      - rust_cleanup_git_check.rc | default(1) == 0
+    fail_msg: >-
+      The pinned package is installed from its Git repository, and git could
+      not be run. Install git on the managed host (dnf install git), then
+      rerun provisioning.
+    quiet: true
+  when: not rust_cleanup_install_is_current
+
+# `command` skips check mode without `creates` or `removes`; those guards do
+# not describe this receipt-based identity. Report the install decision without
+# invoking uv.
+- name: Report the pinned rust-cleanup install in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Would install rust-cleanup from {{ rust_cleanup_package_repository }}
+      at {{ rust_cleanup_package_rev }} with Python {{ rust_cleanup_python }}.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - not rust_cleanup_install_is_current
+
+# `--force` replaces the console script that the copied-source install linked,
+# and uv only replaces it once the new environment has been built, so a failed
+# install leaves the previous entry point working. `--reinstall` rebuilds from
+# the pinned commit instead of trusting whatever environment is present.
+- name: Install the pinned rust-cleanup package
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_cleanup_uv }}"
+      - tool
+      - install
+      - --python
+      - "{{ rust_cleanup_python }}"
+      - --reinstall
+      - --force
+      - "rust-cleanup @ git+{{ rust_cleanup_package_repository }}@{{ rust_cleanup_package_rev }}"
+  environment:
+    PATH: "{{ rust_cleanup_uv | dirname }}:{{ ansible_env.PATH }}"
+    UV_TOOL_BIN_DIR: "{{ rust_cleanup_entrypoint | dirname }}"
+  when: not rust_cleanup_install_is_current
+  changed_when: true
+
+# The copy is retired only after the pinned install has succeeded, because a
+# failed install stops the run first. It was staged by earlier runs and the
+# installed tool no longer reads it.
+- name: Remove the copied rust-cleanup source tree
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_legacy_source_dir }}"
+    state: absent

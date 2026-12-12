@@ -1,0 +1,42 @@
+---
+- name: Inspect Dafny paths and the install command log during the dry run
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_mime: false
+  loop: "{{ dafny_check_paths }}"
+  register: dafny_check_current
+
+- name: Retain Dafny state from before the role
+  ansible.builtin.set_fact:
+    dafny_check_before: "{{ dafny_check_current }}"
+  when: dafny_check_phase == 'before'
+
+- name: Require the dry run to leave Dafny files and install commands unchanged
+  ansible.builtin.assert:
+    that:
+      - >-
+        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
+    fail_msg: "Dafny check mode changed {{ dafny_check_paths[item] }}"
+  loop: "{{ range(dafny_check_paths | length) | list }}"
+  vars:
+    before_stat: "{{ dafny_check_before.results[item].stat }}"
+    after_stat: "{{ dafny_check_current.results[item].stat }}"
+  when: dafny_check_phase == 'after'
+
+- name: Require Dafny to report pending installation and upgrades accurately
+  ansible.builtin.assert:
+    that:
+      - >-
+        dafny_should_install == (not (dafny_check_before.results
+        | selectattr('item', 'equalto', dafny_executable_path)
+        | first).stat.exists)
+      - >-
+        dafny_installation_state.changed
+        == ((dafny_should_install | bool) or (dafny_should_update | bool))
+      - >-
+        (dafny_installed_version == dafny_version
+        or dafny_installed_version.startswith(dafny_version ~ '.'))
+        == (not (dafny_should_update | bool))
+    fail_msg: The Dafny dry run must distinguish pending installation or repair from the pinned version
+  when: dafny_check_phase == 'after'

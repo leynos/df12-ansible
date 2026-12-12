@@ -1,0 +1,12 @@
+---
+# The journald units are split by responsibility: validation, marker-state
+# handling, and the template write with its outcome record. The role entry
+# point stays a short, ordered include list.
+- name: Validate the journald retention limits
+  ansible.builtin.include_tasks: journald_validate.yml
+
+- name: Manage the journald activation marker
+  ansible.builtin.include_tasks: journald_marker.yml
+
+- name: Write the journald drop-in
+  ansible.builtin.include_tasks: journald_persist.yml

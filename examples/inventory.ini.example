@@ -1,0 +1,5 @@
+# Example inventory for examples/site.yml. Copy it, name your own hosts and pass
+# the copy to `ansible-playbook -i`. `example-host` is a placeholder that nothing
+# resolves; replace it before running the playbook against a real machine.
+[workstation]
+example-host

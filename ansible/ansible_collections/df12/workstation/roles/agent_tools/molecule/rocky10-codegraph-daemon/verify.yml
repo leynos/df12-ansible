@@ -1,0 +1,140 @@
+---
+# Observe what the kernel and systemd actually do, not merely the rendered
+# files. The order matters: a real stale OOM fixture policy is recovered first,
+# then a self-test reproduces that state and requires the same recovery, so the
+# live-unit checks meet neither an engine another run left stopped nor an
+# unexercised recovery path; read-only inspections come next, the engine
+# failure sequence and the inotify exhaustion follow, and the checks that
+# unmount shared storage or replace manager state come last.
+- name: Verify the dedicated CodeGraph engine
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  vars:
+    agent_tools_fixture_alpha: >-
+      {{ agent_tools_fixture_owner_home }}/.lody/repos/project one/worktrees/alpha tree
+    agent_tools_fixture_owner_exec:
+      - setpriv
+      - "--reuid={{ agent_tools_fixture_owner_uid }}"
+      - "--regid={{ agent_tools_fixture_owner_uid }}"
+      - --init-groups
+      - env
+      - "HOME={{ agent_tools_fixture_owner_home }}"
+      - "XDG_RUNTIME_DIR=/run/user/{{ agent_tools_fixture_owner_uid }}"
+      - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
+  tasks:
+    # Loaded as the role sees them: the swap form list composes the shared size
+    # forms by name, which a named include would hide from the template.
+    - name: Load the role's fixed engine constants
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/main.yml"
+
+    # A verifier killed during the OOM experiment leaves a fixture drop-in and
+    # a pending marker. Recover that real state before the self-test overwrites
+    # the same paths, then reproduce it and recover it again so the path is
+    # covered on every run. With nothing stale the first import changes
+    # nothing.
+    - name: Recover the engine from a stale OOM fixture policy
+      ansible.builtin.import_tasks: oom_stale_policy.yml
+
+    - name: Reproduce a stale OOM fixture policy for the recovery self-test
+      ansible.builtin.import_tasks: oom_stale_selftest.yml
+
+    - name: Recover the engine from the self-test's stale fixture policy
+      ansible.builtin.import_tasks: oom_stale_policy.yml
+
+    # The marker alone must trigger the restore, so reproduce an interruption
+    # after the drop-in was deleted but before the manager was reloaded.
+    - name: Reproduce a pending marker with no fixture drop-in
+      ansible.builtin.import_tasks: oom_stale_selftest_marker.yml
+
+    - name: Recover the engine from the self-test's pending marker alone
+      ansible.builtin.import_tasks: oom_stale_policy.yml
+
+    # The marker-only phase's own assertions run before recovery; these prove
+    # the recovery actually treated the marker as stale.
+    - name: Read the managed ceiling after the marker-only recovery
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=MemoryMax
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_marker_recovered_max
+      changed_when: false
+
+    - name: Read the marker state after the marker-only recovery
+      ansible.builtin.stat:
+        path: /var/lib/codegraph/fixture-oom-pending
+      register: agent_tools_fixture_marker_recovered_state
+
+    - name: Assert the marker-only recovery restored the managed policy
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_marker_recovered_max.stdout | trim == '34359738368'
+          - not agent_tools_fixture_marker_recovered_state.stat.exists
+        fail_msg: >-
+          Marker-only recovery did not restore the managed policy: MemoryMax={{
+          agent_tools_fixture_marker_recovered_max.stdout }}, marker exists={{
+          agent_tools_fixture_marker_recovered_state.stat.exists }}.
+
+    # A stopped engine with the marker must also be restarted and verified;
+    # this runs after the marker-only assertions so those remain meaningful.
+    - name: Reproduce a stopped engine with a pending marker
+      ansible.builtin.import_tasks: oom_stale_selftest_stopped.yml
+
+    - name: Recover the engine from the stopped-engine self-test
+      ansible.builtin.import_tasks: oom_stale_policy.yml
+
+    - name: Probe the capabilities the dependent checks need
+      ansible.builtin.import_tasks: capability_probes.yml
+
+    - name: Verify the engine system unit, its limits and its watches
+      ansible.builtin.import_tasks: engine_unit.yml
+
+    - name: Verify the owner's bounded system-journal read permission
+      ansible.builtin.import_tasks: journal_access.yml
+
+    - name: Verify shared storage, migration integrity and engine access
+      ansible.builtin.import_tasks: shared_storage.yml
+
+    - name: Verify catalogue writes preserve existing and new CodeGraph clients
+      ansible.builtin.import_tasks: catalogue_transition.yml
+
+    - name: Verify the managed launcher's admission and refusals
+      ansible.builtin.import_tasks: launcher_refusals.yml
+
+    - name: Verify the Lody daemon runs under Lody's own supervisor
+      ansible.builtin.import_tasks: lody_supervision.yml
+
+    - name: Verify the Lody daemon refuses to start without its storage mount
+      ansible.builtin.import_tasks: mount_guard.yml
+
+    - name: Verify the codegraph UID's inotify quota is isolated from the owner's
+      ansible.builtin.import_tasks: inotify_isolation.yml
+
+    # Keep the potentially destructive verifier after the live-unit assertions.
+    - name: Verify CodeGraph clients cannot replace or outlive the managed engine
+      ansible.builtin.import_tasks: verify_failure_sequence.yml
+
+    # Restarts the engine, so it follows the failure sequence's start counts
+    # and precedes the hand-off that retires the timer.
+    - name: Verify the liveness check restarts only an unresponsive engine
+      ansible.builtin.import_tasks: liveness.yml
+
+    # The OOM proof restarts the engine under its own fixture ceiling, so it
+    # follows every other live-engine check and restores the managed policy
+    # before the hand-off below.
+    - name: Verify an engine at its memory ceiling is OOM-killed and restarted
+      ansible.builtin.import_tasks: oom_recovery.yml
+
+    - name: Verify engine hand-off revokes the journal read permission
+      ansible.builtin.import_tasks: journal_handoff.yml
+
+    - name: Verify quota parser boundaries in the disposable container
+      ansible.builtin.import_tasks: quota_parser.yml

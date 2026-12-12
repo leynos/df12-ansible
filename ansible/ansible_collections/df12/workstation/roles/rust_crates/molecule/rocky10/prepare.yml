@@ -1,0 +1,125 @@
+---
+- name: Prepare rust_crates
+  hosts: all
+  gather_facts: false
+
+  vars:
+    rust_crates_fixture_dir: /tmp/fake-cargo
+    rust_crates_preinstalled_packages:
+      - 'cargo-nextest v0.0.0:'
+      - 'cross v0.0.0:'
+      - 'mergiraf v0.0.0:'
+      - 'agent-browser v0.0.0:'
+      - 'git-delta v0.0.0:'
+      - 'eza v0.0.0:'
+      - 'hyperfine v0.0.0:'
+      - 'flamegraph v0.0.0:'
+      - 'inferno v0.0.0:'
+      - 'merman-cli v0.0.0:'
+      - 'action-validator v0.0.0:'
+      - 'sccache v0.0.0:'
+      - 'leta v0.0.0:'
+      - 'srgn v0.0.0:'
+      - 'mcp v0.6.2 (https://github.com/avelino/mcp.git?tag=v0.6.2#abc1234):'
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install Python for Ansible and the fake Cargo fixture
+      ansible.builtin.dnf:
+        name: python3
+        state: present
+
+    - name: Create fake Cargo directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /root/.cargo/bin
+        - "{{ rust_crates_fixture_dir }}"
+
+    - name: Install fake Cargo executable
+      ansible.builtin.copy:
+        src: fake-cargo.py
+        dest: /root/.cargo/bin/cargo
+        mode: '0755'
+
+    - name: Install fake rustup executable
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/rustup
+        mode: '0755'
+        content: |
+          #!/usr/bin/env sh
+          exit 0
+
+    - name: Mark Rust and cargo-binstall as installed
+      ansible.builtin.file:
+        path: "/root/.cargo/bin/{{ item }}"
+        state: touch
+        mode: '0755'
+      loop:
+        - rustc
+        - cargo-binstall
+
+    - name: Initialize fake Cargo installed-package state
+      ansible.builtin.copy:
+        dest: "{{ rust_crates_fixture_dir }}/state.json"
+        mode: '0644'
+        content: >-
+          {{
+            {
+              'installed_lines': (
+                rust_crates_preinstalled_packages
+              ) + (
+                [
+                  'weave-cli v0.7.1 (https://github.com/Ataraxy-Labs/weave.git?tag=v0.7.1#abc1234):',
+                  'weave-driver v0.7.1 (https://github.com/Ataraxy-Labs/weave.git?tag=v0.7.1#abc1234):',
+                ] if 'weave_correct' in group_names else
+                [
+                  'weave-cli v0.7.1 (https://github.com/Other/weave.git?tag=v0.7.1#bad1234):',
+                  'weave-driver v0.7.1:',
+                ] if 'weave_wrong_source' in group_names else []
+              )
+            } | to_nice_json
+          }}
+
+    - name: Provide the fake Weave executable to the fake Cargo fixture
+      ansible.builtin.copy:
+        src: fake-weave.py
+        dest: "{{ rust_crates_fixture_dir }}/fake-weave.py"
+        mode: '0644'
+
+    # The role probes the installed executables, not just Cargo metadata. Hosts
+    # that already carry a Weave install get binaries reporting the pinned
+    # version; the absent host gets none, so the role must install them.
+    - name: Install fake Weave executables where Weave is already present
+      ansible.builtin.copy:
+        src: fake-weave.py
+        dest: "/root/.cargo/bin/{{ item }}"
+        mode: '0755'
+      loop:
+        - weave
+        - weave-driver
+      when: "'weave_absent' not in group_names"
+
+    - name: Seed the reported Weave executable versions
+      ansible.builtin.copy:
+        dest: "/root/.cargo/bin/{{ item }}.version"
+        content: "0.7.1\n"
+        mode: '0644'
+      loop:
+        - weave
+        - weave-driver
+      when: "'weave_absent' not in group_names"
+
+    - name: Provide a local pg-embed-setup-unpriv release with its sidecar
+      ansible.builtin.import_tasks: prepare-pg-embed-release.yml
+
+    - name: Remove previous fake Cargo command log
+      ansible.builtin.file:
+        path: "{{ rust_crates_fixture_dir }}/commands.jsonl"
+        state: absent

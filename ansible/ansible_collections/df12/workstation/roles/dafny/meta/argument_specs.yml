@@ -1,0 +1,38 @@
+---
+argument_specs:
+  main:
+    short_description: Install a pinned Dafny .NET global tool
+    description:
+      - Installs or updates the pinned Dafny release as a .NET global tool for the
+        account the play runs as, verifies the reported version, and links the executable
+        into C(~/.local/bin).
+    options:
+      dafny_version:
+        type: str
+        default: 4.11.0
+        description: The pinned Dafny release.
+      dafny_package_name:
+        type: str
+        default: dafny
+        description: The .NET global tool package name.
+      dafny_dotnet_path:
+        type: str
+        default: /usr/bin/dotnet
+        description: The C(dotnet) executable that installs the tool.
+      dafny_dotnet_tools_dir:
+        type: str
+        description: The directory .NET places global tools in. Defaults to C(.dotnet/tools)
+          under the account's home directory.
+      dafny_executable_path:
+        type: str
+        description: The installed tool executable. Defaults to C(dafny) inside
+          C(dafny_dotnet_tools_dir).
+      dafny_managed_link_path:
+        type: str
+        description: The link that puts the tool on the user's PATH. Defaults to
+          C(.local/bin/dafny) under the account's home directory.
+      dafny_dotnet_environment:
+        type: dict
+        description: Environment passed to the C(dotnet) commands. The default relocates
+          the .NET home to the account's home directory and turns off telemetry
+          and first-run experience.

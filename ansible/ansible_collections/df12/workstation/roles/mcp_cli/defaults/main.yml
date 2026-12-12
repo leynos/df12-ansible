@@ -1,0 +1,30 @@
+---
+# The mcp CLI reads its server registry from MCP_CONFIG_DIR when that is set,
+# and otherwise from ~/.config/mcp. The role manages the unset-variable case,
+# which is what managed hosts use.
+mcp_cli_config_dir: "{{ ansible_env.HOME }}/.config/mcp"
+mcp_cli_servers_path: "{{ mcp_cli_config_dir }}/servers.json"
+# Keep read-merge-write ownership local to the registry and bounded in time.
+mcp_cli_registry_lock_path: "{{ mcp_cli_servers_path }}.lock"
+mcp_cli_lock_timeout_seconds: 10
+# Bound parsing of operator-owned registries inside the locked transaction.
+mcp_cli_max_registry_bytes: 1048576
+# Set true with Ansible verbosity enabled to report registry outcomes without
+# rendering operator-owned configuration, which can contain credentials.
+mcp_cli_debug: false
+
+# The command the `codegraph` entry runs. A site that stages the launcher
+# elsewhere sets this; keep the catalogue aligned with every configured MCP
+# client.
+mcp_cli_codegraph_launcher_path: "{{ ansible_env.HOME }}/.local/bin/codegraph-mcp"
+
+# Servers the role owns. Each entry is written verbatim under `mcpServers`,
+# replacing any entry of the same name; servers not named here are left alone.
+mcp_cli_servers:
+  deepwiki:
+    url: https://mcp.deepwiki.com/mcp
+  codegraph:
+    args: []
+    command: "{{ mcp_cli_codegraph_launcher_path }}"
+    env:
+      CODEGRAPH_ENGINE: '1'

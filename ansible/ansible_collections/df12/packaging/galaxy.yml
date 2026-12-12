@@ -1,0 +1,20 @@
+namespace: df12
+name: packaging
+version: 0.1.0
+authors:
+  - Payton McIntosh
+readme: README.md
+description: Ansible modules for package management with uv, cargo-binstall, and Bun.
+license:
+  - ISC
+tags:
+  - packaging
+  - uv
+  - cargo
+  - bun
+  - rust
+  - javascript
+dependencies: {}
+repository: https://github.com/leynos/df12-ansible
+homepage: https://github.com/leynos/df12-ansible
+issues: https://github.com/leynos/df12-ansible/issues

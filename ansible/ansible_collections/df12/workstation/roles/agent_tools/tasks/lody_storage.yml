@@ -1,0 +1,74 @@
+---
+# Shared Lody storage for the dedicated CodeGraph engine.
+#
+# The engine runs as `codegraph`, so it cannot read the owner's Lody data
+# directory unless that data is readable by a group both identities share.
+# Rather than move the data to a second path, this entry point bind-mounts a
+# shared storage root onto `~/.lody`, which keeps every agent-visible path
+# unchanged. See `docs/adrs/adr-0016-codegraph-dedicated-user.md`.
+#
+# A root play runs this between the host play and the owner play. It is
+# fail-closed: an existing populated `~/.lody` is moved only when
+# `agent_tools_lody_storage_migrate` is true, and every mutation is skipped in
+# check mode.
+
+- name: Require the shared Lody storage root when shared storage is enabled
+  ansible.builtin.assert:
+    that:
+      - (agent_tools_lody_shared_storage_root | default('', true) | string | length) > 0
+    fail_msg: >-
+      [lody-storage-root-required] agent_tools_lody_shared_storage_root is
+      required when agent_tools_lody_shared_storage_enabled is true; the role
+      has no default because the storage volume is a site choice.
+    quiet: true
+  when: agent_tools_lody_shared_storage_enabled | bool
+
+- name: Report the shared Lody storage decision
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage: host={{ inventory_hostname }}
+      enabled={{ agent_tools_lody_shared_storage_enabled | bool }}
+      root={{ agent_tools_lody_shared_storage_root | default('') }}
+      mount_point={{ agent_tools_home }}/.lody
+      migrate={{ agent_tools_lody_storage_migrate | bool }}
+      check_mode={{ ansible_check_mode | string | lower }}
+
+- name: Manage shared Lody storage
+  when: agent_tools_lody_shared_storage_enabled | bool
+  vars:
+    lody_storage_root: "{{ agent_tools_lody_shared_storage_root }}"
+    lody_storage_parent: "{{ agent_tools_lody_shared_storage_root | dirname }}"
+    lody_mount_point: "{{ agent_tools_home }}/.lody"
+    lody_aside_path: "{{ agent_tools_home }}/.lody-pre-migration"
+    lody_engine_group: "{{ agent_tools_codegraph_engine_group }}"
+    # The role's `agent_tools_systemd_user_environment` derives its runtime
+    # directory from the gathered `user_uid`, which in this root play is 0, so
+    # `systemctl --user` would address root's manager rather than the owner's.
+    # The owner's UID is read from the password database below instead.
+    lody_owner_runtime_dir: "/run/user/{{ agent_tools_lody_owner_manager_uid }}"
+    lody_owner_user_environment:
+      XDG_RUNTIME_DIR: "{{ lody_owner_runtime_dir }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path={{ lody_owner_runtime_dir }}/bus"
+
+  # The block's `vars` are what every phase shares: `include_tasks` inherits
+  # them, and a `set_fact` in one phase is visible to the next, so the phases
+  # read as one workflow while each owns a single reason to change.
+  block:
+    - name: Inspect the shared Lody storage and record the plan
+      ansible.builtin.include_tasks: lody_storage_plan.yml
+
+    # After the plan, not before: a host the plan refuses keeps its storage
+    # parent untouched, rather than acquiring packages and a probe file on the
+    # way to the refusal.
+    - name: Prove the storage parent can carry the shared ACL
+      ansible.builtin.include_tasks: lody_storage_capability.yml
+
+    - name: Copy the owner's Lody data into the shared storage root
+      ansible.builtin.include_tasks: lody_storage_migrate.yml
+
+    - name: Mount and verify the shared storage root for the owner
+      ansible.builtin.include_tasks: lody_storage_mount.yml
+
+    - name: Refresh the owner's user manager for the shared Lody group
+      ansible.builtin.include_tasks: lody_storage_manager_refresh.yml

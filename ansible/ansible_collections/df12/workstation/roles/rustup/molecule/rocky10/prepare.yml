@@ -1,0 +1,18 @@
+---
+- name: Prepare rustup fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    # rustup-init provisions the toolchain; gcc provides the linker a working
+    # toolchain needs. The pinned rustup-init is fetched by the role over HTTPS,
+    # so no extra download tooling is required here.
+    - name: Ensure a C toolchain is available for the installed Rust toolchain
+      ansible.builtin.dnf:
+        name: gcc
+        state: present

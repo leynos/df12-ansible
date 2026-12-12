@@ -1,0 +1,23 @@
+---
+# Runs one scenario playbook against this host with the real entry point, so the
+# result is Ansible's own: its exit status, its messages and its recap. The
+# caller sets `rust_cleanup_fx_playbook` and optionally `rust_cleanup_fx_check`, and reads `rust_cleanup_fx_play`.
+- name: Run a scenario playbook against this host
+  ansible.builtin.shell:
+    cmd: >-
+      {{ ansible_playbook_python | quote }} -m ansible.cli.playbook
+      {% for inventory_source in ansible_inventory_sources %}
+      -i {{ inventory_source | quote }}
+      {% endfor %}
+      --limit {{ inventory_hostname | quote }}
+      {{ '--check' if rust_cleanup_fx_check | default(false) else '' }}
+      {{ (playbook_dir ~ '/' ~ rust_cleanup_fx_playbook) | quote }} 2>&1
+  environment:
+    ANSIBLE_NOCOLOR: '1'
+    ANSIBLE_FORCE_COLOR: '0'
+    ANSIBLE_STDOUT_CALLBACK: default
+  register: rust_cleanup_fx_play
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false

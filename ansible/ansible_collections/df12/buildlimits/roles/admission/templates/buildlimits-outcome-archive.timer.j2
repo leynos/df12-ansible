@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Daily buildlimits cache-outcome maintenance
+Documentation=https://github.com/leynos/buildlimits/blob/{{ admission_package_rev }}/docs/users-guide.md
+
+[Timer]
+OnCalendar={{ admission_cache_outcomes_archive_on_calendar }}
+Persistent=true
+# Spread firings away from the exact calendar boundary; the archive command
+# tolerates a late or repeated firing through its own lock and exit status 75.
+RandomizedDelaySec=15m
+AccuracySec=1h
+Unit=buildlimits-outcome-archive.service
+
+[Install]
+WantedBy=timers.target

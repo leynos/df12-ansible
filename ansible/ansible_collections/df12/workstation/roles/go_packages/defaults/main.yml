@@ -1,0 +1,5 @@
+---
+# Go commands to install, each a mapping with the `package` import path and the
+# `binary` it leaves in `~/go/bin`. The role has no opinion about which tools a
+# host needs, so the list is empty until the caller supplies one.
+go_packages_commands: []

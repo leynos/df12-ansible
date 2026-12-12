@@ -1,0 +1,2 @@
+# Private paths: none. A public repository tracks nothing it does not publish.
+# The syntax is that of manifest.txt; see scripts/public_boundary_globs.py.

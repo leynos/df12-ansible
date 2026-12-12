@@ -1,0 +1,38 @@
+ansible/**/vault.yml
+.ansible/
+.molecule-collections/
+.grepai/
+.memdb/
+ssh-public-keys/
+*:Zone.Identifier
+__pycache__/
+*.py[cod]
+.coverage
+.pytest_cache/
+.pyproject.toml.df12.lock
+# Created by tool-only uv invocations; this repository has no root project.
+/uv.lock
+# Local uv cache and tool directories from UV_ENV. uv writes a nested .gitignore
+# inside each, which Git honours but whole-tree scanners that read only the
+# top-level .gitignore do not, so ignore them here too. Match at any depth: a
+# recipe that changes into a role directory used to create one beside the role,
+# and those leftovers stay under ansible/ until they are cleaned up.
+.uv-cache/
+.uv-tools/
+# Repository-local pinned tools installed by `df12-duplication install`. The
+# detector binary is a downloaded release artefact, not first-party source.
+/.tools/
+.typos-oxendict-base.json
+.typos-oxendict-base.toml
+ansible/ansible_collections/**/tests/output/
+.vtcode/
+.claude/
+*.swp
+*.swo
+*~
+
+# Transient ansible-lint config written by the ansible-lint-site target
+.ansible-lint-no-vault.*.cfg
+# uv-created virtual environments for the toolchain projects. The uv
+# projects declare intent; their environments are disposable.
+/tools/*/.venv/

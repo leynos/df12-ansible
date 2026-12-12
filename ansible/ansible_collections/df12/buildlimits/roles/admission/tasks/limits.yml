@@ -1,0 +1,74 @@
+---
+- name: Read the owner's user id
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: admission_uid
+  changed_when: false
+  check_mode: false
+
+# The default service limit is not the manager's reachable hard limit. Read
+# the actual manager process before installing a unit it cannot start.
+- name: Require a running user manager before activation
+  block:
+    - name: Read the owner's user manager process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_uid.stdout }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_manager_pid
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      # A manager that logind has queued but not started reports MainPID 0 and
+      # can become ready inside this budget, so the read retries before it is
+      # judged. Exhaustion fails here, with the operator action.
+      until: admission_manager_pid.stdout not in ['', '0']
+      retries: "{{ admission_manager_ready_retries }}"
+      delay: "{{ admission_manager_ready_delay }}"
+  rescue:
+    - name: Report the missing user manager
+      ansible.builtin.fail:
+        msg: >-
+          Cannot verify admission_nofile_limit without a running
+          user@{{ admission_uid.stdout }}.service. It reported MainPID
+          `{{ admission_manager_pid.stdout | default('') | trim }}` after
+          {{ admission_manager_ready_retries }} retries
+          {{ admission_manager_ready_delay }} seconds apart.
+          Start the owner's user manager through the documented provisioning
+          prerequisites, then retry.
+
+- name: Read the user manager's effective resource limits
+  ansible.builtin.slurp:
+    src: "/proc/{{ admission_manager_pid.stdout }}/limits"
+  register: admission_manager_limits
+
+- name: Read the kernel's per-process descriptor ceiling
+  ansible.builtin.slurp:
+    src: /proc/sys/fs/nr_open
+  register: admission_kernel_nofile
+
+- name: Require the requested limit to be reachable
+  ansible.builtin.assert:
+    that:
+      - admission_manager_nofile | length == 2
+      - >-
+        admission_manager_nofile[1] == 'unlimited'
+        or admission_nofile_limit | int <= admission_manager_nofile[1] | int
+      - admission_nofile_limit | int <= (admission_kernel_nofile.content | b64decode | trim | int)
+    fail_msg: >-
+      Cannot grant admission_nofile_limit={{ admission_nofile_limit | int }}:
+      user@{{ admission_uid.stdout }}.service has effective soft:hard limits
+      {{ admission_manager_nofile | join(':') }}, and the kernel ceiling is
+      {{ admission_kernel_nofile.content | b64decode | trim }}.
+      Choose a supported value within these ceilings, or arrange a separate
+      user-manager limit change after builds drain. This role does not change
+      manager or global host limits.
+    quiet: true
+  vars:
+    admission_manager_nofile: >-
+      {{ admission_manager_limits.content | b64decode
+         | regex_findall('(?m)^Max open files\s+(\S+)\s+(\S+)\s+files\s*$')
+         | first | default([]) | list }}

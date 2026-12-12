@@ -1,0 +1,132 @@
+---
+# Probe the container's capabilities before relying on them. Each probe sets a
+# `agent_tools_fixture_can_*` fact. A failed probe skips only the checks that
+# depend on it, and every skip prints its reason; nothing is skipped silently.
+- name: Create a bind-mount probe workspace
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: cg-bind-probe-
+  register: agent_tools_fixture_bind_workspace
+
+- name: Probe bind mounts and POSIX ACLs
+  block:
+    - name: Create the bind source and target
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_bind_workspace.path }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [source, target]
+
+    - name: Bind-mount the probe source onto its target
+      ansible.builtin.command:
+        argv:
+          - mount
+          - --bind
+          - "{{ agent_tools_fixture_bind_workspace.path }}/source"
+          - "{{ agent_tools_fixture_bind_workspace.path }}/target"
+      register: agent_tools_fixture_bind_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Unmount the probe target
+      ansible.builtin.command:
+        argv: [umount, "{{ agent_tools_fixture_bind_workspace.path }}/target"]
+      changed_when: false
+      failed_when: false
+      when: agent_tools_fixture_bind_probe.rc == 0
+
+    # A throwaway file: the storage root's own ACL is under test and must not
+    # be touched by the probe.
+    - name: Create a file on the storage parent for the ACL probe
+      ansible.builtin.tempfile:
+        path: "{{ agent_tools_fixture_storage_parent }}"
+        state: file
+        prefix: .cg-acl-probe-
+      register: agent_tools_fixture_acl_file
+
+    - name: Probe a named-group ACL on the storage parent
+      ansible.builtin.command:
+        argv:
+          - setfacl
+          - -m
+          - g:lody:r
+          - "{{ agent_tools_fixture_acl_file.path }}"
+      register: agent_tools_fixture_acl_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Remove the ACL probe file
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_acl_file.path }}"
+        state: absent
+
+    - name: Probe running a command as the codegraph UID
+      ansible.builtin.command:
+        argv: [runuser, -u, codegraph, --, /usr/bin/id, -u]
+      register: agent_tools_fixture_uid_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Read the container's user-namespace mapping
+      ansible.builtin.slurp:
+        src: /proc/self/uid_map
+      register: agent_tools_fixture_uid_map
+
+    # A host-global ceiling would be lowered for every process on the machine,
+    # so an unmapped (identity) namespace is refused outright. Inside a user
+    # namespace the writable `user.max_inotify_watches` file bounds only this
+    # container, and `fs.inotify.max_user_watches` is read-only there.
+    - name: Probe which inotify ceiling this container may lower
+      ansible.builtin.command:
+        expand_argument_vars: false
+        argv:
+          - sh
+          - -c
+          - >-
+            for knob in /proc/sys/fs/inotify/max_user_watches /proc/sys/user/max_inotify_watches; do
+            value=$(cat "$knob") && printf '%s\n' "$value" > "$knob" 2>/dev/null && { echo "$knob"; exit 0; };
+            done; exit 1
+      register: agent_tools_fixture_inotify_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Record the probe outcomes
+      ansible.builtin.set_fact:
+        agent_tools_fixture_can_bind: "{{ agent_tools_fixture_bind_probe.rc == 0 }}"
+        agent_tools_fixture_can_acl: "{{ agent_tools_fixture_acl_probe.rc == 0 }}"
+        agent_tools_fixture_can_second_uid: >-
+          {{ agent_tools_fixture_uid_probe.rc == 0
+             and (agent_tools_fixture_uid_probe.stdout | trim) != '0' }}
+        agent_tools_fixture_inotify_knob: >-
+          {{ (agent_tools_fixture_inotify_probe.stdout | trim)
+             if agent_tools_fixture_inotify_probe.rc == 0
+             and not (agent_tools_fixture_uid_map.content | b64decode
+                      is regex('^\s*0\s+0\s+4294967295\s*$'))
+             else '' }}
+
+    - name: Report the capability probes
+      ansible.builtin.debug:
+        msg:
+          - >-
+            bind mounts: {{ agent_tools_fixture_can_bind }}
+            (rc={{ agent_tools_fixture_bind_probe.rc }}
+            {{ agent_tools_fixture_bind_probe.stderr | trim }})
+          - >-
+            POSIX ACLs on {{ agent_tools_fixture_storage_parent }}:
+            {{ agent_tools_fixture_can_acl }}
+            (rc={{ agent_tools_fixture_acl_probe.rc }}
+            {{ agent_tools_fixture_acl_probe.stderr | trim }})
+          - >-
+            second UID via runuser -u codegraph:
+            {{ agent_tools_fixture_can_second_uid }}
+            (rc={{ agent_tools_fixture_uid_probe.rc }}
+            uid={{ agent_tools_fixture_uid_probe.stdout | trim }})
+          - >-
+            inotify ceiling: {{ agent_tools_fixture_inotify_knob or 'none writable' }}
+            (probe rc={{ agent_tools_fixture_inotify_probe.rc }} {{ agent_tools_fixture_inotify_probe.stdout | trim }};
+            uid_map={{ agent_tools_fixture_uid_map.content | b64decode | trim | replace('\n', ' | ') }})
+  always:
+    - name: Remove the bind-mount probe workspace
+      ansible.builtin.file:
+        path: "{{ agent_tools_fixture_bind_workspace.path }}"
+        state: absent

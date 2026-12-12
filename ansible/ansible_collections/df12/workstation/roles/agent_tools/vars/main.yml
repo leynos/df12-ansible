@@ -1,0 +1,101 @@
+---
+# Fixed deployment constants for the dedicated CodeGraph engine.
+#
+# These are not tunable policy: the managed launcher, the systemd unit and the
+# Molecule fixtures all hard-code the same values, so a change here must be
+# matched there. They live in `vars/` rather than `defaults/` precisely so a
+# play variable cannot silently point the engine and the launcher at different
+# users, paths or sockets. See `docs/adrs/adr-0016-codegraph-dedicated-user.md`.
+
+# UID the resident engine runs as. inotify watches and instances are charged
+# per UID, so this is the whole point of the split.
+agent_tools_codegraph_engine_user: codegraph
+
+# System group shared by the engine and the owner. It carries read access to
+# the Lody storage root and access to the engine's runtime directory.
+agent_tools_codegraph_engine_group: lody
+
+# Engine home. Holds the embedding cache and the graph databases, and is the
+# only path the unit may write under `ProtectSystem=strict`. The engine can
+# write anything in it, so root never writes there.
+agent_tools_codegraph_engine_home: /var/lib/codegraph
+
+# System unit that owns the resident engine.
+agent_tools_codegraph_engine_unit: codegraph-engine.service
+
+# Root-owned Git configuration the unit passes to the engine through
+# `GIT_CONFIG_GLOBAL`. It holds the `safe.directory` grant for the Lody tree,
+# and sits outside the engine's writable home so the engine cannot redirect the
+# root write that renders it.
+agent_tools_codegraph_engine_git_config: /etc/codegraph/gitconfig
+
+# Socket the engine listens on. `RuntimeDirectory=codegraph` creates the parent
+# owned `codegraph:lody` with mode 0750.
+agent_tools_codegraph_engine_socket: /run/codegraph/cg-engine.sock
+
+# Liveness check units, its installed command and package, and the root-owned
+# workspace it attaches. The engine reads the workspace through
+# `ProtectSystem=strict`, and nothing in it is ever indexed beyond one README,
+# so the check adds one small namespace to the engine. The restart history
+# lives in the service's `StateDirectory=`.
+agent_tools_codegraph_liveness_service: codegraph-engine-liveness.service
+agent_tools_codegraph_liveness_timer: codegraph-engine-liveness.timer
+agent_tools_codegraph_liveness_dir: /usr/local/libexec/codegraph-liveness
+agent_tools_codegraph_liveness_workspace: /opt/codegraph/liveness-probe
+agent_tools_codegraph_liveness_state_dir: codegraph-liveness
+
+# Directory holding the staged, root-owned engine executable and its
+# `.engine-version` marker. Keeping the engine outside the owner's Bun tree is
+# what lets another UID execute it.
+agent_tools_codegraph_engine_install_dir: /opt/codegraph/bin
+
+# Upstream package version the staged engine must report. The managed launcher
+# refuses to attach to an engine whose marker does not match.
+agent_tools_codegraph_engine_version: "0.21.0"
+
+# Size of the inotify allowance the engine's own UID is expected to exhaust.
+# Molecule lowers the `codegraph` UID's `max_user_watches` to this value in the
+# isolation scenario; nothing in the role sets a per-UID limit.
+agent_tools_codegraph_engine_inotify_watch_probe: 128
+
+# Supported subset of systemd's size grammar for `MemoryHigh=` and `MemoryMax=`,
+# one regular expression per accepted form; the role joins them with `|` and
+# matches the whole value. systemd's `parse_size` takes only single-letter
+# suffixes, so `512MiB` and `8GB` are rejected there and the directive is
+# dropped with a journal warning; they are rejected here too. systemd also
+# refuses a limit that parses to zero bytes, so the leading digit must be
+# non-zero. Each digit cap keeps the value below 2^64 bytes so systemd cannot
+# refuse it as out of range, and the fraction cap stops `strtoull` overflowing
+# on the fractional digits.
+agent_tools_codegraph_engine_memory_size_forms:
+  - infinity
+  # A whole percentage of physical memory, 1% to 100%.
+  - ([1-9][0-9]?|100)%
+  # Bytes, optionally with an explicit `B`.
+  - '[1-9][0-9]{0,17}B?'
+  - '[1-9][0-9]{0,14}(\.[0-9]{1,9})?K'
+  - '[1-9][0-9]{0,11}(\.[0-9]{1,9})?M'
+  - '[1-9][0-9]{0,8}(\.[0-9]{1,9})?G'
+  - '[1-9][0-9]{0,5}(\.[0-9]{1,9})?T'
+
+# `MemorySwapMax=` accepts the size forms above plus a literal `0`, which
+# systemd honours for this directive (unlike `MemoryHigh=` and `MemoryMax=`,
+# where a zero limit is dropped with only a journal warning) and documents as
+# disabling swap for the unit. The percentage form is left out: systemd 257
+# scales a percentage `MemorySwapMax=` against physical memory, not against
+# swap, so `80%` would not mean what the shared grammar's comment promises.
+# Composing from the shared list keeps `0` out of the two ceilings' grammar and
+# stops either copy drifting.
+agent_tools_codegraph_engine_memory_swap_forms: >-
+  {{ ['0'] + (agent_tools_codegraph_engine_memory_size_forms
+              | reject('search', '%$') | list) }}
+
+# SHA-256 of each published engine binary for `agent_tools_codegraph_engine_version`,
+# from the upstream release's `<asset>.sha256` files
+# (https://github.com/codegraph-ai/CodeGraph/releases/tag/v0.21.0). The package
+# is installed by the owner, so any process running as the owner can replace the
+# binary in the Bun tree; the root play refuses to stage or run anything else.
+# Update these together with the version.
+agent_tools_codegraph_engine_sha256:
+  x64: 15ef4a714bb163284a00dfdad88a244280659c4b240328c38953cfcd4bfbffba
+  arm64: 32555d4c70c8dcbf8edcd88629348c995706daedaa89302623eaa9cae35f2495

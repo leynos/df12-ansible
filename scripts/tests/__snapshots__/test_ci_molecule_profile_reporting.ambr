@@ -1,0 +1,73 @@
+# serializer version: 1
+# name: test_profile_reading_keeps_the_complete_action_and_task_shape[complete-profile-reading]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'converge',
+        'complete': True,
+        'elapsed_seconds': 4.0,
+        'measured_seconds': 3.75,
+        'ordinal': 0,
+        'outcome': 'success',
+        'summary_rows': 2,
+        'tasks': list([
+          dict({
+            'handler': False,
+            'name': 'Install package',
+            'ordinal': 0,
+            'seconds': 1.25,
+          }),
+          dict({
+            'handler': True,
+            'name': 'Restart service',
+            'ordinal': 1,
+            'seconds': 2.5,
+          }),
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'has_measured_tasks': True,
+    'has_task_timings': True,
+    'measured_seconds': 3.75,
+    'process_seconds': 10.0,
+    'scenario': 'packages',
+    'unmeasured_seconds': 6.25,
+  })
+# ---
+# name: test_profile_reading_preserves_incomplete_and_unmeasured_values[incomplete-profile-reading]
+  dict({
+    'actions': list([
+      dict({
+        'action': 'verify',
+        'complete': False,
+        'elapsed_seconds': None,
+        'measured_seconds': 0.5,
+        'ordinal': 1,
+        'outcome': None,
+        'summary_rows': None,
+        'tasks': list([
+          dict({
+            'handler': False,
+            'name': 'Check service',
+            'ordinal': 0,
+            'seconds': 0.5,
+          }),
+          dict({
+            'handler': False,
+            'name': 'Wait for service',
+            'ordinal': 1,
+            'seconds': None,
+          }),
+        ]),
+        'truncated': False,
+      }),
+    ]),
+    'has_measured_tasks': True,
+    'has_task_timings': True,
+    'measured_seconds': 0.5,
+    'process_seconds': 3.0,
+    'scenario': 'packages',
+    'unmeasured_seconds': None,
+  })
+# ---

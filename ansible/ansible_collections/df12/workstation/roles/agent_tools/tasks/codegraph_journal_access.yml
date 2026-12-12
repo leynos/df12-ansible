@@ -1,0 +1,39 @@
+---
+# The owner cannot normally read the dedicated system user's journal. Permit
+# one bounded read, rather than granting access to every system journal.
+- name: Ensure sudo is installed for the CodeGraph activity probe
+  ansible.builtin.package:
+    name: sudo
+    state: present
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Ensure the CodeGraph sudoers policy directory exists
+  ansible.builtin.file:
+    path: /etc/sudoers.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+  register: agent_tools_codegraph_sudoers_directory
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Install the bounded CodeGraph journal read permission
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/sysdoctor-codegraph
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+    content: >
+      {{ agent_tools_user }} ALL=(root) NOPASSWD: NOSETENV:
+      /usr/bin/journalctl --system -u {{ agent_tools_codegraph_engine_unit }}
+      --since -5min --no-pager -n 30 -o json
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not (ansible_check_mode and agent_tools_codegraph_sudoers_directory.changed)
+
+- name: Remove the CodeGraph journal read permission on hand-off
+  ansible.builtin.file:
+    path: /etc/sudoers.d/sysdoctor-codegraph
+    state: absent
+  when: not (agent_tools_manage_codegraph_daemon | bool)

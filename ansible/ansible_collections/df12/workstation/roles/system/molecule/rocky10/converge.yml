@@ -1,0 +1,59 @@
+---
+- name: Converge system
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  vars:
+    # Rootless containers cannot change the host's shared inotify sysctl.
+    system_inotify_apply: false
+    # Nor can they write the host's shared transparent huge page controls.
+    system_thp_defrag_apply: false
+    # `vm.swappiness` is not namespaced: writing it inside a container changes
+    # the policy for every process on the host, including other agents'
+    # builds. Write the drop-in only and let verify read it back.
+    system_vm_swappiness_apply: false
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+    # The handler restarts only an active daemon. Verify needs the state from
+    # before the role ran to tell "left stopped" from "stopped by the run".
+    - name: Record the journal daemon state before convergence
+      ansible.builtin.command:
+        argv: [systemctl, is-active, systemd-journald.service]
+      register: system_journald_before_converge
+      changed_when: false
+      failed_when: false
+
+    # `force: false` preserves the first observation. Molecule's idempotence
+    # step converges again; verify must compare the state before the first
+    # convergence with the final state, not the idempotence run's pre-state.
+    - name: Save the pre-convergence journal daemon state
+      ansible.builtin.copy:
+        dest: /var/tmp/system-journald-before
+        content: >-
+          {{ 'active' if system_journald_before_converge.rc | default(1) == 0
+          else 'inactive' }}
+        mode: "0644"
+        force: false
+
+  tasks:
+    - name: Apply the system role after hostname service readiness
+      block:
+        - name: Wait for the hostname service through the system bus
+          ansible.builtin.include_role:
+            name: df12.agent_configs.molecule_support
+            tasks_from: hostname_service_readiness
+
+        - name: Apply the real system role
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      rescue:
+        - name: Diagnose the original system fixture failure before cleanup
+          ansible.builtin.include_role:
+            name: df12.agent_configs.molecule_support
+            tasks_from: system_bus_diagnostics

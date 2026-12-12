@@ -1,0 +1,45 @@
+---
+- name: Ensure managed CodeGraph launcher directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_launcher_path | dirname }}"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0755'
+  register: agent_tools_codegraph_launcher_dir
+
+- name: Install managed CodeGraph MCP launcher
+  ansible.builtin.copy:
+    src: codegraph-mcp
+    dest: "{{ agent_tools_codegraph_launcher_path }}"
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0755'
+  when: not (ansible_check_mode and agent_tools_codegraph_launcher_dir.changed)
+
+- name: Ensure managed CodeGraph launcher modules directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_launcher_path | dirname }}/codegraph_mcp"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0755'
+  register: agent_tools_codegraph_launcher_modules_dir
+
+- name: Install managed CodeGraph launcher support modules
+  ansible.builtin.copy:
+    src: "codegraph_mcp/{{ item }}"
+    dest: "{{ agent_tools_codegraph_launcher_path | dirname }}/codegraph_mcp/{{ item }}"
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0644'
+  when: not (ansible_check_mode and agent_tools_codegraph_launcher_modules_dir.changed)
+  loop:
+    - __init__.py
+    - common.py
+    - managed_engine.py
+    - relay.py
+    - socket_identity.py
+    - socket_peer.py
+    - workspace.py
+    - lody_tree.py

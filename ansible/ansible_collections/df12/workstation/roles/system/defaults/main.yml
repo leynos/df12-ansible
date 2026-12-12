@@ -1,0 +1,64 @@
+---
+# Rootless Molecule containers share the host's inotify quota and cannot write
+# it. Disable live application only there; provisioning applies it immediately.
+system_inotify_apply: true
+
+# Transparent huge page defrag policy, persisted by a tmpfiles.d drop-in and
+# reapplied at every boot (ADR 015). defer+madvise keeps direct compaction for
+# MADV_HUGEPAGE regions such as mold's, but lets kswapd and kcompactd rebuild
+# huge pages in the background for everyone else.
+system_thp_defrag: defer+madvise
+
+# Rootless Molecule containers share the host's sysfs and cannot write it.
+# Disable live application only there; provisioning applies it immediately.
+system_thp_defrag_apply: true
+
+# The kernel default of 60 pages out idle anonymous memory even with ample
+# free memory, which pushed the resident CodeGraph engine into swap (ADR 015).
+# A low value keeps latency-sensitive resident processes in RAM. Swappiness
+# states a relative IO cost between page cache and swap, so it is a policy
+# hint: it cannot bound one process's resident set.
+system_vm_swappiness: 10
+
+# Rootless Molecule containers share the host's kernel and cannot write it.
+# Disable live application only there; provisioning applies it immediately.
+system_vm_swappiness_apply: true
+
+# The stock journald cap is 10% of the file system, capped at 4 GiB, for the
+# default journal namespace; a journal configured by a separate
+# journald@NAMESPACE.conf reads its own drop-ins and is not bounded by this
+# value. On 13 November 2026 the stock cap retained about 21 hours of history:
+# a Lody crash rotated out before its [event-loop] and [GC] evidence could be
+# exported. The observed rate of about 6.3 GB per day makes 32 GiB roughly
+# five days (issue #404). Must be at least 1M: systemd raises a smaller
+# explicit budget to twice its 512 KiB file minimum and rounds the result up
+# to the system page size.
+system_journald_max_use: 32G
+
+# journald enforces whichever limit is reached first, SystemMaxUse or
+# SystemKeepFree, so this can shorten retention on a busy disk. It leaves room
+# for builds, worktrees and package caches on the journal's file system.
+system_journald_keep_free: 100G
+
+# systemd's default per-file cap is one eighth of SystemMaxUse, at most 128M,
+# and its default file count is 100. Together those would vacuum archived
+# history at about 12.5 GiB, roughly two days at the observed rate, whatever
+# SystemMaxUse says. 1G files leave the 32 GiB budget in charge; 100 files
+# allow more archived history than that budget. Must be between 512K and 4G:
+# systemd raises a smaller file size to 512 KiB, rounds it up to the system
+# page size, and caps a compact-mode file at 4 GiB.
+system_journald_max_file_size: 1G
+system_journald_max_files: 100
+
+# Restart systemd-journald when the drop-in changes so the running daemon
+# applies the new limits without a reboot. A stopped daemon is left stopped:
+# it reads the drop-in when it next starts. A failed daemon is started and
+# confirmed active, even when the failure predates this run. The role records
+# the drop-in checksum as pending before each write and retries an interrupted
+# write with one activation even when the template would have been a no-op; it
+# records a `changed` outcome when the template changes anything and clears a
+# completed no-op. The handler marks it activating before touching the service
+# and clears it after a confirmed activation. A last-restart stamp records
+# success; the next run retries when the marker is activating, records changed,
+# or records a different checksum. The stamp is not a retry input.
+system_journald_apply: true

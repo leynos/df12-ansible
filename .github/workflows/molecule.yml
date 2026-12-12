@@ -1,0 +1,530 @@
+---
+name: Molecule
+
+# Rootless-Podman Molecule gate for the Rocky 10 role scenarios. The lane runs
+# on a GitHub-hosted runner and needs no secret, so it runs unchanged in a public
+# repository; rootless Podman is verified explicitly because a hosted image does
+# not promise it. See docs/developers-guide.md, "Continuous integration".
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # Sizing measurements dispatch this lane with an explicit worker bound. The
+  # pull-request and push triggers stay unfiltered; a dispatch restores caches
+  # and saves none, so it cannot disturb the trusted generation.
+  workflow_dispatch:
+    inputs:
+      molecule_jobs:
+        description: Scenario worker bound for a sizing measurement
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rocky10-podman:
+    name: Rocky 10 Podman scenarios
+    # The placement is the same as `lint-test`: the repository variable
+    # `CI_RUNNER_LABEL` when set and not a fork's pull request, else the hosted
+    # label. The step that records the runner class mirrors this choice, so the
+    # record names the runner the job took.
+    runs-on: >-
+      ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER_LABEL)
+      || 'ubuntu-latest' }}
+    # Sized from run history: the slowest of 15 successful GitHub-hosted runs
+    # (4 vCPU) took 2,397 s and the slowest failing run 2,160 s, so the
+    # requirement on a 2 vCPU shape is 80 minutes at twice the measured
+    # worst case. The admission scenario's automatic-recovery exercise now
+    # holds a visible compiler root through the package's 600-second grace, a
+    # deterministic 16-minute addition that can become the critical path when
+    # the scheduler starts that scenario late. The ceiling carries that
+    # addition plus the 15-minute reporting margin above the 80 minutes, so an
+    # overrun is reported rather than cancelled with its log discarded. The
+    # first 2 vCPU run took 2,880 s.
+    timeout-minutes: 120
+    env:
+      PYTHON_VERSION: "3.12"
+      # The fingerprint declares `default_branch` and reads it from
+      # `DEFAULT_BRANCH`, so without this line that field is `unavailable` on
+      # every run and carries nothing a comparison can read. This lane's three
+      # triggers are all ones whose webhook payload inlines the repository
+      # object, so the field is a fact the lane can supply; it is declared here
+      # because nothing else does. Read from the payload rather than spelled as
+      # a literal, so a rename of the default branch cannot leave the
+      # fingerprint naming the old one. An event whose payload does not inline
+      # the field resolves the expression to an empty string, and the
+      # fingerprint reports `unavailable` rather than a measured empty value.
+      # tests/test_ci_environment_fingerprint_contract.py fails if this line
+      # goes.
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      MOLECULE_LOG_DIRECTORY: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}
+      CI_SAMPLER_SAMPLES: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/resource-samples.jsonl
+      CI_SAMPLER_PID_FILE: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/resource-sampler.pid
+      CI_SAMPLER_INTERVAL: "10"
+      # The journal the toolchain reporter appends to. It lives under the run's
+      # retained log directory so the resolution actually used travels with the
+      # scenario logs the artifact step already uploads, rather than existing
+      # only as console output a failure can truncate.
+      MOLECULE_TOOLCHAIN_REPORT: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/toolchain.jsonl
+      MOLECULE_TOOLCHAIN_SUMMARY: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/toolchain-summary.md
+      # The image measurement's YAML parser. Pinned like every other tool this
+      # lane installs: `--with pyyaml` resolves to the latest release, so a
+      # release made between two runs would change a developer-blocking step
+      # with no commit behind it.
+      PYYAML_VERSION: "6.0.3"
+      # The Podman operation trace. One flag turns the whole measurement on:
+      # while it is `true` the wrapper directory is prepended to PATH and every
+      # `podman` call is counted; while it is `false` the lane runs exactly as
+      # it did before.
+      #
+      # Issue #288 measured the mount fast path with this on and decided
+      # against disabling mount detection, so the trace is off again by
+      # default. Turn it on to collect fresh evidence: the wrapper costs about
+      # 6.8ms per `podman` call, so it is not free to leave running.
+      PODMAN_TRACE_ENABLED: "false"
+      PODMAN_TRACE_FILE: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/podman-operations.jsonl
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # Give this workflow's uv invocations a store, tool directory, and shim
+      # directory that nothing else on the runner writes, so one cache step
+      # owns all three. `make test-podman` overrides UV_CACHE_DIR to the
+      # in-tree `.uv-cache`, which the separate owner below covers. The same
+      # step stamps the job's start, because the `github` context exposes no
+      # run-start property to read: `github.run_started_at` is not a property
+      # of that context, so reading it there published `unset` on every run.
+      - name: Declare the CI uv layout
+        run: |
+          {
+            printf 'UV_CACHE_DIR=%s\n' "${HOME}/.cache/uv-ci"
+            printf 'UV_TOOL_DIR=%s\n' "${HOME}/.local/share/uv-ci-tools"
+            printf 'UV_TOOL_BIN_DIR=%s\n' "${HOME}/.local/share/uv-ci-bin"
+            printf 'JOB_STARTED=%s\n' "$(date -u +%s)"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "${HOME}/.local/share/uv-ci-bin" >> "$GITHUB_PATH"
+
+      - name: Install Podman runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
+      # Rootless Podman is the scenario driver, so prove it before spending
+      # an hour discovering otherwise. The Molecule scenarios run as the
+      # unprivileged runner user and need a rootless store.
+      #
+      # The record the script writes is the evidence the mount-detection
+      # decision is taken from: it names the driver, the rootless state, whether
+      # the client is remote, and whether this process is already inside
+      # `podman unshare`. `--report-environment` is deliberately absent, and
+      # stays absent: issue #288 measured the mount fast path and decided the
+      # failed probes cost too little to be worth disabling, so this lane never
+      # sets `ANSIBLE_PODMAN_MOUNT_DETECTION` and always keeps the plugin's
+      # default. The record is still written, so a future run can be compared
+      # against the measurement that produced that verdict. Read its `decision`
+      # field as the policy's answer to the runtime this step recorded, which is
+      # why the driver below is named here: the lane's own `MOLECULE_DRIVER` sits
+      # on the scenario step, which is a sibling, and would not reach this one.
+      - name: Verify rootless Podman
+        run: |
+          podman --version
+          rootless="$(podman info --format '{{.Host.Security.Rootless}}')"
+          printf 'rootless=%s\n' "$rootless"
+          test "$rootless" = "true"
+          python3 scripts/podman_runtime_context.py
+        env:
+          # The runner class the job actually took: `github-hosted` when the
+          # placement resolved to the hosted label, otherwise the value of the
+          # repository variable. The decision was measured on a 2 vCPU shape
+          # that is not the hosted runner, so a record must name the placement
+          # taken rather than assume it. `podman_runtime_context.py` reads this
+          # name so the record and the reason code agree with the placement.
+          CI_RUNNER_CLASS: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER_LABEL != 'ubuntu-latest' && vars.CI_RUNNER_LABEL) || 'github-hosted' }}
+          # The choice this lane makes, named here because the probe reads it
+          # from the environment. It is set on the `Run Molecule scenarios` step
+          # below, which is a sibling: a step's `env` reaches neither the
+          # environment of another step nor this one. Without it here the probe
+          # would read nothing, and every record it wrote would carry
+          # `configured_driver: null` and the reason code `driver-not-podman` —
+          # a constant that describes the probe's environment rather than the
+          # lane, and so cannot be compared against the #288 verdict.
+          MOLECULE_DRIVER: podman
+
+      # The trace wrapper intercepts `podman` on PATH, so the real binary's
+      # absolute path has to be captured before this step changes PATH. The
+      # capture happens in the same step, ahead of the `$GITHUB_PATH` write, so
+      # no later step can observe a PATH whose `podman` resolves to the wrapper
+      # while `PODMAN_TRACE_REAL_BINARY` is unset.
+      - name: Arm the Podman operation trace
+        if: env.PODMAN_TRACE_ENABLED == 'true'
+        run: |
+          real="$(command -v podman)"
+          printf 'PODMAN_TRACE_REAL_BINARY=%s\n' "$real" >> "$GITHUB_ENV"
+          printf '%s\n' "${GITHUB_WORKSPACE}/scripts/podman-trace" >> "$GITHUB_PATH"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+
+      # Cache owner: the collection tree `ansible-galaxy` fills, plus the CI uv
+      # store the image-pull step reads. The retired `core<version>` segment
+      # named a version this lane no longer installs — the pin moved into
+      # `tools/molecule/pyproject.toml` — so it is replaced by a digest of that
+      # manifest and its lock, which is what now determines the collections'
+      # compatibility. The image-pull step resolves its pinned parser into the
+      # same uv store, and no hashed file names that version, so the key
+      # carries `PYYAML_VERSION` itself: without it a changed pin restores the
+      # old generation as an exact hit and the save step never keeps the new
+      # one. The restore prefix stays broader so a pin change still starts
+      # from the previous store.
+      - name: Restore Ansible tooling
+        id: ansible-tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv-ci
+            ~/.local/share/uv-ci-tools
+            ~/.local/share/uv-ci-bin
+            ~/.ansible/collections
+          key: ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-pyyaml${{ env.PYYAML_VERSION }}-${{ hashFiles('ansible/requirements.yml', 'tools/molecule/pyproject.toml', 'tools/molecule/uv.lock') }}
+          restore-keys: |
+            ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-
+
+      # Cache owner: the in-tree uv download store `make test-podman` uses
+      # through UV_ENV. Keyed on every file that pins what the store holds: the
+      # Makefile names the projects and the driver extra, `requirements.yml`
+      # pins the collections, and each project's manifest and lock pin a
+      # resolution. The BDD project is listed even though this lane's gate never
+      # runs its tests, because `molecule-toolchain` materializes both
+      # resolutions and both therefore write into this store.
+      - name: Restore gate uv store
+        id: gate-uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: gate-uv-molecule-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('Makefile', 'ansible/requirements.yml', 'tools/molecule/pyproject.toml', 'tools/molecule/uv.lock', 'tools/molecule-bdd/pyproject.toml', 'tools/molecule-bdd/uv.lock') }}
+          restore-keys: |
+            gate-uv-molecule-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-
+
+      # The lane used to install `ansible-core` into a uv tool environment and
+      # the Galaxy collections beside it, and `make test-podman` then resolved
+      # its own unpinned `--with` set on top. Those were two resolutions of the
+      # same tools, so the versions CI named were not necessarily the versions
+      # the scenarios ran. Both now come from the committed lock through the
+      # Makefile, which is why the job-level `ANSIBLE_CORE_VERSION` is gone: the
+      # pin lives in tools/molecule/pyproject.toml, and duplicating it here
+      # would be a second source of truth free to drift from the first.
+      #
+      # This runs the same target `make test-podman` reaches transitively, and
+      # deliberately so: it fails on a drifted lock or an unreachable index in
+      # seconds, before the image pull and before an hour of scenarios, and it
+      # leaves the resolved environment in place for the run that follows.
+      # The managed-interpreter preference is deliberately absent here. It is
+      # declared in each locked project's manifest, so it applies to resolving
+      # that project; set as a step variable it would also reach the scripts and
+      # suites this step launches, and a child that passes an explicit
+      # interpreter flag then has uv refuse the combination.
+      - name: Materialize the locked Molecule environment
+        env:
+          MOLECULE_DRIVER: podman
+        run: |
+          printf 'TOOLCHAIN_SETUP_STARTED=%s\n' "$(date -u +%s)" >> "$GITHUB_ENV"
+          make molecule-dependencies
+          printf 'TOOLCHAIN_SETUP_FINISHED=%s\n' "$(date -u +%s)" >> "$GITHUB_ENV"
+
+      # Every scenario runs a pre-built image, so a run's only image work is
+      # the registry pull, paid once per run because the scenarios share this
+      # store and nothing caches it. Pulling here, ahead of the scenarios,
+      # reports that cost on its own instead of leaving it inside the first
+      # scenario to need each image; Molecule then finds both present. The
+      # images come from the scenarios themselves, so a platform change cannot
+      # leave the measurement behind. The parser comes from uv rather than from
+      # whatever the runner image happens to ship. See issue #213.
+      - name: Pull the scenario images
+        run: >-
+          uv run --no-project --python "${PYTHON_VERSION}"
+          --with "pyyaml==${PYYAML_VERSION}"
+          python scripts/ci_image_store.py pull
+          --identity-output "${MOLECULE_LOG_DIRECTORY}/scenario-image-identities.json"
+
+      # Disk, not memory, is the constraint on this shape, and the failure
+      # mode when the volume fills is a silent death. Record both sides of
+      # the scenario run so an operator can say afterwards what was left.
+      - name: Record resources before the scenarios
+        run: |
+          df -h /
+          free -m
+
+      # The scenarios are wait-heavy, so the figure that decides the worker
+      # bound is the processor share while they run. A reading taken either
+      # side of them shows only the end state.
+      - name: Start the resource sampler
+        run: python3 scripts/ci_resource_sampler.py start
+
+      # The clock brackets the gate and nothing else. Issue #286 asks for the
+      # full gate duration from an ordinary required run, so the interval has
+      # to be the gate's own: a stamp taken before the sampler starts, or one
+      # taken after the artifact upload, reports a delay in this lane's
+      # reporting as though `make test-podman` had grown slower. The two
+      # stamps therefore sit in their own steps immediately either side of the
+      # gate, and sampling and upload stay outside them.
+      #
+      # Adjacent steps are the closest a lane can put the readings: the gate
+      # step's own `run` value is `make test-podman` and nothing else, which
+      # is what makes it recognizable as an unconditional gate, so the stamps
+      # cannot live in its body. What the interval includes beyond the target
+      # is one step handoff at each end, which the guide says so.
+      - name: Start the gate clock
+        run: printf 'GATE_STARTED=%s\n' "$(date -u +%s)" >> "$GITHUB_ENV"
+
+      - name: Run Molecule scenarios
+        env:
+          MOLECULE_INSTANCE_SUFFIX: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          MOLECULE_DRIVER: podman
+          # The scheduler's own default is max(2, min(10, nproc // 3)), which
+          # is two workers on this shape and on a four vCPU one alike. The
+          # scenarios are wait-heavy, so CI uses an explicit four-worker
+          # policy rather than deriving the bound from the processor count.
+          # A sizing dispatch can override it for another measurement.
+          MOLECULE_JOBS: ${{ inputs.molecule_jobs || '4' }}
+        run: make test-podman
+
+      # The closing stamp, in a step of its own for the same reason as the
+      # opening one, and conditioned on `always()` so a gate that failed still
+      # reports how long it took to fail. That is the run whose duration a
+      # reader most needs: a figure that existed only for successful gates
+      # could not say whether the change or the failure came first.
+      #
+      # The gate step keeps its exit status. This step adds a reading and
+      # reaches no verdict about the gate, so the job fails exactly when the
+      # gate failed and for no other reason.
+      - name: Stop the gate clock
+        if: always()
+        run: printf 'GATE_FINISHED=%s\n' "$(date -u +%s)" >> "$GITHUB_ENV"
+
+      - name: Stop the resource sampler
+        if: always()
+        run: python3 scripts/ci_resource_sampler.py stop
+
+      # Two runs are only comparable if they executed the same tools, so the
+      # versions are read from the environment the scenarios ran in. That
+      # environment belongs to the gate's own runner, not to the system
+      # interpreter: the step therefore launches through the same locked
+      # project, driver extra and store that `make test-podman` resolves into,
+      # so the interpreter it records from is the one the scenarios ran.
+      #
+      # This step used to restate the runner's requirement set as a `--with`
+      # list over `--no-project`. A `--with` list is anchored to no committed
+      # file, so narrowing the lock without narrowing the list would have left
+      # the step installing a release the lock had dropped while the record
+      # still named the versions the scenarios used. The locked form removes
+      # that second list, so nothing here can drift from the lock. Everything
+      # the step reads from is shared with the gate rather than re-derived: the
+      # project, the store that projects' environment is built in, and the
+      # interpreter it is built for, so no part of its answer is resolved
+      # beside the lock.
+      - name: Record the executed toolchain
+        if: always()
+        env:
+          UV_CACHE_DIR: .uv-cache
+          UV_TOOL_DIR: .uv-tools
+        run: >-
+          uv run --locked --project tools/molecule --extra podman
+          --python "${PYTHON_VERSION}"
+          python scripts/molecule_toolchain_record.py
+
+      # The reduction runs over what the wrapper appended, so it must finish
+      # before the upload carries the log directory off the runner. A trace
+      # that was never armed is reported as disabled rather than as a failure.
+      - name: Summarise the Podman operations
+        if: always()
+        run: python3 scripts/podman_operation_trace_summary.py
+      # The reporting half of the profiling: what the gate measured, published
+      # into the run's summary and written beside the logs. Three properties
+      # matter here and each is asserted by
+      # tests/test_ci_molecule_profiling_contract.py.
+      #
+      # It runs on `if: always()`, so a gate that failed part-way still
+      # publishes how far it got -- which is the run whose timings a reader
+      # most needs.
+      #
+      # It runs before the upload, so the two evidence files it writes into the
+      # log directory are collected with the scenario logs rather than
+      # discarded when the runner is torn down.
+      #
+      # It names no gate. A step that mentioned `make test-podman` would
+      # satisfy the gate contract while running no scenario, so the reporting
+      # commands are separate targets and this step must never grow the gate's
+      # command.
+      - name: Summarize Molecule profiling
+        if: always()
+        env:
+          # The same facts the gate ran under, so the fingerprint describes
+          # this run rather than the runner's defaults.
+          MOLECULE_JOBS: ${{ inputs.molecule_jobs || '4' }}
+          MOLECULE_DRIVER: podman
+          # Stated here rather than inherited from the job, so this step reads
+          # the log directory the gate wrote whatever else sets it. The
+          # Makefile's `?=` would otherwise fall back to a suffix carrying the
+          # Make process id, which differs on every invocation -- the step
+          # would then report on a directory no gate had ever written.
+          MOLECULE_LOG_DIRECTORY: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}
+          # The identity the gate stamped on its telemetry records. Stated
+          # beside the directory for the same reason: the profile target
+          # filters records by this trace, and the Makefile's generated
+          # fallback would name a suffix no gate ever ran under, leaving every
+          # telemetry-derived figure reported as unavailable.
+          MOLECULE_INSTANCE_SUFFIX: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          make molecule-profile
+          make molecule-fingerprint
+
+      - name: Upload Molecule scenario logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: molecule-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Record resources after the scenarios
+        if: always()
+        run: |
+          df -h /
+          free -m
+          podman images --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+      - name: Save Ansible tooling
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.ansible-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv-ci
+            ~/.local/share/uv-ci-tools
+            ~/.local/share/uv-ci-bin
+            ~/.ansible/collections
+          key: ansible-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-pyyaml${{ env.PYYAML_VERSION }}-${{ hashFiles('ansible/requirements.yml', 'tools/molecule/pyproject.toml', 'tools/molecule/uv.lock') }}
+
+      - name: Save gate uv store
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.gate-uv-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: gate-uv-molecule-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-${{ hashFiles('Makefile', 'ansible/requirements.yml', 'tools/molecule/pyproject.toml', 'tools/molecule/uv.lock', 'tools/molecule-bdd/pyproject.toml', 'tools/molecule-bdd/uv.lock') }}
+
+      # Read the hit results through env so the shell never evaluates a
+      # workflow expression, and so an unset output reads as `unset` rather
+      # than vanishing into an empty argument. `cache-hit` is true only for an
+      # exact key match, so a partial restore from a `restore-keys` prefix has
+      # to be reported as its own outcome; counting it as a hit is what hides a
+      # generation that never warms. The matched key names the generation a
+      # partial restore landed on, which is what a reader needs to tell "this
+      # prefix is still warm" from "a run here always resolves from scratch".
+      - name: Record cache observations
+        if: always()
+        env:
+          ANSIBLE_TOOLS_CACHE_HIT: ${{ steps.ansible-tools-cache.outputs.cache-hit }}
+          ANSIBLE_TOOLS_MATCHED: ${{ steps.ansible-tools-cache.outputs.cache-matched-key }}
+          ANSIBLE_TOOLS_OUTCOME: ${{ steps.ansible-tools-cache.outcome }}
+          GATE_UV_CACHE_HIT: ${{ steps.gate-uv-cache.outputs.cache-hit }}
+          GATE_UV_MATCHED: ${{ steps.gate-uv-cache.outputs.cache-matched-key }}
+          GATE_UV_OUTCOME: ${{ steps.gate-uv-cache.outcome }}
+          TOOLCHAIN_SUMMARY: /tmp/molecule-logs/ci-${{ github.run_id }}-${{ github.run_attempt }}/toolchain-summary.md
+          JOB_STARTED_AT: ${{ env.JOB_STARTED }}
+          SETUP_STARTED: ${{ env.TOOLCHAIN_SETUP_STARTED }}
+          SETUP_FINISHED: ${{ env.TOOLCHAIN_SETUP_FINISHED }}
+          GATE_STARTED: ${{ env.GATE_STARTED }}
+          GATE_FINISHED: ${{ env.GATE_FINISHED }}
+        run: |
+          # The label is read from the two outputs together, because neither
+          # alone separates the three cases the action produces. An exact
+          # primary-key match sets `cache-hit` to the literal `true`; a match
+          # on a `restore-keys` prefix sets it to `false` and sets
+          # `cache-matched-key` to the key it landed on; and a full miss
+          # returns before setting either, which the action's own source marks
+          # as deliberate (actions/cache#1466). Emptiness therefore means a
+          # miss, not an absence. Both variables are declared in the `env:`
+          # block, so neither is ever unset and `${VAR-default}` never fires.
+          # A restore that failed leaves the outputs as empty as a miss, and
+          # one that was skipped leaves them empty too, so both are facts
+          # about the step rather than its outputs and are read from
+          # `steps.<id>.outcome`: `failure` for the first, `unset` for the
+          # second.
+          restore_outcome() {
+            if [ "${3:-}" = failure ]; then
+              printf 'failure'
+            elif [ "${3:-}" != success ]; then
+              printf 'unset'
+            elif [ "${1:-}" = true ]; then
+              printf 'exact hit'
+            elif [ -n "${2:-}" ]; then
+              printf 'partial miss'
+            else
+              printf 'miss'
+            fi
+          }
+          # The generation a restore landed on, as a short prefix: the key ends
+          # in a digest of every hashed input, and the digest is the only part
+          # that changes between two generations of the same prefix.
+          matched_generation() {
+            case "${1:-}" in
+              "") printf 'none' ;;
+              *)  printf '%s' "${1##*-}" ;;
+            esac
+          }
+          # Seconds between two UTC epoch stamps, or `not reached` when either
+          # is missing because its step did not run.
+          elapsed() {
+            if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then
+              printf '%s s' "$(( $2 - $1 ))"
+            else
+              printf 'not reached'
+            fi
+          }
+          # A UTC epoch stamp as ISO 8601, so a reader does not have to convert
+          # it by hand. An empty value means its step never ran.
+          stamp() {
+            if [ -n "${1:-}" ]; then
+              date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ
+            else
+              printf 'unset'
+            fi
+          }
+          {
+            printf "### Cache observations\n\n"
+            printf -- "- ansible tooling restore: \`%s\`, generation \`%s\`\n" \
+              "$(restore_outcome "${ANSIBLE_TOOLS_CACHE_HIT:-}" \
+                "${ANSIBLE_TOOLS_MATCHED:-}" "${ANSIBLE_TOOLS_OUTCOME:-}")" \
+              "$(matched_generation "${ANSIBLE_TOOLS_MATCHED:-}")"
+            printf -- "- gate uv store restore: \`%s\`, generation \`%s\`\n" \
+              "$(restore_outcome "${GATE_UV_CACHE_HIT:-}" \
+                "${GATE_UV_MATCHED:-}" "${GATE_UV_OUTCOME:-}")" \
+              "$(matched_generation "${GATE_UV_MATCHED:-}")"
+            printf -- "- gate uv store size: \`%s\`\n" \
+              "$(du -sh .uv-cache 2>/dev/null || printf 'absent')"
+            printf -- "- job started at: \`%s\`\n" "$(stamp "${JOB_STARTED_AT:-}")"
+            printf -- "- locked toolchain setup: \`%s\`\n" \
+              "$(elapsed "${SETUP_STARTED:-}" "${SETUP_FINISHED:-}")"
+            printf -- "- test-podman gate: \`%s\`\n" \
+              "$(elapsed "${GATE_STARTED:-}" "${GATE_FINISHED:-}")"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "${TOOLCHAIN_SUMMARY}" ]; then
+            cat "${TOOLCHAIN_SUMMARY}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf -- "\n### Resolved toolchain\n\n- no summary rendered\n" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi

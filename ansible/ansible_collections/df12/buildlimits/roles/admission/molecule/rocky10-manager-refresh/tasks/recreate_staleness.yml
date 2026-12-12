@@ -1,0 +1,77 @@
+---
+# Put the owner's manager back into the state a first provisioning run repairs:
+# the account holds the device group, but the manager process was started while
+# it did not. The restarted manager is left running so the caller can prove the
+# production role replaces it.
+- name: Remove the client from the device group in the account database
+  ansible.builtin.command:
+    argv: [gpasswd, -d, builder, guild]
+  changed_when: true
+
+- name: Restart the manager while the account lacks the device group
+  ansible.builtin.systemd_service:
+    name: "user@{{ admission_mgr_uid }}.service"
+    state: restarted
+
+- name: Wait for the stale manager's private socket
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ admission_mgr_uid }}/systemd/private"
+    timeout: 120
+
+- name: Wait for the stale manager to answer
+  ansible.builtin.command:
+    argv:
+      - timeout
+      - '10'
+      - systemctl
+      - --user
+      - --machine=builder@
+      - is-system-running
+  register: admission_mgr_stale_state
+  changed_when: false
+  # `is-system-running` exits 1 for `degraded` even though that state is
+  # accepted here, so only the state decides success or failure.
+  failed_when: admission_mgr_stale_state.stdout | trim not in ['running', 'degraded']
+  until: admission_mgr_stale_state.stdout | trim in ['running', 'degraded']
+  retries: 12
+  delay: 5
+
+- name: Add the client back to the device group in the account database
+  ansible.builtin.command:
+    argv: [gpasswd, -a, builder, guild]
+  changed_when: true
+
+- name: Read the stale manager process
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "user@{{ admission_mgr_uid }}.service"
+      - --property=MainPID
+      - --value
+  register: admission_mgr_stale_pid
+  changed_when: false
+
+- name: Read the account's groups after the grant
+  ansible.builtin.command:
+    argv: [id, -nG, builder]
+  register: admission_mgr_stale_account
+  changed_when: false
+
+- name: Read the stale manager's credentials
+  ansible.builtin.slurp:
+    src: "/proc/{{ admission_mgr_stale_pid.stdout | trim }}/status"
+  register: admission_mgr_stale_status
+  changed_when: false
+
+- name: Require a stale manager whose account already holds the device group
+  ansible.builtin.assert:
+    that:
+      - "'guild' in admission_mgr_stale_account.stdout.split()"
+      - not ((admission_mgr_stale_status.content | b64decode)
+             | df12.buildlimits.process_has_group(admission_mgr_gid))
+    fail_msg: >-
+      account groups {{ admission_mgr_stale_account.stdout }};
+      manager {{ admission_mgr_stale_pid.stdout | trim }} credentials:
+      {{ (admission_mgr_stale_status.content | b64decode).splitlines()
+         | select('match', '^(Gid|Groups):') | map('trim') | join('; ') }}

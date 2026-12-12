@@ -1,0 +1,3 @@
+---
+- name: Verify both infrastructure tools were repaired
+  ansible.builtin.import_playbook: ../rocky10/verify.yml

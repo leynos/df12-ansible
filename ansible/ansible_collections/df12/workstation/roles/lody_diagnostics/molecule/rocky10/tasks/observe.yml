@@ -1,0 +1,34 @@
+---
+# Collects what the role could have changed into one mapping, so that a case
+# which must change nothing compares two whole observations rather than a
+# hand-picked field. The result is `lody_diagnostics_fx_observed`, or the
+# variable named by `lody_diagnostics_fx_observed_name`. uv itself is excluded:
+# it is the fixture's tool, not the role's.
+- name: List the command directory
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ lody_diagnostics_fx_bin }}"
+      - -mindepth
+      - "1"
+      - -maxdepth
+      - "1"
+      - "!"
+      - -name
+      - uv
+      - -printf
+      - "%f %y %s %m %l\\n"
+  register: lody_diagnostics_fx_obs_listing
+  changed_when: false
+
+- name: Read the installed receipt
+  ansible.builtin.slurp:
+    src: "{{ lody_diagnostics_fx_tool_dir.stdout }}/sysdoctor/uv-receipt.toml"
+  register: lody_diagnostics_fx_obs_receipt
+  failed_when: false
+
+- name: Record the observation
+  ansible.builtin.set_fact:
+    "{{ lody_diagnostics_fx_observed_name | default('lody_diagnostics_fx_observed') }}":
+      listing: "{{ lody_diagnostics_fx_obs_listing.stdout_lines | sort }}"
+      receipt: "{{ (lody_diagnostics_fx_obs_receipt.content | default('')) | b64decode }}"

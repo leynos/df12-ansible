@@ -1,0 +1,132 @@
+---
+# Fixture-only evidence for the two admission failure boundaries. No service
+# action or readiness workaround belongs here; preserve the failed task first.
+- name: Remember the original admission fixture failure
+  ansible.builtin.set_fact:
+    admission_fixture_original_task: "{{ ansible_failed_task.name }}"
+    admission_fixture_original_result: "{{ ansible_failed_result }}"
+    admission_fixture_diagnostic_root: >-
+      {{ admission_fixture_diagnostic_directory | default(
+         lookup('env', 'HOME') ~ '/.cache/dev-env-rocky-molecule-diagnostics') }}
+    admission_fixture_diagnostic_instance: >-
+      {{ admission_fixture_diagnostic_suffix | default(
+         lookup('env', 'MOLECULE_INSTANCE_SUFFIX')) }}
+
+- name: Capture bounded admission failure diagnostics
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/bin/timeout',
+          '--kill-after=' ~ (admission_fixture_diagnostic_kill_after | default(1)) ~ 's',
+          (admission_fixture_diagnostic_timeout | default(3)) ~ 's',
+          '/bin/bash', '-o', 'pipefail', '-c',
+          '"$@" 2>&1 | head -c "$ADMISSION_DIAGNOSTIC_BYTES"',
+          'admission-fixture-diagnostic'] + item.argv }}
+  become: true
+  become_user: "{{ item.owner }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_fixture_diagnostic_uid }}"
+    ADMISSION_DIAGNOSTIC_BYTES: "{{ admission_fixture_diagnostic_bytes | default(8192) }}"
+  loop:
+    - owner: root
+      argv: [ps, -p, "1", -o, "pid,comm,args"]
+    - owner: root
+      argv:
+        - systemctl
+        - --no-pager
+        - --lines=20
+        - status
+        - dbus.socket
+        - dbus-broker.service
+        - systemd-logind.service
+        - "user@{{ admission_fixture_diagnostic_uid }}.service"
+    - owner: root
+      argv: [stat, /run/dbus/system_bus_socket, /run/systemd/private, "/run/user/{{ admission_fixture_diagnostic_uid }}/bus"]
+    - owner: root
+      argv: [journalctl, --no-pager, -n, "80", -u, dbus-broker.service, -u, systemd-logind.service, -u, "user@{{ admission_fixture_diagnostic_uid }}.service"]
+    - owner: root
+      argv: [cat, /proc/1/cgroup, /proc/self/cgroup, /sys/fs/cgroup/cgroup.controllers]
+    - owner: root
+      argv: [readlink, /proc/1/ns/mnt, /proc/self/ns/mnt, /proc/1/ns/pid, /proc/self/ns/pid]
+    - owner: root
+      argv: [rpm, -q, systemd, dbus-broker, python3]
+    - owner: builder
+      argv: [systemctl, --user, --no-pager, --lines=20, status, buildlimits-supervisor.service, buildlimits-sccache.service, buildlimits-compilers.slice]
+    - owner: builder
+      argv: ["{{ admission_fixture_diagnostic_home }}/.local/bin/build-limits-status", --json]
+    - owner: builder
+      argv: [journalctl, --user, --no-pager, -n, "80", -u, buildlimits-supervisor.service, -u, buildlimits-sccache.service]
+    - owner: builder
+      argv: [systemctl, --user, --no-pager, --all, list-units, "buildlimits-*.scope"]
+  loop_control:
+    label: "{{ item.owner }}: {{ item.argv | join(' ') }}"
+  register: admission_fixture_diagnostic_capture
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Assemble admission fixture failure evidence
+  ansible.builtin.set_fact:
+    admission_fixture_diagnostic_path: >-
+      {{ admission_fixture_diagnostic_root }}/{{ admission_fixture_diagnostic_instance }}-{{ admission_fixture_diagnostic_stage }}.json
+    admission_fixture_diagnostic_record:
+      stage: "{{ admission_fixture_diagnostic_stage }}"
+      instance_suffix: "{{ admission_fixture_diagnostic_instance }}"
+      host: "{{ inventory_hostname }}"
+      ansible_version: "{{ ansible_version.full }}"
+      original_task: "{{ admission_fixture_original_task }}"
+      original_result: "{{ admission_fixture_original_result }}"
+      diagnostics: "{{ admission_fixture_diagnostic_capture.results }}"
+
+# Local filesystem errors must not replace the failed fixture action. Report
+# both export operations, then re-raise the saved task/result regardless.
+- name: Preserve the original error across controller export failures
+  block:
+    - name: Require a diagnostic instance identity before export
+      ansible.builtin.assert:
+        that:
+          - admission_fixture_diagnostic_instance | length > 0
+        fail_msg: >-
+          Set admission_fixture_diagnostic_suffix to a nonempty identity, or set
+          MOLECULE_INSTANCE_SUFFIX when the override is absent.
+
+    - name: Create the private controller diagnostic directory
+      ansible.builtin.file:
+        path: "{{ admission_fixture_diagnostic_root }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+      register: admission_fixture_diagnostic_directory_result
+      changed_when: false
+      failed_when: false
+
+    - name: Export admission fixture evidence before normal destruction
+      ansible.builtin.copy:
+        content: "{{ admission_fixture_diagnostic_record | to_nice_json }}\n"
+        dest: "{{ admission_fixture_diagnostic_path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      register: admission_fixture_diagnostic_export_result
+      changed_when: false
+
+  rescue:
+    - name: Remember the secondary controller export failure
+      ansible.builtin.set_fact:
+        admission_fixture_diagnostic_export_failure:
+          task: "{{ ansible_failed_task.name }}"
+          result: "{{ ansible_failed_result }}"
+
+- name: Report admission diagnostic export outcome
+  ansible.builtin.debug:
+    msg:
+      path: "{{ admission_fixture_diagnostic_path }}"
+      directory: "{{ admission_fixture_diagnostic_directory_result | default({}) }}"
+      export: "{{ admission_fixture_diagnostic_export_result | default({}) }}"
+      secondary_failure: "{{ admission_fixture_diagnostic_export_failure | default({}) }}"
+
+- name: Fail with the original admission fixture task and result
+  ansible.builtin.fail:
+    msg: >-
+      {{ admission_fixture_original_task }}:
+      {{ admission_fixture_original_result | to_nice_json }}

@@ -1,0 +1,27 @@
+# serializer version: 1
+# name: test_factory_droid_task_renders_manifest_entries
+  dict({
+    '.factory/droids/scribe.md': dict({
+      'ends_with_newline': True,
+      'lines': list([
+        '---',
+        'name: "scribe"',
+        'description: "Documentation sub-agent."',
+        '---',
+        '',
+        'You are scribe.',
+      ]),
+    }),
+    '.factory/droids/wyvern.md': dict({
+      'ends_with_newline': True,
+      'lines': list([
+        '---',
+        'name: "wyvern"',
+        'description: "Fast reconnaissance sub-agent."',
+        '---',
+        '',
+        'You are wyvern.',
+      ]),
+    }),
+  })
+# ---

@@ -1,0 +1,88 @@
+# A dedicated read-only probe works in check mode, where the file module
+# reports a planned change without a `stat` result.
+- name: Inspect the journald drop-in directory
+  ansible.builtin.stat:
+    path: "{{ system_journald_dropin_directory }}"
+  register: system_journald_dropin_directory_probe
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: "{{ system_journald_dropin_directory }}"
+    state: directory
+    owner: "{{ system_journald_dropin_owner }}"
+    group: "{{ system_journald_dropin_group }}"
+    mode: "0755"
+  register: system_journald_dropin_directory_state
+
+# The drop-in checksum is compared with the recorded marker state. Decisions
+# use the marker, not file timestamps: a completed no-op is a bare checksum
+# equal to the file, while pending, changed or activating markers are retries.
+- name: Inspect the journald drop-in
+  ansible.builtin.stat:
+    path: >-
+      {{ system_journald_dropin_directory }}/{{ system_journald_dropin_name }}
+  register: system_journald_dropin_probe
+
+- name: Inspect the pending journald activation
+  ansible.builtin.stat:
+    path: "{{ system_journald_retry_marker }}"
+  register: system_journald_retry_marker_probe
+
+- name: Read the pending journald activation
+  ansible.builtin.slurp:
+    src: "{{ system_journald_retry_marker }}"
+  register: system_journald_retry_marker_content
+  when: system_journald_retry_marker_probe.stat.exists
+
+- name: Determine the journald drop-in descriptor
+  ansible.builtin.set_fact:
+    system_journald_dropin_descriptor: >-
+      {{ system_journald_dropin_probe.stat.checksum | default('missing') }}
+
+- name: Read the journald marker content
+  ansible.builtin.set_fact:
+    system_journald_marker_content: >-
+      {{ system_journald_retry_marker_content.content | default('')
+      | b64decode | trim }}
+
+# Parse the marker once, here, so no later task needs its own startswith().
+- name: Determine the journald marker state
+  ansible.builtin.set_fact:
+    system_journald_marker_state: >-
+      {{ 'absent' if not system_journald_retry_marker_probe.stat.exists
+      else ('activating' if system_journald_marker_content == 'activating'
+      else ('pending' if system_journald_marker_content.startswith('pending ')
+      else ('changed' if system_journald_marker_content.startswith('changed ')
+      else 'checksum'))) }}
+
+- name: Decide whether the journald activation is pending
+  ansible.builtin.set_fact:
+    system_journald_retry_pending: >-
+      {{ system_journald_marker_state in ['activating', 'pending', 'changed']
+      or (system_journald_marker_state == 'checksum'
+      and system_journald_marker_content != system_journald_dropin_descriptor) }}
+
+# A named decision fact and one visible notify site replace the former no-op
+# debug task. Handlers still run once, at the end of the play.
+- name: Queue a journald restart for an unapplied drop-in
+  ansible.builtin.set_fact:
+    system_journald_restart_needed: true
+  changed_when: true
+  notify: Restart systemd-journald after a retention change
+  when:
+    - system_journald_apply | bool
+    - system_journald_retry_pending | bool
+
+# Replace any completed observation with an outstanding-write intent in one
+# write. A marker the handler marked `activating` is preserved: that activation
+# still owes a retry. Replacing in place leaves no window without durable
+# intent, so an interrupted retry still activates on the next run.
+- name: Record the journald activation intent
+  ansible.builtin.copy:
+    content: "pending {{ system_journald_dropin_descriptor }}"
+    dest: "{{ system_journald_retry_marker }}"
+    mode: "0600"
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - system_journald_marker_state != 'activating'

@@ -1,0 +1,89 @@
+---
+- name: Verify shellcheck
+  hosts: all
+  gather_facts: false
+
+  vars:
+    shellcheck_version: "0.10.0"
+    shellcheck_install_root: /opt/shellcheck
+    shellcheck_bin_dir: /usr/local/bin
+
+  tasks:
+    # `command -v` is a POSIX shell builtin, so the shell module is required;
+    # the command module cannot resolve it.
+    - name: Resolve shellcheck on PATH
+      ansible.builtin.shell:  # noqa: command-instead-of-shell
+        cmd: command -v shellcheck
+      changed_when: false
+      register: shellcheck_which
+
+    - name: Assert shellcheck is published onto PATH
+      ansible.builtin.assert:
+        that:
+          - shellcheck_which.rc == 0
+          - shellcheck_which.stdout | trim == shellcheck_bin_dir ~ '/shellcheck'
+        fail_msg: >-
+          shellcheck was not resolvable on PATH at
+          {{ shellcheck_bin_dir }}/shellcheck
+
+    - name: Run shellcheck --version
+      ansible.builtin.command:
+        cmd: shellcheck --version
+      changed_when: false
+      register: shellcheck_version_check
+
+    - name: Assert shellcheck reports the pinned version
+      ansible.builtin.assert:
+        that:
+          - shellcheck_version_check.rc == 0
+          - "('version: ' ~ shellcheck_version) in shellcheck_version_check.stdout"
+        fail_msg: >-
+          shellcheck did not report the pinned version {{ shellcheck_version }}
+
+    - name: Stat the PATH symlink
+      ansible.builtin.stat:
+        path: "{{ shellcheck_bin_dir }}/shellcheck"
+      register: shellcheck_symlink
+
+    - name: Assert the PATH entry points at the versioned install directory
+      ansible.builtin.assert:
+        that:
+          - shellcheck_symlink.stat.exists
+          - shellcheck_symlink.stat.islnk
+          - >-
+            shellcheck_symlink.stat.lnk_target
+            == shellcheck_install_root ~ '/' ~ shellcheck_version ~ '/shellcheck'
+        fail_msg: >-
+          {{ shellcheck_bin_dir }}/shellcheck does not link into
+          {{ shellcheck_install_root }}/{{ shellcheck_version }}
+
+    - name: Query the shellcheck RPM
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - shellcheck
+      changed_when: false
+      failed_when: false
+      register: shellcheck_rpm
+
+    - name: Assert shellcheck is not provided by an RPM
+      ansible.builtin.assert:
+        that:
+          - shellcheck_rpm.rc != 0
+        fail_msg: >-
+          shellcheck must come from the pinned upstream binary release, not a
+          DNF-managed RPM
+
+    - name: Stat the legacy RPM binary path
+      ansible.builtin.stat:
+        path: /usr/bin/shellcheck
+      register: shellcheck_legacy_binary
+
+    - name: Assert the legacy /usr/bin/shellcheck has been removed
+      ansible.builtin.assert:
+        that:
+          - not shellcheck_legacy_binary.stat.exists
+        fail_msg: >-
+          /usr/bin/shellcheck from the legacy ShellCheck RPM must be removed on
+          upgrade

@@ -1,0 +1,116 @@
+---
+# User-wide Weave enrolment through the global Git attributes file (ADR 011).
+# Uses only builtin modules so pytest can converge it against a scratch home.
+# Preserve every operator-owned line and other tools' blocks in this shared
+# file: only the role's own block is rewritten. Legacy removal lives in
+# legacy.yml, which runs first.
+- name: Validate the user-wide Weave enrolment extensions
+  ansible.builtin.assert:
+    that:
+      - weave_global_merge_extensions is sequence
+      - weave_global_merge_extensions is not string
+      - weave_global_merge_extensions | length > 0
+      - weave_global_merge_extensions | reject('string') | list | length == 0
+      # ``search`` rather than an anchored ``match``: ``$`` would accept a
+      # trailing newline, which would split the attribute line.
+      - weave_global_merge_extensions | select('search', '^$|[^a-z0-9_+-]') | list | length == 0
+      - weave_enrolment_refused | length == 0
+    fail_msg: >-
+      weave_global_merge_extensions must be a non-empty list of bare,
+      lower-case file extensions such as "rs", without the leading "*.". Git
+      matches attribute patterns case-sensitively, so "RS" would not enrol
+      "*.rs" files. The list must not enrol
+      data, Markdown or lock files user-wide; refused:
+      {{ weave_enrolment_refused | to_json }}. Opt such paths in per
+      repository instead.
+    quiet: true
+  vars:
+    weave_enrolment_refused: >-
+      {{ weave_global_merge_extensions | select('string') | map('lower')
+         | select('in', weave_global_merge_refused_extensions) | list }}
+
+- name: Resolve the global Git attributes file
+  ansible.builtin.import_tasks: path.yml
+
+- name: Inspect the global Git attributes file before enrolment
+  # The file is shared with the operator and other tools, so an existing
+  # file keeps its mode; only a file the role creates gets 0644. Follow a
+  # dotfile manager's symlink so the target's mode, not the link's 0777, is
+  # preserved.
+  ansible.builtin.stat:
+    path: "{{ weave_global_attributes_path }}"
+    follow: true
+  register: weave_global_attributes_stat
+
+- name: Enrol reviewed file types in Weave user-wide
+  ansible.builtin.blockinfile:
+    path: "{{ weave_global_attributes_path }}"
+    marker: "{{ weave_global_attributes_marker }}"
+    block: |
+      {% for extension in weave_global_merge_extensions %}
+      *.{{ extension }} merge=weave
+      {% endfor %}
+    create: true
+    mode: >-
+      {{ weave_global_attributes_stat.stat.mode
+         if weave_global_attributes_stat.stat.exists else '0644' }}
+
+- name: Probe the effective user-wide Weave enrolment
+  # A later operator line such as ``*.rs -merge`` in the same file can
+  # silently override the managed block. Ask Git what an attribute-free
+  # repository resolves instead of trusting the file.
+  # Check mode writes nothing, so it cannot make this claim.
+  when: not ansible_check_mode
+  vars:
+    weave_enrolment_probe_paths: >-
+      {{ weave_global_merge_extensions
+         | map('regex_replace', '^', weave_enrolment_probe_stem ~ '.') | list }}
+  block:
+    - name: Create a scratch directory for the enrolment probe
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -weave-enrolment-probe
+      register: weave_enrolment_probe_dir
+      changed_when: false
+
+    - name: Initialize an attribute-free probe repository
+      ansible.builtin.command:
+        argv:
+          - git
+          - init
+          - --quiet
+          - --template=
+          - "{{ weave_enrolment_probe_dir.path }}"
+      changed_when: false
+
+    - name: Resolve the merge attribute for each enrolled extension
+      ansible.builtin.command:
+        argv: >-
+          {{ ['git', '-C', weave_enrolment_probe_dir.path, 'check-attr', 'merge', '--']
+             + weave_enrolment_probe_paths }}
+      register: weave_enrolment_probe
+      changed_when: false
+
+    - name: Assert every enrolled extension resolves to the Weave driver
+      ansible.builtin.assert:
+        that:
+          - weave_enrolment_probe.stdout_lines == weave_enrolment_expected
+        fail_msg: >-
+          {{ weave_global_attributes_path }} does not route every enrolled
+          file type through the Weave merge driver. Git resolved
+          {{ weave_enrolment_probe.stdout_lines | to_json }} but user-wide
+          enrolment requires {{ weave_enrolment_expected | to_json }}.
+          Remove the conflicting global attribute; bypass Weave per
+          repository instead.
+        quiet: true
+      vars:
+        weave_enrolment_expected: >-
+          {{ weave_enrolment_probe_paths
+             | map('regex_replace', '$', ': merge: weave') | list }}
+  always:
+    - name: Remove the enrolment probe directory
+      ansible.builtin.file:
+        path: "{{ weave_enrolment_probe_dir.path }}"
+        state: absent
+      changed_when: false
+      when: weave_enrolment_probe_dir.path is defined

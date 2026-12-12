@@ -1,0 +1,112 @@
+---
+argument_specs:
+  main:
+    short_description: Install the pinned bun runtime and the global Node tool set
+    description:
+      - Installs a pinned, checksummed bun release into C(~/.bun/bin) when the
+        installed one is missing or older, then installs the global Node
+        packages through bun and links C(firecrawl-mcp) and C(tsc) into
+        C(~/.local/bin).
+      - The role installs for the account the play runs as.
+    options:
+      node_packages_install_droid:
+        type: bool
+        default: false
+        description: Install the Factory Droid command wrapper package.
+      node_packages_install_puppeteer:
+        type: bool
+        default: false
+        description: Install the C(puppeteer) package and its browser assets.
+      node_packages_install_acp_extension_codex:
+        type: bool
+        default: false
+        description:
+          - Install the Linux x86_64 Codex ACP extension package. It is skipped
+            on other systems and architectures.
+      node_packages_install_lody:
+        type: bool
+        default: false
+        description: Install the C(lody) package.
+      node_packages_agent_browser_version:
+        type: str
+        default: "0.34.0"
+        description: The release installed for the C(agent-browser) package.
+      node_packages_extra_bun_packages:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Further global packages installed in the same Bun run as the
+            built-in set, after it. The role adds none of its own.
+        options:
+          name:
+            type: str
+            required: true
+            description: The package name.
+          version:
+            type: str
+            description: Exact version to install; exclusive with C(spec).
+          spec:
+            type: str
+            description: Explicit package specifier, such as a pinned Git source.
+          trust_postinstall:
+            type: bool
+            description: Run C(bun pm trust) for the package after installing it.
+          trust_postinstall_reason:
+            type: str
+            description: Why the post-install script is trusted.
+          enabled:
+            type: bool
+            description: Whether the entry is managed; an entry that is off is skipped.
+      node_packages_bun_version:
+        type: str
+        default: "1.4.2"
+        description:
+          - The pinned bun release. Bump it deliberately and refresh
+            C(node_packages_bun_checksums) from the release's
+            C(SHASUMS256.txt). An older installed bun is upgraded; a newer one
+            is left alone.
+      node_packages_bun_arch_map:
+        type: dict
+        default:
+          x86_64: x64
+          aarch64: aarch64
+        description: Maps the host architecture to bun's release asset name.
+      node_packages_bun_arch:
+        type: str
+        description:
+          - The bun asset architecture for this host, empty when the host
+            architecture has no pinned build.
+          - Looked up in C(node_packages_bun_arch_map).
+      node_packages_bun_checksums:
+        type: dict
+        default:
+          x64: "sha256:36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913"
+          aarch64: "sha256:54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7"
+        description:
+          - Checksums of the pinned bun archives, keyed by asset architecture.
+            Committing the digests pins authenticity, not only integrity.
+      node_packages_bun_checksum:
+        type: str
+        description:
+          - The checksum for this host's bun archive, empty when none is
+            pinned.
+          - Looked up in C(node_packages_bun_checksums).
+      node_packages_bun_download_url:
+        type: str
+        description:
+          - The bun archive URL.
+          - Defaults to the upstream GitHub release asset for the pinned
+            version and this host's architecture.
+      node_packages_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      node_packages_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      node_packages_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.

@@ -1,0 +1,414 @@
+---
+- name: Verify the guildmaster role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Read the installed package
+      ansible.builtin.command:
+        argv: [rpm, -q, --queryformat, '%{VERSION}-%{RELEASE}', guildmaster]
+      register: guildmaster_verify_package
+      changed_when: false
+
+    - name: Read the capacity setting
+      ansible.builtin.slurp:
+        src: /etc/sysconfig/guildmaster
+      register: guildmaster_verify_sysconfig
+
+    - name: Read the client's groups
+      ansible.builtin.command:
+        argv: [id, -nG, builder]
+      register: guildmaster_verify_groups
+      changed_when: false
+
+    - name: Read whether the service is enabled
+      ansible.builtin.command:
+        argv: [systemctl, is-enabled, guildmaster.service]
+      register: guildmaster_verify_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Require the pinned package, capacity and client
+      ansible.builtin.assert:
+        that:
+          - guildmaster_verify_package.stdout == '0.1^20251202git463382b-1.el10'
+          - >-
+            'GUILDMASTER_OPTS="--tokens=3"'
+            in (guildmaster_verify_sysconfig.content | b64decode)
+          - "'guild' in guildmaster_verify_groups.stdout.split()"
+          - "'guildmaster' not in guildmaster_verify_groups.stdout.split()"
+          - guildmaster_verify_enabled.stdout == 'disabled'
+        fail_msg: >-
+          package {{ guildmaster_verify_package.stdout }}, groups
+          {{ guildmaster_verify_groups.stdout }}, unit
+          {{ guildmaster_verify_enabled.stdout }}
+
+    # Rootless containers share the host kernel; module metadata can become
+    # available after package installation even though CUSE cannot be exposed.
+    # Control this negative case without changing any real kernel/module state.
+    - name: Create an unavailable-module probe directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: guildmaster-modules-missing-
+      register: guildmaster_verify_probe_directory
+
+    - name: Install the container-owned missing-module probe
+      ansible.builtin.copy:
+        dest: "{{ guildmaster_verify_probe_directory.path }}/modinfo"
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          exit 1
+
+    - name: Try to activate a pool without CUSE
+      block:
+        - name: Converge with activation
+          ansible.builtin.include_role:
+            name: df12.buildlimits.guildmaster
+            apply:
+              environment:
+                PATH: "{{ guildmaster_verify_probe_directory.path }}:{{ ansible_env.PATH }}"
+          vars:
+            guildmaster_tokens: 3
+            guildmaster_activate: true
+            guildmaster_manage_kernel_modules: false
+
+        - name: Record an activation that should have been refused
+          ansible.builtin.set_fact:
+            guildmaster_verify_activated: true
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            guildmaster_verify_refusal: "{{ ansible_failed_result.msg | default('') }}"
+      always:
+        - name: Remove the container-owned missing-module probe
+          ansible.builtin.file:
+            path: "{{ guildmaster_verify_probe_directory.path }}"
+            state: absent
+
+    - name: Require activation to refuse without the cuse module
+      ansible.builtin.assert:
+        that:
+          - not (guildmaster_verify_activated | default(false))
+          - "'no cuse module' in guildmaster_verify_refusal"
+          - "'Operator action' in guildmaster_verify_refusal"
+        fail_msg: "{{ guildmaster_verify_refusal | default('activation was not refused') }}"
+
+    # Rootless Podman cannot run a real pool, so these cases carry no CUSE or
+    # device evidence. They run the production verifier against simulated,
+    # read-only command doubles to prove the decisions it makes from a
+    # retained start-up line, a mismatched one, an absent one and a failed
+    # query. The doubles refuse every other command, so a case that reaches
+    # for a real service or journal fails rather than reporting success.
+    - name: Run the verifier against simulated verification evidence
+      block:
+        - name: Create a simulated-evidence directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: guildmaster-simulated-evidence-
+          register: guildmaster_simulated_evidence
+
+        # The verifier reads /proc/<MainPID>/cmdline, so the simulation needs
+        # real processes whose argument vectors carry the capacity under test.
+        # They only sleep, and are stopped again below.
+        - name: Start idle processes that stand in for the daemon
+          ansible.builtin.shell:
+            cmd: >-
+              setsid nohup python3 -c 'import time; time.sleep(600)'
+              {{ item.value }} </dev/null >/dev/null 2>&1 & echo $!
+          loop: "{{ guildmaster_simulated_daemons_spec | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          vars:
+            guildmaster_simulated_daemons_spec:
+              tokens3: '--tokens=3'
+              tokens2: '--tokens 2'
+              bare: ''
+          register: guildmaster_simulated_started
+          changed_when: false
+
+        - name: Record the stand-in processes' identifiers
+          ansible.builtin.set_fact:
+            guildmaster_simulated_pids: >-
+              {{ dict(guildmaster_simulated_started.results
+                      | map(attribute='item.key')
+                      | zip(guildmaster_simulated_started.results
+                            | map(attribute='stdout')
+                            | map('trim'))) }}
+
+        - name: Install the simulated command doubles
+          ansible.builtin.copy:
+            dest: "{{ guildmaster_simulated_evidence.path }}/{{ item }}"
+            mode: '0755'
+            content: |
+              #!/usr/bin/python3
+              import json
+              import pathlib
+              import sys
+
+              root = pathlib.Path("{{ guildmaster_simulated_evidence.path }}")
+              name = pathlib.Path(sys.argv[0]).name
+              arguments = sys.argv[1:]
+              with (root / "commands.jsonl").open("a", encoding="utf-8") as stream:
+                  stream.write(json.dumps([name, *arguments]) + "\n")
+              scenario = json.loads((root / "scenarios.json").read_text())
+              if name == "journalctl":
+                  filters = [
+                      item
+                      for item in arguments
+                      if item.startswith("_SYSTEMD_INVOCATION_ID=")
+                  ]
+                  if "--system" not in arguments or len(filters) != 1:
+                      sys.exit("refuses an unexpected journal query: " + repr(arguments))
+                  if scenario.get("journal_rc"):
+                      sys.stderr.write("simulated journal failure\n")
+                      sys.exit(scenario["journal_rc"])
+                  sys.stdout.write(scenario["journal"])
+                  sys.exit(0)
+              if arguments[:1] != ["show"]:
+                  sys.exit("refuses a service mutation: " + repr(arguments))
+              sys.stdout.write(
+                  "ActiveState=active\nSubState=running\nResult=success\n"
+                  "ExecMainStatus=0\nMainPID=" + str(scenario["main_pid"]) + "\n"
+                  "InvocationID=simulated0invocation\n"
+              )
+              sys.exit(0)
+          loop:
+            - systemctl
+            - journalctl
+
+        - name: Write the retained matching-capacity scenario
+          ansible.builtin.copy:
+            dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
+            mode: '0600'
+            content: |
+              {"journal": "token pool capacity 3\n", "journal_rc": 0, "main_pid": {{ guildmaster_simulated_pids.tokens3 }} }
+
+        - name: Verify a retained matching capacity
+          ansible.builtin.include_role:
+            name: df12.buildlimits.guildmaster
+            tasks_from: verify.yml
+            apply:
+              environment:
+                # A fixed, non-shell path keeps the doubles reachable by
+                # the module's own `systemctl` and `journalctl` lookup while
+                # excluding the controller's, so a missing double cannot fall
+                # through to a real command.
+                PATH: "{{ guildmaster_simulated_evidence.path }}:/usr/bin:/bin"
+          vars:
+            guildmaster_tokens: 3
+            guildmaster_start_timeout: 0
+
+        - name: Write the disagreeing-journal scenario
+          ansible.builtin.copy:
+            dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
+            mode: '0600'
+            content: |
+              {"journal": "token pool capacity 2\n", "journal_rc": 0, "main_pid": {{ guildmaster_simulated_pids.tokens3 }} }
+
+        - name: Try to verify a journal that disagrees with the command line
+          block:
+            - name: Verify a journal that disagrees with the command line
+              ansible.builtin.include_role:
+                name: df12.buildlimits.guildmaster
+                tasks_from: verify.yml
+                apply:
+                  environment:
+                    # A fixed, non-shell path keeps the doubles reachable while
+                    # excluding the controller PATH, so a missing double cannot
+                    # fall through to a real command.
+                    PATH: "{{ guildmaster_simulated_evidence.path }}:/usr/bin:/bin"
+              vars:
+                guildmaster_tokens: 3
+                guildmaster_start_timeout: 0
+
+            - name: Record a disagreement that should have been refused
+              ansible.builtin.set_fact:
+                guildmaster_simulated_mismatch_accepted: true
+          rescue:
+            - name: Record the disagreement refusal
+              ansible.builtin.set_fact:
+                guildmaster_simulated_mismatch_task: >-
+                  {{ ansible_failed_task.name | default('') }}
+                guildmaster_simulated_mismatch: >-
+                  {{ ansible_failed_result.msg | default('') }}
+
+        - name: Require a disagreeing journal to fail at the agreement assertion
+          ansible.builtin.assert:
+            that:
+              - not (guildmaster_simulated_mismatch_accepted | default(false))
+              - >-
+                guildmaster_simulated_mismatch_task
+                == 'Require a retained journal line to agree with the command line'
+              - "'logged capacity 2' in guildmaster_simulated_mismatch"
+              - "'names 3' in guildmaster_simulated_mismatch"
+              - "'invocation simulated0invocation' in guildmaster_simulated_mismatch"
+            fail_msg: >-
+              {{ guildmaster_simulated_mismatch | default('the mismatch was accepted') }}
+
+        # The 5 December 2026 failure: a long-running pool whose start-up line
+        # has rotated out of a readable journal must still verify, from the
+        # `--tokens` value in its own command line.
+        - name: Verify a pool whose start-up line has rotated away
+          ansible.builtin.include_tasks: tasks/simulated_verification.yml
+          vars:
+            guildmaster_case_journal: "client 9 connected\n"
+            guildmaster_case_pid: "{{ guildmaster_simulated_pids.tokens3 }}"
+            guildmaster_case_timeout: 1
+
+        - name: Require a rotated journal line not to stop verification
+          ansible.builtin.assert:
+            that:
+              - guildmaster_case_outcome.accepted
+            fail_msg: >-
+              a rotated start-up line stopped verification:
+              {{ guildmaster_case_outcome }}
+
+        - name: Verify a pool started with another capacity than configured
+          ansible.builtin.include_tasks: tasks/simulated_verification.yml
+          vars:
+            guildmaster_case_journal: "token pool capacity 2\n"
+            guildmaster_case_pid: "{{ guildmaster_simulated_pids.tokens2 }}"
+            guildmaster_case_timeout: 0
+
+        - name: Require a configuration mismatch to fail at the capacity assertion
+          ansible.builtin.assert:
+            that:
+              - not guildmaster_case_outcome.accepted
+              - guildmaster_case_outcome.task == 'Require the configured capacity'
+              - "'started with capacity 2, not 3' in guildmaster_case_outcome.msg"
+            fail_msg: "{{ guildmaster_case_outcome | to_json }}"
+
+        - name: Verify a pool started without --tokens
+          ansible.builtin.include_tasks: tasks/simulated_verification.yml
+          vars:
+            # The journal holds the configured line, so only the command line
+            # can refuse this pool.
+            guildmaster_case_journal: "token pool capacity 3\n"
+            guildmaster_case_pid: "{{ guildmaster_simulated_pids.bare }}"
+            guildmaster_case_timeout: 1
+
+        - name: Require a missing --tokens option to fail closed
+          ansible.builtin.assert:
+            that:
+              - not guildmaster_case_outcome.accepted
+              - >-
+                guildmaster_case_outcome.task
+                == 'Fail when the argument vector establishes no capacity'
+              - "'no --tokens option' in guildmaster_case_outcome.msg"
+              - "'configured, not observed' in guildmaster_case_outcome.msg"
+              - "'drain at a quiet point' in guildmaster_case_outcome.msg"
+            fail_msg: "{{ guildmaster_case_outcome | to_json }}"
+
+        - name: Write the failed-journal-query scenario
+          ansible.builtin.copy:
+            dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
+            mode: '0600'
+            content: |
+              {"journal": "", "journal_rc": 1, "main_pid": {{ guildmaster_simulated_pids.tokens3 }} }
+
+        - name: Try to verify with a failing journal query
+          block:
+            - name: Verify with a failing journal query
+              ansible.builtin.include_role:
+                name: df12.buildlimits.guildmaster
+                tasks_from: verify.yml
+                apply:
+                  environment:
+                    # A fixed, non-shell path keeps the doubles reachable while
+                    # excluding the controller PATH, so a missing double cannot
+                    # fall through to a real command.
+                    PATH: "{{ guildmaster_simulated_evidence.path }}:/usr/bin:/bin"
+              vars:
+                guildmaster_tokens: 3
+                guildmaster_start_timeout: 0
+
+            - name: Record a query failure that should have been reported
+              ansible.builtin.set_fact:
+                guildmaster_simulated_query_accepted: true
+          rescue:
+            - name: Record the query failure
+              ansible.builtin.set_fact:
+                guildmaster_simulated_query_task: >-
+                  {{ ansible_failed_task.name | default('') }}
+                guildmaster_simulated_query: >-
+                  {{ ansible_failed_result.msg | default('') }}
+
+        - name: Require a failed query to keep its own message
+          ansible.builtin.assert:
+            that:
+              - not (guildmaster_simulated_query_accepted | default(false))
+              - >-
+                'Fail with the module' in guildmaster_simulated_query_task
+              - "'simulated journal failure' in guildmaster_simulated_query"
+            fail_msg: >-
+              {{ guildmaster_simulated_query | default('the query failure was accepted') }}
+
+        - name: Read the simulated command log
+          ansible.builtin.slurp:
+            src: "{{ guildmaster_simulated_evidence.path }}/commands.jsonl"
+          register: guildmaster_simulated_log
+
+        - name: Record the simulated command log
+          ansible.builtin.set_fact:
+            guildmaster_simulated_commands: "{{ guildmaster_simulated_log.content | b64decode }}"
+
+        - name: Require the simulation to have issued only read-only queries
+          ansible.builtin.assert:
+            that:
+              - guildmaster_simulated_commands is search('"show"')
+              - >-
+                guildmaster_simulated_commands
+                is search('_SYSTEMD_INVOCATION_ID=simulated0invocation')
+              - guildmaster_simulated_commands is not search('is-enabled')
+              - guildmaster_simulated_commands is not search('"start"')
+              - guildmaster_simulated_commands is not search('"stop"')
+              - guildmaster_simulated_commands is not search('"restart"')
+            fail_msg: >-
+              the simulated evidence ran an unexpected command:
+              {{ guildmaster_simulated_commands }}
+      always:
+        # Stop only the processes this block started, by identifier.
+        - name: Stop the stand-in daemon processes
+          when: guildmaster_simulated_pids is defined
+          ansible.builtin.command:
+            argv: [kill, "{{ item }}"]
+          loop: "{{ guildmaster_simulated_pids.values() | list }}"
+          changed_when: false
+          failed_when: false
+
+        - name: Remove the simulated-evidence directory
+          when: guildmaster_simulated_evidence is defined
+          ansible.builtin.file:
+            path: "{{ guildmaster_simulated_evidence.path }}"
+            state: absent
+
+    - name: Try to install a package whose checksum does not match
+      block:
+        - name: Converge with a wrong checksum
+          ansible.builtin.include_role:
+            name: df12.buildlimits.guildmaster
+          vars:
+            guildmaster_activate: false
+            guildmaster_download_dir: /var/cache/guildmaster-rpm-mismatch
+            guildmaster_packages:
+              el10:
+                file: guildmaster-0.1.20251202git463382b-1.el10.x86_64.rpm
+                sha256: "{{ '0' * 64 }}"
+
+        - name: Record an installation that should have been refused
+          ansible.builtin.set_fact:
+            guildmaster_verify_mismatch_installed: true
+      rescue:
+        - name: Record the checksum refusal
+          ansible.builtin.set_fact:
+            guildmaster_verify_mismatch: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Require a checksum mismatch to stop the installation
+      ansible.builtin.assert:
+        that:
+          - not (guildmaster_verify_mismatch_installed | default(false))
+          - "'checksum' in (guildmaster_verify_mismatch | lower)"
+        fail_msg: "{{ guildmaster_verify_mismatch | default('the mismatch was not refused') }}"

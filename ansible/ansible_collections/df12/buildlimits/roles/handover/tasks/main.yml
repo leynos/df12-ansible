@@ -1,0 +1,141 @@
+---
+# environment.d drops an empty value as invalid syntax and cannot hold a
+# newline, so such values are refused before anything changes.
+- name: Refuse environment values that environment.d cannot carry
+  ansible.builtin.assert:
+    that:
+      - item.value | string | length > 0
+      - "'\\n' not in item.value | string"
+    fail_msg: >-
+      {{ item.key }} must be a non-empty, single-line value to be written to
+      an environment.d file.
+    quiet: true
+  loop: "{{ handover_environment | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - handover_state == 'present'
+    - handover_environment_files | selectattr('format', 'equalto', 'environment_d') | list | length > 0
+
+- name: Plan the handover
+  df12.buildlimits.compiler_wrappers:
+    state: "{{ handover_state }}"
+    record: "{{ handover_record }}"
+    settings: "{{ handover_settings }}"
+  register: handover_plan
+
+- name: Apply the planned edits
+  ansible.builtin.include_tasks: apply.yml
+  vars:
+    handover_changes: "{{ handover_plan.changes }}"
+
+# Present runs also need a finishing pass when an omitted setting is restored.
+- name: Finish retiring settings removed from the managed list
+  df12.buildlimits.compiler_wrappers:
+    state: "{{ handover_state }}"
+    record: "{{ handover_record }}"
+    settings: "{{ handover_settings }}"
+  when:
+    - handover_state == 'present'
+    - not handover_plan.complete
+    - not ansible_check_mode
+
+# Giving back needs a second pass: the record goes only once nothing it
+# describes is still displaced.
+- name: Finish giving the settings back
+  df12.buildlimits.compiler_wrappers:
+    state: absent
+    record: "{{ handover_record }}"
+  when:
+    - handover_state == 'absent'
+    - not handover_plan.complete
+    - not ansible_check_mode
+
+- name: Create the environment files' directories
+  ansible.builtin.file:
+    path: "{{ item.path | dirname }}"
+    state: directory
+    mode: '0755'
+  loop: "{{ handover_environment_files }}"
+  loop_control:
+    label: "{{ item.path | dirname }}"
+  when: handover_state == 'present'
+
+# A failed reload must not be forgotten: the next run writes no file, so the
+# obligation is recorded before an environment.d file changes, and a failure
+# while writing or reloading leaves it in place for the next run.
+- name: Look at the environment.d files before changing them
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    checksum_algorithm: sha1
+  loop: "{{ handover_environment_files | selectattr('format', 'equalto', 'environment_d') | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: handover_environment_d_before
+
+- name: Create the reload marker's directory
+  ansible.builtin.file:
+    path: "{{ handover_reload_marker | dirname }}"
+    state: directory
+    mode: '0755'
+  when: handover_environment_d_will_change | bool
+
+- name: Record that the user manager needs a reload
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ handover_reload_marker }}"
+    force: false
+    mode: '0644'
+  when: handover_environment_d_will_change | bool
+
+- name: Write the role-owned environment files
+  ansible.builtin.template:
+    src: environment.j2
+    dest: "{{ item.path }}"
+    mode: '0644'
+  loop: "{{ handover_environment_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: handover_state == 'present'
+  register: handover_environment_written
+
+- name: Remove the role-owned environment files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ handover_environment_files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: handover_state == 'absent'
+  register: handover_environment_removed
+
+# The user manager reads environment.d only when it reloads, and passes the
+# result only to processes it starts afterwards, so launchers still need a
+# restart to pick up the change. The marker written above keeps that
+# obligation across a failed reload; only a successful reload removes it.
+- name: Look for a reload still owed by an earlier run
+  ansible.builtin.stat:
+    path: "{{ handover_reload_marker }}"
+  register: handover_reload_owed
+
+- name: Read the owner's user id for the user manager
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: handover_uid
+  changed_when: false
+  check_mode: false
+  when: handover_reload_pending | bool
+
+- name: Reload the user manager after an environment.d change
+  ansible.builtin.command:
+    argv: ["{{ handover_systemctl }}", --user, daemon-reload]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ handover_uid.stdout }}"
+  changed_when: true
+  when: handover_reload_pending | bool
+
+- name: Clear the reload marker once the reload has succeeded
+  ansible.builtin.file:
+    path: "{{ handover_reload_marker }}"
+    state: absent
+  when: handover_reload_pending | bool

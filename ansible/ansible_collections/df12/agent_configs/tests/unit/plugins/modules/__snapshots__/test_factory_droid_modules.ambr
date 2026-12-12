@@ -1,0 +1,56 @@
+# serializer version: 1
+# name: test_factory_droid_model_manages_custom_model_list
+  dict({
+    'changed': True,
+    'custom_model': dict({
+      'apiKey': 'REDACTED',
+      'baseUrl': '<URL:baseUrl|https|api.deepseek.com|anthropic>',
+      'displayName': 'DeepSeek V4 Pro',
+      'maxOutputTokens': 8192,
+      'model': 'deepseek-v4-pro',
+      'noImageSupport': True,
+      'provider': 'anthropic',
+    }),
+    'model': 'deepseek-v4-pro',
+    'path': '<TMP:settings.json>',
+  })
+# ---
+# name: test_factory_droid_model_manages_custom_model_list.1
+  dict({
+    'changed': False,
+    'custom_model': dict({
+      'apiKey': 'REDACTED',
+      'baseUrl': '<URL:baseUrl|https|api.deepseek.com|anthropic>',
+      'displayName': 'DeepSeek V4 Pro',
+      'maxOutputTokens': 8192,
+      'model': 'deepseek-v4-pro',
+      'noImageSupport': True,
+      'provider': 'anthropic',
+    }),
+    'model': 'deepseek-v4-pro',
+    'path': '<TMP:settings.json>',
+  })
+# ---
+# name: test_factory_droid_model_manages_custom_model_list.2
+  dict({
+    'changed': True,
+    'custom_model': dict({
+      'apiKey': 'REDACTED',
+      'baseUrl': '<URL:baseUrl|https|api.deepseek.com|anthropic>',
+      'displayName': 'DeepSeek V4 Pro Updated',
+      'maxOutputTokens': 16384,
+      'model': 'deepseek-v4-pro',
+      'noImageSupport': True,
+      'provider': 'anthropic',
+    }),
+    'model': 'deepseek-v4-pro',
+    'path': '<TMP:settings.json>',
+  })
+# ---
+# name: test_factory_droid_model_manages_custom_model_list.3
+  dict({
+    'changed': True,
+    'model': 'deepseek-v4-pro',
+    'path': '<TMP:settings.json>',
+  })
+# ---

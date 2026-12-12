@@ -1,0 +1,109 @@
+---
+- name: Check whether the user-scoped cargo binary exists
+  ansible.builtin.stat:
+    path: "{{ rustup_cargo_home }}/.cargo/bin/cargo"
+    follow: true
+  register: rustup_cargo_exists
+
+- name: Report cargo detection result
+  ansible.builtin.debug:
+    msg: >-
+      cargo detection: path={{ rustup_cargo_home }}/.cargo/bin/cargo
+      exists={{ rustup_cargo_exists.stat.exists }}
+      isreg={{ rustup_cargo_exists.stat.isreg | default(false) }}
+      executable={{ rustup_cargo_exists.stat.executable | default(false) }}
+    verbosity: 1
+
+- name: Install rustup from a pinned, checksummed rustup-init
+  when:
+    - not ansible_check_mode
+    - >-
+      not (rustup_cargo_exists.stat.exists | default(false) and
+      rustup_cargo_exists.stat.isreg | default(false) and
+      rustup_cargo_exists.stat.executable | default(false))
+  block:
+    - name: Assert a pinned rustup-init build exists for this architecture
+      ansible.builtin.assert:
+        that:
+          - rustup_init_target | length > 0
+          - rustup_init_checksum | length > 0
+        fail_msg: >-
+          No pinned rustup-init build or checksum for architecture
+          '{{ ansible_architecture }}'. Add it to rustup_init_target_map and
+          rustup_init_checksums in the rustup role defaults.
+
+    # rustup-init is a multi-call binary: it picks its mode from the file stem
+    # of argv[0]. ansible.builtin.tempfile prefixes names with "ansible.", so a
+    # state=file tempfile yields e.g. /tmp/ansible.XXXXrustup-init whose stem is
+    # "ansible" -> rustup-init treats it as an unknown toolchain proxy and exits
+    # 1. Download into a temp directory under the exact name "rustup-init" so the
+    # stem is "rustup-init" and the installer actually runs.
+    - name: Create a temporary directory for rustup-init
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: rustup
+      register: rustup_installer_dir
+
+    - name: Download and verify the pinned rustup-init
+      ansible.builtin.get_url:
+        url: "{{ rustup_init_download_url }}"
+        dest: "{{ rustup_installer_dir.path }}/rustup-init"
+        checksum: "{{ rustup_init_checksum }}"
+        mode: '0755'
+        timeout: "{{ rustup_download_timeout }}"
+      register: rustup_init_download_result
+      until: rustup_init_download_result is succeeded
+      retries: "{{ rustup_download_retries }}"
+      delay: "{{ rustup_download_delay }}"
+
+    - name: Run rustup-init
+      ansible.builtin.command:
+        cmd: "{{ rustup_installer_dir.path }}/rustup-init -y"
+      # Pin the toolchain location to rustup_cargo_home so the install lands
+      # exactly where detection stats for it; without this rustup-init would
+      # follow the process $HOME and diverge from the configured cargo home.
+      environment:
+        HOME: "{{ rustup_cargo_home }}"
+        CARGO_HOME: "{{ rustup_cargo_home }}/.cargo"
+        RUSTUP_HOME: "{{ rustup_cargo_home }}/.rustup"
+      changed_when: true
+      register: rustup_init_run_result
+  rescue:
+    - name: Report rustup-init installation failure
+      ansible.builtin.debug:
+        msg: >-
+          rustup install failed.
+          download={{ rustup_init_download_result.status_code | default('not attempted') }}
+          dest={{ rustup_installer_dir.path | default('not created') }}/rustup-init
+          rc={{ rustup_init_run_result.rc | default('not attempted') }}
+          stderr={{ rustup_init_run_result.stderr | default('') }}
+
+    - name: Re-raise the installation failure
+      ansible.builtin.fail:
+        msg: >-
+          rustup-init failed; see above debug output for details.
+  always:
+    - name: Remove the rustup-init download directory
+      ansible.builtin.file:
+        path: "{{ rustup_installer_dir.path }}"
+        state: absent
+      when:
+        - rustup_installer_dir is defined
+        - rustup_installer_dir.path is defined
+
+- name: Report rustup installation outcome
+  ansible.builtin.debug:
+    msg: >-
+      rustup install: {{ 'skipped (cargo already present)'
+      if (
+        rustup_cargo_exists.stat.exists | default(false)
+        and rustup_cargo_exists.stat.isreg | default(false)
+        and rustup_cargo_exists.stat.executable | default(false)
+      ) else ('would install (check mode)' if ansible_check_mode else 'completed') }}
+    verbosity: 1
+  changed_when: >-
+    ansible_check_mode and not (
+      rustup_cargo_exists.stat.exists | default(false)
+      and rustup_cargo_exists.stat.isreg | default(false)
+      and rustup_cargo_exists.stat.executable | default(false)
+    )

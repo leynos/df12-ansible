@@ -1,0 +1,94 @@
+#!`@PYTHON`@
+import fcntl
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+state_path = Path(os.environ["FAKE_STATE"])
+lock_path = state_path.with_suffix(".lock")
+target = sys.argv[-1]
+is_active = False
+
+
+def update(mutator):
+    # A signal handled while this process holds the lock re-enters ``update``
+    # and blocks on the lock it already owns, which hangs the run for ever. The
+    # termination signals therefore stay blocked until the lock is released, so
+    # any pending signal is delivered at the unblock below instead.
+    blocked = signal.pthread_sigmask(
+        signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT}
+    )
+    try:
+        with lock_path.open("a+", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            mutator(state)
+            # Replace the state file atomically: the test polls it without
+            # taking the lock, so a truncate-then-write would expose an empty
+            # file.
+            temporary = state_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(temporary, state_path)
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+
+
+def started(state):
+    global is_active
+    state["active"] += 1
+    state["maximum"] = max(state["maximum"], state["active"])
+    state["started"].append(target)
+    state["suffixes"].append(os.environ["MOLECULE_INSTANCE_SUFFIX"])
+    state["suffix_by_target"][target] = os.environ["MOLECULE_INSTANCE_SUFFIX"]
+    # Flagged inside the same locked mutation as the increment, so the pair
+    # cannot disagree however the interrupt arrives.
+    is_active = True
+
+
+def stopped(state):
+    # An interrupt delivered before this worker recorded itself must not
+    # decrement a count it never incremented.
+    if not is_active:
+        return
+    state["active"] -= 1
+    state["finished"].append(target)
+
+
+def cleaned(state):
+    state["cleaned"].append(target)
+    state["cleanup_suffixes"].append(os.environ["MOLECULE_INSTANCE_SUFFIX"])
+    state["cleanup_suffix_by_target"][target] = os.environ["MOLECULE_INSTANCE_SUFFIX"]
+
+
+def interrupted(_signum, _frame):
+    update(lambda state: state["signalled"].append(target))
+    raise SystemExit(143)
+
+
+signal.signal(signal.SIGTERM, interrupted)
+signal.signal(signal.SIGINT, interrupted)
+if target.startswith("molecule-cleanup-"):
+    update(cleaned)
+    print(f"cleanup evidence for {target}")
+    raise SystemExit(0)
+try:
+    # Recording the start inside the guard keeps the pair balanced when the
+    # interrupt arrives while this call is still returning: ``update`` restores
+    # the signal mask in its own ``finally``, so a blocked signal is delivered
+    # there, and the handler's ``SystemExit`` then unwinds out of
+    # ``update(started)``. From outside the guard that escape skipped
+    # ``stopped`` and left a finished worker counted as active.
+    update(started)
+    delay = float(os.environ.get("FAKE_DELAY", "0.15"))
+    if target == os.environ.get("FAKE_FAIL_TARGET"):
+        delay = float(os.environ.get("FAKE_FAIL_DELAY", "0.03"))
+    time.sleep(delay)
+    print(f"evidence for {target}")
+    if target == os.environ.get("FAKE_FAIL_TARGET"):
+        raise SystemExit(7)
+finally:
+    update(stopped)

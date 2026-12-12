@@ -1,0 +1,317 @@
+# Lody daemon systemd user service
+- name: Capture Lody auth token availability
+  ansible.builtin.set_fact:
+    agent_tools_lody_auth_token_available: >-
+      {{
+        (agent_tools_lody_auth_token | default('', true) | string | length) > 0
+      }}
+  changed_when: false
+
+- name: Report Lody daemon service decision
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody daemon: host={{ inventory_hostname }}
+      service=lody-daemon.service
+      enabled={{ agent_tools_enable_lody | bool }}
+      token_available={{ agent_tools_lody_auth_token_available | string | lower }}
+      action={% if not (agent_tools_enable_lody | bool) %}stop disabled service{%
+        elif agent_tools_lody_auth_token_available
+      %}manage enabled service{% else %}skip enabled service without token{% endif %}
+
+- name: Manage Lody daemon user service
+  when:
+    - agent_tools_enable_lody | bool
+    - agent_tools_lody_auth_token_available
+  block:
+    # Lody's data directory is a bind mount from the shared storage root when
+    # shared storage is enabled. If the mount is missing, the daemon would
+    # happily write a *second*, divergent data directory underneath the empty
+    # mount point, and the owner's real sessions would see a different Lody.
+    # The guard lives in the unit rather than in this play so it also protects
+    # a manual `systemctl --user start` after a failed boot.
+    #
+    # `AssertPathIsMountPoint=` is checked only when the unit is started, and
+    # `RequiresMountsFor=` only adds start ordering. Neither notices a mount
+    # that goes away underneath a *running* daemon - an interrupted `umount`,
+    # a lazy unmount, or a storage parent that failed and was unmounted - so
+    # the drop-in also stops the service when the mount unit goes inactive.
+    #
+    # `BindsTo=` does that, but it needs the mount unit's escaped name spelled
+    # out: a `%h` specifier is not expanded in a dependency directive (probed
+    # on systemd 257: the resolved property stayed empty and the daemon ran on
+    # after the unmount). `systemd-escape` produces that name, and it is the
+    # same escaping systemd itself applies when it names a mount's unit, so it
+    # agrees with the generator unit even on a home path that needs escaping.
+    # The `After=` is what makes it deterministic: without it the daemon could
+    # start while the mount unit is still activating, then be stopped by the
+    # binding the moment the mount settles.
+    - name: Derive the escaped name of the owner's Lody mount unit
+      ansible.builtin.command:
+        argv:
+          - systemd-escape
+          - --path
+          - --suffix=mount
+          - "{{ ansible_env.HOME }}/.lody"
+      register: agent_tools_lody_mount_unit_name
+      changed_when: false
+      check_mode: false
+      when: agent_tools_lody_shared_storage_enabled | bool
+
+    - name: Create the Lody daemon drop-in directory
+      ansible.builtin.file:
+        path: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d
+        state: directory
+        mode: '0755'
+      register: agent_tools_lody_daemon_dropin_dir
+
+    - name: Install the Lody shared-storage mount guard
+      ansible.builtin.copy:
+        dest: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d/zz-agent-tools-storage.conf
+        content: |
+          # Managed by the agent_tools role. Kept separate from the task-limit
+          # drop-in so either can be removed without disturbing the other.
+          [Unit]
+          RequiresMountsFor=%h/.lody
+          BindsTo={{ agent_tools_lody_mount_unit_name.stdout }}
+          After={{ agent_tools_lody_mount_unit_name.stdout }}
+          AssertPathIsMountPoint=%h/.lody
+        mode: '0644'
+      register: agent_tools_lody_storage_guard_install
+      # Like the task-limit drop-in: a dry run cannot write into a directory it
+      # only reports as created.
+      when:
+        - agent_tools_lody_shared_storage_enabled | bool
+        - >-
+          not (ansible_check_mode and
+          (agent_tools_lody_daemon_dropin_dir.changed | default(false)))
+
+    - name: Remove the Lody shared-storage mount guard
+      ansible.builtin.file:
+        path: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d/zz-agent-tools-storage.conf
+        state: absent
+      register: agent_tools_lody_storage_guard_remove
+      when: not (agent_tools_lody_shared_storage_enabled | bool)
+
+    - name: Verify Lody daemon task limit
+      ansible.builtin.assert:
+        that:
+          - >-
+            (agent_tools_lody_daemon_tasks_max | string) == ''
+            or (agent_tools_lody_daemon_tasks_max | string) == 'infinity'
+            or (agent_tools_lody_daemon_tasks_max | string)
+            is regex('[1-9][0-9]*', match_type='fullmatch')
+        fail_msg: >-
+          [lody-daemon-invalid-tasks-max] agent_tools_lody_daemon_tasks_max must
+          be a positive integer, 'infinity', or an empty string; got
+          {{ agent_tools_lody_daemon_tasks_max }}.
+
+    # The unit runs Lody's own supervisor, `lody daemon-runner`, rather than
+    # `lody start`. Lody 0.118 made the worker drain active turns and exit for
+    # a restart when its Loro WebAssembly live heap stays over the hard 512 MiB
+    # budget (LodyAI/Lody#3570, #3571), but only when a supervisor started it:
+    # an unsupervised worker stays up and fails every append and sync. The
+    # runner stays in the foreground, so `Type=simple` still fits. It takes
+    # Lody's host lease and PID file, starts the worker with the supervision
+    # environment and a V8 heap cap, and respawns it with backoff. systemd's
+    # `Restart=on-failure` covers only the runner itself: it exits non-zero
+    # when it gives up (ten failures in five minutes or two out-of-memory exits
+    # in thirty), and exits zero for an intended stop such as `lody daemon
+    # stop`, which should keep the unit down. A stop sends SIGTERM to the whole
+    # control group; the runner drains the worker for up to 30s and force-kills
+    # it after a further 5s, so systemd's 90s stop timeout is stated here
+    # rather than inherited. On Linux the runner skips Lody's npm to managed
+    # binary migration while its cgroup leaf ends in `.service`.
+    - name: Install Lody daemon systemd user service
+      ansible.builtin.copy:
+        dest: "{{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service"
+        content: |
+          [Unit]
+          Description=Lody Daemon (Remote Access)
+          After=network.target
+
+          [Service]
+          Type=simple
+          ExecStart=%h/.bun/bin/lody daemon-runner
+          TimeoutStopSec=90
+          Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:%h/go/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin
+          Restart=on-failure
+          StandardOutput=journal
+          StandardError=journal
+          RestartSec=5
+
+          [Install]
+          WantedBy=default.target
+        mode: '0644'
+      register: agent_tools_lody_daemon_unit
+
+    - name: Install Lody daemon task-limit drop-in
+      ansible.builtin.copy:
+        dest: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d/zz-agent-tools-tasks-max.conf
+        content: |
+          # Managed by the agent_tools role. Its zz- name makes this assignment
+          # sort after override.conf; configure it with
+          # agent_tools_lody_daemon_tasks_max instead of editing this file.
+          [Service]
+          TasksMax={{ agent_tools_lody_daemon_tasks_max }}
+        mode: '0644'
+      register: agent_tools_lody_daemon_tasks_max_dropin_install
+      when:
+        - (agent_tools_lody_daemon_tasks_max | string) != ''
+        - >-
+          not (ansible_check_mode and
+          (agent_tools_lody_daemon_dropin_dir.changed | default(false)))
+
+    - name: Remove unmanaged Lody daemon task-limit drop-in
+      ansible.builtin.file:
+        path: >-
+          {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d/zz-agent-tools-tasks-max.conf
+        state: absent
+      register: agent_tools_lody_daemon_tasks_max_dropin_remove
+      when: (agent_tools_lody_daemon_tasks_max | string) == ''
+
+    - name: Capture Lody Bun package change
+      ansible.builtin.set_fact:
+        agent_tools_lody_bun_package_changed: >-
+          {{
+            agent_tools_lody_package_results | default([])
+            | rejectattr('skipped', 'defined')
+            | selectattr('name', 'equalto', 'lody')
+            | selectattr('changed')
+            | list
+            | length > 0
+          }}
+
+    # The mount guard is a `[Unit]` directive, so a change to it only needs a
+    # reload and a restart, not a fresh login: unlike supplementary group
+    # membership, systemd re-reads unit files on demand.
+    - name: Reload systemd user units for Lody daemon
+      ansible.builtin.systemd:
+        scope: user
+        daemon_reload: true
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      when:
+        - not ansible_check_mode
+        - >-
+          agent_tools_lody_daemon_unit.changed or
+          agent_tools_lody_daemon_tasks_max_dropin_install.changed | default(false) or
+          agent_tools_lody_daemon_tasks_max_dropin_remove.changed | default(false) or
+          agent_tools_lody_storage_guard_install.changed | default(false) or
+          agent_tools_lody_storage_guard_remove.changed | default(false)
+
+    - name: Enable Lody daemon service
+      ansible.builtin.systemd:
+        name: lody-daemon.service
+        scope: user
+        enabled: true
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      when:
+        - not ansible_check_mode
+
+    - name: Read effective Lody daemon task limit
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - lody-daemon.service
+          - --property=TasksMax,DropInPaths
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      register: agent_tools_lody_daemon_tasks_max_properties
+      changed_when: false
+      when:
+        - not ansible_check_mode
+        - (agent_tools_lody_daemon_tasks_max | string) != ''
+
+    - name: Reject a conflicting Lody daemon task-limit assignment
+      ansible.builtin.fail:
+        msg: >-
+          [lody-daemon-tasks-max-conflict] Expected TasksMax={{
+          agent_tools_lody_daemon_tasks_max }}, but systemd reported
+          {{ agent_tools_lody_daemon_tasks_max_properties.stdout_lines
+          | select('match', '^TasksMax=') | list | join(', ') }};
+          DropInPaths={{ agent_tools_lody_daemon_tasks_max_properties.stdout_lines
+          | select('match', '^DropInPaths=') | list | join(', ') }}. Remove or
+          rename the later-sorting or higher-priority drop-in that assigns
+          TasksMax, then converge again.
+      when:
+        - not ansible_check_mode
+        - (agent_tools_lody_daemon_tasks_max | string) != ''
+        - >-
+          ('TasksMax=' ~ (agent_tools_lody_daemon_tasks_max | string))
+          not in agent_tools_lody_daemon_tasks_max_properties.stdout_lines
+
+    - name: Check Lody daemon runtime state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - is-active
+          - lody-daemon.service
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      register: agent_tools_lody_daemon_runtime_state
+      changed_when: false
+      failed_when: false
+
+    - name: Login to Lody before starting service
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_env.HOME }}/.bun/bin/lody"
+          - login
+          - --auth
+          - "{{ agent_tools_lody_auth_token }}"
+      no_log: true
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - agent_tools_lody_auth_token_available
+        - >-
+          agent_tools_lody_bun_package_changed | default(false) or
+          agent_tools_lody_daemon_unit.changed or
+          agent_tools_lody_daemon_runtime_state.rc != 0
+
+    - name: Restart changed Lody daemon service
+      ansible.builtin.systemd:
+        name: lody-daemon.service
+        scope: user
+        state: restarted
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      when:
+        - not ansible_check_mode
+        - agent_tools_lody_daemon_runtime_state.rc == 0
+        - >-
+          agent_tools_lody_bun_package_changed | default(false) or
+          agent_tools_lody_daemon_unit.changed
+
+    - name: Start stopped Lody daemon service
+      ansible.builtin.systemd:
+        name: lody-daemon.service
+        scope: user
+        state: started
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      when:
+        - not ansible_check_mode
+        - agent_tools_lody_daemon_runtime_state.rc != 0
+
+- name: Check Lody daemon service file
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service"
+  register: agent_tools_lody_daemon_service
+  when: not (agent_tools_enable_lody | bool)
+
+- name: Disable Lody daemon service
+  ansible.builtin.systemd:
+    name: lody-daemon.service
+    scope: user
+    enabled: false
+    state: stopped
+    daemon_reload: true
+  environment: "{{ agent_tools_systemd_user_environment }}"
+  when:
+    - not (agent_tools_enable_lody | bool)
+    - agent_tools_lody_daemon_service.stat.exists
+    - not ansible_check_mode

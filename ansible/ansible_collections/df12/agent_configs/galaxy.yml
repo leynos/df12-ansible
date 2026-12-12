@@ -1,0 +1,22 @@
+namespace: df12
+name: agent_configs
+version: 0.1.0
+authors:
+  - Payton McIntosh
+readme: README.md
+description: Ansible modules and roles for Claude Code, CodeRabbit CLI, Codex CLI, DeepSeek-TUI, and Factory Droid configuration.
+license:
+  - ISC
+tags:
+  - ansible
+  - claude
+  - codex
+  - factory
+  - mcp
+  - hooks
+  - skills
+dependencies:
+  df12.packaging: ">=0.1.0"
+repository: https://github.com/leynos/df12-ansible
+homepage: https://github.com/leynos/df12-ansible
+issues: https://github.com/leynos/df12-ansible/issues

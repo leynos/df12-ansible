@@ -1,0 +1,55 @@
+---
+argument_specs:
+  main:
+    short_description: Merge the managed MCP servers into the mcp CLI registry
+    description:
+      - Creates the mcp CLI configuration directory and transactionally merges
+        the managed server entries into C(servers.json) under one narrow lock.
+        Servers the role does not name are left untouched.
+    options:
+      mcp_cli_config_dir:
+        type: str
+        description:
+          - The mcp CLI configuration directory. The role manages the case where
+            C(MCP_CONFIG_DIR) is unset, so the CLI reads C(~/.config/mcp).
+          - Defaults to C(.config/mcp) under the account's home directory.
+      mcp_cli_servers_path:
+        type: str
+        description:
+          - The registry file the role merges into.
+          - Defaults to C(servers.json) inside C(mcp_cli_config_dir).
+      mcp_cli_registry_lock_path:
+        type: str
+        description:
+          - The lock file that serializes registry transactions.
+          - Defaults to C(mcp_cli_servers_path) with a C(.lock) suffix.
+      mcp_cli_lock_timeout_seconds:
+        type: int
+        default: 10
+        description: How long to wait for the registry lock before failing.
+      mcp_cli_max_registry_bytes:
+        type: int
+        default: 1048576
+        description:
+          - The largest registry file the role will parse inside the locked
+            transaction. Larger files fail without being read.
+      mcp_cli_debug:
+        type: bool
+        default: false
+        description:
+          - Report registry outcomes at verbosity 1 without rendering the
+            operator-owned configuration, which can contain credentials.
+      mcp_cli_codegraph_launcher_path:
+        type: str
+        description:
+          - The command the managed C(codegraph) server runs.
+          - Defaults to C(.local/bin/codegraph-mcp) under the account's home
+            directory.
+      mcp_cli_servers:
+        type: dict
+        description:
+          - Servers the role owns, keyed by name. Each entry is written
+            verbatim under C(mcpServers), replacing any entry of the same name.
+          - The default manages C(deepwiki), an HTTP server, and C(codegraph),
+            a stdio server that runs C(mcp_cli_codegraph_launcher_path) with
+            C(CODEGRAPH_ENGINE=1) and no arguments.

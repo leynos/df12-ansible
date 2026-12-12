@@ -1,0 +1,71 @@
+# serializer version: 1
+# name: test_scheduler_cancels_active_scenarios_before_exiting
+  list([
+    'exit=143',
+    'START  molecule-scenario-a  suffix=<SUFFIX>  log=<LOG_DIRECTORY>/molecule-scenario-a.log',
+    'START  molecule-scenario-b  suffix=<SUFFIX>  log=<LOG_DIRECTORY>/molecule-scenario-b.log',
+    'CANCEL molecule-scenario-a  <DURATION>  log=<LOG_DIRECTORY>/molecule-scenario-a.log',
+    'CANCEL molecule-scenario-b  <DURATION>  log=<LOG_DIRECTORY>/molecule-scenario-b.log',
+    '''
+      
+      Molecule scenario summary
+    ''',
+    'CANCEL molecule-scenario-a                            <DURATION>  <LOG_DIRECTORY>/molecule-scenario-a.log',
+    'CANCEL molecule-scenario-b                            <DURATION>  <LOG_DIRECTORY>/molecule-scenario-b.log',
+    'CANCEL molecule-scenario-c                               -  <LOG_DIRECTORY>/molecule-scenario-c.log',
+    'CANCEL molecule-scenario-d                               -  <LOG_DIRECTORY>/molecule-scenario-d.log',
+    '== forwarded signals ==',
+    'pid=<PID> signal=15',
+    'pid=<PID> signal=15',
+    '== telemetry ==',
+    '{"event": "start", "operation": "scheduler.run", "outcome": "start", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scenario.process", "ordinal": 0, "outcome": "start", "scenario": "molecule-scenario-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scenario.process", "ordinal": 1, "outcome": "start", "scenario": "molecule-scenario-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scheduler.interrupt", "outcome": "received", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "finish", "operation": "scheduler.interrupt", "outcome": "forwarded", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "cleanup.process", "ordinal": 0, "outcome": "start", "parent": "molecule-scenario-a", "scenario": "molecule-cleanup-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "exit_status": 0, "operation": "cleanup.process", "ordinal": 0, "outcome": "success", "parent": "molecule-scenario-a", "scenario": "molecule-cleanup-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scenario.process", "ordinal": 0, "outcome": "cancel", "scenario": "molecule-scenario-a", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "cleanup.process", "ordinal": 1, "outcome": "start", "parent": "molecule-scenario-b", "scenario": "molecule-cleanup-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "exit_status": 0, "operation": "cleanup.process", "ordinal": 1, "outcome": "success", "parent": "molecule-scenario-b", "scenario": "molecule-cleanup-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scenario.process", "ordinal": 1, "outcome": "cancel", "scenario": "molecule-scenario-b", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "finish", "operation": "scenario.process", "ordinal": 2, "outcome": "cancel", "scenario": "molecule-scenario-c", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "finish", "operation": "scenario.process", "ordinal": 3, "outcome": "cancel", "scenario": "molecule-scenario-d", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scheduler.run", "outcome": "cancel", "trace": "simulated-run", "worker_limit": 2}',
+  ])
+# ---
+# name: test_second_interrupt_escalates_to_sigkill
+  list([
+    'exit=130',
+    'START  molecule-scenario-a  suffix=<SUFFIX>  log=<LOG_DIRECTORY>/molecule-scenario-a.log',
+    'START  molecule-scenario-b  suffix=<SUFFIX>  log=<LOG_DIRECTORY>/molecule-scenario-b.log',
+    'CANCEL molecule-scenario-a  <DURATION>  log=<LOG_DIRECTORY>/molecule-scenario-a.log',
+    'CANCEL molecule-scenario-b  <DURATION>  log=<LOG_DIRECTORY>/molecule-scenario-b.log',
+    '''
+      
+      Molecule scenario summary
+    ''',
+    'CANCEL molecule-scenario-a                            <DURATION>  <LOG_DIRECTORY>/molecule-scenario-a.log',
+    'CANCEL molecule-scenario-b                            <DURATION>  <LOG_DIRECTORY>/molecule-scenario-b.log',
+    '== forwarded signals ==',
+    'pid=<PID> signal=15',
+    'pid=<PID> signal=15',
+    'pid=<PID> signal=9',
+    'pid=<PID> signal=9',
+    '== telemetry ==',
+    '{"event": "start", "operation": "scheduler.run", "outcome": "start", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scenario.process", "ordinal": 0, "outcome": "start", "scenario": "molecule-scenario-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scenario.process", "ordinal": 1, "outcome": "start", "scenario": "molecule-scenario-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scheduler.interrupt", "outcome": "received", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "finish", "operation": "scheduler.interrupt", "outcome": "forwarded", "signal": 15, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "scheduler.interrupt", "outcome": "received", "signal": 2, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "finish", "operation": "scheduler.interrupt", "outcome": "escalated", "signal": 9, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "cleanup.process", "ordinal": 0, "outcome": "start", "parent": "molecule-scenario-a", "scenario": "molecule-cleanup-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "exit_status": 0, "operation": "cleanup.process", "ordinal": 0, "outcome": "success", "parent": "molecule-scenario-a", "scenario": "molecule-cleanup-a", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scenario.process", "ordinal": 0, "outcome": "cancel", "scenario": "molecule-scenario-a", "signal": 9, "trace": "simulated-run", "worker_limit": 2}',
+    '{"event": "start", "operation": "cleanup.process", "ordinal": 1, "outcome": "start", "parent": "molecule-scenario-b", "scenario": "molecule-cleanup-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "exit_status": 0, "operation": "cleanup.process", "ordinal": 1, "outcome": "success", "parent": "molecule-scenario-b", "scenario": "molecule-cleanup-b", "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scenario.process", "ordinal": 1, "outcome": "cancel", "scenario": "molecule-scenario-b", "signal": 9, "trace": "simulated-run", "worker_limit": 2}',
+    '{"elapsed_ms": <MILLISECONDS>, "event": "finish", "operation": "scheduler.run", "outcome": "cancel", "trace": "simulated-run", "worker_limit": 2}',
+  ])
+# ---

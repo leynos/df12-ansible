@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# Compile admission: the buildlimits handover role owns this file.
+{% for name, value in handover_environment | dictsort %}
+{% if item.format == 'shell' %}export {{ name }}={{ value | quote }}
+{% else %}{#- environment.d reads double-quoted values with backslash escapes,
+    then expands $; a doubled $$ keeps a literal dollar. -#}
+{{ name }}="{{ value | string | replace('\\', '\\\\') | replace('"', '\\"')
+    | replace('`', '\\`') | replace('$', '$$') }}"
+{% endif %}
+{% endfor %}

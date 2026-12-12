@@ -1,0 +1,6 @@
+---
+cursor_cli_install_url: https://cursor.com/install
+# The account that owns the installed files. The fallback is the account the
+# role runs as; the group defaults to a private group of the same name.
+cursor_cli_user: "{{ ansible_user_id }}"
+cursor_cli_group: "{{ cursor_cli_user }}"

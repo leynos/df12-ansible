@@ -1,0 +1,11 @@
+---
+dafny_version: "4.11.0"
+dafny_package_name: dafny
+dafny_dotnet_path: /usr/bin/dotnet
+dafny_dotnet_tools_dir: "{{ ansible_env.HOME }}/.dotnet/tools"
+dafny_executable_path: "{{ dafny_dotnet_tools_dir }}/dafny"
+dafny_managed_link_path: "{{ ansible_env.HOME }}/.local/bin/dafny"
+dafny_dotnet_environment:
+  DOTNET_CLI_HOME: "{{ ansible_env.HOME }}"
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'

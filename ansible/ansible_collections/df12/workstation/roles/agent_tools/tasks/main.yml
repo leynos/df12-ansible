@@ -1,0 +1,991 @@
+---
+# Configure user-scoped agent tooling for the owner account.
+#
+# This role installs the helper checkout and commands that agent workflows
+# depend on, publishes repository skills through the native agent modules, and
+# registers MCP servers for the CLIs that support them. It also configures Codex
+# feature flags and subagents, installs Claude hook scripts, provisions Factory
+# Droid model definitions, and manages user-level service files used by agent
+# tooling. Keep this role as wiring for installed tools and generated
+# configuration; reusable Ansible behaviour belongs in collection modules.
+
+- name: Ensure git directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_git_root }}"
+    state: directory
+    mode: '0755'
+
+- name: Report agent_tools public repository clone targets
+  ansible.builtin.debug:
+    msg: "Cloning {{ item.repo }} to {{ item.dest }}"
+  loop: "{{ agent_tools_public_repositories }}"
+  when: agent_tools_clone_remote_repos | bool
+
+# Catalogue entries select their production branch or release explicitly so a
+# stale local feature branch cannot redirect an update. The HEAD fallback keeps
+# caller-supplied catalogue entries backwards-compatible; callers should name a
+# version when existing checkouts may be on another branch.
+- name: Clone agent_tools public repositories # noqa: latest[git]
+  ansible.builtin.git:
+    repo: "{{ item.repo }}"
+    dest: "{{ item.dest }}"
+    version: "{{ item.version | default('HEAD') }}"
+    depth: 1
+    single_branch: true
+  loop: "{{ agent_tools_public_repositories }}"
+  when: agent_tools_clone_remote_repos | bool
+
+- name: Check agent-helper-scripts repository
+  ansible.builtin.stat:
+    path: "{{ agent_tools_repos.agent_helper }}"
+  register: agent_tools_agent_helper_repo
+
+- name: Ensure ~/.local/bin directory exists for helper executables
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0755'
+
+- name: Install agent-helper-scripts helper executables
+  ansible.builtin.copy:
+    src: "{{ agent_tools_repos.agent_helper }}/{{ item }}"
+    dest: "{{ ansible_env.HOME }}/.local/bin/{{ item }}"
+    mode: '0700'
+    remote_src: true
+  loop:
+    - get-pr
+    - get-project
+    - markdownlint
+    - mdformat-all
+    - notdeadyet
+  when: agent_tools_agent_helper_repo.stat.isdir | default(false)
+
+# Stat the Cursor skills directory before the ensure-loop runs. Cursor's
+# `enabled` guard in agent_tools_agents inspects this stat to decide whether
+# check-mode runs should create the directory, so the stat must be present
+# (with `stat.isdir` populated) before the catalogue iterates over Cursor.
+- name: Check Cursor skills directory
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.cursor/skills"
+  register: agent_tools_cursor_skills_directory
+
+- name: Ensure skills directories exist for all enabled agents
+  ansible.builtin.file:
+    path: "{{ agent.skills_dir }}"
+    state: directory
+    mode: '0755'
+  loop: "{{ agent_tools_agents }}"
+  loop_control:
+    loop_var: agent
+    label: "{{ agent.name }}"
+  when: agent.enabled | default(true) | bool
+
+# Resolve effective source policy once per agent. Co-owner consent below is
+# limited to eligible entries requesting the same packs at the same path.
+- name: Reset resolved skill agent catalogue
+  ansible.builtin.set_fact:
+    agent_tools_skill_agents: []
+
+- name: Resolve agent skill repository policy
+  ansible.builtin.set_fact:
+    agent_tools_skill_agents: >-
+      {{ agent_tools_skill_agents + [agent | combine({
+        'skills_dir': agent.skills_dir | normpath,
+        'skill_repositories': agent.skill_repositories | default(agent_tools_skill_repositories),
+        'enabled': agent.enabled | default(true) | bool,
+        'copy_allowed': agent.copy_allowed | default(true) | bool,
+        'eligible': (agent.enabled | default(true) | bool)
+          and (agent.copy_allowed | default(true) | bool)
+      })] }}
+  loop: "{{ agent_tools_agents }}"
+  loop_control:
+    loop_var: agent
+    label: "{{ agent.name }}"
+
+# Codex reads its skills from the shared ~/.agents/skills root (see the
+# agent_tools_agents catalogue), so ~/.codex is no longer created as a side
+# effect of the skills-directory loop above. Create it explicitly before
+# dropping the Codex agent instructions in.
+- name: Ensure Codex config directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.codex"
+    state: directory
+    mode: '0755'
+
+- name: Install Codex agent instructions
+  ansible.builtin.copy:
+    src: "{{ agent_tools_agent_instructions_src }}"
+    dest: "{{ ansible_env.HOME }}/.codex/AGENTS.md"
+    mode: '0644'
+  when: agent_tools_agent_instructions_src | length > 0
+
+- name: Install Claude agent instructions
+  ansible.builtin.copy:
+    src: "{{ agent_tools_agent_instructions_src }}"
+    dest: "{{ ansible_env.HOME }}/.claude/CLAUDE.md"
+    mode: '0644'
+  when: agent_tools_agent_instructions_src | length > 0
+
+- name: Install repository skills for Codex CLI
+  df12.agent_configs.codex_cli_skill_repos:
+    path: "{{ skill_agent.skills_dir }}"
+    repositories: "{{ skill_agent.skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+    coordinated_owners: >-
+      {{ agent_tools_skill_agents
+        | selectattr('eligible')
+        | selectattr('skills_dir', 'equalto', skill_agent.skills_dir)
+        | selectattr('skill_repositories', 'equalto', skill_agent.skill_repositories)
+        | map(attribute='name') | reject('equalto', skill_agent.name) | list }}
+  vars:
+    skill_agent: >-
+      {{ agent_tools_skill_agents | selectattr('name', 'equalto', 'codex')
+        | first | default({}) }}
+  when:
+    - skill_agent.enabled | default(false) | bool
+    - skill_agent.copy_allowed | default(true) | bool
+
+- name: Install repository skills for Claude Code
+  df12.agent_configs.claude_code_skill_repos:
+    path: "{{ skill_agent.skills_dir }}"
+    repositories: "{{ skill_agent.skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+    coordinated_owners: >-
+      {{ agent_tools_skill_agents
+        | selectattr('eligible')
+        | selectattr('skills_dir', 'equalto', skill_agent.skills_dir)
+        | selectattr('skill_repositories', 'equalto', skill_agent.skill_repositories)
+        | map(attribute='name') | reject('equalto', skill_agent.name) | list }}
+  vars:
+    skill_agent: >-
+      {{ agent_tools_skill_agents | selectattr('name', 'equalto', 'claude')
+        | first | default({}) }}
+  when:
+    - skill_agent.enabled | default(false) | bool
+    - skill_agent.copy_allowed | default(true) | bool
+
+- name: Install repository skills for Cursor CLI
+  df12.agent_configs.cursor_cli_skill_repos:
+    path: "{{ skill_agent.skills_dir }}"
+    repositories: "{{ skill_agent.skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+    coordinated_owners: >-
+      {{ agent_tools_skill_agents
+        | selectattr('eligible')
+        | selectattr('skills_dir', 'equalto', skill_agent.skills_dir)
+        | selectattr('skill_repositories', 'equalto', skill_agent.skill_repositories)
+        | map(attribute='name') | reject('equalto', skill_agent.name) | list }}
+  vars:
+    skill_agent: >-
+      {{ agent_tools_skill_agents | selectattr('name', 'equalto', 'cursor')
+        | first | default({}) }}
+  when:
+    - skill_agent.enabled | default(false) | bool
+    - skill_agent.copy_allowed | default(true) | bool
+
+- name: Install repository skills for Factory Droid
+  df12.agent_configs.factory_droid_skill_repos:
+    path: "{{ skill_agent.skills_dir }}"
+    repositories: "{{ skill_agent.skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+    coordinated_owners: >-
+      {{ agent_tools_skill_agents
+        | selectattr('eligible')
+        | selectattr('skills_dir', 'equalto', skill_agent.skills_dir)
+        | selectattr('skill_repositories', 'equalto', skill_agent.skill_repositories)
+        | map(attribute='name') | reject('equalto', skill_agent.name) | list }}
+  vars:
+    skill_agent: >-
+      {{ agent_tools_skill_agents | selectattr('name', 'equalto', 'factory_droid')
+        | first | default({}) }}
+  when:
+    - skill_agent.enabled | default(false) | bool
+    - skill_agent.copy_allowed | default(true) | bool
+
+- name: Install repository skills for goose
+  df12.agent_configs.goose_skill_repos:
+    path: "{{ skill_agent.skills_dir }}"
+    repositories: "{{ skill_agent.skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+    coordinated_owners: >-
+      {{ agent_tools_skill_agents
+        | selectattr('eligible')
+        | selectattr('skills_dir', 'equalto', skill_agent.skills_dir)
+        | selectattr('skill_repositories', 'equalto', skill_agent.skill_repositories)
+        | map(attribute='name') | reject('equalto', skill_agent.name) | list }}
+  vars:
+    skill_agent: >-
+      {{ agent_tools_skill_agents | selectattr('name', 'equalto', 'goose')
+        | first | default({}) }}
+  when:
+    - skill_agent.enabled | default(false) | bool
+    - skill_agent.copy_allowed | default(true) | bool
+
+- name: Ensure DeepSeek skill directory exists for agent-browser
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.deepseek/skills"
+    state: directory
+    mode: '0700'
+
+- name: Install repository skills for DeepSeek-TUI
+  df12.agent_configs.deepseek_tui_skill_repos:
+    path: "{{ ansible_env.HOME }}/.deepseek/skills"
+    repositories: "{{ agent_tools_deepseek_skill_repositories }}"
+    cache_dir: "{{ ansible_env.HOME }}/.cache/agent-skills-git"
+    cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
+    conflict: "{{ agent_tools_skill_conflict }}"
+
+# Install context_pack tool for agent communication
+- name: Ensure temporary installer directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/tmp"
+    state: directory
+    mode: '0700'
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_install_context_pack | bool
+
+- name: Download context_pack installer
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/AmirTlinov/context_pack/376a92c6c807388cb0d5d314315a4cdae9e83186/scripts/install.sh
+    dest: "{{ ansible_env.HOME }}/.local/tmp/context_pack_install.sh"
+    mode: '0700'
+    checksum: sha256:d70ea93b159fdb29ce66cda98e6e0601c467397894b0af98f00f751716fd0bd2
+    timeout: "{{ agent_tools_download_timeout }}"
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_install_context_pack | bool
+  register: agent_tools_context_pack_installer_download
+  until: agent_tools_context_pack_installer_download is succeeded
+  retries: "{{ agent_tools_download_retries }}"
+  delay: "{{ agent_tools_download_delay }}"
+
+- name: Install context_pack tool
+  ansible.builtin.command:
+    cmd: bash "{{ ansible_env.HOME }}/.local/tmp/context_pack_install.sh"
+    creates: "{{ ansible_env.HOME }}/.local/bin/mcp-context-pack"
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_install_context_pack | bool
+    - agent_tools_context_pack_installer_download is succeeded
+  register: agent_tools_context_pack_install_result
+
+- name: Report context_pack installation result
+  ansible.builtin.debug:
+    msg: >-
+      context_pack installer changed={{ agent_tools_context_pack_install_result is changed }}
+      rc={{ agent_tools_context_pack_install_result.rc | default('skipped') }}
+      path={{ ansible_env.HOME }}/.local/bin/mcp-context-pack
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_install_context_pack | bool
+
+# Configure Codex with sub-agents using collection modules. ~/.codex is
+# created unconditionally by "Ensure Codex config directory exists" above,
+# so the runtime-config tasks here can rely on it without re-creating it.
+- name: Enable Codex goals feature
+  df12.agent_configs.toml_file:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+    key: features.goals
+    value: true
+    mode: '0644'
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_configure_codex_features | bool
+
+- name: Ensure Codex agents directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.codex/agents"
+    state: directory
+    mode: '0755'
+  when: agent_tools_run_runtime_config | bool
+
+# Retain the Playwright MCP wrapper for independently managed client
+# configuration. The managed agent MCP loops intentionally exclude Playwright.
+- name: Install Playwright MCP podman wrapper
+  ansible.builtin.copy:
+    src: playwright-mcp-podman
+    dest: "{{ agent_tools_playwright_wrapper_path }}"
+    mode: '0755'
+
+- name: Install managed CodeGraph MCP launcher
+  ansible.builtin.import_tasks: codegraph_launcher.yml
+
+- name: Require managed CodeGraph daemon for MCP clients
+  ansible.builtin.assert:
+    that: agent_tools_use_codegraph_daemon | bool
+    fail_msg: >-
+      [codegraph-daemon-standalone-clients-unsupported] CodeGraph MCP clients
+      require codegraph-engine.service and its managed socket. Set
+      agent_tools_use_codegraph_daemon=true when an external supervisor owns
+      the same service contract.
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure Codex CLI MCP servers
+  df12.agent_configs.codex_cli_mcp:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    scope: user
+    transport: "{{ item.transport }}"
+    command: "{{ item.command | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    env: "{{ item.env | default(omit) }}"
+    url: "{{ item.url | default(omit) }}"
+    startup_timeout_sec: "{{ item.startup_timeout_sec | default(omit) }}"
+    tool_timeout_sec: "{{ item.tool_timeout_sec | default(omit) }}"
+  loop:
+    - name: context_pack
+      transport: stdio
+      command: mcp-context-pack
+      env:
+        CONTEXT_PACK_ROOT: "{{ ansible_env.HOME }}/.local/state/context-pack"
+        CONTEXT_PACK_SOURCE_ROOT: "__SESSION_CWD__"
+        CONTEXT_PACK_LOG: "mcp_context_pack=info"
+        CONTEXT_PACK_INITIALIZE_TIMEOUT_MS: "20000"
+        CONTEXT_PACK_MAX_PACK_BYTES: "524288"
+        CONTEXT_PACK_MAX_SOURCE_BYTES: "2097152"
+        CONTEXT_PACK_EXPIRED_GRACE_SECONDS: "900"
+    - name: codegraph
+      transport: stdio
+      command: "{{ agent_tools_codegraph_launcher_path }}"
+      args: []
+      env:
+        CODEGRAPH_ENGINE: '1'
+    - name: deepwiki
+      transport: http
+      url: https://mcp.deepwiki.com/mcp
+  when: agent_tools_run_runtime_config | bool
+
+# Fail closed on an absent key. The Firecrawl tasks below used to fail with an
+# undefined variable when the site supplied no key; the assertion keeps that
+# failure at the same point but names the role argument. The key itself is
+# never printed: only the static message and the boolean condition appear.
+- name: Require the Firecrawl API key for the Firecrawl MCP servers
+  ansible.builtin.assert:
+    that:
+      - agent_tools_firecrawl_api_key | default('', true) | string | length > 0
+    fail_msg: >-
+      agent_tools_firecrawl_api_key is required when
+      agent_tools_run_runtime_config is enabled; the Firecrawl MCP servers
+      cannot be configured without it.
+    quiet: true
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure Codex CLI Firecrawl MCP server
+  df12.agent_configs.codex_cli_mcp:
+    name: firecrawl
+    state: present
+    scope: user
+    transport: stdio
+    command: firecrawl-mcp
+    env:
+      FIRECRAWL_API_KEY: "{{ agent_tools_firecrawl_api_key }}"
+  no_log: true
+  when:
+    - agent_tools_run_runtime_config | bool
+
+# The neutral subagent manifest lives in the public agent-helper-scripts
+# repository (agents/subagents.yml) so the definitions are publicly
+# visible. The included tasks read it from the managed host's checkout
+# with slurp (include_vars would resolve the path on the controller) and
+# fail with a clear message when the checkout is absent.
+- name: Load agent_tools subagent manifest
+  ansible.builtin.include_tasks: subagent_manifest.yml
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure Codex CLI subagents
+  vars:
+    codex_provider: "{{ (item.providers | default({})).codex | default({}) }}"
+  df12.agent_configs.codex_cli_subagent:
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    scope: "{{ codex_provider.scope | default('user') }}"
+    description: "{{ item.description }}"
+    developer_instructions: "{{ item.instructions }}"
+    model: "{{ codex_provider.model | default(omit) }}"
+    model_reasoning_effort: "{{ codex_provider.reasoning_effort | default(omit) }}"
+    sandbox_mode: "{{ codex_provider.sandbox_mode | default(omit) }}"
+    nickname_candidates: "{{ codex_provider.nickname_candidates | default(omit) }}"
+    mcp_servers: "{{ codex_provider.mcp_servers | default(omit) }}"
+    extra: "{{ codex_provider.extra | default({}) }}"
+  loop: "{{ agent_tools_loaded_subagents.agent_tools_subagents | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  # Serialise loop iterations so concurrent writes to the shared Codex
+  # config tree cannot interleave; honours the module's `notes:` guidance.
+  throttle: 1
+  register: agent_tools_codex_subagent_results
+  when:
+    - agent_tools_run_runtime_config | bool
+    - codex_provider.enabled | default(false) | bool
+
+- name: Report Codex CLI subagent provisioning outcomes
+  ansible.builtin.debug:
+    msg: >-
+      Codex subagent {{ result.item.name }} changed={{ result.changed }}
+      path={{ result.path | default('<skipped>') }}
+  loop: "{{ agent_tools_codex_subagent_results.results | default([]) }}"
+  loop_control:
+    label: "{{ result.item.name | default('<unknown>') }}"
+    loop_var: result
+  when:
+    - agent_tools_run_runtime_config | bool
+    - not (result.skipped | default(false))
+
+- name: Configure Claude Code subagents
+  vars:
+    claude_provider: "{{ (item.providers | default({})).claude | default({}) }}"
+  df12.agent_configs.claude_code_subagent:
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    scope: "{{ claude_provider.scope | default('user') }}"
+    description: "{{ item.description }}"
+    prompt: "{{ item.instructions }}"
+    model: "{{ claude_provider.model | default(omit) }}"
+    tools: "{{ claude_provider.tools | default(omit) }}"
+    extra_frontmatter: "{{ claude_provider.extra_frontmatter | default({}) }}"
+  loop: "{{ agent_tools_loaded_subagents.agent_tools_subagents | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  # Serialise loop iterations so concurrent writes to the shared
+  # `.claude/agents/` tree cannot interleave; honours the module's
+  # `notes:` guidance.
+  throttle: 1
+  register: agent_tools_claude_subagent_results
+  when:
+    - agent_tools_run_runtime_config | bool
+    - claude_provider.enabled | default(false) | bool
+
+- name: Report Claude Code subagent provisioning outcomes
+  ansible.builtin.debug:
+    msg: >-
+      Claude subagent {{ result.item.name }} changed={{ result.changed }}
+      path={{ result.path | default('<skipped>') }}
+  loop: "{{ agent_tools_claude_subagent_results.results | default([]) }}"
+  loop_control:
+    label: "{{ result.item.name | default('<unknown>') }}"
+    loop_var: result
+  when:
+    - agent_tools_run_runtime_config | bool
+    - not (result.skipped | default(false))
+
+# Configure Claude hooks using collection module
+- name: Configure Claude Code Stop hook
+  df12.agent_configs.claude_code_hook:
+    agent_executable: "{{ ansible_env.HOME }}/.local/bin/claude"
+    state: present
+    scope: user
+    event: Stop
+    command: post-turn-quality-stop-hook
+    timeout: 600
+  when: agent_tools_run_runtime_config | bool
+
+# Configure Codex hooks using collection module
+- name: Configure Codex Stop hook
+  df12.agent_configs.codex_cli_hook:
+    agent_executable: "{{ ansible_env.HOME }}/.local/bin/codex"
+    state: present
+    scope: user
+    event: Stop
+    command: post-turn-quality-stop-hook
+    timeout: 600
+    status_message: Running post-turn quality gate
+  when: agent_tools_run_runtime_config | bool
+
+# Configure Claude MCP servers using collection module
+- name: Configure Claude Code MCP servers
+  df12.agent_configs.claude_code_mcp:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    scope: user
+    transport: "{{ item.transport }}"
+    command: "{{ item.command | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    env: "{{ item.env | default(omit) }}"
+    url: "{{ item.url | default(omit) }}"
+  loop:
+    - name: context_pack
+      transport: stdio
+      command: mcp-context-pack
+      env:
+        CONTEXT_PACK_ROOT: "{{ ansible_env.HOME }}/.local/state/context-pack"
+        CONTEXT_PACK_SOURCE_ROOT: "__SESSION_CWD__"
+        CONTEXT_PACK_LOG: "mcp_context_pack=info"
+        CONTEXT_PACK_INITIALIZE_TIMEOUT_MS: "20000"
+        CONTEXT_PACK_MAX_PACK_BYTES: "524288"
+        CONTEXT_PACK_MAX_SOURCE_BYTES: "2097152"
+        CONTEXT_PACK_EXPIRED_GRACE_SECONDS: "900"
+    - name: codegraph
+      transport: stdio
+      command: "{{ agent_tools_codegraph_launcher_path }}"
+      args: []
+      env:
+        CODEGRAPH_ENGINE: '1'
+    - name: deepwiki
+      transport: http
+      url: https://mcp.deepwiki.com/mcp
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure Claude Code Firecrawl MCP server
+  df12.agent_configs.claude_code_mcp:
+    name: firecrawl
+    state: present
+    scope: user
+    transport: stdio
+    command: firecrawl-mcp
+    env:
+      FIRECRAWL_API_KEY: "{{ agent_tools_firecrawl_api_key }}"
+  no_log: true
+  when:
+    - agent_tools_run_runtime_config | bool
+
+# Configure Cursor CLI MCP servers using collection module. Cursor CLI does
+# not currently support stop hooks, so this role only installs skills and MCPs.
+- name: Configure Cursor CLI MCP servers
+  df12.agent_configs.cursor_cli_mcp:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    scope: user
+    transport: "{{ item.transport }}"
+    command: "{{ item.command | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    env: "{{ item.env | default(omit) }}"
+    url: "{{ item.url | default(omit) }}"
+  loop:
+    - name: context_pack
+      transport: stdio
+      command: mcp-context-pack
+      env:
+        CONTEXT_PACK_ROOT: "{{ ansible_env.HOME }}/.local/state/context-pack"
+        CONTEXT_PACK_SOURCE_ROOT: "__SESSION_CWD__"
+        CONTEXT_PACK_LOG: "mcp_context_pack=info"
+        CONTEXT_PACK_INITIALIZE_TIMEOUT_MS: "20000"
+        CONTEXT_PACK_MAX_PACK_BYTES: "524288"
+        CONTEXT_PACK_MAX_SOURCE_BYTES: "2097152"
+        CONTEXT_PACK_EXPIRED_GRACE_SECONDS: "900"
+    - name: codegraph
+      transport: stdio
+      command: "{{ agent_tools_codegraph_launcher_path }}"
+      args: []
+      env:
+        CODEGRAPH_ENGINE: '1'
+    - name: deepwiki
+      transport: http
+      url: https://mcp.deepwiki.com/mcp
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure Cursor CLI Firecrawl MCP server
+  df12.agent_configs.cursor_cli_mcp:
+    name: firecrawl
+    state: present
+    scope: user
+    transport: stdio
+    command: firecrawl-mcp
+    env:
+      FIRECRAWL_API_KEY: "{{ agent_tools_firecrawl_api_key }}"
+  no_log: true
+  when:
+    - agent_tools_run_runtime_config | bool
+
+# Configure goose MCP extensions using the collection module. goose models
+# MCP servers as `extensions` inside the shared ~/.config/goose/config.yaml,
+# so each iteration performs a read-modify-write over that file.
+- name: Configure goose MCP extensions
+  df12.agent_configs.goose_extension:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    type: "{{ item.type | default('stdio') }}"
+    enabled: true
+    cmd: "{{ item.cmd | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    envs: "{{ item.envs | default(omit) }}"
+    uri: "{{ item.uri | default(omit) }}"
+    headers: "{{ item.headers | default(omit) }}"
+  loop:
+    - name: context_pack
+      cmd: mcp-context-pack
+      envs:
+        CONTEXT_PACK_ROOT: "{{ ansible_env.HOME }}/.local/state/context-pack"
+        CONTEXT_PACK_SOURCE_ROOT: "__SESSION_CWD__"
+        CONTEXT_PACK_LOG: "mcp_context_pack=info"
+        CONTEXT_PACK_INITIALIZE_TIMEOUT_MS: "20000"
+        CONTEXT_PACK_MAX_PACK_BYTES: "524288"
+        CONTEXT_PACK_MAX_SOURCE_BYTES: "2097152"
+        CONTEXT_PACK_EXPIRED_GRACE_SECONDS: "900"
+    - name: codegraph
+      cmd: "{{ agent_tools_codegraph_launcher_path }}"
+      args: []
+      envs:
+        CODEGRAPH_ENGINE: '1'
+    - name: deepwiki
+      type: streamable_http
+      uri: https://mcp.deepwiki.com/mcp
+  loop_control:
+    label: "{{ item.name }}"
+  # Serialise loop iterations so concurrent writes to the shared goose
+  # config.yaml cannot interleave; honours the module's `notes:` guidance.
+  throttle: 1
+  when: agent_tools_run_runtime_config | bool
+
+- name: Configure goose Firecrawl MCP extension
+  df12.agent_configs.goose_extension:
+    name: firecrawl
+    state: present
+    type: stdio
+    enabled: true
+    cmd: firecrawl-mcp
+    envs:
+      FIRECRAWL_API_KEY: "{{ agent_tools_firecrawl_api_key }}"
+  no_log: true
+  when:
+    - agent_tools_run_runtime_config | bool
+
+# Install the post-turn quality gate as a goose Open-Plugins plugin. goose
+# maps the existing post-turn-quality-stop-hook onto its SessionEnd lifecycle
+# event under ~/.agents/plugins/.
+- name: Configure goose quality-gate plugin
+  df12.agent_configs.goose_plugin:
+    name: goose-quality-gate
+    state: present
+    description: Run the repository quality gate when a goose session ends.
+    hooks:
+      - event: SessionEnd
+        command: post-turn-quality-stop-hook
+        timeout: 600
+  when: agent_tools_run_runtime_config | bool
+
+# Render the neutral subagent manifest into goose recipe YAML files. Each
+# recipe is the goose-native reusable subagent configuration unit, written
+# under ~/.config/goose/recipes/.
+- name: Configure goose subagent recipes
+  vars:
+    goose_provider: "{{ (item.providers | default({})).goose | default({}) }}"
+  df12.agent_configs.goose_recipe:
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    description: "{{ item.description }}"
+    instructions: "{{ item.instructions }}"
+    # `title` collides with the built-in str.title method, so ansible-lint's
+    # jinja[invalid] static check mis-resolves it via getattr and errors.
+    # goose_provider is always a mapping at run time, so the template is valid.
+    title: "{{ goose_provider.title | default(item.name) }}" # noqa: jinja[invalid]
+    version: "{{ goose_provider.version | default(omit) }}"
+    activities: "{{ goose_provider.activities | default(omit) }}"
+    extensions: "{{ goose_provider.extensions | default(omit) }}"
+    parameters: "{{ goose_provider.parameters | default(omit) }}"
+    prompt: "{{ goose_provider.prompt | default(omit) }}"
+    settings: "{{ goose_provider.settings | default(omit) }}"
+    extra: "{{ goose_provider.extra | default(omit) }}"
+  loop: "{{ agent_tools_loaded_subagents.agent_tools_subagents | default([]) }}"
+  loop_control:
+    label: "{{ item.name }}"
+  # Serialise loop iterations so concurrent writes to the shared goose
+  # recipes directory cannot interleave; mirrors the Codex/Claude subagent
+  # loops above.
+  throttle: 1
+  register: agent_tools_goose_recipe_results
+  when:
+    - agent_tools_run_runtime_config | bool
+    - goose_provider.enabled | default(false) | bool
+
+- name: Report goose subagent recipe provisioning outcomes
+  ansible.builtin.debug:
+    msg: >-
+      goose recipe {{ result.item.name }} changed={{ result.changed }}
+      path={{ result.path | default('<skipped>') }}
+  loop: "{{ agent_tools_goose_recipe_results.results | default([]) }}"
+  loop_control:
+    label: "{{ result.item.name | default('<unknown>') }}"
+    loop_var: result
+  when:
+    - agent_tools_run_runtime_config | bool
+    - not (result.skipped | default(false))
+
+# Configuration-file-driven goose model deployment lives in its own entry
+# point so the role harness and Molecule can exercise it without replaying the
+# rest of the role.
+- name: Configure goose model providers
+  ansible.builtin.include_tasks: goose_model_providers.yml
+
+# Create context directory for agent communication
+- name: Ensure context directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/context"
+    state: directory
+    mode: '0755'
+  when: agent_tools_run_runtime_config | bool
+
+- name: Ensure context-pack-data directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/state/context-pack"
+    state: directory
+    mode: '0755'
+  when: agent_tools_run_runtime_config | bool
+
+# Ensure the playwright-mcp-podman wrapper's mount sources exist. The wrapper
+# also creates these on first run (install -d), but pre-creating them keeps the
+# host state layout explicit and lets the directories be managed declaratively.
+- name: Ensure playwright-mcp cache directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ ansible_env.HOME }}/.local/state/playwright/cache/ms-playwright"
+    - "{{ ansible_env.HOME }}/.local/state/playwright/cache/npm"
+    - "{{ ansible_env.HOME }}/.local/state/playwright/work"
+    - "{{ ansible_env.HOME }}/.local/state/playwright/output"
+  when: agent_tools_run_runtime_config | bool
+
+# Factory Droid configuration
+- name: Ensure Factory Droid directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.factory"
+    state: directory
+    mode: '0755'
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+
+# Factory Droid's skills directory is now created by the consolidated
+# "Ensure skills directories exist for all enabled agents" task earlier in
+# this file, gated by the same Droid runtime flags through the Factory
+# Droid entry in agent_tools_agents.
+
+- name: Ensure Factory Droid hooks directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.factory/hooks"
+    state: directory
+    mode: '0755'
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+
+- name: Ensure Factory Droid droids directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.factory/droids"
+    state: directory
+    mode: '0755'
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+
+- name: Configure Factory Droid subagents
+  df12.agent_configs.factory_droid_droid:
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    scope: user
+    description: "{{ item.description }}"
+    body: "{{ item.instructions }}"
+  loop: "{{ agent_tools_loaded_subagents.agent_tools_subagents }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: agent_tools_factory_droid_subagent_results
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_run_runtime_config | bool
+
+- name: Report Factory Droid subagent provisioning outcomes
+  ansible.builtin.debug:
+    msg: >-
+      Factory Droid subagent {{ result.item.name }} changed={{ result.changed }}
+      path={{ result.path | default('<skipped>') }}
+    verbosity: 1
+  loop: "{{ agent_tools_factory_droid_subagent_results.results | default([]) }}"
+  loop_control:
+    label: "{{ result.item.name | default('<unknown>') }}"
+    loop_var: result
+  when:
+    - agent_tools_run_runtime_config | bool
+    - not (result.skipped | default(false))
+
+- name: Install Factory Droid agent instructions
+  ansible.builtin.copy:
+    src: "{{ agent_tools_agent_instructions_src }}"
+    dest: "{{ ansible_env.HOME }}/.factory/AGENTS.md"
+    mode: '0644'
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_agent_instructions_src | length > 0
+
+# Factory Droid skills are installed by the consolidated "Install <repo>
+# skills to all agents" tasks above, gated by the agent's enabled flag in
+# agent_tools_agents.
+
+# Configure Factory Droid hooks using collection module
+- name: Configure Factory Droid hooks
+  df12.agent_configs.factory_droid_hook:
+    agent_executable: "{{ ansible_env.HOME }}/.local/bin/droid"
+    state: present
+    scope: user
+    event: Stop
+    command: post-turn-quality-stop-hook
+    extra:
+      timeout: 600
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_run_runtime_config | bool
+
+# Configure Factory Droid MCP servers using collection module
+- name: Configure Factory Droid MCP servers
+  df12.agent_configs.factory_droid_mcp:
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    scope: user
+    transport: "{{ item.transport }}"
+    command: "{{ item.command | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    env: "{{ item.env | default(omit) }}"
+    url: "{{ item.url | default(omit) }}"
+  loop:
+    - name: context_pack
+      transport: stdio
+      command: mcp-context-pack
+      env:
+        CONTEXT_PACK_ROOT: "{{ ansible_env.HOME }}/.local/state/context-pack"
+        CONTEXT_PACK_SOURCE_ROOT: "__SESSION_CWD__"
+        CONTEXT_PACK_LOG: "mcp_context_pack=info"
+        CONTEXT_PACK_INITIALIZE_TIMEOUT_MS: "20000"
+        CONTEXT_PACK_MAX_PACK_BYTES: "524288"
+        CONTEXT_PACK_MAX_SOURCE_BYTES: "2097152"
+        CONTEXT_PACK_EXPIRED_GRACE_SECONDS: "900"
+    - name: codegraph
+      transport: stdio
+      command: "{{ agent_tools_codegraph_launcher_path }}"
+      args: []
+      env:
+        CODEGRAPH_ENGINE: '1'
+    - name: deepwiki
+      transport: http
+      url: https://mcp.deepwiki.com/mcp
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_run_runtime_config | bool
+
+# Fail closed on an absent key, as for Firecrawl above: the model task used to
+# fail with an undefined variable, and now fails naming the role argument.
+- name: Require the DeepSeek API key for the Factory Droid models
+  ansible.builtin.assert:
+    that:
+      - agent_tools_deepseek_api_key | default('', true) | string | length > 0
+    fail_msg: >-
+      agent_tools_deepseek_api_key is required when the Factory Droid
+      DeepSeek models are configured (agent_tools_factory_droid_requested,
+      agent_tools_configure_factory_droid_runtime and
+      agent_tools_run_runtime_config all enabled).
+    quiet: true
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_run_runtime_config | bool
+
+- name: Configure Factory Droid DeepSeek custom models
+  df12.agent_configs.factory_droid_model:
+    model: "{{ item.model }}"
+    state: present
+    display_name: "{{ item.display_name }}"
+    provider: anthropic
+    base_url: https://api.deepseek.com/anthropic
+    api_key: "{{ agent_tools_deepseek_api_key }}"
+  loop:
+    - model: deepseek-v4-pro[1m]
+      display_name: DeepSeek V4 Pro 1M
+    - model: deepseek-v4-pro
+      display_name: DeepSeek V4 Pro
+  no_log: true
+  when:
+    - agent_tools_factory_droid_requested | bool
+    - agent_tools_configure_factory_droid_runtime | bool
+    - agent_tools_run_runtime_config | bool
+
+# Droid daemon systemd user service
+- name: Ensure systemd user directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.config/systemd/user"
+    state: directory
+    mode: '0755'
+  when: >-
+    agent_tools_enable_droid_server | bool or
+    agent_tools_enable_lody | bool or
+    agent_tools_manage_codegraph_daemon | bool
+
+- name: Install droid daemon systemd user service
+  ansible.builtin.copy:
+    dest: "{{ ansible_env.HOME }}/.config/systemd/user/droid-daemon.service"
+    content: |
+      [Unit]
+      Description=Droid Daemon (Remote Access)
+      After=network.target
+
+      [Service]
+      Type=simple
+      ExecStart=%h/.local/bin/droid daemon --remote-access
+      Environment=PATH=%h/.local/bin:%h/.cargo/bin:%h/.bun/bin:%h/go/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin
+      Restart=on-failure
+      RestartSec=5
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=default.target
+    mode: '0644'
+  when: agent_tools_enable_droid_server | bool
+
+- name: Enable droid daemon service
+  ansible.builtin.systemd:
+    name: droid-daemon.service
+    scope: user
+    enabled: true
+    daemon_reload: true
+  environment: "{{ agent_tools_systemd_user_environment }}"
+  when:
+    - agent_tools_enable_droid_server | bool
+    - not ansible_check_mode
+
+- name: Check droid daemon service file
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.config/systemd/user/droid-daemon.service"
+  register: agent_tools_droid_daemon_service
+  when: not (agent_tools_enable_droid_server | bool)
+
+- name: Disable droid daemon service
+  ansible.builtin.systemd:
+    name: droid-daemon.service
+    scope: user
+    enabled: false
+    state: stopped
+    daemon_reload: true
+  environment: "{{ agent_tools_systemd_user_environment }}"
+  when:
+    - not (agent_tools_enable_droid_server | bool)
+    - agent_tools_droid_daemon_service.stat.exists
+    - not ansible_check_mode
+
+- name: Manage Lody daemon service tasks
+  ansible.builtin.import_tasks: lody_daemon.yml
+
+# Retire the user-scoped CodeGraph engine unit. The engine itself is a system
+# unit owned by the root entry point `codegraph_engine.yml`, because inotify is
+# charged per UID; this import only removes what ADR 008 introduced.
+- name: Retire the CodeGraph daemon user service
+  ansible.builtin.import_tasks: codegraph_daemon.yml

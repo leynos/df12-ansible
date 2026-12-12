@@ -1,0 +1,24 @@
+---
+argument_specs:
+  main:
+    short_description: Install the Cursor CLI agent for one account
+    description:
+      - Runs the vendor installer, which places C(cursor-agent) in
+        C(~/.local/bin) of the account the play runs as, and reports the
+        installer output.
+    options:
+      cursor_cli_install_url:
+        type: str
+        default: https://cursor.com/install
+        description: The installer script the role downloads and pipes to bash.
+      cursor_cli_user:
+        type: str
+        description:
+          - The account that owns C(~/.local/bin).
+          - Defaults to the login name of the account the role runs as.
+      cursor_cli_group:
+        type: str
+        description:
+          - The group that owns C(~/.local/bin).
+          - Defaults to C(cursor_cli_user), which assumes a private group of the
+            same name.

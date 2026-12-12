@@ -1,0 +1,10 @@
+---
+# Root runs the verifier: engine control belongs to the system manager, and the
+# verifier reaches the owner's manager and clients through `setpriv` itself.
+- name: "Exercise managed CodeGraph failure and recovery (run {{ item }})"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - /usr/local/bin/verify-codegraph-failure-sequence
+  changed_when: false
+  loop: [1, 2, 3]

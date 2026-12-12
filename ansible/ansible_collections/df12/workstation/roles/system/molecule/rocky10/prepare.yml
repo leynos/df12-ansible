@@ -1,0 +1,53 @@
+---
+- name: Prepare system
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install SSSD fixture package
+      ansible.builtin.dnf:
+        name:
+          - policycoreutils
+          - selinux-policy-targeted
+          - sssd-common
+        state: present
+      when: "'sssd_installed' in group_names"
+
+    - name: Remove SSSD fixture package
+      ansible.builtin.dnf:
+        name: sssd-common
+        state: absent
+      when: "'sssd_absent' in group_names"
+
+    - name: Remove SSSD log directory before converge
+      ansible.builtin.file:
+        path: /var/log/sssd
+        state: absent
+
+    - name: Create the journald drop-in directory for the operator fixture
+      ansible.builtin.file:
+        path: /etc/systemd/journald.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # `10-` sorts before the role's `60-dev-env-retention.conf`, so the
+    # scenario can prove that the managed file's later assignment wins and
+    # that the role leaves an operator-owned file byte-for-byte intact.
+    - name: Seed a lower-precedence operator journald drop-in
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/10-fixture-operator.conf
+        content: |
+          [Journal]
+          SystemMaxUse=1G
+          SystemKeepFree=2G
+          MaxRetentionSec=0
+        owner: root
+        group: root
+        mode: "0644"

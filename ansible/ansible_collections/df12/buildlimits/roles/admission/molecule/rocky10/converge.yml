@@ -1,0 +1,17 @@
+---
+- name: Converge the admission role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+  become: true
+  become_user: builder
+
+  roles:
+    - role: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        # CI user managers can grant 65536; the default is role-contract tested.
+        admission_nofile_limit: 65536
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache

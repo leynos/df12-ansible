@@ -1,0 +1,108 @@
+---
+- name: Converge packages
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  # The role installs no packages of its own, so the scenario supplies a
+  # representative profile that covers every tool the verify play requests.
+  vars:
+    packages_dnf_packages:
+      - tmux
+      - jq
+      - fd-find
+      - gawk
+      - perl
+      - neovim
+      - vim-enhanced
+      - vim-minimal
+      - gedit
+      - git
+      - python3-httpx
+      - unzip
+      - difftastic
+      - gh
+      - graphviz
+      - ncdu
+      - valgrind
+      - bpftrace
+      - lsof
+      - iotop-c
+      - bat
+      - strace
+      - tcpdump
+      - lldb
+      - fzf
+      - perf
+      # bwrap(1) ships in bubblewrap. No installed package depends on it, so
+      # without this entry nothing pulls it in and nothing notices its removal.
+      - bubblewrap
+      - gcc
+      - gcc-c++
+      - ninja-build
+      - cmake
+      - automake
+      - autoconf
+      - clang
+      - clang-tools-extra
+      - gtest-devel
+      - gmock-devel
+      # rpmbuild(1) ships in rpm-build; there is no package named "rpmbuild".
+      - rpm-build
+      - mock
+      - rpminspect
+      # rpminspect ships no configuration of its own, so it exits with
+      # "please specify a configuration file" until a data package supplies
+      # one. The generic data tracks the tool version (2.1); the CentOS data
+      # is stuck at 1.4 and needs libabigail, which Rocky 10 does not carry.
+      - rpminspect-data-generic
+      - tmt
+      - tmt+provision-container
+      - golang
+      - nodejs
+      - python3-devel
+      - python3-pyyaml
+      - python3-tomlkit
+      - podman
+      - helm
+      - dotnet-sdk-8.0
+      - sqlite-devel
+      - libpq-devel
+      - libxml2-devel
+      - libxslt-devel
+      - openssl-devel
+      - nss
+      - libXrandr
+      - libXdamage
+      - libXcomposite
+      - libxkbcommon-devel
+      - libxkbcommon-x11-devel
+      - mesa-libgbm
+      - libglvnd-gles
+      - atk
+      - at-spi2-atk
+      - alsa-lib
+      - dbus-devel
+      - dbus-x11
+      - systemd-udev
+      - systemd-resolved
+      - gnome-calculator
+      - xdg-utils
+      - glibc-langpack-en
+      - htop
+      - mold
+      # ffmpeg-free ships ffmpeg and ffprobe. EPEL builds it under Fedora's
+      # free-codec policy rather than as RPM Fusion's full build, but it still
+      # carries the mpeg4 encoder and decoder, ppm and rawvideo that BeatCue's
+      # real-media fixtures use. The Molecule verify play pins that codec set
+      # rather than trusting the package name.
+      - ffmpeg-free
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

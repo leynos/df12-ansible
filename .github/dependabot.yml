@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Enable version updates for GitHub Actions
+  - package-ecosystem: "github-actions"
+    groups:
+      shared-actions:
+        patterns:
+          - 'leynos/shared-actions*'
+      github-actions:
+        patterns:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    directory: "/"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      # GitHub Actions does not support SemVer-specific cooldown periods.
+      default-days: 7

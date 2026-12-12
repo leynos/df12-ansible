@@ -1,0 +1,84 @@
+cd /tmp/profile-capture/failure/roles/ordinary && \
+  MOLECULE_INSTANCE_SUFFIX=profiling-suite-suite-s01 \
+  CONTAINER_DRIVER=default \
+  uv run --no-project --python 3.12 --with ansible-core --with molecule --with 'molecule-plugins[podman]' molecule test -s rocky10 -d default --destroy=never
+Downloading cryptography (4.5MiB)
+Downloading pygments (1.2MiB)
+Downloading ansible-core (2.3MiB)
+ Downloaded pygments
+ Downloaded ansible-core
+ Downloaded cryptography
+Installed 28 packages in 35ms
+CRITICAL 'molecule/default/molecule.yml' glob failed.  Exiting.
+INFO     default scenario not found, disabling shared state.
+INFO     [rocky10 > discovery] scenario test matrix: dependency, syntax, converge, verify
+INFO     [rocky10 > prerun] Performing prerun with role_name_check=0...
+INFO     [rocky10 > dependency] Executing
+WARNING  [rocky10 > dependency] Missing roles requirements file: requirements.yml
+WARNING  [rocky10 > dependency] Missing collections requirements file: collections.yml
+WARNING  [rocky10 > dependency] Executed: 2 missing (Remove from test_sequence to suppress)
+INFO     [rocky10 > syntax] Executing
+
+playbook: /tmp/profile-capture/failure/roles/ordinary/molecule/rocky10/converge.yml
+INFO     [rocky10 > syntax] Executed: Successful
+INFO     [rocky10 > converge] Executing
+
+PLAY [Converge the ordinary role] **********************************************
+
+TASK [Apply the ordinary role] *************************************************
+Wednesday 28 October 2026  07:36:02 +0100 (0:00:00.023)       0:00:00.023 *****
+included: ordinary for profiling-probe-profiling-suite-suite-s01
+
+TASK [ordinary : Render the marker file] ***************************************
+Wednesday 28 October 2026  07:36:02 +0100 (0:00:00.020)       0:00:00.043 *****
+[ERROR]: Task failed: Action failed: the profiling fixture fails on purpose
+Origin: /tmp/profile-capture/failure/roles/ordinary/tasks/main.yml:2:3
+
+1 ---
+2 - name: Render the marker file
+    ^ column 3
+
+fatal: [profiling-probe-profiling-suite-suite-s01]: FAILED! => {"changed": false, "msg": "the profiling fixture fails on purpose"}
+
+PLAY RECAP *********************************************************************
+profiling-probe-profiling-suite-suite-s01 : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0
+
+
+TASKS RECAP ********************************************************************
+Wednesday 28 October 2026  07:36:02 +0100 (0:00:00.013)       0:00:00.057 *****
+===============================================================================
+Apply the ordinary role ------------------------------------------------- 0.02s
+ordinary : Render the marker file --------------------------------------- 0.01s
+CRITICAL Ansible return code was 2, command was: ansible-playbook --inventory /tmp/profile-capture/failure/home/.ansible/tmp/dev-env-rocky-molecule-state/profiling-suite-suite-s01/inventory --skip-tags molecule-notest,notest /tmp/profile-capture/failure/roles/ordinary/molecule/rocky10/converge.yml
+ERROR    [rocky10 > converge] [31mExecuted: Failed[0m
+ERROR    Ansible return code was 2, command was: ansible-playbook --inventory /tmp/profile-capture/failure/home/.ansible/tmp/dev-env-rocky-molecule-state/profiling-suite-suite-s01/inventory --skip-tags molecule-notest,notest /tmp/profile-capture/failure/roles/ordinary/molecule/rocky10/converge.yml
+make: *** [Makefile:2: molecule-scenario-profiling-suite-rocky10] Error 2
+
+Explicit cleanup: molecule-cleanup-profiling-suite-rocky10
+cd /tmp/profile-capture/failure/roles/ordinary && \
+  MOLECULE_INSTANCE_SUFFIX=profiling-suite-suite-s01 \
+  CONTAINER_DRIVER=default \
+  uv run --no-project --python 3.12 --with ansible-core --with molecule --with 'molecule-plugins[podman]' molecule destroy -s rocky10 -d default
+CRITICAL 'molecule/default/molecule.yml' glob failed.  Exiting.
+INFO     default scenario not found, disabling shared state.
+INFO     [rocky10 > discovery] scenario test matrix: dependency, cleanup, destroy
+INFO     [rocky10 > prerun] Performing prerun with role_name_check=0...
+INFO     [rocky10 > dependency] Executing
+WARNING  [rocky10 > dependency] Missing roles requirements file: requirements.yml
+WARNING  [rocky10 > dependency] Missing collections requirements file: collections.yml
+WARNING  [rocky10 > dependency] Executed: 2 missing (Remove from destroy_sequence to suppress)
+INFO     [rocky10 > cleanup] Executing
+WARNING  [rocky10 > cleanup] Executed: Missing playbook (Remove from destroy_sequence to suppress)
+INFO     [rocky10 > destroy] Executing
+WARNING  [rocky10 > destroy] Executed: Missing playbook (Remove from destroy_sequence to suppress)
+INFO     [rocky10 > scenario] Pruning extra files from scenario ephemeral directory
+WARNING  Molecule executed 1 scenario (1 missing files)
+
+DETAILS                                                                        
+rocky10 > dependency: Executed: 2 missing (Remove from destroy_sequence to suppress)
+rocky10 > cleanup: Executed: Missing playbook (Remove from destroy_sequence to suppress)
+rocky10 > destroy: Executed: Missing playbook (Remove from destroy_sequence to suppress)
+
+SCENARIO RECAP                                                                 
+rocky10                   : actions=3  successful=0  disabled=0  skipped=0  missing=4  failed=0
+

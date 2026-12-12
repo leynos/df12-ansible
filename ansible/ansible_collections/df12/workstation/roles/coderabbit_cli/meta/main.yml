@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  author: Leynos Project
+  role_name: coderabbit_cli
+  description: >
+    Installs the CodeRabbit CLI (coderabbit / cr) for a single user and
+    optionally authenticates it with a vaulted API key.
+  license: ISC
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags:
+    - development
+
+dependencies: []

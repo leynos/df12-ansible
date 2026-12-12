@@ -1,0 +1,400 @@
+# Molecule verify play for the agent_tools role.
+#
+# Runs after converge to confirm the per-agent repository modules installed
+# complete packs in their native skill roots. One read-only information module
+# observes every expected directory and marker, including DeepSeek's
+# separately managed individual skills, in a single remote invocation.
+---
+- name: Verify agent_tools role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    verify_codegraph_launcher_path: "{{ ansible_env.HOME }}/.local/bin/codegraph-mcp"
+    verify_reusable_agent_skill_roots:
+      - "{{ ansible_env.HOME }}/.agents/skills"
+      - "{{ ansible_env.HOME }}/.claude/skills"
+      - "{{ ansible_env.HOME }}/.cursor/skills"
+      - "{{ ansible_env.HOME }}/.factory/skills"
+    verify_reusable_agent_skills:
+      - agent-helper-skill
+      - nextest
+      - vidai-mock
+      - git-donkey-worktrees
+      - rust-skill
+      - python-skill
+      - df12-documentation-skill
+      - agent-browser
+    verify_deepseek_skills:
+      - agent-helper-skill
+      - nextest
+      - vidai-mock
+      - git-donkey-worktrees
+      - rust-skill
+      - python-skill
+      - df12-documentation-skill
+      - agent-browser
+    # One group per configured agent. The four reusable roots share the same
+    # pack list; DeepSeek also receives the packs its own role creates and the
+    # agent-browser pack published by the repository module.
+    verify_skill_layout_groups:
+      - id: agents
+        root: "{{ verify_reusable_agent_skill_roots[0] }}"
+        skills: "{{ verify_reusable_agent_skills }}"
+      - id: claude
+        root: "{{ verify_reusable_agent_skill_roots[1] }}"
+        skills: "{{ verify_reusable_agent_skills }}"
+      - id: cursor
+        root: "{{ verify_reusable_agent_skill_roots[2] }}"
+        skills: "{{ verify_reusable_agent_skills }}"
+      - id: factory
+        root: "{{ verify_reusable_agent_skill_roots[3] }}"
+        skills: "{{ verify_reusable_agent_skills }}"
+      - id: deepseek
+        root: "{{ ansible_env.HOME }}/.deepseek/skills"
+        skills: "{{ verify_deepseek_skills }}"
+
+  tasks:
+    - name: Read rendered MCP runtime configuration files
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import json
+            import pathlib
+            import sys
+            import tomllib
+
+            home = pathlib.Path(sys.argv[1])
+            codex_servers = tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]
+            claude_servers = json.loads((home / ".claude.json").read_text())["mcpServers"]
+            cursor_servers = json.loads((home / ".cursor/mcp.json").read_text())["mcpServers"]
+            factory_servers = json.loads((home / ".factory/mcp.json").read_text())["mcpServers"]
+            codex = codex_servers["deepwiki"]
+            claude = claude_servers["deepwiki"]
+            cursor = cursor_servers["deepwiki"]
+            factory = factory_servers["deepwiki"]
+            codex_codegraph = codex_servers["codegraph"]
+            claude_codegraph = claude_servers["codegraph"]
+            cursor_codegraph = cursor_servers["codegraph"]
+            factory_codegraph = factory_servers["codegraph"]
+            rendered = {
+                "codex": {
+                    "names": sorted(codex_servers),
+                    "mcp_servers": {
+                        "deepwiki": {
+                            "url": codex["url"],
+                            "has_command": "command" in codex,
+                        },
+                        "codegraph": {
+                            "command": codex_codegraph["command"],
+                            "args": codex_codegraph["args"],
+                            "env": codex_codegraph["env"],
+                            "has_url": "url" in codex_codegraph,
+                        },
+                    }
+                },
+                "claude": {
+                    "names": sorted(claude_servers),
+                    "mcpServers": {
+                        "deepwiki": {"type": claude["type"], "url": claude["url"]},
+                        "codegraph": {
+                            "command": claude_codegraph["command"],
+                            "args": claude_codegraph["args"],
+                            "env": claude_codegraph["env"],
+                            "has_type": "type" in claude_codegraph,
+                            "has_url": "url" in claude_codegraph,
+                        },
+                    }
+                },
+                "cursor": {
+                    "names": sorted(cursor_servers),
+                    "mcpServers": {
+                        "deepwiki": {"type": cursor["type"], "url": cursor["url"]},
+                        "codegraph": {
+                            "command": cursor_codegraph["command"],
+                            "args": cursor_codegraph["args"],
+                            "env": cursor_codegraph["env"],
+                            "has_type": "type" in cursor_codegraph,
+                            "has_url": "url" in cursor_codegraph,
+                        },
+                    }
+                },
+                "factory": {
+                    "names": sorted(factory_servers),
+                    "mcpServers": {
+                        "deepwiki": {"type": factory["type"], "url": factory["url"]},
+                        "codegraph": {
+                            "type": factory_codegraph["type"],
+                            "command": factory_codegraph["command"],
+                            "args": factory_codegraph["args"],
+                            "env": factory_codegraph["env"],
+                            "has_url": "url" in factory_codegraph,
+                        },
+                    }
+                },
+            }
+            print(json.dumps(rendered, sort_keys=True))
+          - "{{ ansible_env.HOME }}"
+      changed_when: false
+      register: agent_tools_runtime_configs
+      no_log: true
+
+    - name: Decode rendered MCP runtime configurations
+      ansible.builtin.set_fact:
+        agent_tools_runtime_config_data: >-
+          {{ agent_tools_runtime_configs.stdout | from_json }}
+
+    - name: Read rendered Goose CodeGraph runtime configuration
+      ansible.builtin.slurp:
+        src: "{{ ansible_env.HOME }}/.config/goose/config.yaml"
+      changed_when: false
+      register: agent_tools_goose_runtime_config
+      no_log: true
+
+    - name: Decode rendered Goose CodeGraph runtime configuration
+      ansible.builtin.set_fact:
+        agent_tools_goose_runtime_config_data: >-
+          {{ agent_tools_goose_runtime_config.content | b64decode | from_yaml }}
+
+    - name: Assert DeepWiki is rendered for every interactive client
+      ansible.builtin.assert:
+        that:
+          # Codex represents its HTTP server by the native URL-only shape.
+          - >-
+            agent_tools_runtime_config_data.codex.mcp_servers.deepwiki.url
+            == 'https://mcp.deepwiki.com/mcp'
+          - >-
+            not agent_tools_runtime_config_data.codex.mcp_servers.deepwiki.has_command
+          - agent_tools_runtime_config_data.claude.mcpServers.deepwiki.type == 'http'
+          - >-
+            agent_tools_runtime_config_data.claude.mcpServers.deepwiki.url
+            == 'https://mcp.deepwiki.com/mcp'
+          - agent_tools_runtime_config_data.cursor.mcpServers.deepwiki.type == 'http'
+          - >-
+            agent_tools_runtime_config_data.cursor.mcpServers.deepwiki.url
+            == 'https://mcp.deepwiki.com/mcp'
+          - agent_tools_runtime_config_data.factory.mcpServers.deepwiki.type == 'http'
+          - >-
+            agent_tools_runtime_config_data.factory.mcpServers.deepwiki.url
+            == 'https://mcp.deepwiki.com/mcp'
+        fail_msg: DeepWiki was not rendered with the native HTTP shape for every client
+
+    - name: Assert CodeGraph is rendered for every interactive client
+      ansible.builtin.assert:
+        that:
+          - >-
+            agent_tools_runtime_config_data.codex.mcp_servers.codegraph.command
+            == verify_codegraph_launcher_path
+          - agent_tools_runtime_config_data.codex.mcp_servers.codegraph.args == []
+          - >-
+            agent_tools_runtime_config_data.codex.mcp_servers.codegraph.env.CODEGRAPH_ENGINE
+            == '1'
+          - not agent_tools_runtime_config_data.codex.mcp_servers.codegraph.has_url
+          # Claude and Cursor represent stdio by omitting both `type` and `url`.
+          - not agent_tools_runtime_config_data.claude.mcpServers.codegraph.has_type
+          - >-
+            agent_tools_runtime_config_data.claude.mcpServers.codegraph.command
+            == verify_codegraph_launcher_path
+          - agent_tools_runtime_config_data.claude.mcpServers.codegraph.args == []
+          - >-
+            agent_tools_runtime_config_data.claude.mcpServers.codegraph.env.CODEGRAPH_ENGINE
+            == '1'
+          - not agent_tools_runtime_config_data.claude.mcpServers.codegraph.has_url
+          - not agent_tools_runtime_config_data.cursor.mcpServers.codegraph.has_type
+          - >-
+            agent_tools_runtime_config_data.cursor.mcpServers.codegraph.command
+            == verify_codegraph_launcher_path
+          - agent_tools_runtime_config_data.cursor.mcpServers.codegraph.args == []
+          - >-
+            agent_tools_runtime_config_data.cursor.mcpServers.codegraph.env.CODEGRAPH_ENGINE
+            == '1'
+          - not agent_tools_runtime_config_data.cursor.mcpServers.codegraph.has_url
+          - >-
+            agent_tools_runtime_config_data.factory.mcpServers.codegraph.type
+            == 'stdio'
+          - >-
+            agent_tools_runtime_config_data.factory.mcpServers.codegraph.command
+            == verify_codegraph_launcher_path
+          - agent_tools_runtime_config_data.factory.mcpServers.codegraph.args == []
+          - >-
+            agent_tools_runtime_config_data.factory.mcpServers.codegraph.env.CODEGRAPH_ENGINE
+            == '1'
+          - not agent_tools_runtime_config_data.factory.mcpServers.codegraph.has_url
+          - agent_tools_goose_runtime_config_data.extensions.codegraph.type == 'stdio'
+          - >-
+            agent_tools_goose_runtime_config_data.extensions.codegraph.cmd
+            == verify_codegraph_launcher_path
+          - agent_tools_goose_runtime_config_data.extensions.codegraph.args == []
+          - >-
+            agent_tools_goose_runtime_config_data.extensions.codegraph.envs.CODEGRAPH_ENGINE
+            == '1'
+        fail_msg: CodeGraph was not rendered with the native stdio shape for every client
+
+    - name: Assert Playwright is absent from every managed MCP inventory
+      ansible.builtin.assert:
+        that:
+          - "'playwright' not in agent_tools_runtime_config_data.codex.names"
+          - "'playwright' not in agent_tools_runtime_config_data.claude.names"
+          - "'playwright' not in agent_tools_runtime_config_data.cursor.names"
+          - "'playwright' not in agent_tools_runtime_config_data.factory.names"
+          - "'playwright' not in agent_tools_goose_runtime_config_data.extensions"
+        fail_msg: >-
+          The role must not register a Playwright MCP server for any managed
+          agent; the wrapper stays installed for independently managed client
+          configuration only
+
+    - name: Check the rendered MCP probe subagent
+      ansible.builtin.stat:
+        path: "{{ ansible_env.HOME }}/.claude/agents/mcp-probe.md"
+      register: agent_tools_mcp_probe_stat
+
+    - name: Assert the MCP probe subagent file exists
+      ansible.builtin.assert:
+        that:
+          - agent_tools_mcp_probe_stat.stat.exists
+          - agent_tools_mcp_probe_stat.stat.isreg | default(false)
+        fail_msg: The Claude MCP probe subagent was not rendered
+
+    - name: Read the rendered MCP probe subagent
+      ansible.builtin.slurp:
+        src: "{{ ansible_env.HOME }}/.claude/agents/mcp-probe.md"
+      changed_when: false
+      register: agent_tools_mcp_probe_file
+
+    - name: Extract the MCP probe YAML front matter
+      ansible.builtin.set_fact:
+        agent_tools_mcp_probe_frontmatter_yaml: >-
+          {{
+            (agent_tools_mcp_probe_file.content | b64decode).split('---', 2)[1]
+          }}
+
+    - name: Parse the MCP probe YAML front matter
+      ansible.builtin.set_fact:
+        agent_tools_mcp_probe_frontmatter: >-
+          {{ agent_tools_mcp_probe_frontmatter_yaml | from_yaml }}
+
+    - name: Assert derived MCP tool grants on the Claude probe
+      ansible.builtin.assert:
+        that:
+          - >-
+            agent_tools_mcp_probe_frontmatter.tools
+            == ['Read', 'Grep', 'mcp__context_pack__*', 'mcp__codegraph__*']
+          - >-
+            agent_tools_mcp_probe_frontmatter['mcpServers']
+            == ['context_pack', {'codegraph': {'command': 'codegraph-mcp'}}]
+        fail_msg: >-
+          The Claude MCP probe must retain mcpServers and append its derived
+          wildcard grants after the supplied tools in declaration order
+
+    - name: Verify local Git skill repositories and native module output
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ ansible_env.HOME }}/.cache/agent-tools-molecule/verify_skill_git_fixtures.py"
+          - verify
+          - "{{ ansible_env.HOME }}/git"
+      changed_when: false
+
+    # No `changed_when` override: the module must report `changed: false`
+    # itself, and the assertion below pins that reported value.
+    - name: Observe the deployed skill layout in one read-only module call
+      df12.agent_configs.skill_layout_info:
+        groups: "{{ verify_skill_layout_groups }}"
+      register: agent_tools_skill_layout
+
+    - name: Assert every expected skill target was observed without an error
+      ansible.builtin.assert:
+        that:
+          - not agent_tools_skill_layout.changed
+          - agent_tools_skill_layout.complete
+          # Compare inside one expression so the assertion never depends on
+          # how a separately templated numeric variable is converted.
+          - >-
+            agent_tools_skill_layout.targets | length
+            == verify_skill_layout_groups | map(attribute='skills')
+            | map('length') | sum
+        fail_msg: >-
+          Skill layout observation reported a change, was incomplete, or lost
+          targets: {{ agent_tools_skill_layout.summary }}
+        success_msg: >-
+          Observed {{ agent_tools_skill_layout.targets | length }} skill
+          targets across {{ verify_skill_layout_groups | length }} agents
+        quiet: true
+
+    - name: Assert every configured skill directory is a real directory
+      ansible.builtin.assert:
+        that:
+          - item.directory.state == 'present'
+          - item.directory.type == 'directory'
+        fail_msg: >-
+          Expected skill directory {{ item.directory.path }} to be a real
+          directory, but it was {{ item.directory.state }}
+          (type {{ item.directory.type }})
+      loop: "{{ agent_tools_skill_layout.targets }}"
+      loop_control:
+        label: "{{ item.group }}:{{ item.name }}"
+
+    # Codex skills live under the shared ~/.agents/skills root, so ~/.codex
+    # is no longer created as a side effect of skill publication.
+    # Assert the explicit directory task ran and its AGENTS.md landed, which
+    # is the failure this scenario would otherwise only catch by accident.
+    - name: Check the Codex config directory and agent instructions
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ ansible_env.HOME }}/.codex"
+        - "{{ ansible_env.HOME }}/.codex/AGENTS.md"
+      register: agent_tools_codex_instruction_paths
+
+    - name: Assert the Codex config directory and AGENTS.md are installed
+      ansible.builtin.assert:
+        that:
+          - agent_tools_codex_instruction_paths.results[0].stat.exists
+          - agent_tools_codex_instruction_paths.results[0].stat.isdir | default(false)
+          - agent_tools_codex_instruction_paths.results[1].stat.exists
+          - agent_tools_codex_instruction_paths.results[1].stat.isreg | default(false)
+        fail_msg: >-
+          Codex instructions missing: expected {{ ansible_env.HOME }}/.codex
+          to be a directory containing AGENTS.md
+
+    # The same instruction source is deployed to every managed agent
+    # destination. Verify each deployed copy, not merely the source file, and
+    # assert the fixture marker survived the copy.
+    - name: Read shared agent instruction destinations
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - "{{ ansible_env.HOME }}/.codex/AGENTS.md"
+        - "{{ ansible_env.HOME }}/.claude/CLAUDE.md"
+        - "{{ ansible_env.HOME }}/.factory/AGENTS.md"
+      register: agent_tools_instruction_destinations
+
+    - name: Assert every destination carries the fixture marker
+      ansible.builtin.assert:
+        that:
+          - "'molecule-agent-instructions-fixture' in instruction_text"
+        fail_msg: >-
+          Shared agent instructions missing the fixture marker at
+          {{ item.source }}
+      loop: "{{ agent_tools_instruction_destinations.results }}"
+      loop_control:
+        label: "{{ item.source }}"
+      vars:
+        instruction_text: "{{ item.content | b64decode }}"
+
+    - name: Assert every installed skill has a regular SKILL.md marker
+      ansible.builtin.assert:
+        that:
+          - item.marker.state == 'present'
+          - item.marker.type == 'file'
+        fail_msg: >-
+          Expected SKILL.md marker {{ item.marker.path }} to be a regular
+          file, but it was {{ item.marker.state }}
+          (type {{ item.marker.type }})
+      loop: "{{ agent_tools_skill_layout.targets }}"
+      loop_control:
+        label: "{{ item.group }}:{{ item.name }}"

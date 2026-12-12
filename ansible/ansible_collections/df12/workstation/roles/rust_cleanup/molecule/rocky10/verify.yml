@@ -1,0 +1,324 @@
+---
+# The scenario's converge is the upgrade: prepare planted the earlier
+# copied-source install, and the first converge replaced it. This play proves
+# that outcome, runs the installed command against disposable roots, and then
+# drives the role through the cases a converge cannot show: check mode, a
+# rejected revision, a failed install and a fresh install. Each case runs the
+# real entry point (tasks/run_playbook.yml) so its exit status and recap are
+# Ansible's own.
+- name: Verify the rust_cleanup role
+  hosts: all
+  gather_facts: false
+
+  vars:
+    rust_cleanup_fx_uv: /root/.local/bin/uv
+    rust_cleanup_fx_entrypoint: /root/.local/bin/rust-cleanup
+    rust_cleanup_fx_legacy_tree: /root/.local/src/rust-cleanup
+    rust_cleanup_fx_units: /root/.config/systemd/user
+    rust_cleanup_fx_roots: /tmp/rust-cleanup-roots
+    rust_cleanup_fx_user_runtime: /run/user/0
+    # The command reads and writes only what these name, so the exercise never
+    # touches the owner's own configuration or state.
+    rust_cleanup_fx_cli_environment:
+      HOME: /root
+      XDG_CONFIG_HOME: /tmp/rust-cleanup-config
+      XDG_STATE_HOME: /tmp/rust-cleanup-state
+      XDG_RUNTIME_DIR: /run/user/0
+
+  tasks:
+    # The pin is read from the role's defaults, its one home, so the scenario
+    # cannot drift from it.
+    - name: Read the role's pin
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+        name: rust_cleanup_fx_defaults
+
+    - name: Read the uv tool directory
+      ansible.builtin.command:
+        argv: [/root/.local/bin/uv, tool, dir]
+      register: rust_cleanup_fx_tool_dir
+      changed_when: false
+
+    - name: Gather the observable state of the upgraded host
+      ansible.builtin.include_tasks: tasks/observe.yml
+
+    # The receipt names the Git requirement at the pin and the interpreter, and
+    # no longer names the copied directory.
+    - name: Require the upgrade from the copied-source install
+      vars:
+        rust_cleanup_fx_pin: "{{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{ rust_cleanup_fx_defaults.rust_cleanup_package_rev }}"
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_observed.receipt is search('git = "' ~ (rust_cleanup_fx_pin | regex_escape) ~ '"')
+          - rust_cleanup_fx_observed.receipt is search('(?m)^python = "3[.]14"$')
+          - rust_cleanup_fx_observed.receipt is not search('directory = ')
+        fail_msg: "The receipt is not the pinned Git install: {{ rust_cleanup_fx_observed.receipt }}"
+        quiet: true
+
+    - name: Require the copied source tree to be gone
+      ansible.builtin.assert:
+        that:
+          - not rust_cleanup_fx_observed.legacy_tree.stat.exists
+        fail_msg: "{{ rust_cleanup_fx_legacy_tree }} survived the upgrade."
+        quiet: true
+
+    # The stand-in exits 99, so a command that is still the copied-source one
+    # fails here.
+    - name: Run the installed command
+      ansible.builtin.command:
+        argv: ["{{ rust_cleanup_fx_entrypoint }}", --help]
+      environment: "{{ rust_cleanup_fx_cli_environment }}"
+      register: rust_cleanup_fx_help
+      changed_when: false
+
+    - name: Require the installed command to be the pinned tool
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_observed.entrypoint.stat.islnk
+          - rust_cleanup_fx_observed.entrypoint.stat.lnk_source == rust_cleanup_fx_tool_dir.stdout ~ '/rust-cleanup/bin/rust-cleanup'
+          - rust_cleanup_fx_help.rc == 0
+          - "'legacy copied-source' not in rust_cleanup_fx_help.stdout"
+          - "'--dry-run' in rust_cleanup_fx_help.stdout"
+        fail_msg: >-
+          The entry point is not the pinned tool: {{ rust_cleanup_fx_observed.entrypoint.stat }}
+          {{ rust_cleanup_fx_help.stdout }}
+        quiet: true
+
+    - name: Read the timer's state
+      ansible.builtin.command:
+        argv: [systemctl, --user, "{{ item }}", rust-cleanup.timer]
+      environment:
+        XDG_RUNTIME_DIR: "{{ rust_cleanup_fx_user_runtime }}"
+      loop: [is-enabled, is-active]
+      register: rust_cleanup_fx_timer_state
+      changed_when: false
+
+    - name: Require the service and timer to be installed
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_timer_state.results | map(attribute='stdout') | list == ['enabled', 'active']
+          - rust_cleanup_fx_observed.service is search('exec "' ~ rust_cleanup_fx_entrypoint ~ '"')
+          - rust_cleanup_fx_observed.timer is search('OnUnitActiveSec=5min')
+        fail_msg: "{{ rust_cleanup_fx_timer_state.results | map(attribute='stdout') | list }}"
+        quiet: true
+
+    # -- The installed command against disposable roots ----------------------
+
+    - name: Create the disposable trees
+      ansible.builtin.file:
+        path: "{{ rust_cleanup_fx_roots }}/{{ item.0 }}/target/{{ item.1 }}"
+        state: directory
+        mode: '0755'
+      loop: "{{ ['eligible', 'active'] | product(['debug/deps', 'debug/.fingerprint']) | list }}"
+
+    - name: Mark the trees as Cargo build output
+      ansible.builtin.copy:
+        dest: "{{ rust_cleanup_fx_roots }}/{{ item }}/target/.rustc_info.json"
+        content: "{}\n"
+        mode: '0644'
+      loop: [eligible, active]
+
+    # Only the eligible tree is made stale; the active tree keeps the
+    # modification time it was just created with.
+    - name: Age the eligible tree beyond every retention cutoff
+      ansible.builtin.command:
+        argv:
+          - find
+          - "{{ rust_cleanup_fx_roots }}/eligible"
+          - -exec
+          - touch
+          - -d
+          - 5 hours ago
+          - "{}"
+          - +
+      changed_when: true
+
+    - name: Preview the sweep
+      ansible.builtin.command:
+        argv: ["{{ rust_cleanup_fx_entrypoint }}", --dry-run, --verbose, "{{ rust_cleanup_fx_roots }}"]
+      environment: "{{ rust_cleanup_fx_cli_environment }}"
+      register: rust_cleanup_fx_preview
+      changed_when: false
+
+    - name: Look for the trees after the preview
+      ansible.builtin.stat:
+        path: "{{ rust_cleanup_fx_roots }}/{{ item }}/target"
+      loop: [eligible, active]
+      register: rust_cleanup_fx_after_preview
+
+    - name: Require the dry run to remove nothing
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_preview.rc == 0
+          - rust_cleanup_fx_after_preview.results | map(attribute='stat.exists') | list == [true, true]
+        fail_msg: "{{ rust_cleanup_fx_preview.stdout }} {{ rust_cleanup_fx_preview.stderr }}"
+        quiet: true
+
+    - name: Require the dry run to list the eligible tree
+      ansible.builtin.assert:
+        that:
+          - "rust_cleanup_fx_preview.stdout is search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~ '/eligible/target')"
+          - "rust_cleanup_fx_preview.stdout is not search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~ '/active/target')"
+        fail_msg: "{{ rust_cleanup_fx_preview.stdout }}"
+        quiet: true
+
+    # Pressure and critical runs exit 3 when the filesystem stays above its
+    # recovery watermark, which says nothing about this scenario's trees, so
+    # the exit status is not part of the assertion.
+    - name: Run the sweep
+      ansible.builtin.command:
+        argv: ["{{ rust_cleanup_fx_entrypoint }}", --verbose, "{{ rust_cleanup_fx_roots }}"]
+      environment: "{{ rust_cleanup_fx_cli_environment }}"
+      register: rust_cleanup_fx_sweep
+      changed_when: false
+      failed_when: rust_cleanup_fx_sweep.rc not in [0, 3]
+
+    - name: Look for the trees after the sweep
+      ansible.builtin.stat:
+        path: "{{ rust_cleanup_fx_roots }}/{{ item }}/target"
+      loop: [eligible, active]
+      register: rust_cleanup_fx_after_sweep
+
+    - name: Require the sweep to reclaim the eligible tree
+      ansible.builtin.assert:
+        that:
+          - not rust_cleanup_fx_after_sweep.results[0].stat.exists
+          - rust_cleanup_fx_sweep.stdout is search('Deleted 1 of 2 target directories')
+        fail_msg: "{{ rust_cleanup_fx_sweep.stdout }} {{ rust_cleanup_fx_sweep.stderr }}"
+        quiet: true
+
+    - name: Require the sweep to preserve the active tree
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_after_sweep.results[1].stat.exists
+          - "rust_cleanup_fx_sweep.stdout is search('Keeping [(]protected[)]: ' ~ rust_cleanup_fx_roots ~ '/active/target')"
+        fail_msg: "{{ rust_cleanup_fx_sweep.stdout }} {{ rust_cleanup_fx_sweep.stderr }}"
+        quiet: true
+
+    # -- The role on a current host ------------------------------------------
+
+    - name: Run the role in check mode on the current host
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: check-mode.yml
+        rust_cleanup_fx_check: true
+
+    - name: Require check mode to change nothing on a current host
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_play.stdout is search('changed=0\s')
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    # -- A revision that is not a commit --------------------------------------
+
+    - name: Run the role with a branch name for the revision
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: invalid-revision.yml
+
+    - name: Observe the host after the rejected revision
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        rust_cleanup_fx_observed_name: rust_cleanup_fx_after_rejected
+
+    - name: Require an invalid revision to fail before the host changes
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc != 0
+          - rust_cleanup_fx_play.stdout is search('rust_cleanup_package_rev must be the full 40-digit')
+          - rust_cleanup_fx_after_rejected == rust_cleanup_fx_observed
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    # -- A commit that cannot be installed ------------------------------------
+
+    - name: Run the role with a commit the repository does not hold
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: failed-install.yml
+
+    - name: Observe the host after the failed install
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        rust_cleanup_fx_observed_name: rust_cleanup_fx_after_failed
+
+    - name: Run the entry point after the failed install
+      ansible.builtin.command:
+        argv: ["{{ rust_cleanup_fx_entrypoint }}", --help]
+      environment: "{{ rust_cleanup_fx_cli_environment }}"
+      register: rust_cleanup_fx_help_after_failure
+      changed_when: false
+
+    - name: Require a failed install to keep the previous entry point
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc != 0
+          - rust_cleanup_fx_play.stdout is search('Install the pinned rust-cleanup package')
+          - rust_cleanup_fx_after_failed == rust_cleanup_fx_observed
+          - rust_cleanup_fx_help_after_failure.rc == 0
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    # -- A host with no installation ------------------------------------------
+
+    - name: Remove the installed tool
+      ansible.builtin.command:
+        argv: [/root/.local/bin/uv, tool, uninstall, rust-cleanup]
+      changed_when: true
+
+    - name: Run the role in check mode on a host with no installation
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: check-mode.yml
+        rust_cleanup_fx_check: true
+
+    - name: Look for the entry point after the check-mode run
+      ansible.builtin.stat:
+        path: "{{ rust_cleanup_fx_entrypoint }}"
+      register: rust_cleanup_fx_entrypoint_after_check
+
+    - name: Require check mode to report the install without making it
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_play.stdout is search('Would install rust-cleanup from')
+          - rust_cleanup_fx_play.stdout is not search('changed=0\s')
+          - not rust_cleanup_fx_entrypoint_after_check.stat.exists
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    - name: Install on a host with no installation
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: converge.yml
+
+    - name: Observe the host after the fresh install
+      ansible.builtin.include_tasks: tasks/observe.yml
+      vars:
+        rust_cleanup_fx_observed_name: rust_cleanup_fx_after_fresh
+
+    - name: Require the fresh install to be pinned
+      vars:
+        rust_cleanup_fx_pin: "{{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{ rust_cleanup_fx_defaults.rust_cleanup_package_rev }}"
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_after_fresh.receipt is search('git = "' ~ (rust_cleanup_fx_pin | regex_escape) ~ '"')
+          - rust_cleanup_fx_after_fresh.entrypoint.stat.islnk
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    - name: Run the role again
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: converge.yml
+
+    - name: Require the second run to change nothing
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_play.stdout is search('changed=0\s')
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true

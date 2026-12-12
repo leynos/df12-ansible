@@ -1,0 +1,407 @@
+---
+# Inspect the shared Lody storage and decide, without mutating anything, what
+# this run may do. Every refusal that must happen before a file is touched
+# lives here, so a refused host is left exactly as the operator had it.
+
+# Both identifiers are read from the identity database rather than from
+# play variables: the manager restart below compares a process's real GID
+# list against the group's real GID, so a stale or differing variable would
+# silently skip the refresh and leave every new session unable to reach the
+# engine.
+- name: Look up the owner user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_tools_user }}"
+    fail_key: false
+
+- name: Look up the shared Lody group
+  ansible.builtin.getent:
+    database: group
+    key: "{{ lody_engine_group }}"
+    fail_key: false
+
+# A dry run cannot create the identities the earlier plays would create, so
+# on a host that has not converged yet it ends here, reporting why, rather
+# than failing a dry run the operator needs before the transition run.
+- name: Report that the storage identities are still pending in a dry run
+  ansible.builtin.debug:
+    msg: >-
+      Shared Lody storage on {{ inventory_hostname }} is not modelled by
+      this dry run: the owner user {{ agent_tools_user }} or the
+      {{ lody_engine_group }} group does not exist yet, and only a real run
+      creates them.
+  when:
+    - ansible_check_mode
+    - >-
+      ansible_facts.getent_passwd[agent_tools_user] is none
+      or ansible_facts.getent_group[lody_engine_group] is none
+
+- name: End the dry run while the storage identities are pending
+  ansible.builtin.meta: end_host
+  when:
+    - ansible_check_mode
+    - >-
+      ansible_facts.getent_passwd[agent_tools_user] is none
+      or ansible_facts.getent_group[lody_engine_group] is none
+
+- name: Require the identities the shared storage depends on
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.getent_passwd[agent_tools_user] is not none
+      - ansible_facts.getent_group[lody_engine_group] is not none
+    fail_msg: >-
+      [lody-storage-identities-missing] Shared Lody storage needs the owner
+      user {{ agent_tools_user }} and the {{ lody_engine_group }} group, but on
+      {{ inventory_hostname }} {% if ansible_facts.getent_passwd[agent_tools_user]
+      is none and ansible_facts.getent_group[lody_engine_group] is none
+      %}neither exists{% elif ansible_facts.getent_passwd[agent_tools_user] is none
+      %}the owner user is missing{% else %}the {{ lody_engine_group }} group
+      is missing{% endif %}. Run this role's service_identities entry point,
+      and the host play that creates {{ agent_tools_user }}, before this play.
+
+- name: Record the owner's UID and the shared Lody group's GID
+  ansible.builtin.set_fact:
+    agent_tools_lody_owner_manager_uid: >-
+      {{ ansible_facts.getent_passwd[agent_tools_user][1] }}
+    agent_tools_lody_lody_gid: >-
+      {{ ansible_facts.getent_group[lody_engine_group][1] }}
+
+# The setgid pass below runs as the owner, so that a path swapped for a
+# symlink during its walk can only redirect a chmod to an inode the owner
+# already controls. The kernel drops a setgid bit silently for a caller
+# that is not a member of the group, so the pass would otherwise leave a
+# tree that looks migrated and hands nothing on. The check reads the
+# membership rather than trusting that `user_supplementary_groups` ran:
+# this entry point is also reachable directly, and a supplementary group
+# added after the current session started is not in `id` either. The
+# source is the group database, whose member list is authoritative for a
+# process that has not yet started a session. `getent` stores a passwd
+# entry as [password, uid, gid, gecos, home, shell], so the primary GID is
+# index 2: index 3 is the GECOS comment, whose `| int` is 0 and would make
+# the primary-group branch compare against the wrong number.
+- name: Record whether the owner belongs to the shared Lody group
+  ansible.builtin.set_fact:
+    agent_tools_lody_owner_is_engine_group_member: >-
+      {{ agent_tools_user in (ansible_facts.getent_group[lody_engine_group][2]
+                        | default('')).split(',')
+         or ansible_facts.getent_passwd[agent_tools_user][2]
+            | int == ansible_facts.getent_group[lody_engine_group][1] | int }}
+
+- name: Report the owner's shared Lody group membership
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage owner group: user={{ agent_tools_user }}
+      group={{ lody_engine_group }}
+      is_member={{ agent_tools_lody_owner_is_engine_group_member | bool }}
+
+# `bind` needs its parent filesystem mounted first, so the storage root
+# must sit below a mountable ancestor. The parent also has to carry POSIX
+# ACLs, because the engine's read access is granted by ACL rather than by
+# group ownership of every file the owner creates.
+- name: Require a mountable parent for the shared Lody storage root
+  ansible.builtin.assert:
+    that:
+      - lody_storage_parent != lody_storage_root
+      - lody_storage_parent != '/'
+    fail_msg: >-
+      [lody-storage-invalid-root] agent_tools_lody_shared_storage_root must
+      name a directory below a mountable parent; got {{ lody_storage_root }}.
+      Name a path such as /srv/lody so the bind mount can be ordered after
+      its parent with x-systemd.requires-mounts-for=.
+
+# A host whose storage parent has an /etc/fstab entry but no live mount is
+# one where that filesystem did not mount -- after a reboot, or because the
+# operator never mounted it. The parent's directory then sits on the root
+# filesystem, so the storage root is absent and `~/.lody` is empty: the
+# exact shape of a fresh host. Provisioning on that shape would write a new
+# storage root onto the root filesystem and then bind it over the owner's
+# Lody directory, hiding the real data that is still on the unmounted
+# filesystem. Refuse before anything below the parent is created.
+#
+# A parent with no fstab entry is a plain directory on a mounted filesystem
+# by design, and is left alone.
+- name: Read the mount entries that govern the Lody storage paths
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - --fstab
+      - --noheadings
+      - --mountpoint
+      - "{{ item }}"
+  loop:
+    - "{{ lody_mount_point }}"
+    - "{{ lody_storage_parent }}"
+  register: agent_tools_lody_fstab_entries
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check whether the storage parent is a mount point
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - --noheadings
+      - --mountpoint
+      - "{{ lody_storage_parent }}"
+  register: agent_tools_lody_parent_mount
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse to provision beneath a storage parent that is not mounted
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-parent-unmounted] {{ lody_storage_parent }} has an
+      /etc/fstab entry but is not a mount point, so the filesystem that
+      holds {{ lody_storage_root }} is not mounted. Creating the storage
+      root now would write it to the root filesystem, and mounting the real
+      filesystem later would hide it. Mount {{ lody_storage_parent }}, then
+      converge again. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_fstab_entries.results[1].rc == 0
+    - agent_tools_lody_parent_mount.rc != 0
+
+
+# -- Mount state -------------------------------------------------------
+
+# "Already migrated" means the mount point is a mount point *and* shows the
+# storage root's own directory. The second half is a device and inode
+# comparison, not a path comparison: `findmnt --output FSROOT` reports the
+# bound directory relative to its filesystem's root, so a bind of
+# `/srv/lody` reads `/lody` when `/srv` is its own filesystem and
+# `/srv/lody` only when it is not. Matching that path would read a
+# finished migration as "not mounted" on exactly the layout the migration
+# guide recommends. A different filesystem mounted at `~/.lody` fails the
+# inode check and is never read as success.
+#
+# `check_mode: false` because these are reads, and the plan below needs
+# their answer to decide what a real run would do.
+- name: Check whether the Lody directory is a mount point
+  ansible.builtin.command:
+    argv:
+      - findmnt
+      - --noheadings
+      - --mountpoint
+      - "{{ lody_mount_point }}"
+  register: agent_tools_lody_mount_query
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the identity of the Lody directory and the storage root
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    # The mount-point half of this pair decides a migration below, and a
+    # migration copies `~/.lody` itself. The owner, and every agent running
+    # as the owner, can replace that path with a symlink; following it here
+    # would let a link into `/root`, `/etc/ssh` or another account's home
+    # read as "a populated Lody directory" and reach the copy.
+    follow: "{{ item != lody_mount_point }}"
+  loop:
+    - "{{ lody_mount_point }}"
+    - "{{ lody_storage_root }}"
+  register: agent_tools_lody_identity
+  check_mode: false
+
+- name: Record whether the mount point already carries the storage root
+  ansible.builtin.set_fact:
+    agent_tools_lody_root_is_mounted: >-
+      {{ agent_tools_lody_mount_query.rc == 0
+         and agent_tools_lody_identity.results[0].stat.exists
+         and agent_tools_lody_identity.results[1].stat.exists
+         and agent_tools_lody_identity.results[0].stat.dev
+             == agent_tools_lody_identity.results[1].stat.dev
+         and agent_tools_lody_identity.results[0].stat.inode
+             == agent_tools_lody_identity.results[1].stat.inode }}
+
+# A recorded bind entry is what distinguishes a host this role has already
+# converged from one it has never touched. Without it, an empty mount point
+# and an absent storage root are indistinguishable from a fresh host.
+- name: Record whether /etc/fstab already binds the storage root here
+  ansible.builtin.set_fact:
+    agent_tools_lody_bind_entry_recorded: >-
+      {{ agent_tools_lody_fstab_entries.results[0].rc == 0 }}
+
+# Both reads are unconditional: `ansible.builtin.find` reports a missing
+# directory as zero matches rather than as an error, so an absent `~/.lody`
+# reads as "empty" without a separate existence probe.
+- name: Inspect the existing Lody data directory
+  ansible.builtin.find:
+    paths: "{{ lody_mount_point }}"
+    file_type: any
+    hidden: true
+    recurse: false
+    limit: 1
+  register: agent_tools_lody_mount_point_entries
+  check_mode: false
+
+- name: Inspect the shared storage root
+  ansible.builtin.find:
+    paths: "{{ lody_storage_root }}"
+    file_type: any
+    hidden: true
+    recurse: false
+    limit: 1
+  register: agent_tools_lody_storage_root_entries
+  check_mode: false
+
+- name: Record what each directory already holds
+  ansible.builtin.set_fact:
+    agent_tools_lody_mount_point_populated: >-
+      {{ (agent_tools_lody_mount_point_entries.matched | default(0)) > 0 }}
+    agent_tools_lody_storage_root_populated: >-
+      {{ (agent_tools_lody_storage_root_entries.matched | default(0)) > 0 }}
+
+# `mount-recorded-root` is the recovery for a partly converged host: the
+# bind entry exists and the storage root holds the data, but the mount did
+# not land -- typically because the run that wrote the entry then failed.
+# The mount point is empty, so nothing is ambiguous and the idempotent
+# provisioning below only has to mount. Refusing here with the
+# "which copy is authoritative" message would be misleading, because there
+# is only one copy.
+#
+# `fail-storage-root-missing` is the opposite shape: this host is bound to
+# a storage root that has gone, with no data at the mount point either. The
+# root is either on a filesystem that is not mounted or was removed; both
+# need an operator, and provisioning a fresh empty root would bind a second
+# tree over the owner's Lody directory without saying so.
+- name: Record the shared Lody storage plan
+  ansible.builtin.set_fact:
+    # Every tag that ends a line must strip the whitespace before the next
+    # value: these continuation lines are more indented than the scalar's
+    # first line, so YAML keeps their line breaks and indentation, and
+    # Ansible's `trim_blocks` removes only the newline. A value that keeps
+    # its leading spaces never equals the action name the refusal compares.
+    agent_tools_lody_storage_action: >-
+      {% if agent_tools_lody_root_is_mounted | bool %}already-mounted{%
+       elif agent_tools_lody_storage_root_populated %}{%
+         if agent_tools_lody_bind_entry_recorded | bool
+            and not (agent_tools_lody_mount_point_populated | bool) -%}
+           mount-recorded-root{%
+         else %}fail-populated-root{% endif %}{%
+       elif agent_tools_lody_bind_entry_recorded | bool -%}
+         fail-storage-root-missing{%
+       elif agent_tools_lody_mount_point_populated %}{%
+         if agent_tools_lody_storage_migrate | bool %}migrate{%
+         else %}fail-populated-mount-point{% endif %}{%
+       else %}mount-empty{% endif %}
+
+# A different filesystem mounted at `~/.lody` is neither "already
+# migrated" nor safely migratable: a mount point cannot be renamed aside,
+# so a migration would copy and re-own the data and then stop half way,
+# and an empty one would have the bind stacked over it. Refuse before
+# anything is touched.
+- name: Refuse to use a Lody directory that carries other storage
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-foreign-mount] {{ lody_mount_point }} is a mount point
+      that does not carry {{ lody_storage_root }}. The role cannot move it
+      aside or mount over it safely. Unmount it, or reconcile its data with
+      the storage root by hand, then converge again. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_mount_query.rc == 0
+    - not (agent_tools_lody_root_is_mounted | bool)
+
+- name: Report the shared Lody storage plan
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage plan: action={{ agent_tools_lody_storage_action }}
+      mount_point_is_mount={{ agent_tools_lody_mount_query.rc == 0 }}
+      carries_storage_root={{ agent_tools_lody_root_is_mounted }}
+      mount_point_populated={{ agent_tools_lody_mount_point_populated }}
+      storage_root_populated={{ agent_tools_lody_storage_root_populated }}
+      check_mode={{ ansible_check_mode | string | lower }}
+
+# -- Fail-closed refusals ----------------------------------------------
+
+# Refused before any file is touched. A half-finished migration is the one
+# outcome that could lose data, so both ambiguous shapes are hard errors
+# naming the operator guide rather than guesses.
+- name: Refuse to migrate without the explicit opt-in
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-migration-required] {{ lody_mount_point }} already holds
+      Lody data and is not backed by {{ lody_storage_root }}. Migrating it
+      stops the Lody daemon and rewrites where its data lives, so it is
+      never done implicitly. Follow
+      docs/migration-issue-331-codegraph-dedicated-user.md, set
+      agent_tools_lody_storage_migrate=true for the transition run on
+      {{ inventory_hostname }}, then unset it once the mount is in place.
+  when: agent_tools_lody_storage_action == 'fail-populated-mount-point'
+
+- name: Refuse to mount over a populated storage root
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-root-occupied] {{ lody_storage_root }} already holds
+      data and {{ lody_mount_point }} is not mounted from it. Refusing to
+      guess which copy is authoritative. Follow
+      docs/migration-issue-331-codegraph-dedicated-user.md to reconcile the
+      two directories, remove the stale copy, then converge again.
+  when: agent_tools_lody_storage_action == 'fail-populated-root'
+
+- name: Refuse to provision a storage root this host was bound to
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-root-missing] {{ lody_mount_point }} has an /etc/fstab
+      bind entry for {{ lody_storage_root }}, but that directory is absent
+      or empty and the mount point holds nothing either. Either the
+      filesystem holding {{ lody_storage_parent }} is not mounted, or the
+      storage root was removed. Restore it, or accept a fresh start by
+      removing the bind entry, then converge again. Provisioning a new root
+      here would silently bind an empty tree over the owner's Lody
+      directory. See docs/migration-issue-331-codegraph-dedicated-user.md.
+  when: agent_tools_lody_storage_action == 'fail-storage-root-missing'
+
+# Checked before the copy, because the setgid pass runs as the owner and a
+# non-member's chmod loses the bit without an error. The migration would
+# then complete, verify its data and delete the rollback copy, leaving a
+# tree whose directories do not pass the shared group on to the worktrees
+# Lody creates later -- which the managed launcher refuses.
+- name: Refuse to migrate while the owner is outside the shared Lody group
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-owner-not-in-group] {{ agent_tools_user }} is not a member of
+      the {{ lody_engine_group }} group, so the migrated tree cannot carry
+      its setgid bit and Lody worktrees created later would not be readable
+      by the CodeGraph engine. Add {{ agent_tools_user }} to
+      {{ lody_engine_group }} (the `user` role does this through
+      `user_supplementary_groups`), start a new session for that account or
+      restart its user manager, then converge again. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not agent_tools_lody_owner_is_engine_group_member | bool
+
+# The owner controls `~/.lody`, and root acts on that path for every plan,
+# not only a migration. Two root-run operations follow a link named there:
+# `rsync` with a trailing slash on its source reads whatever it names, and
+# `ansible.builtin.file` with its default `follow: true` re-modes the
+# target. A link the owner plants at a root-owned directory therefore has
+# root turn that directory into `owner:lody` `2750` -- after which the
+# owner can write into it -- and the bind mount then lands there and
+# repeats on every boot. A `mount-empty` plan is enough to reach it,
+# because `find` follows the top-level link and reports the target's
+# entries, so an empty root-owned target reads as an empty mount point.
+# The identity read above does not follow the mount point, so this test
+# sees the link itself and refuses before any plan mutates anything.
+#
+# Only a symlink is named. A path that is absent, or that is a regular
+# file where a directory should be, is refused by the copy's own
+# owner-permission check, which is also what refuses an entry inside the
+# tree that the owner cannot read.
+- name: Refuse a Lody path that is a link
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-not-a-directory] {{ lody_mount_point }} is a symbolic
+      link. Every shared-storage plan acts on that path as root, so the
+      role would follow the link rather than the owner's Lody data and act
+      on whatever it names. Replace the link with the directory it should
+      be (or restore the real tree), then converge again. See
+      docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_identity.results[0].stat.islnk | default(false)

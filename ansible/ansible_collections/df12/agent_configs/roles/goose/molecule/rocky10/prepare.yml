@@ -1,0 +1,54 @@
+---
+- name: Prepare goose role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Check YAML module runtime dependency
+      ansible.builtin.command:
+        cmd: /usr/bin/python3 -c "import yaml"
+      register: goose_prepare_pyyaml_import
+      changed_when: false
+      failed_when: false
+
+    - name: Install YAML module runtime dependency
+      ansible.builtin.dnf:
+        name: python3-pyyaml
+        state: present
+      when: goose_prepare_pyyaml_import.rc != 0
+      register: goose_prepare_pyyaml_install
+      ignore_errors: true
+
+    - name: Verify YAML module runtime dependency is importable
+      ansible.builtin.command:
+        cmd: /usr/bin/python3 -c "import yaml"
+      changed_when: false
+      failed_when: false
+      when: goose_prepare_pyyaml_import.rc != 0
+      register: goose_prepare_pyyaml_verify
+
+    - name: Fail when YAML module runtime dependency is unavailable
+      ansible.builtin.fail:
+        msg: >-
+          python3-pyyaml is not importable and could not be installed.
+          dnf result: {{ goose_prepare_pyyaml_install.msg | default('n/a') }}
+      when:
+        - goose_prepare_pyyaml_import.rc != 0
+        - goose_prepare_pyyaml_verify.rc != 0
+
+    - name: Ensure local command directory exists
+      ansible.builtin.file:
+        path: /root/.local/bin
+        state: directory
+        mode: '0755'
+
+    - name: Install fake goose executable
+      ansible.builtin.copy:
+        src: fake-goose.py
+        dest: /root/.local/bin/goose
+        mode: '0755'

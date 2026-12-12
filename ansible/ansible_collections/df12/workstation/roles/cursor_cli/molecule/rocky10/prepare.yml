@@ -1,0 +1,29 @@
+---
+- name: Prepare cursor_cli
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install curl for fixture installer retrieval
+      ansible.builtin.dnf:
+        name: curl-minimal
+        state: present
+
+    - name: Install Cursor CLI fixture installer
+      ansible.builtin.copy:
+        dest: /tmp/cursor-install.sh
+        mode: '0755'
+        content: |
+          set -eu
+          mkdir -p "${HOME}/.local/bin"
+          cat > "${HOME}/.local/bin/cursor-agent" <<'EOF'
+          #!/usr/bin/env sh
+          printf '%s\n' 'cursor-agent 0.0.0-molecule'
+          EOF
+          chmod 0755 "${HOME}/.local/bin/cursor-agent"
+          printf '%s\n' 'Installed Cursor CLI fixture'

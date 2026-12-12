@@ -1,0 +1,62 @@
+---
+- name: Verify rustup
+  hosts: all
+  # Gather env facts so rustup_cargo_home (which defaults to ansible_env.HOME)
+  # resolves, and load the role defaults so the verify play stats the same
+  # rustup_cargo_home path the role installs into, rather than hard-coding HOME.
+  gather_facts: true
+  gather_subset:
+    - env
+  vars_files:
+    - ../../defaults/main.yml
+
+  tasks:
+    - name: Stat the cargo binary installed by rustup
+      ansible.builtin.stat:
+        path: "{{ rustup_cargo_home }}/.cargo/bin/cargo"
+      register: rustup_cargo_binary
+
+    - name: Assert rustup installed an executable cargo binary
+      ansible.builtin.assert:
+        that:
+          - rustup_cargo_binary.stat.exists
+          - rustup_cargo_binary.stat.executable
+        fail_msg: >-
+          rustup did not install an executable cargo at
+          {{ rustup_cargo_home }}/.cargo/bin/cargo; the stat-based detection
+          guard depends on this path existing
+
+    # Reproduce the issue #79 failure mode: a non-login shell that inherits the
+    # normal PATH (as ansible.builtin.command/shell themselves run, via
+    # /bin/sh -c) but has never sourced ~/.cargo/env, so ~/.cargo/bin is absent
+    # from PATH. This is the exact gap the old `command -v cargo` probe hit.
+    - name: Probe cargo through a non-login shell PATH lookup
+      ansible.builtin.command:
+        cmd: /bin/sh -c 'command -v cargo'
+      changed_when: false
+      failed_when: false
+      register: rustup_nonlogin_cargo
+
+    - name: Assert the non-login PATH probe cannot resolve cargo
+      ansible.builtin.assert:
+        that:
+          - rustup_nonlogin_cargo.rc != 0
+        fail_msg: >-
+          command -v cargo unexpectedly resolved in a non-login shell; the role
+          uses stat instead precisely because this PATH lookup fails when
+          ~/.cargo/env has not extended PATH (issue #79)
+        success_msg: >-
+          non-login shell cannot resolve cargo on PATH, confirming why detection
+          must stat the binary rather than probe PATH
+
+    - name: Run cargo through its absolute path
+      ansible.builtin.command:
+        cmd: "{{ rustup_cargo_home }}/.cargo/bin/cargo --version"
+      changed_when: false
+      register: rustup_cargo_version
+
+    - name: Assert cargo reports its version
+      ansible.builtin.assert:
+        that:
+          - rustup_cargo_version.stdout is match('^cargo ')
+        fail_msg: "cargo --version did not report a cargo build"

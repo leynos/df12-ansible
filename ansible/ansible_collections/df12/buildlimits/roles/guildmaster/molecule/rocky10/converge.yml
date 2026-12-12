@@ -1,0 +1,15 @@
+---
+- name: Converge the guildmaster role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  roles:
+    - role: df12.buildlimits.guildmaster
+      vars:
+        guildmaster_tokens: 3
+        guildmaster_clients:
+          - builder
+        # Rootless Podman cannot provide CUSE; verify.yml checks the refusal.
+        guildmaster_activate: false

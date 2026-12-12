@@ -1,0 +1,13 @@
+---
+# Internal to the role; not a public interface.
+
+# The standalone package needs Python 3.14 or newer, so the role pins the
+# interpreter of its tool environment rather than leaving the choice to uv.
+rust_cleanup_python: "3.14"
+
+# uv installs into the owner's bin directory, where the role has always found it.
+rust_cleanup_uv: "{{ rust_cleanup_home }}/.local/bin/uv"
+
+# Where the earlier role staged a copy of the package from this repository. The
+# role no longer reads it; it only removes what an older run left behind.
+rust_cleanup_legacy_source_dir: "{{ rust_cleanup_home }}/.local/src/rust-cleanup"

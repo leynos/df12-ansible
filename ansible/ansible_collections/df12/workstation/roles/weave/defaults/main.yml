@@ -1,0 +1,53 @@
+---
+# Extensions the role enrols user-wide through the global Git attributes file,
+# each rendered as `*.<extension> merge=weave` inside the managed block. Keep
+# the default to reviewed source languages: data, Markdown and lock files are
+# refused by `weave_global_merge_refused_extensions` (ADR 011), because the
+# corruption history in ADR 010 includes clean-exit Markdown damage and data
+# files gain little from entity-level merging. A repository can still opt such
+# paths in, or bypass enrolment, through its own attributes.
+weave_global_merge_extensions:
+  - rs
+  - py
+  - ts
+  - tsx
+
+# Extensions the pre-v0.5.1 role enrolled globally through
+# `~/.config/git/attributes`. The list exists only to remove those legacy
+# activation lines by content, so removal survives an operator dropping the
+# Ansible marker comments; it does not enrol any path. Lines for extensions
+# that `weave_global_merge_extensions` still enrols are left alone: they select
+# the same driver as the managed block, and removing them would also strip the
+# managed block's identical lines on every converge. Keep the historical order:
+# it documents the block that was written.
+weave_legacy_merge_extensions:
+  - ts
+  - tsx
+  - js
+  - mjs
+  - cjs
+  - jsx
+  - py
+  - go
+  - rs
+  - java
+  - c
+  - h
+  - cpp
+  - cc
+  - cxx
+  - hpp
+  - hh
+  - hxx
+  - rb
+  - cs
+  - php
+  - f90
+  - f95
+  - f03
+  - f08
+  - json
+  - yaml
+  - yml
+  - toml
+  - md

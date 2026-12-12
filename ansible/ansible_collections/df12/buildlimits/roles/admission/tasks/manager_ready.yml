@@ -1,0 +1,57 @@
+---
+# A manager that is starting reports `starting` until it is ready, so the probe
+# waits with `--wait` inside a timeout. Exhausting the retries fails here, with
+# the manager's own state, rather than as a missing credential entry or an
+# unreadable unit state. A deferred run that must retire the archive timer
+# needs the same guarantee: the manager holds the timer's state.
+- name: Read the owner's user id for the manager probe
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: admission_uid
+  changed_when: false
+  check_mode: false
+
+- name: Wait for the owner's user manager to answer
+  block:
+    - name: Poll the owner's user manager
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ admission_manager_ready_timeout }}"
+          - systemctl
+          - --user
+          - is-system-running
+          - --wait
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+      register: admission_manager_system_state
+      changed_when: false
+      failed_when: admission_manager_system_state.stdout | trim not in ['running', 'degraded']
+      check_mode: false
+      until: admission_manager_system_state.stdout | trim in ['running', 'degraded']
+      retries: "{{ admission_manager_ready_retries }}"
+      delay: "{{ admission_manager_ready_delay }}"
+
+    - name: Require the owner's user manager to answer
+      ansible.builtin.assert:
+        that:
+          - admission_manager_system_state.stdout | trim in ['running', 'degraded']
+        fail_msg: >-
+          The owner's user manager (user@{{ admission_uid.stdout }}.service)
+          reported `{{ admission_manager_system_state.stdout | default('') | trim }}`
+          after {{ admission_manager_ready_retries }} retries
+          {{ admission_manager_ready_delay }} seconds apart.
+          Stderr: {{ admission_manager_system_state.stderr | default('') | trim }}
+          Inspect `systemctl status user@{{ admission_uid.stdout }}.service` and
+          `journalctl --unit user@{{ admission_uid.stdout }}.service`, then retry.
+  rescue:
+    - name: Report the manager that never answered
+      ansible.builtin.fail:
+        msg: >-
+          The owner's user manager (user@{{ admission_uid.stdout }}.service) did
+          not answer within {{ admission_manager_ready_retries }} retries
+          {{ admission_manager_ready_delay }} seconds apart.
+          Last state: {{ admission_manager_system_state.stdout | default('none') | trim }}
+          Stderr: {{ admission_manager_system_state.stderr | default('none') | trim }}
+          Inspect `systemctl status user@{{ admission_uid.stdout }}.service` and
+          `journalctl --unit user@{{ admission_uid.stdout }}.service`, then retry.

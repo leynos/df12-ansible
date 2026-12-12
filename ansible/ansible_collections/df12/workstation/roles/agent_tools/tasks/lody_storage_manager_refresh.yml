@@ -1,0 +1,305 @@
+---
+# Refresh the owner's user manager so a session started after this run sees the
+# shared Lody group. The restart is gated on compile admission reading quiet,
+# because it stops every service in that manager, compiler groups included.
+# That gate is an observation, not a lock: see the note above the restart task.
+
+# The owner's user manager inherited its supplementary group list when it
+# started. A `user@<uid>.service` started before this run therefore lacks
+# `lody`, and every session it spawns cannot reach the engine socket or the
+# shared storage. Restarting that one unit inside this run is the narrowest
+# fix; the alternative is asking the operator to log out.
+#
+# Read-only, so it runs in check mode too: the plan needs to know whether a
+# real run would need the restart.
+- name: Read the owner's user manager identity
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - "user@{{ agent_tools_lody_owner_manager_uid }}.service"
+      - --property=MainPID
+      - --value
+  register: agent_tools_lody_owner_manager_pid
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the owner manager's supplementary groups
+  ansible.builtin.slurp:
+    src: "/proc/{{ agent_tools_lody_owner_manager_pid.stdout | trim }}/status"
+  register: agent_tools_lody_owner_manager_status
+  failed_when: false
+  when: (agent_tools_lody_owner_manager_pid.stdout | trim) not in ['', '0']
+
+# `| string` is load-bearing: with native Jinja types (`jinja2_native` in
+# `ansible.cfg`, and always from ansible-core 2.19) the recorded GID is an
+# integer, the group list is strings, and an uncast `in` is always false,
+# which would restart the owner's whole user manager on every converge.
+- name: Record whether the owner manager can already see the Lody group
+  ansible.builtin.set_fact:
+    agent_tools_lody_owner_manager_has_lody: >-
+      {{ (agent_tools_lody_lody_gid | string) in (
+           agent_tools_lody_owner_manager_status.content
+           | default('') | b64decode
+           | regex_findall('(?m)^Groups:\s*(.*)$') | first | default('')
+         ).split() }}
+  when: (agent_tools_lody_owner_manager_pid.stdout | trim) not in ['', '0']
+
+- name: Report the owner manager's group membership
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage owner manager: uid={{ agent_tools_lody_owner_manager_uid }}
+      pid={{ agent_tools_lody_owner_manager_pid.stdout | trim
+              | default('none') }}
+      lody_gid={{ agent_tools_lody_lody_gid }}
+      has_lody={{(agent_tools_lody_owner_manager_has_lody
+                   | default(true)) | string | lower }}
+      restart_pending={{
+      (agent_tools_lody_owner_manager_has_lody is defined
+       and not agent_tools_lody_owner_manager_has_lody | bool)
+      | string | lower }}
+
+# A manager that is running without the group cannot launch a session that
+# can reach the engine. Restarting it stops every user service, including
+# the build-limits supervisor and the managed sccache server: that drops
+# compile admission mid-build and can block on the supervisor's unbounded
+# stop. ADR 011 requires the managed cache to be stopped only in a quiet
+# window, so the restart happens only on a run that is actually migrating -
+# the one point at which this role has stopped Lody - and only while
+# admission reports no token held and no request waiting. `build-limits` has
+# no operation that refuses a new admission, so that window belongs to the
+# operator: a request arriving after the probe returns is still admitted and
+# still killed. Every other run refuses and names the restart for the
+# operator to schedule. Skipped in check mode, like every other mutation.
+#
+# The predicate is a root-installed helper rather than a launcher module:
+# `site.yml` runs this play before the owner's play installs the launcher,
+# and this root play's `ansible_env.HOME` is root's home. It is installed
+# here, immediately before the only task that reads it, so a real run has
+# the file on disk when the restart needs it. Both tasks are ordinary
+# mutating modules: a dry run reports them and writes nothing, which is safe
+# only because the restart is itself skipped in check mode.
+- name: Create the admission helpers' installation directory
+  ansible.builtin.file:
+    path: "{{ agent_tools_lody_admission_guard_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  register: agent_tools_lody_admission_guard_dir
+
+- name: Install the compile-admission guard
+  ansible.builtin.copy:
+    src: admission_guard.py
+    dest: "{{ agent_tools_lody_admission_guard_path }}"
+    owner: root
+    group: root
+    # The guard holds no secret, and `python3` only has to be able to read
+    # it; it is never executed directly.
+    mode: '0644'
+  # A dry run cannot write into a directory it only reports as created.
+  when: not (ansible_check_mode and agent_tools_lody_admission_guard_dir.changed)
+
+- name: Install the guarded user-manager restart command
+  ansible.builtin.copy:
+    src: lody_manager_refresh.py
+    dest: "{{ agent_tools_lody_manager_refresh_path }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: not (ansible_check_mode and agent_tools_lody_admission_guard_dir.changed)
+
+# The probe runs as the owner because the supervisor's status socket is
+# owner-only and its path comes from the caller's UID. `failed_when: false`
+# records an unreachable supervisor as a refusal, never as quiet. It also
+# runs in check mode, because the plan reports whether a real run would
+# restart, while `group_by` is a dry run's only stand-in for the mutation.
+- name: Probe the owner's compile admission before restarting its manager
+  ansible.builtin.command:
+    argv:
+      - "{{ agent_tools_home }}/.local/bin/build-limits-status"
+      - --json
+  become: true
+  become_user: "{{ agent_tools_user }}"
+  environment: "{{ lody_owner_user_environment }}"
+  register: agent_tools_lody_admission_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - agent_tools_lody_storage_action == 'migrate'
+    - agent_tools_lody_owner_manager_refresh | bool
+
+# One predicate, not two. The installed guard decides this first check as
+# well as the second, so the plan and the restart cannot disagree about the
+# same document. A Jinja copy had already drifted: `| int` reads `null` and
+# `"0"` as zero, which the guard refuses, so a document the restart would
+# reject could be reported as quiet.
+#
+# The guard is passed the probe's standard output as it stands, the empty
+# string a failed probe leaves included; it refuses everything that is not
+# the expected document, so nothing needs pre-parsing here. `-I` matches
+# the restart's invocation and keeps the host's import path out of the
+# predicate. Running the guard on a host where the copy was skipped, such
+# as a dry run that could not write its directory, fails on the missing
+# file and reads as not quiet.
+- name: Judge the compile-admission probe with the installed guard
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ agent_tools_lody_admission_guard_path }}"
+    stdin: "{{ agent_tools_lody_admission_probe.stdout | default('') }}"
+  register: agent_tools_lody_admission_verdict
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - agent_tools_lody_storage_action == 'migrate'
+    - agent_tools_lody_owner_manager_refresh | bool
+
+# A probe that never reached the supervisor is not quiet whatever the
+# guard says, so its status stays part of the verdict.
+- name: Record whether compile admission is quiet
+  ansible.builtin.set_fact:
+    agent_tools_lody_admission_quiet: >-
+      {{ (agent_tools_lody_admission_probe.rc | default(1) | int) == 0
+         and (agent_tools_lody_admission_verdict.rc | default(1) | int) == 0 }}
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - agent_tools_lody_storage_action == 'migrate'
+    - agent_tools_lody_owner_manager_refresh | bool
+
+- name: Report the owner manager's admission state
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage admission: probe_rc={{
+      (agent_tools_lody_admission_probe.rc | default('not run')) | string }}
+      guard_rc={{(agent_tools_lody_admission_verdict.rc | default('not run'))
+                 | string }}
+      quiet={{(agent_tools_lody_admission_quiet | default(false))
+               | string | lower }}
+      gated={{(not (agent_tools_lody_owner_manager_refresh | bool))
+               | string | lower }}
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - agent_tools_lody_storage_action == 'migrate'
+
+# ADR 011 wants the quiet check repeated *immediately* before the stop, not
+# only when the transaction opens: a waiting request can be granted a token
+# while the probe above travels back through `become`, `set_fact` is
+# evaluated, and this task is dispatched, which on this host is seconds. A
+# compiler group admitted in that gap would be killed by the restart. So the
+# second check and the restart are two statements in one process, behind the
+# named command installed above, rather than two Ansible tasks.
+#
+# That narrows the gap; it does not close it. `build-limits` exposes no
+# operation that refuses a new admission, so nothing here stops a request that
+# arrives after the in-process probe returns. The command reports what it
+# observed and then stops; it does not claim to hold admission shut, and the
+# quiet window has to be arranged by the operator withholding builds.
+#
+# The command owns every decision and every status this task reports; this
+# task supplies only the identity it acts on. That is why the arguments are
+# data: the probe, the guard and the runtime directory are the command's
+# inputs, not a script written here. Exit 3 is the guard's refusal, reported
+# with the operator's remedy by the next task; a restart still running at the
+# command's bound exits 124 and fails the run, having reported that the
+# systemd job continues. `chdir: /` is the same guard as every other
+# `runuser` task: the command drops to the owner, and root's home is not
+# searchable by that account.
+#
+# The gate is a required `--gated`/`--ungated` flag rather than a truthy
+# argument, so a host that runs no compile admission skips the probe and the
+# guard together instead of probing an absent `build-limits-status` and
+# refusing the restart the operator opted into.
+- name: Restart the owner's user manager when compile admission last read quiet
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ agent_tools_lody_manager_refresh_path }}"
+      - >-
+        {{ '--gated'
+           if agent_tools_lody_owner_manager_refresh | bool
+           else '--ungated' }}
+      - "{{ agent_tools_home }}/.local/bin/build-limits-status"
+      - "{{ agent_tools_lody_admission_guard_path }}"
+      - "{{ agent_tools_user }}"
+      - "{{ lody_owner_runtime_dir }}"
+      - "{{ agent_tools_lody_owner_manager_uid }}"
+    chdir: /
+  register: agent_tools_lody_manager_restart
+  # A restart is a mutation by definition, and a timed-out drain exits 124
+  # and must fail the run rather than be recorded as an unchanged task.
+  changed_when: true
+  # Exit 3 is the command's own refusal, reported with the operator's remedy
+  # by the next task; anything else, including a timeout, fails here.
+  failed_when: agent_tools_lody_manager_restart.rc not in [0, 3]
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+    - >-
+      not (agent_tools_lody_owner_manager_refresh | bool)
+      or (agent_tools_lody_admission_quiet | default(false) | bool)
+
+- name: Refuse to restart the owner's user manager outside a migration
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-manager-refresh-required]
+      {{ 'user@' ~ agent_tools_lody_owner_manager_uid ~ '.service is'
+         if agent_tools_lody_storage_action != 'migrate'
+         else 'Compile admission is not quiet, and user@' ~
+              agent_tools_lody_owner_manager_uid ~ '.service is' }}
+      running without the {{ lody_engine_group }} group, so the Lody daemon
+      and the agent sessions it starts cannot reach the CodeGraph engine.
+      Restarting it stops every user service, including compile admission,
+      so the role does it only while migrating, when Lody is already
+      stopped, and only when compile admission last reported no held token
+      and no waiting request. That reading is a snapshot, not a lock, so
+      withhold builds while this run restarts the manager.
+      {{ 'The migration itself has finished, so a rerun cannot do the
+         restart: it finds the storage already mounted and never reaches
+         the migrating branch.'
+         if agent_tools_lody_storage_action == 'migrate'
+         else 'This run did not migrate, so the role will not restart the
+         manager itself.' }}
+      Let the current build drain,
+      then restart the manager manually
+      (`systemctl restart
+      user@{{ agent_tools_lody_owner_manager_uid }}.service`) during a
+      quiet build window and converge again.
+      See docs/migration-issue-331-codegraph-dedicated-user.md.
+  when:
+    - agent_tools_lody_owner_manager_has_lody is defined
+    - not agent_tools_lody_owner_manager_has_lody | bool
+    - not ansible_check_mode
+    # The restart task reports 3 when its own, later guard refused, so a
+    # pool that went busy between the two checks is refused here too.
+    - >-
+      agent_tools_lody_storage_action != 'migrate'
+      or (agent_tools_lody_owner_manager_refresh | bool
+          and not (agent_tools_lody_admission_quiet | default(false) | bool))
+      or (agent_tools_lody_manager_restart is defined
+          and agent_tools_lody_manager_restart.rc | default(0) | int == 3)
+
+- name: Report the completed shared Lody storage run
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      lody storage done: host={{ inventory_hostname }}
+      action={{ agent_tools_lody_storage_action }}
+      root={{ lody_storage_root }}
+      mount_point={{ lody_mount_point }}
+      check_mode={{ ansible_check_mode | string | lower }}

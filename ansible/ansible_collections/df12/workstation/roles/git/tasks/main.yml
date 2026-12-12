@@ -1,0 +1,74 @@
+---
+- name: Apply the configured Git settings
+  community.general.git_config:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    scope: global
+  loop: "{{ git_settings }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# External diff output is for inspection, not replayable recovery patches.
+# community.general.git_config reads with `--includes`, but git's `--unset-all`
+# writes only the global file and exits 5 when the key is absent there. That
+# exit status is silent, so the module would report a change it never makes and
+# convergence would never settle. `--global` resolves to one file for both
+# reading and writing (the home config, or the XDG config when the home config
+# is absent), so read that file without `--includes` first and remove the key
+# only when it holds one.
+- name: Read the owner's global external diff setting
+  ansible.builtin.command:
+    argv:
+      - git
+      - config
+      - --global
+      - --no-includes
+      - --get-all
+      - diff.external
+  changed_when: false
+  failed_when: git_diff_external_global.rc not in [0, 1]
+  register: git_diff_external_global
+
+- name: Remove Git external diff tool default
+  community.general.git_config:
+    name: diff.external
+    state: absent
+    scope: global
+  when: git_diff_external_global.rc == 0
+
+# A value inherited from a file included by the global config survives removal,
+# so report it rather than leaving an ambient external diff unexplained.
+- name: Read the effective global external diff setting
+  ansible.builtin.command:
+    argv:
+      - git
+      - config
+      - --global
+      - --includes
+      - --get-all
+      - diff.external
+  changed_when: false
+  failed_when: git_diff_external_effective.rc not in [0, 1]
+  register: git_diff_external_effective
+
+- name: Report an external diff inherited from included configuration
+  ansible.builtin.debug:
+    msg: >-
+      diff.external is still set to
+      "{{ git_diff_external_effective.stdout_lines | join(', ') }}" by
+      configuration included from the owner's global Git config. This role
+      manages the global file only; remove the setting from the included file
+      to stop ambient external diffs.
+  when: git_diff_external_effective.rc == 0
+
+- name: Configure Git user name
+  community.general.git_config:
+    name: user.name
+    value: "{{ git_user_name }}"
+    scope: global
+
+- name: Configure Git user email
+  community.general.git_config:
+    name: user.email
+    value: "{{ git_user_email }}"
+    scope: global

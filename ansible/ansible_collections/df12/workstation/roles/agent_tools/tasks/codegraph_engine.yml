@@ -1,0 +1,1039 @@
+---
+# Stage and supervise the resident CodeGraph engine under a dedicated UID.
+#
+# This entry point runs from a root play after the owner's play: it copies the
+# engine out of the owner's Bun tree, then owns a *system* unit. Running the
+# engine from the system manager rather than the owner's user manager is what
+# charges its inotify watches to `codegraph` instead of the owner. See
+# `docs/adrs/adr-0016-codegraph-dedicated-user.md`.
+#
+# Every path, user, group and socket used here comes from `vars/main.yml`, so a
+# play variable cannot point the engine and the managed launcher at different
+# values.
+
+- name: Require the shared Lody storage root when shared storage is enabled
+  ansible.builtin.assert:
+    that:
+      - (agent_tools_lody_shared_storage_root | default('', true) | string | length) > 0
+    fail_msg: >-
+      [lody-storage-root-required] agent_tools_lody_shared_storage_root is
+      required when agent_tools_lody_shared_storage_enabled is true; the role
+      has no default because the storage volume is a site choice.
+    quiet: true
+  when: agent_tools_lody_shared_storage_enabled | bool
+
+- name: Derive the CodeGraph engine staging paths
+  # Set unconditionally: the report and the hand-off branch both read these, and
+  # an undefined fact would fail before the branch could explain itself.
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_binary_name: >-
+      codegraph-server-linux-{{ agent_tools_codegraph_daemon_binary_arch }}
+    agent_tools_codegraph_package_bin: >-
+      {{ agent_tools_home }}/.bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin
+    # Spelled out rather than built from the binary name above: `set_fact`
+    # renders every value before it defines any of them.
+    agent_tools_codegraph_engine_executable: >-
+      {{ agent_tools_codegraph_engine_install_dir }}/codegraph-server-linux-{{
+      agent_tools_codegraph_daemon_binary_arch }}
+    # Root-only directory beside the install directory. A new binary is
+    # verified here, where no other user can read or execute it, before it is
+    # promoted to the world-readable install directory.
+    agent_tools_codegraph_engine_staging_dir: >-
+      {{ agent_tools_codegraph_engine_install_dir | dirname }}/staging
+  changed_when: false
+
+# A dry run cannot create the `codegraph` account the identities play would
+# create, and tasks below set files' ownership to it, which fails for a missing
+# user even in check mode. On a host that has not converged yet the dry run
+# ends here, reporting why.
+- name: Look up the CodeGraph engine user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_tools_codegraph_engine_user }}"
+    fail_key: false
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - ansible_check_mode
+
+- name: End the dry run while the CodeGraph engine user is pending
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - ansible_check_mode
+    - ansible_facts.getent_passwd[agent_tools_codegraph_engine_user] is none
+  block:
+    - name: Report that the CodeGraph engine is not modelled by this dry run
+      ansible.builtin.debug:
+        msg: >-
+          The CodeGraph engine on {{ inventory_hostname }} is not modelled by
+          this dry run: the {{ agent_tools_codegraph_engine_user }} account
+          does not exist yet, and only a real run creates it.
+
+    - name: End the dry run for this host
+      ansible.builtin.meta: end_host
+
+- name: Verify CodeGraph engine host architecture
+  ansible.builtin.assert:
+    that: agent_tools_codegraph_daemon_binary_arch | length > 0
+    fail_msg: >-
+      [codegraph-daemon-unsupported-architecture] CodeGraph engine management
+      supports x86_64 and aarch64 Linux hosts; got {{ ansible_architecture }}.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify CodeGraph engine CPU limits
+  # Reject a value systemd would ignore with only a journal warning, so a typo
+  # cannot silently leave the engine unconstrained. An empty string is the
+  # documented way to leave a control unset. `fullmatch` refuses a trailing
+  # newline that a `$` anchor would let through. systemd 257 also ignores a
+  # quota above 21474836% (INT_MAX / 100) with only a warning, so the quota is
+  # bounded too. The regex caps the digit count before `int` runs: Python
+  # refuses to convert more than 4300 digits and Jinja's `int` then returns 0,
+  # which a range check would accept.
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_codegraph_daemon_cpu_weight | string)
+        is regex('|idle|10000|[1-9][0-9]{0,3}', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_daemon_cpu_quota | string) == ''
+        or ((agent_tools_codegraph_daemon_cpu_quota | string)
+        is regex('[1-9][0-9]{0,7}%', match_type='fullmatch')
+        and ((agent_tools_codegraph_daemon_cpu_quota | string)[:-1] | int)
+        <= 21474836)
+    fail_msg: >-
+      [codegraph-daemon-invalid-cpu-limit] agent_tools_codegraph_daemon_cpu_weight
+      must be 1-10000, idle, or empty, and agent_tools_codegraph_daemon_cpu_quota
+      must be a whole percentage from 1% to 21474836%, such as 400%, or empty; got
+      weight={{ agent_tools_codegraph_daemon_cpu_weight }}
+      quota={{ agent_tools_codegraph_daemon_cpu_quota }}.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify CodeGraph engine file descriptor limit
+  # An empty string omits `LimitNOFILE=`. Below 64 the engine cannot hold its
+  # client sockets, and above 1048576 (`fs.nr_open`) systemd cannot apply the
+  # value, so both are refused rather than rendered into a unit that misbehaves.
+  # The regex caps the digit count before `int` runs, because Jinja's `int`
+  # returns 0 for a number Python refuses to convert (over 4300 digits).
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_codegraph_daemon_nofile_limit | string) == ''
+        or ((agent_tools_codegraph_daemon_nofile_limit | string)
+        is regex('[1-9][0-9]{0,6}', match_type='fullmatch')
+        and 64 <= (agent_tools_codegraph_daemon_nofile_limit | string | int)
+        <= 1048576)
+    fail_msg: >-
+      [codegraph-daemon-invalid-nofile-limit]
+      agent_tools_codegraph_daemon_nofile_limit must be 64-1048576 or empty;
+      got {{ agent_tools_codegraph_daemon_nofile_limit }}.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify CodeGraph engine memory limits
+  # systemd logs only a warning for a directive it cannot parse, so a typo would
+  # leave the engine unconstrained while the drop-in looked correct. The forms
+  # in `vars/main.yml` are the supported subset of systemd's size grammar: a byte
+  # count with an optional single-letter K/M/G/T suffix (`8G`, `1.5G`), a whole
+  # percentage of physical memory (`80%`), or `infinity`. Their order is
+  # checked after the host's memory total is read.
+  #
+  # `MemorySwapMax=` takes the same grammar plus a literal `0`, which systemd
+  # honours there (unlike the other two, which drop a zero limit) and documents
+  # as disabling swap for the unit. That list is composed once in
+  # `vars/main.yml` from the shared forms, so the parser probe compares against
+  # exactly the pattern this gate applies.
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_codegraph_daemon_memory_high | string) == ''
+        or (agent_tools_codegraph_daemon_memory_high | string)
+        is regex(agent_tools_codegraph_engine_memory_size_forms | join('|'),
+        match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_daemon_memory_max | string) == ''
+        or (agent_tools_codegraph_daemon_memory_max | string)
+        is regex(agent_tools_codegraph_engine_memory_size_forms | join('|'),
+        match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_daemon_memory_swap_max | string) == ''
+        or (agent_tools_codegraph_daemon_memory_swap_max | string)
+        is regex(agent_tools_codegraph_engine_memory_swap_forms | join('|'),
+        match_type='fullmatch')
+    fail_msg: >-
+      [codegraph-engine-invalid-memory-limit]
+      agent_tools_codegraph_daemon_memory_high and
+      agent_tools_codegraph_daemon_memory_max must be a byte count with an
+      optional single-letter K, M, G or T suffix (`8G`, `1.5G`; systemd does not
+      accept `GB` or `GiB`), a whole percentage from 1% to 100%, or `infinity`,
+      or be empty to omit the directive; got
+      high={{ agent_tools_codegraph_daemon_memory_high }}
+      max={{ agent_tools_codegraph_daemon_memory_max }}.
+      agent_tools_codegraph_daemon_memory_swap_max accepts the size forms plus
+      a literal `0` (systemd's "no swap" value), but not a percentage, which
+      systemd scales against physical memory rather than swap; got
+      swap_max={{ agent_tools_codegraph_daemon_memory_swap_max }}.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify CodeGraph engine index exclusions
+  # Each entry becomes a bare `--exclude <name>` argument on `ExecStart`. The
+  # character set needs no systemd quoting and rules out `%` specifiers, `$`
+  # expansion, whitespace that would split the argument, and a leading `-` that
+  # the engine's argument parser would read as a flag. CodeGraph compares each
+  # entry with a directory basename, so `/` could never match, and `.` or `..`
+  # would name no real basename. A string is refused rather than iterated
+  # character by character. Like the other gates, this runs before any host
+  # write.
+  ansible.builtin.assert:
+    that:
+      - agent_tools_codegraph_daemon_exclude_dirs is sequence
+      - agent_tools_codegraph_daemon_exclude_dirs is not string
+      - agent_tools_codegraph_daemon_exclude_dirs is not mapping
+      - agent_tools_codegraph_daemon_exclude_dirs | reject('string') | list | length == 0
+      - >-
+        agent_tools_codegraph_daemon_exclude_dirs
+        | reject('regex', '[A-Za-z0-9._][A-Za-z0-9._-]*', match_type='fullmatch')
+        | list | length == 0
+      - >-
+        agent_tools_codegraph_daemon_exclude_dirs
+        | select('in', ['.', '..']) | list | length == 0
+    fail_msg: >-
+      [codegraph-daemon-invalid-exclude-dirs]
+      agent_tools_codegraph_daemon_exclude_dirs must be a list of directory
+      names made of letters, digits, '.', '_' and '-', not starting with '-',
+      and not '.' or '..'; got {{ agent_tools_codegraph_daemon_exclude_dirs }}.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+# The remaining read, computation and validation tasks run after every
+# validation gate, so an invalid setting still fails before anything changes
+# on the host. Staging copies with `rsync` and the cache seed pipes through
+# `tar`; both are installed below rather than relied on from the shared-storage
+# or build-limits plays, which may be disabled.
+- name: Read the host's exact memory total
+  # `ansible_facts.memtotal_mb` truncates `MemTotal` to whole MiB, so a valid
+  # ceiling a few hundred kilobytes below the true total could be refused.
+  ansible.builtin.slurp:
+    src: /proc/meminfo
+  register: agent_tools_codegraph_host_meminfo
+  failed_when: false
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Record the host memory total in bytes
+  # `MemTotal` is exact. The `memtotal_mb` fallback truncates to whole MiB, so
+  # it is a lower bound: the true total is below `(memtotal_mb + 1)` MiB. The
+  # gate then rejects only a ceiling that is definitely too large, and the
+  # exactness flag selects the strict or the conservative comparison.
+  vars:
+    meminfo: >-
+      {{ agent_tools_codegraph_host_meminfo.content | default('') | b64decode }}
+    total_kb: >-
+      {{ (meminfo | regex_search('(?m)^MemTotal:\s+(\d+) kB$', '\1')
+          | default([], true) | first | default('0', true)) | int }}
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_host_memory_exact: "{{ (total_kb | int) > 0 }}"
+    agent_tools_codegraph_host_memory_bytes: >-
+      {{ (total_kb | int) * 1024 if (total_kb | int) > 0
+         else (((ansible_facts.memtotal_mb | default(0) | int) + 1) * 1048576
+               if (ansible_facts.memtotal_mb | default(0) | int) > 0
+               else 0) }}
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Read the host's page size
+  # systemd rounds a percentage memory limit down to a page boundary, so the
+  # ordering check must use the same granularity to compare equal limits.
+  ansible.builtin.command:
+    argv: [getconf, PAGESIZE]
+  register: agent_tools_codegraph_host_pagesize
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record the page size used to round percentage limits
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_host_page_size: >-
+      {{ [((agent_tools_codegraph_host_pagesize.stdout | default('') | trim | int)
+           if (agent_tools_codegraph_host_pagesize.rc | default(1)) == 0
+           else 4096), 4096] | max }}
+
+# systemd scales a percentage against the smaller of physical memory and the
+# root cgroup's limit, not physical memory alone, so a container's limit is
+# part of the base.
+- name: Read the root cgroup's memory limit
+  ansible.builtin.slurp:
+    src: /sys/fs/cgroup/memory.max
+  register: agent_tools_codegraph_root_memory_max
+  failed_when: false
+
+- name: Record the root cgroup's memory limit for percentage scaling
+  vars:
+    raw_limit: >-
+      {{ (agent_tools_codegraph_root_memory_max.content | b64decode | trim)
+         if (agent_tools_codegraph_root_memory_max.content is defined)
+         else '' }}
+    is_numeric: >-
+      {{ raw_limit is match('^[0-9]+$')
+         and (raw_limit | length) <= 20 }}
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_host_root_limit: >-
+      {{ (((raw_limit | int) // (agent_tools_codegraph_host_page_size | int))
+          * (agent_tools_codegraph_host_page_size | int))
+         if (is_numeric | bool) and (raw_limit | int) > 0 else 0 }}
+
+- name: Record the memory budget the host-fit gate compares against
+  vars:
+    host: "{{ agent_tools_codegraph_host_memory_bytes | default(0) | int }}"
+    root: "{{ agent_tools_codegraph_host_root_limit | default(0) | int }}"
+    host_exact: >-
+      {{ (agent_tools_codegraph_host_memory_exact | default(false) | string
+          | lower) == 'true' }}
+    # The fallback host fact is the exclusive upper bound of a one-MiB
+    # interval, so a root limit at or below its lower bound is exact.
+    host_lower: >-
+      {{ (host | int) if (host_exact | bool)
+         else [((host | int) - 1048576), 0] | max }}
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_host_memory_budget: >-
+      {{ ([host | int, root | int] | select('gt', 0) | min)
+         if (root | int) > 0 else (host | int) }}
+    agent_tools_codegraph_host_memory_budget_exact: >-
+      {{ (host_exact | bool)
+         or ((root | int) > 0 and (root | int) <= (host_lower | int)) }}
+
+- name: Measure the CodeGraph engine memory limits
+  # Normalized to bytes so the pair can be compared: a single-letter suffix is
+  # a binary multiple, a percentage is of physical memory, `infinity` is
+  # unbounded, and an empty value is unset. A fractional size is truncated to
+  # whole bytes exactly as systemd's `parse_size` does, using integer
+  # arithmetic, so a ceiling that matches the host total is not refused by a
+  # fraction of a byte. Percentages use the exact `MemTotal`; when only the
+  # truncated fact is available, the throttle is measured against the
+  # interval's upper bound and the ceiling against its lower bound, so a pair
+  # whose order the rounding could change is refused rather than read as equal.
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_engine_memory_bytes: >-
+      {%- set factors = {'K': 1024, 'M': 1048576, 'G': 1073741824,
+                         'T': 1099511627776, 'B': 1} -%}
+      {%- set total = agent_tools_codegraph_host_memory_bytes | default(0) | int -%}
+      {%- set exact = (agent_tools_codegraph_host_memory_exact
+                        | default(false) | string | lower) == 'true' -%}
+      {%- set lower = total if exact else [total - 1048576, 0] | max -%}
+      {%- set root_limit = agent_tools_codegraph_host_root_limit | default(0) | int -%}
+      {%- set total = ([total, root_limit] | min) if root_limit > 0 else total -%}
+      {%- set lower = ([lower, root_limit] | min) if root_limit > 0 else lower -%}
+      {%- set page = [agent_tools_codegraph_host_page_size | default(4096)
+                      | int, 4096] | max -%}
+      {%- set measured = {} -%}
+      {%- for name, raw in [
+            ('high', agent_tools_codegraph_daemon_memory_high | string),
+            ('max', agent_tools_codegraph_daemon_memory_max | string)] -%}
+        {%- if raw == 'infinity' -%}
+          {%- set _ = measured.update({name: 18446744073709551615}) -%}
+        {%- elif raw.endswith('%') and total > 0 -%}
+          {%- set base = lower if name == 'max' and not exact else total -%}
+          {%- set scaled = (raw[:-1] | int) * base // 100 -%}
+          {%- set _ = measured.update({name: scaled - (scaled % page)}) -%}
+        {%- elif raw != '' and not raw.endswith('%') and raw[-1] in factors -%}
+          {%- set factor = factors[raw[-1]] -%}
+          {%- set number = raw[:-1] -%}
+          {%- set parts = number.split('.') -%}
+          {%- set whole = parts[0] | int -%}
+          {%- set digits = parts[1] if parts | length > 1 else '' -%}
+          {%- set fraction = (digits | int) if digits else 0 -%}
+          {%- set scale = 10 ** (digits | length) -%}
+          {%- set _ = measured.update({name: whole * factor
+                                        + (fraction * factor) // scale}) -%}
+        {%- elif raw != '' and not raw.endswith('%') -%}
+          {%- set _ = measured.update({name: raw | int}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ measured }}
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify CodeGraph engine memory limits are ordered
+  # systemd applies `MemoryHigh=` and `MemoryMax=` independently and does not
+  # enforce their order, so a throttle above the ceiling never throttles: the
+  # hard limit is reached first. Refused here, before any write, whenever both
+  # are set and measurable. A percentage measured from the truncated fallback
+  # uses the interval's conservative bound, so an order the rounding could
+  # change is refused rather than admitted as equal.
+  ansible.builtin.assert:
+    # Two percentages share systemd's base, so they are compared as
+    # percentages; only a mixed pair needs the byte intervals, where an
+    # unknown base can change their order.
+    that: >-
+      ((agent_tools_codegraph_daemon_memory_high | string).endswith('%')
+       and (agent_tools_codegraph_daemon_memory_max | string).endswith('%')
+       and ((agent_tools_codegraph_daemon_memory_high | string)[:-1] | int)
+           <= ((agent_tools_codegraph_daemon_memory_max | string)[:-1] | int))
+      or ((not (agent_tools_codegraph_daemon_memory_high | string).endswith('%')
+           or not (agent_tools_codegraph_daemon_memory_max | string).endswith('%'))
+          and (agent_tools_codegraph_engine_memory_bytes.high is not defined
+               or agent_tools_codegraph_engine_memory_bytes.max is not defined
+               or agent_tools_codegraph_engine_memory_bytes.high
+                  <= agent_tools_codegraph_engine_memory_bytes.max))
+    fail_msg: >-
+      [codegraph-engine-inverted-memory-limit]
+      agent_tools_codegraph_daemon_memory_high
+      ({{ agent_tools_codegraph_daemon_memory_high }}) must not exceed
+      agent_tools_codegraph_daemon_memory_max
+      ({{ agent_tools_codegraph_daemon_memory_max }}): the hard limit would be
+      reached before the throttle ever applied.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Verify the CodeGraph engine memory ceiling fits the host
+  # A unit limit reserves nothing for other workloads, so a ceiling above the
+  # host's total memory can exhaust the host before the engine reaches it. A
+  # percentage is measured against that memory and always fits; `infinity` is
+  # the operator's explicit unbounded choice. Without a memory total the gate
+  # stays silent rather than guessing.
+  ansible.builtin.assert:
+    that: >-
+      (agent_tools_codegraph_host_memory_budget | default(0) | int) == 0
+      or (agent_tools_codegraph_daemon_memory_max | string) == ''
+      or (agent_tools_codegraph_daemon_memory_max | string) == 'infinity'
+      or (agent_tools_codegraph_daemon_memory_max_above_host_allowed | bool)
+      or agent_tools_codegraph_engine_memory_bytes.max is not defined
+      or (agent_tools_codegraph_host_memory_budget_exact | bool
+          and agent_tools_codegraph_engine_memory_bytes.max
+              <= (agent_tools_codegraph_host_memory_budget | int))
+      or (not (agent_tools_codegraph_host_memory_budget_exact | bool)
+          and agent_tools_codegraph_engine_memory_bytes.max
+              < (agent_tools_codegraph_host_memory_budget | int))
+    fail_msg: >-
+      [codegraph-engine-memory-max-above-host]
+      agent_tools_codegraph_daemon_memory_max
+      ({{ agent_tools_codegraph_daemon_memory_max }}) exceeds this host's
+      available memory ({{ agent_tools_codegraph_host_memory_budget }} bytes).
+      A unit ceiling above host memory reserves nothing and can exhaust the
+      host before the engine reaches it; lower the ceiling to fit the host's
+      memory budget, or set it to `infinity` to accept an explicitly unbounded
+      engine.
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Install the CodeGraph engine staging tools
+  ansible.builtin.package:
+    name:
+      - rsync
+      - tar
+    state: present
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Ensure the CodeGraph engine install directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_engine_install_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  register: agent_tools_codegraph_engine_install_dir_state
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Ensure the private CodeGraph engine staging directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_engine_staging_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  register: agent_tools_codegraph_engine_staging_dir_state
+  when: agent_tools_manage_codegraph_daemon | bool
+
+# Everything below reads back the directories it just reported as created,
+# which a dry run cannot do. Gating on these facts keeps check mode on a fresh
+# host honest instead of failing on files that were never written.
+#
+# The package lives in the owner's Bun tree, which every process running as the
+# owner can rewrite at any moment, so nothing read from it is trusted between
+# two tasks. The binary is copied into the root-only staging directory and
+# verified *there* against the published checksum; only the verified staging
+# copy, which no other user can touch, is promoted. The version marker is not
+# copied at all: it is rendered from the pinned version, which the per-version
+# checksum already proves.
+- name: Stage and verify the packaged CodeGraph engine
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - >-
+      not (ansible_check_mode and
+      (agent_tools_codegraph_engine_install_dir_state.changed
+       or agent_tools_codegraph_engine_staging_dir_state.changed))
+  block:
+    # `follow: false` reports a symlink as a link, so a package entry pointing
+    # at a root-only file is refused instead of read as root.
+    - name: Inspect the packaged engine binary without following links
+      ansible.builtin.stat:
+        path: >-
+          {{ agent_tools_codegraph_package_bin }}/{{ agent_tools_codegraph_binary_name }}
+        follow: false
+        get_checksum: false
+      register: agent_tools_codegraph_package_binary
+
+    - name: Require the packaged engine binary to be a regular file
+      ansible.builtin.assert:
+        that:
+          - agent_tools_codegraph_package_binary.stat.exists
+          - agent_tools_codegraph_package_binary.stat.isreg | default(false)
+        fail_msg: >-
+          [codegraph-engine-package-incomplete]
+          {{ agent_tools_codegraph_package_bin }}/{{ agent_tools_codegraph_binary_name }}
+          is missing or is not a regular file, so nothing was staged. Install the
+          CodeGraph package through the node_packages role before running this
+          entry point.
+
+    # A successful run leaves its verified copy staged, so without this the
+    # `--no-links` guard below would only *skip* a swapped source and leave the
+    # previous run's binary for the checksum gate to hash. Removing the staged
+    # path first makes "absent" the only state a skipped copy can produce.
+    - name: Discard any previous staged engine
+      ansible.builtin.file:
+        path: >-
+          {{ agent_tools_codegraph_engine_staging_dir }}/{{ agent_tools_codegraph_binary_name }}
+        state: absent
+      # Staging is private scratch, so a dry run may clear it too; without that
+      # the checksum gate would hash the previous run's binary.
+      changed_when: false
+      check_mode: false
+
+    # The regular-file check above and this copy are two reads of an
+    # owner-writable path, so the copy refuses links by itself: with
+    # `--no-links`, a source that became a symlink in between is skipped, the
+    # staged path stays absent, and the checksum gate below fails the run.
+    # Root therefore never reads through a link the owner planted.
+    - name: Copy the packaged engine into the private staging directory
+      ansible.builtin.command:
+        argv:
+          - rsync
+          - --no-links
+          - --chown=root:root
+          - --chmod=F0700
+          - >-
+            {{ agent_tools_codegraph_package_bin }}/{{ agent_tools_codegraph_binary_name }}
+          - >-
+            {{ agent_tools_codegraph_engine_staging_dir }}/{{ agent_tools_codegraph_binary_name }}
+      # Staging is private scratch; the restart trigger is the installation
+      # of the verified copy below. A dry run copies too, so the checksum gate
+      # hashes the current package rather than the last run's staged binary;
+      # the discard above is what makes that true even when the copy is
+      # skipped.
+      changed_when: false
+      check_mode: false
+
+    - name: Verify the staged engine before promoting it
+      block:
+        - name: Read the staged engine checksum
+          ansible.builtin.stat:
+            path: >-
+              {{ agent_tools_codegraph_engine_staging_dir }}/{{ agent_tools_codegraph_binary_name }}
+            follow: false
+            checksum_algorithm: sha256
+          register: agent_tools_codegraph_engine_checksum
+
+        - name: Require the staged engine to match the published checksum
+          ansible.builtin.assert:
+            that: >-
+              (agent_tools_codegraph_engine_checksum.stat.checksum | default(''))
+              == agent_tools_codegraph_engine_sha256[agent_tools_codegraph_daemon_binary_arch]
+            fail_msg: >-
+              [codegraph-engine-checksum-mismatch] The packaged engine
+              {{ agent_tools_codegraph_package_bin }}/{{ agent_tools_codegraph_binary_name }}
+              has SHA-256
+              {{ agent_tools_codegraph_engine_checksum.stat.checksum | default('none') }},
+              not the published
+              {{ agent_tools_codegraph_engine_sha256[agent_tools_codegraph_daemon_binary_arch] }}
+              for CodeGraph {{ agent_tools_codegraph_engine_version }}. Nothing was
+              installed and the running engine was left alone. Reinstall the
+              package through the node_packages role, and inspect how the
+              owner's copy changed before converging again.
+
+      # The unverified file never left the root-only staging directory; it is
+      # removed so the next run starts from a clean copy.
+      rescue:
+        - name: Remove the unverified staged engine
+          ansible.builtin.file:
+            path: >-
+              {{ agent_tools_codegraph_engine_staging_dir }}/{{ agent_tools_codegraph_binary_name }}
+            state: absent
+          check_mode: false
+
+        - name: Fail after removing the unverified staged engine
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('Staged engine verification failed.') }}"
+
+    - name: Install the verified engine binary
+      # `copy` is the restart trigger: it reports `changed` only when the
+      # verified binary differs from the installed one, so a package update
+      # restarts the engine and an unchanged package leaves a running engine
+      # alone. Its source is the root-only staging copy, so nothing can change
+      # between verification and installation.
+      ansible.builtin.copy:
+        src: >-
+          {{ agent_tools_codegraph_engine_staging_dir }}/{{ agent_tools_codegraph_binary_name }}
+        dest: "{{ agent_tools_codegraph_engine_executable }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+      register: agent_tools_codegraph_engine_staged
+
+    - name: Install the engine version marker
+      ansible.builtin.copy:
+        dest: "{{ agent_tools_codegraph_engine_install_dir }}/.engine-version"
+        content: "{{ agent_tools_codegraph_engine_version }}\n"
+        owner: root
+        group: root
+        mode: '0644'
+
+    # Both probes run under the engine's own UID: they execute code from the
+    # binary (`--help` directly, `ldd` possibly through the loader), and a root
+    # play must not run code that started life in an owner-writable tree. Each
+    # may fail with the tool's own status: a statically linked binary makes
+    # `ldd` exit 1, which is not a defect. Only 126 and 127 -- not executable,
+    # or not found -- mean the installation is broken. Check mode skips them,
+    # because it may not have installed the binary they would run.
+    - name: Inspect the installed engine's shared libraries
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ agent_tools_codegraph_engine_user }}"
+          - --
+          - ldd
+          - "{{ agent_tools_codegraph_engine_executable }}"
+        chdir: /
+      register: agent_tools_codegraph_engine_ldd
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Run the installed engine's argument parser
+      # The counterpart probe: `--help` proves the kernel can execute the file
+      # as well as find it, which `ldd` alone does not.
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ agent_tools_codegraph_engine_user }}"
+          - --
+          - "{{ agent_tools_codegraph_engine_executable }}"
+          - --help
+        chdir: /
+      register: agent_tools_codegraph_engine_help
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Require the installed engine to be loadable
+      ansible.builtin.assert:
+        that:
+          - agent_tools_codegraph_engine_ldd.rc not in [126, 127]
+          - agent_tools_codegraph_engine_help.rc not in [126, 127]
+        fail_msg: >-
+          [codegraph-engine-not-executable] The installed engine at
+          {{ agent_tools_codegraph_engine_executable }} could not be run as
+          {{ agent_tools_codegraph_engine_user }}: ldd rc={{
+          agent_tools_codegraph_engine_ldd.rc }} {{
+          agent_tools_codegraph_engine_ldd.stderr | trim }}; --help rc={{
+          agent_tools_codegraph_engine_help.rc }} {{
+          agent_tools_codegraph_engine_help.stderr | trim }}.
+      when: not ansible_check_mode
+
+- name: Ensure the CodeGraph engine home exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_engine_home }}"
+    state: directory
+    owner: "{{ agent_tools_codegraph_engine_user }}"
+    group: "{{ agent_tools_codegraph_engine_user }}"
+    mode: '0700'
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Ensure the CodeGraph engine configuration directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_engine_git_config | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  register: agent_tools_codegraph_engine_config_dir
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Render the CodeGraph engine Git safety configuration
+  # The engine reads repositories owned by the owner while running as a
+  # different UID. Git refuses that as a possible repository-ownership attack on
+  # Git 2.35.2 and later unless each path is named, so the glob is written into
+  # the engine's own Git config rather than into the owner's. It lives in a
+  # root-owned directory, not in the engine's writable home, where `codegraph`
+  # could swap the file for a symlink between the copy's rename and its
+  # `chmod` and redirect a root write; the unit points Git at it through
+  # `GIT_CONFIG_GLOBAL`.
+  ansible.builtin.copy:
+    dest: "{{ agent_tools_codegraph_engine_git_config }}"
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [safe]
+      	directory = {{ agent_tools_home }}/.lody/repos/*
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_engine_git_config_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - >-
+      not (ansible_check_mode and
+      agent_tools_codegraph_engine_config_dir.changed)
+
+- name: Look for CodeGraph embedding caches
+  # The model files are large and identical, so seeding the engine's copy once
+  # avoids a first-query download. The owner's copy stays authoritative and is
+  # left in place: it is what the owner's own tools still read. `follow: false`
+  # so an owner-planted symlink is not mistaken for a cache directory.
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ agent_tools_home }}/.codegraph/fastembed_cache"
+    - "{{ agent_tools_codegraph_engine_home }}/.codegraph/fastembed_cache"
+  register: agent_tools_codegraph_fastembed
+  when: agent_tools_manage_codegraph_daemon | bool
+
+# The engine home is writable by `codegraph`, so it can plant a symlink there
+# at any time. Root therefore neither creates nor fills anything inside it: a
+# root `file` or copy would follow such a link and change, or write, a path
+# outside the home. Both steps run as `codegraph`, whose privileges are all a
+# planted link could ever reach.
+#
+# `chdir: /` is required on every `runuser` task in this file, for the reason
+# `lody_storage.yml` gives: the child inherits the play's working directory,
+# root's home over SSH, which the account it drops to cannot search. These
+# commands happen not to inspect it, but which ones do is not worth relying on.
+- name: Ensure the engine's CodeGraph state directory exists
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ agent_tools_codegraph_engine_user }}"
+      - --
+      - mkdir
+      - -p
+      - -m
+      - '0700'
+      - "{{ agent_tools_codegraph_engine_home }}/.codegraph"
+    creates: "{{ agent_tools_codegraph_engine_home }}/.codegraph"
+    chdir: /
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+
+# The source is the owner's, and the owner can swap the cache directory, or
+# anything in it, for a symlink at any moment. So the archive is read with the
+# owner's privileges and unpacked with the engine's: root never reads the
+# owner's tree or writes the engine's, and a planted link can expose nothing
+# that its own UID could not already read. `tar` stores links as links rather
+# than following them, and `pipefail` fails the task if either side fails.
+- name: Seed the engine's embedding cache from the owner's copy
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        runuser -u "$1" -- tar -C "$2" -cf - . \
+          | runuser -u "$3" -- sh -c 'mkdir -p -m 0700 "$1" && tar -C "$1" -xf - --no-same-owner' sh "$4"
+      - codegraph-seed-cache
+      - "{{ agent_tools_user }}"
+      - "{{ agent_tools_home }}/.codegraph/fastembed_cache"
+      - "{{ agent_tools_codegraph_engine_user }}"
+      - "{{ agent_tools_codegraph_engine_home }}/.codegraph/fastembed_cache"
+    # The whole pipeline, both `tar` ends included, runs from `/`.
+    chdir: /
+  register: agent_tools_codegraph_fastembed_seed
+  changed_when: true
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+    - agent_tools_codegraph_fastembed.results[0].stat.isdir | default(false)
+    - not agent_tools_codegraph_fastembed.results[1].stat.exists
+
+- name: Install the CodeGraph engine system unit
+  # Each index exclusion continues `ExecStart` on its own line; the `+%}` marker
+  # keeps the newline after the loop whatever block trimming the templating
+  # engine applies. A changed list rewrites the unit, so the existing reload and
+  # restart below pick it up.
+  #
+  # A system unit, not a user unit: its watches are charged to the engine's own
+  # UID, and `RuntimeDirectory=` therefore lands under `/run` rather than under
+  # a per-user runtime directory. Check mode cannot write into a directory it
+  # only reports as created, so a dry run on a fresh host skips the unit.
+  ansible.builtin.copy:
+    dest: >-
+      /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0016-codegraph-dedicated-user.md.
+      [Unit]
+      Description=CodeGraph Resident Engine (dedicated user)
+      After=network.target
+      {% if agent_tools_lody_shared_storage_enabled | bool %}RequiresMountsFor={{ agent_tools_home }}/.lody {{ agent_tools_lody_shared_storage_root }}
+      {% endif %}StartLimitIntervalSec=300
+      StartLimitBurst=5
+
+      [Service]
+      Type=simple
+      User={{ agent_tools_codegraph_engine_user }}
+      Group={{ agent_tools_codegraph_engine_group }}
+      # The group carries read access to the Lody tree and access to the runtime
+      # directory. 0007 lets the engine create group-readable state without
+      # making anything it writes world-readable.
+      UMask=0007
+      ExecStart={{ agent_tools_codegraph_engine_executable }} \
+        --serve --socket {{ agent_tools_codegraph_engine_socket }}{% for dir_name in agent_tools_codegraph_daemon_exclude_dirs %} \
+        --exclude {{ dir_name }}{% endfor +%}
+      WorkingDirectory={{ agent_tools_codegraph_engine_home }}
+      Environment=GIT_CONFIG_GLOBAL={{ agent_tools_codegraph_engine_git_config }}
+      RuntimeDirectory=codegraph
+      RuntimeDirectoryMode=0750
+      # The resident engine exits successfully after its idle timeout; systemd
+      # must start it again so agent connections keep using the managed process.
+      Restart=always
+      RestartSec=5
+      # A memory throttle would let the engine sit indefinitely; the hard
+      # ceiling resolves to an OOM kill instead. `OOMPolicy=stop` makes systemd
+      # stop the unit when any process in it is killed, so the kill reaches
+      # `Restart=always` and the ceiling always resolves to one clean restart
+      # (issue #426).
+      OOMPolicy=stop
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      {% if agent_tools_lody_shared_storage_enabled | bool %}# The owner's home and Lody catalogue stay private. The engine sees only
+      # repositories at their original paths through a read-only bind in its
+      # own namespace; no host-side traverse grant exposes the owner home.
+      ProtectHome=tmpfs
+      BindReadOnlyPaths={{ agent_tools_lody_shared_storage_root }}/repos:{{ agent_tools_home }}/.lody/repos
+      {% else %}ProtectHome=read-only
+      {% endif %}ReadWritePaths={{ agent_tools_codegraph_engine_home }}
+      PrivateTmp=yes
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: '0644'
+  # Deliberately not named `agent_tools_codegraph_engine_unit`: that is the
+  # fixed unit name from `vars/main.yml`, and a registered fact outranks a role
+  # variable, so reusing the name would replace every later `name:` with a dict.
+  register: agent_tools_codegraph_engine_unit_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - >-
+      not (ansible_check_mode and
+      agent_tools_codegraph_engine_install_dir_state.changed)
+
+- name: Create the CodeGraph engine drop-in directory
+  ansible.builtin.file:
+    path: >-
+      /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  register: agent_tools_codegraph_engine_dropin_dir
+  when: agent_tools_manage_codegraph_daemon | bool
+
+- name: Install the CodeGraph engine resource-control drop-in
+  # A drop-in keeps the resource policy separate from the launch definition. The
+  # `-%}` markers keep the body identical whatever block trimming the templating
+  # engine applies; each empty limit omits its directive so systemd leaves that
+  # control unset.
+  ansible.builtin.copy:
+    dest: >-
+      /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/resources.conf
+    content: |
+      # Managed by the agent_tools role. Tune these limits through
+      # agent_tools_codegraph_daemon_cpu_weight,
+      # agent_tools_codegraph_daemon_cpu_quota,
+      # agent_tools_codegraph_daemon_nofile_limit,
+      # agent_tools_codegraph_daemon_memory_high,
+      # agent_tools_codegraph_daemon_memory_max and
+      # agent_tools_codegraph_daemon_memory_swap_max rather than editing this
+      # file.
+      [Service]
+      {% if agent_tools_codegraph_daemon_cpu_weight | string | length > 0 %}CPUWeight={{ agent_tools_codegraph_daemon_cpu_weight }}
+      {% endif %}{% if agent_tools_codegraph_daemon_cpu_quota | string | length > 0 %}CPUQuota={{ agent_tools_codegraph_daemon_cpu_quota }}
+      {% endif %}{% if agent_tools_codegraph_daemon_nofile_limit | string | length > 0 %}LimitNOFILE={{ agent_tools_codegraph_daemon_nofile_limit }}
+      {% endif %}{% if agent_tools_codegraph_daemon_memory_high | string | length > 0 %}MemoryHigh={{ agent_tools_codegraph_daemon_memory_high }}
+      {% endif %}{% if agent_tools_codegraph_daemon_memory_max | string | length > 0 %}MemoryMax={{ agent_tools_codegraph_daemon_memory_max }}
+      {% endif %}{% if agent_tools_codegraph_daemon_memory_swap_max | string | length > 0 %}MemorySwapMax={{ agent_tools_codegraph_daemon_memory_swap_max }}
+      {% endif -%}
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_engine_resources
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - >-
+      not (ansible_check_mode and
+      agent_tools_codegraph_engine_dropin_dir.changed)
+
+- name: Manage the owner's bounded CodeGraph journal access
+  ansible.builtin.include_tasks: codegraph_journal_access.yml
+
+- name: Reload system units for the CodeGraph engine
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+    - >-
+      agent_tools_codegraph_engine_unit_write.changed | default(false) or
+      agent_tools_codegraph_engine_resources.changed | default(false)
+
+- name: Enable CodeGraph engine service
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    enabled: true
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+
+- name: Check CodeGraph engine runtime state
+  # `is-active` exits 0 for an active unit, 3 for a loaded but inactive or failed
+  # unit, and 4 when the unit is unknown. Every other status is a probe error --
+  # a missing system manager, or a systemctl that is not there -- and must not be
+  # mistaken for a stopped engine.
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  register: agent_tools_codegraph_engine_runtime_state
+  changed_when: false
+  failed_when: agent_tools_codegraph_engine_runtime_state.rc not in [0, 3, 4]
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+
+- name: Restart changed CodeGraph engine service
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    state: restarted
+  register: agent_tools_codegraph_engine_restart
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+    - agent_tools_codegraph_engine_runtime_state.rc == 0
+    - >-
+      agent_tools_codegraph_engine_staged.changed | default(false) or
+      agent_tools_codegraph_engine_unit_write.changed | default(false) or
+      agent_tools_codegraph_engine_resources.changed | default(false)
+
+- name: Start stopped CodeGraph engine service
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    state: started
+  register: agent_tools_codegraph_engine_start
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+    - agent_tools_codegraph_engine_runtime_state.rc in [3, 4]
+
+- name: Check the CodeGraph engine system unit file
+  ansible.builtin.stat:
+    path: >-
+      /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}
+  register: agent_tools_codegraph_engine_unit_file
+  when: not (agent_tools_manage_codegraph_daemon | bool)
+
+- name: Stop and disable the CodeGraph engine service
+  # Hand-off keeps the staged artefacts: whoever manages the engine next needs
+  # the verified, root-owned binary the managed launcher's marker check expects.
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_engine_unit }}"
+    enabled: false
+    state: stopped
+    daemon_reload: true
+  register: agent_tools_codegraph_engine_disable
+  when:
+    - not (agent_tools_manage_codegraph_daemon | bool)
+    - agent_tools_codegraph_engine_unit_file.stat.exists
+    - not ansible_check_mode
+
+- name: List owner processes still running a CodeGraph engine
+  # The retired user unit and any hand-started engine both draw on the owner's
+  # inotify quota, which is the exposure this change exists to remove. The probe
+  # is read-only, and this role never kills a process: a stray engine may be the
+  # only thing keeping an agent's index current, so recovery is an operator
+  # decision documented per PID in the migration guide. `pgrep` exits 1 for "no
+  # match", which is the healthy result. `pgrep -f` matches an unanchored
+  # extended regular expression against the whole command line, so the trailing
+  # boundary keeps `--serverMode` and `--server-port` from counting as a serve
+  # argument; without it an unrelated TypeScript language server whose path
+  # contains `codegraph-server` would fail the converge.
+  ansible.builtin.command:
+    argv:
+      - pgrep
+      - -u
+      - "{{ agent_tools_user }}"
+      - -a
+      - -f
+      - codegraph-server.*[[:space:]]--serve([[:space:]]|$)
+  register: agent_tools_codegraph_stray_engine
+  changed_when: false
+  failed_when: agent_tools_codegraph_stray_engine.rc not in [0, 1]
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+
+- name: Require no owner process to keep running the retired engine
+  ansible.builtin.assert:
+    that: agent_tools_codegraph_stray_engine.rc == 1
+    fail_msg: >-
+      [codegraph-engine-stray-owner-process] The dedicated engine is running,
+      but these owner processes still run a CodeGraph engine with --serve:
+      {% for line in agent_tools_codegraph_stray_engine.stdout_lines %}
+      {{ line }}{% if not loop.last %}; {% endif %}{% endfor %}. Each one draws
+      on the owner's inotify quota, which is what this change exists to prevent.
+      Inspect each PID with the per-PID procedure in
+      docs/migration-issue-331-codegraph-dedicated-user.md; this role never
+      kills a process for you.
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - not ansible_check_mode
+
+- name: Manage the CodeGraph engine liveness check
+  # After the engine's own start or stop, so a hand-off retires the timer and a
+  # managed engine is already running when the timer first fires.
+  ansible.builtin.include_tasks: codegraph_liveness.yml
+
+- name: Report CodeGraph engine service decision
+  ansible.builtin.debug:
+    verbosity: 1
+    msg: >-
+      codegraph engine: host={{ inventory_hostname }}
+      service={{ agent_tools_codegraph_engine_unit }}
+      user={{ agent_tools_codegraph_engine_user }}
+      group={{ agent_tools_codegraph_engine_group }}
+      managed={{ agent_tools_manage_codegraph_daemon | bool | string | lower }}
+      check_mode={{ ansible_check_mode | string | lower }}
+      architecture={{ ansible_architecture }}
+      binary_arch={{ agent_tools_codegraph_daemon_binary_arch | default('') }}
+      binary_sha256={{ (agent_tools_codegraph_engine_checksum.stat | default({})).get('checksum', '') }}
+      binary_changed={{ agent_tools_codegraph_engine_staged.changed | default(false) | string | lower }}
+      unit_changed={{ agent_tools_codegraph_engine_unit_write.changed | default(false) | string | lower }}
+      resources_changed={{ agent_tools_codegraph_engine_resources.changed | default(false) | string | lower }}
+      memory_high={{ agent_tools_codegraph_daemon_memory_high }}
+      memory_max={{ agent_tools_codegraph_daemon_memory_max }}
+      memory_swap_max={{ agent_tools_codegraph_daemon_memory_swap_max }}
+      exclude_dirs={{ agent_tools_codegraph_daemon_exclude_dirs | join(',') if agent_tools_manage_codegraph_daemon | bool else 'unmanaged' }}
+      runtime_rc={{ agent_tools_codegraph_engine_runtime_state.rc | default(-1) }}
+      stray_owner_processes={{ agent_tools_codegraph_stray_engine.stdout_lines | default([]) | length }}
+      action={% if not (agent_tools_manage_codegraph_daemon | bool) %}hand-off{%
+        elif ansible_check_mode %}skip-check-mode{%
+        elif (agent_tools_codegraph_engine_runtime_state.rc | default(-1)) == 0
+          and (agent_tools_codegraph_engine_staged.changed | default(false)
+            or agent_tools_codegraph_engine_unit_write.changed | default(false)
+            or agent_tools_codegraph_engine_resources.changed | default(false))
+      %}restart{%
+        elif (agent_tools_codegraph_engine_runtime_state.rc | default(-1)) in [3, 4]
+      %}start{% else %}leave-running{% endif %}
+      outcome={% if agent_tools_codegraph_engine_restart.changed | default(false) %}restarted{%
+        elif agent_tools_codegraph_engine_start.changed | default(false) %}started{%
+        elif agent_tools_codegraph_engine_disable.changed | default(false) %}stopped-and-disabled{%
+        elif ansible_check_mode %}skipped{% else %}unchanged{% endif %}

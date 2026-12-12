@@ -1,0 +1,44 @@
+---
+# Exercise recovery when only the pending marker remains.
+#
+# A verifier interrupted after deleting the fixture drop-in but before the
+# reload and restart leaves the manager still holding the fixture ceiling and
+# only the marker on disk. Load that state, remove just the drop-in, and leave
+# the recovery to reload, restart and prove the managed policy before it may
+# clear the marker.
+- name: Apply the stale fixture ceiling for the marker test
+  ansible.builtin.include_tasks: oom_stale_selftest_ceiling.yml
+
+# Removing the file without a reload leaves the manager holding the fixture
+# ceiling, which is exactly the state an interrupted verifier can leave.
+- name: Remove only the marker test's drop-in, leaving the marker
+  ansible.builtin.file:
+    path: >-
+      /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+    state: absent
+
+- name: Read the marker test's engine state after removing the drop-in
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - show
+      - --property=MemoryMax
+      - --value
+      - "{{ agent_tools_codegraph_engine_unit }}"
+  register: agent_tools_fixture_oom_marker_state
+  changed_when: false
+
+- name: Check the marker test's pending marker remains
+  ansible.builtin.stat:
+    path: /var/lib/codegraph/fixture-oom-pending
+  register: agent_tools_fixture_oom_marker_pending
+
+- name: Assert only the marker remains and the fixture ceiling is still loaded
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_oom_marker_state.stdout | trim == '33285996544'
+      - agent_tools_fixture_oom_marker_pending.stat.exists
+    fail_msg: >-
+      The marker-only state was not established: MemoryMax={{
+      agent_tools_fixture_oom_marker_state.stdout }}, marker exists={{
+      agent_tools_fixture_oom_marker_pending.stat.exists }}.

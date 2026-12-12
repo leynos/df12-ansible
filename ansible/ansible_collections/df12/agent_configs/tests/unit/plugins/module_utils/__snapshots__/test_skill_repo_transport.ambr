@@ -1,0 +1,49 @@
+# serializer version: 1
+# name: test_http_userinfo_is_decoded_only_into_child_authentication[empty-password]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic dXNlcjo=',
+    ),
+  ])
+# ---
+# name: test_http_userinfo_is_decoded_only_into_child_authentication[empty-username]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic OnNlY3JldA==',
+    ),
+  ])
+# ---
+# name: test_http_userinfo_is_decoded_only_into_child_authentication[encoded-userinfo]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic dXNlckB0ZWFtOnA6c3Mrd29yZA==',
+    ),
+  ])
+# ---
+# name: test_http_userinfo_is_decoded_only_into_child_authentication[ipv6-uri]
+  list([
+    tuple(
+      'http.<repository-url>.extraHeader',
+      '',
+    ),
+    tuple(
+      'http.<repository-url>.extraHeader',
+      'Authorization: Basic dXNlcjpzZWNyZXQ=',
+    ),
+  ])
+# ---

@@ -1,0 +1,43 @@
+---
+# The named decision fact states whether the observed transition counts as an
+# activation. The diagnostic is visible but does not fail a provisioning run
+# that may be running without a reachable manager.
+- name: Decide whether the journald activation is confirmed
+  ansible.builtin.set_fact:
+    system_journald_activation_confirmed: >-
+      {{ system_journald_service_state == 'inactive'
+      or (system_journald_service_state == 'active'
+      and system_journald_restarted_state_value | default('')
+      in ['active', 'inactive'])
+      or (system_journald_service_state == 'failed'
+      and system_journald_recovered_state_value | default('') == 'active') }}
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+
+# Report the state observed after the attempted action, not the initial
+# probe: a restart that settles as `activating` must not be reported as
+# `active`.
+- name: Read the observed journald activation state
+  ansible.builtin.set_fact:
+    system_journald_observed_activation_state: >-
+      {{ system_journald_restarted_state_value | default('unknown')
+      if system_journald_service_state == 'active'
+      else (system_journald_recovered_state_value | default('unknown')
+      if system_journald_service_state == 'failed'
+      else system_journald_service_state) }}
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - not system_journald_activation_confirmed | default(false) | bool
+
+- name: Report an unconfirmed journald activation
+  ansible.builtin.debug:
+    msg: >-
+      [system-journald-activation-unconfirmed] systemd-journald reported
+      '{{ system_journald_observed_activation_state }}'; the pending marker is
+      kept. Rerun provisioning after the manager becomes available.
+  when:
+    - not ansible_check_mode
+    - system_journald_apply | bool
+    - not system_journald_activation_confirmed | default(false) | bool

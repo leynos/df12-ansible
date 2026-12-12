@@ -1,0 +1,65 @@
+---
+- name: Prepare fake uv fixture
+  hosts: all
+  gather_facts: false
+
+  vars:
+    fake_uv_log_dir: /tmp/fake-uv-log
+
+  tasks:
+    - name: Ensure uv binary directory exists
+      ansible.builtin.file:
+        path: /root/.local/bin
+        state: directory
+        mode: '0755'
+
+    - name: Install fake uv executable
+      ansible.builtin.copy:
+        src: fake-uv.py
+        dest: /root/.local/bin/uv
+        mode: '0755'
+
+    - name: Remove previous fake uv command log
+      ansible.builtin.file:
+        path: "{{ fake_uv_log_dir }}"
+        state: absent
+
+    # Hosts provisioned before the hook was pinned carry an unpinned HEAD
+    # install, so the first converge has to replace it.
+    - name: Seed legacy Git-sourced uv tools
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/uv
+          - tool
+          - install
+          - "{{ item }}"
+      loop:
+        - git+https://github.com/leynos/git-donkey/
+        - git+https://github.com/leynos/lading/
+        - git+https://github.com/leynos/nixie/
+        - git+https://github.com/leynos/post-turn-quality-stop-hook.git
+      changed_when: true
+
+    - name: Create the user manual page directory fixture
+      ansible.builtin.file:
+        path: /root/.local/share/man/man1
+        state: directory
+        mode: '0755'
+
+    - name: Seed an operator-owned git-donkey manual page
+      ansible.builtin.copy:
+        content: ".TH GIT-DONKEY 1 operator-owned\n"
+        dest: /root/.local/share/man/man1/git-donkey.1
+        mode: '0644'
+
+    - name: Seed a stale git-plonk manual page target
+      ansible.builtin.copy:
+        content: ".TH GIT-PLONK 1 stale\n"
+        dest: /tmp/stale-git-plonk.1
+        mode: '0644'
+
+    - name: Seed a stale role-owned git-plonk manual page link
+      ansible.builtin.file:
+        src: /tmp/stale-git-plonk.1
+        dest: /root/.local/share/man/man1/git-plonk.1
+        state: link

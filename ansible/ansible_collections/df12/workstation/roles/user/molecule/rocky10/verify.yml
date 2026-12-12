@@ -1,0 +1,209 @@
+---
+- name: Verify user
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Query the owner user's group membership
+      ansible.builtin.command:
+        argv:
+          - id
+          - -nG
+          - "{{ user_name }}"
+      changed_when: false
+      register: user_owner_group_names
+
+    - name: Assert the owner user belongs to the mock group
+      ansible.builtin.assert:
+        that:
+          - "'mock' in user_owner_groups"
+        fail_msg: >-
+          {{ user_name }} is not in the mock group; mock refuses to build for
+          users outside it. Groups: {{ user_owner_groups | join(', ') }}
+      vars:
+        user_owner_groups: "{{ user_owner_group_names.stdout.split() }}"
+
+    - name: Assert append preserved the pre-existing supplementary group
+      ansible.builtin.assert:
+        that:
+          - "user_molecule_preexisting_group in user_owner_groups"
+        fail_msg: >-
+          Converging dropped {{ user_molecule_preexisting_group }} from
+          {{ user_name }}; the role must append supplementary groups rather
+          than replace them. Groups: {{ user_owner_groups | join(', ') }}
+      vars:
+        user_owner_groups: "{{ user_owner_group_names.stdout.split() }}"
+
+    # rpm -q and group membership both stop short of proving mock will accept
+    # the user: /usr/bin/mock is a consolehelper wrapper that gates on the mock
+    # group through PAM, so a non-member is prompted for a password and fails
+    # rather than running. --print-root-path resolves the configured chroot
+    # path and prints it; it neither builds an RPM nor creates the chroot, so
+    # the check leaves no host state behind.
+    - name: Run a Mock command as the owner user
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/mock
+          - --print-root-path
+      become: true
+      become_user: "{{ user_name }}"
+      changed_when: false
+      failed_when: false
+      register: user_owner_mock_root_path
+
+    - name: Assert Mock accepted the owner user
+      ansible.builtin.assert:
+        that:
+          - user_owner_mock_root_path.rc == 0
+          - user_owner_mock_root_path.stdout.startswith('/var/lib/mock/')
+        fail_msg: >-
+          mock rejected {{ user_name }} (rc={{ user_owner_mock_root_path.rc }}).
+          stdout={{ user_owner_mock_root_path.stdout | default('') }}
+          stderr={{ user_owner_mock_root_path.stderr | default('') }}
+
+    - name: Read the external diff setting from the resulting owner config
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ user_home }}/.gitconfig"
+          - --get-all
+          - diff.external
+      become: true
+      become_user: "{{ user_name }}"
+      changed_when: false
+      register: user_owner_git_external_diff
+      failed_when: user_owner_git_external_diff.rc not in [0, 1]
+
+    - name: Assert the owner config has no external diff command
+      ansible.builtin.assert:
+        that:
+          - user_owner_git_external_diff.rc == 1
+          - user_owner_git_external_diff.stdout == ''
+        fail_msg: >-
+          The owner Git config still contains diff.external. An empty value is
+          not removal; git config --get-all must report that the key is absent.
+
+    - name: Read the opt-in difft alias from the owner config
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ user_home }}/.gitconfig"
+          - --get-all
+          - alias.difft
+      become: true
+      become_user: "{{ user_name }}"
+      changed_when: false
+      register: user_owner_git_difft_alias
+
+    - name: Assert Difftastic is available through the exact opt-in alias
+      ansible.builtin.assert:
+        that:
+          - user_owner_git_difft_alias.stdout == '-c diff.external=difft diff'
+        fail_msg: >-
+          git difft must enable diff.external for that invocation only.
+
+    - name: Read an unrelated pre-existing Git alias
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ user_home }}/.gitconfig"
+          - --get-all
+          - alias.keep
+      become: true
+      become_user: "{{ user_name }}"
+      changed_when: false
+      register: user_owner_git_preserved_alias
+
+    - name: Assert unrelated owner Git configuration survives migration
+      ansible.builtin.assert:
+        that:
+          - user_owner_git_preserved_alias.stdout == 'status --short'
+
+    - name: Read the included file that carries the external diff command
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ owner_included_home }}/gitconfig-included"
+          - --get-all
+          - diff.external
+      become: true
+      become_user: "{{ owner_included_user }}"
+      changed_when: false
+      register: user_included_git_external_diff
+
+    - name: Assert the role left the included external diff unmanaged
+      ansible.builtin.assert:
+        that:
+          - user_included_git_external_diff.rc == 0
+          - user_included_git_external_diff.stdout == 'included-diff-tool'
+        fail_msg: >-
+          Convergence rewrote a value the role does not own. diff.external from
+          the included file must survive unchanged.
+
+    - name: Read the effective external diff setting for the included owner
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ owner_included_home }}/.gitconfig"
+          - --includes
+          - --get-all
+          - diff.external
+      become: true
+      become_user: "{{ owner_included_user }}"
+      changed_when: false
+      register: user_included_git_effective_diff
+
+    - name: Assert Git still resolves the included external diff command
+      ansible.builtin.assert:
+        that:
+          - user_included_git_effective_diff.rc == 0
+          - user_included_git_effective_diff.stdout == 'included-diff-tool'
+        fail_msg: >-
+          The included diff.external must stay effective. Convergence must not
+          remove or shadow configuration it does not manage.
+
+    - name: Read the opt-in difft alias from the included-config owner
+      ansible.builtin.command:
+        argv:
+          - git
+          - config
+          - --file
+          - "{{ owner_included_home }}/.gitconfig"
+          - --get-all
+          - alias.difft
+      become: true
+      become_user: "{{ owner_included_user }}"
+      changed_when: false
+      register: user_included_git_difft_alias
+
+    - name: Assert the included-config owner also receives the opt-in alias
+      ansible.builtin.assert:
+        that:
+          - user_included_git_difft_alias.stdout == '-c diff.external=difft diff'
+        fail_msg: >-
+          The Git role must configure the opt-in alias for every owner account,
+          including one whose diff.external arrives through an included file.
+
+    - name: Read root Git configuration after owner convergence
+      ansible.builtin.slurp:
+        src: /root/.gitconfig
+      register: user_root_git_config
+
+    - name: Assert owner configuration did not change root Git configuration
+      ansible.builtin.assert:
+        that:
+          - (user_root_git_config.content | b64decode) == user_root_git_expected
+      vars:
+        user_root_git_expected: |
+          [diff]
+              external = root-only-diff

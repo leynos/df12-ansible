@@ -1,0 +1,36 @@
+# serializer version: 1
+# name: test_fake_uv_jsonl_command_log_snapshot
+  list([
+    dict({
+      'argv': list([
+        'tool',
+        'install',
+        '--with-executables-from',
+        'ansible-core,ansible-lint',
+        'ansible',
+      ]),
+    }),
+    dict({
+      'argv': list([
+        'tool',
+        'install',
+        '--with',
+        'molecule-plugins[podman]',
+        'molecule',
+      ]),
+    }),
+    dict({
+      'argv': list([
+        'tool',
+        'list',
+      ]),
+    }),
+    dict({
+      'argv': list([
+        'tool',
+        'uninstall',
+        'ansible',
+      ]),
+    }),
+  ])
+# ---

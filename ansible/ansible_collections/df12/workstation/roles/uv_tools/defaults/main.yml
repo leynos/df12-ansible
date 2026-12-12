@@ -1,0 +1,63 @@
+---
+uv_tools_uv_path: "{{ ansible_facts['user_dir'] }}/.local/bin/uv"
+uv_tools_man1_dir: >-
+  {{
+    ansible_facts['env']['XDG_DATA_HOME']
+    | default(ansible_facts['user_dir'] ~ '/.local/share', true)
+  }}/man/man1
+
+# Pinned uv release. Bump deliberately and update the per-architecture checksums
+# below from each asset's published .sha256. Committing the digests pins
+# authenticity, not just integrity.
+uv_tools_uv_version: "0.11.21"
+# uv release artefacts are named by the Rust target triple.
+uv_tools_uv_target_map:
+  x86_64: x86_64-unknown-linux-gnu
+  aarch64: aarch64-unknown-linux-gnu
+uv_tools_uv_target: "{{ uv_tools_uv_target_map[ansible_architecture] | default('') }}"
+uv_tools_uv_archive: "uv-{{ uv_tools_uv_target }}.tar.gz"
+uv_tools_uv_checksums:
+  x86_64-unknown-linux-gnu: "sha256:8c88519b0ef0af9801fcdee419bbb12116bd9e6b18e162ae093c932d8b264050"
+  aarch64-unknown-linux-gnu: "sha256:88e800834007cc5efd4675f166eb2a51e7e3ad19876d85fa8805a6fb5c922397"
+uv_tools_uv_checksum: "{{ uv_tools_uv_checksums[uv_tools_uv_target] | default('') }}"
+uv_tools_uv_download_url: >-
+  https://github.com/astral-sh/uv/releases/download/{{ uv_tools_uv_version }}/{{ uv_tools_uv_archive }}
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+uv_tools_download_timeout: 30
+uv_tools_download_retries: 3
+uv_tools_download_delay: 5
+
+# The uv tools to install, each a mapping with the PyPI package `name` and
+# optionally `with_executables_from` and `with_packages` (see the `uv_tool`
+# module). The role has no opinion about which tools a host needs, so the list is
+# empty until the caller supplies one. Entries stay floating: refreshes accept
+# user updates.
+uv_tools_tools: []
+
+# Names of tools whose earlier installs came from a Git source, or under a name
+# since superseded. The role reads their uv receipts and removes a Git-sourced
+# one, or the superseded `nixie` package, before installing the listed tools.
+uv_tools_legacy_receipt_names: []
+
+# Tools whose manual pages the role links into `uv_tools_man1_dir`. A destination
+# that already exists and is not a link belongs to the operator and is kept.
+uv_tools_man_page_tools: []
+
+# The post-turn quality stop hook is the one uv tool that is pinned rather than
+# floating. It is a Claude, Codex and Goose Stop hook that runs on every turn,
+# so an unreviewed upstream change would run on every managed host.
+#
+# Pin the full 40-digit commit of the release tag, not the tag: a tag can be
+# moved or re-created upstream, and a commit cannot. The commit below is the
+# annotated tag v0.1.0 (package version 0.1.0).
+#
+# To bump it, resolve the new tag to its commit with
+# `git ls-remote <repository> 'refs/tags/<tag>^{}'`, replace the value below
+# (and the identical default in meta/argument_specs.yml, which the repository's
+# role contract tests hold equal; no other file names it), and update the tag in
+# the comment above. The role reinstalls the hook on the next run because the uv
+# receipt no longer records the pinned commit.
+uv_tools_post_turn_hook_repository: "https://github.com/leynos/post-turn-quality-stop-hook"
+uv_tools_post_turn_hook_rev: "1b2879b1f5e63137b8a26cd2030f1c28f6ae5be5"

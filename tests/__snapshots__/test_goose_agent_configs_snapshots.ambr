@@ -1,0 +1,71 @@
+# serializer version: 1
+# name: test_goose_generated_configuration_matches_snapshot
+  dict({
+    '.goosehints': '''
+      <!-- BEGIN ANSIBLE MANAGED BLOCK: goose-hints -->
+      Read AGENTS.md before making changes.
+      <!-- END ANSIBLE MANAGED BLOCK: goose-hints -->
+  
+    ''',
+    'config.yaml': '''
+      extensions:
+        firecrawl:
+          args:
+          - --stdio
+          cmd: firecrawl-mcp
+          envs:
+            LOG_LEVEL: info
+          name: firecrawl
+          timeout: 300
+          type: stdio
+  
+    ''',
+    'plugins/goose-quality-gate/hooks/hooks.json': '''
+      {
+        "hooks": {
+          "SessionEnd": [
+            {
+              "hooks": [
+                {
+                  "command": "post-turn-quality-stop-hook",
+                  "timeout": 600,
+                  "type": "command"
+                }
+              ]
+            }
+          ]
+        }
+      }
+  
+    ''',
+    'plugins/goose-quality-gate/plugin.json': '''
+      {
+        "description": "Run the repository quality gate when a session ends.",
+        "name": "goose-quality-gate",
+        "version": "1.0.0"
+      }
+  
+    ''',
+    'recipes/wyvern.yaml': '''
+      description: Fast reconnaissance sub-agent.
+      id: wyvern
+      instructions: You are wyvern, a fast reconnaissance agent.
+      title: wyvern
+      version: 1.0.0
+  
+    ''',
+    'skills/repo-reviewer/SKILL.md': '''
+      ---
+      name: "Repo reviewer"
+      description: "Review repository changes."
+      ---
+      
+      Read AGENTS.md before reviewing.
+  
+    ''',
+    'skills/repo-reviewer/references/checklist.md': '''
+      Check tests and docs.
+  
+    ''',
+  })
+# ---

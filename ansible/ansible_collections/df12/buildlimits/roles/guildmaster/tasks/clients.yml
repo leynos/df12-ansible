@@ -1,0 +1,30 @@
+---
+# Authorise the client accounts and give a stale user manager the new group.
+#
+# Membership reaches a process only when it starts, and a user manager passes
+# its own groups to every service it starts. A manager that was already running
+# before the grant therefore keeps the admission supervisor from opening the
+# token device, and no daemon reload or supervisor restart changes that. The
+# decision is made from the manager's own credentials, never from the account
+# database or from the grant's `changed` result: a previous failed run may
+# already have granted the group while leaving the manager stale.
+- name: Authorise client accounts to open the token device
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: guild
+    append: true
+  loop: "{{ guildmaster_clients }}"
+
+# A standalone caller that only authorises accounts (`guildmaster_activate`
+# false) keeps the previous behaviour: the group is granted and nothing that
+# is running is touched. The client list is the deployment's own, so an empty
+# list means there is nothing to inspect.
+- name: Refresh a stale user manager
+  ansible.builtin.include_tasks: client_managers.yml
+  vars:
+    # The grant above writes this group; the credentials check reads the same
+    # name so the two cannot drift apart.
+    guildmaster_client_group: guild
+  when:
+    - guildmaster_activate | bool
+    - guildmaster_clients | length > 0

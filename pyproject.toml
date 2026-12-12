@@ -1,0 +1,941 @@
+[tool.ruff]
+line-length = 88
+preview = true
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "F",        # Pyflakes rules
+    "W",        # PyCodeStyle warnings
+    "E",        # PyCodeStyle errors
+    "EM",       # Enforce exception-message discipline
+    "I",        # Sort imports properly
+    "UP",       # Warn if certain things can changed due to newer Python versions
+    "C4",       # Catch incorrect use of comprehensions, dict, list, etc
+    "FA",       # Enforce from __future__ import annotations
+    "ISC",      # Good use of string concatenation
+    "ICN",      # Use common import conventions
+    "RET",      # Good return practices
+    "SIM",      # Common simplification rules
+    "TID",      # Some good import practices
+    "TC",       # Enforce importing certain types in a TYPE_CHECKING block
+    "PTH",      # Use pathlib instead of os.path
+    "TD",       # Be diligent with TODO comments
+    "A",        # detect shadowed builtins
+    "BLE",      # disallow catch-all exceptions
+    "S",        # disallow things like "exec"; also restricts "assert" but I just NOQA it when I really need it
+    "DTZ",      # require strict timezone manipulation with datetime
+    "FBT",      # detect boolean traps
+    "N",        # enforce naming conventions, e.g. ClassName vs function_name
+    "FURB",
+    "B",
+    "RUF",
+    "LOG",
+    "Q",
+    "PT",
+    "RSE",
+    "PERF",
+    "TRY",
+    "D",
+    "DOC",      # Document parameters, returns, and raises in public APIs.
+    "ASYNC",     # Catch asynchronous-code correctness hazards.
+    "ANN",
+    "C90",
+    "PLR",
+    "PLE4703",
+    "PLR0202",
+    "PLR0203",
+    "PLR0914",
+    "PLR0916",
+    "PLR1702",
+    "PLR6104",
+    "PLR6201",
+    "PLR6301",
+    "PLW0108",
+    "RUF036",
+    "RUF053",
+    "RUF055",
+    "RUF064",
+    "RUF066",
+]
+extend-ignore = [
+    "D203",  # Conflicts with D211; prefer enforcing no blank line before class docstring.
+    "D213",  # Conflicts with D212; keep summary on the first line.
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Pytest modules are not reusable public APIs; reusable support modules remain
+# subject to the DOC policy below.
+"**/test_*.py" = [
+    "ANN001",
+    "D102",
+    "D103",
+    "DOC201",
+    "DOC402",
+    "DOC501",
+    "E501",
+    "FBT001",
+    "FBT003",
+    "PERF401",
+    "PLR0913",
+    "PLR0914",
+    "PLR0917",
+    "PLR2004",
+    "PLR6301",
+    "PT018",
+    "S101",
+    "S404",
+    "S603",
+    "S607",
+    # Rendered-contract tests compare a role template against the text a
+    # converged host writes, so escaping there would make the assertion
+    # disagree with Ansible's own non-autoescaping ``template`` module.
+    "S701",
+    "SIM117",
+    "TC003",
+    "TRY003",
+]
+# Shared module harnesses use pytest-style assertions to report contract
+# failures. Pydoclint cannot trace those assertions to their documented
+# ``AssertionError`` contract, and they share test modules' ``-O`` caveat.
+"ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
+"ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/skill_layout_test_support.py" = ["S101"]
+"ansible/ansible_collections/df12/packaging/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
+"tests/steps/*.py" = ["S101", "PLR0913", "PLR0917", "PLR2004", "PLR6301"]
+# The role-inventory harness is pytest support code: it reports a malformed
+# role declaration with assertions so the failure names the role contract. Its
+# private shape-checking helpers keep the house one-line docstring style.
+# The retained-fixture expectation helpers are pytest support code: they
+# report a phase contract with assertions, and Pydoclint cannot trace the
+# AssertionError those asserts raise to their documented Raises sections.
+"tests/infra_tools_retained_expectations.py" = ["DOC502", "S101"]
+# The shared Molecule scenario checks are pytest support code: each reports a
+# structural contract with assertions, so a failure names the contract.
+"tests/molecule_scenario_contract.py" = ["S101"]
+"tests/site/provisioned_tool_inventory.py" = ["DOC201", "S101"]
+# The role-move scanners are pytest support code split out of the INV-MOVE-COMPLETE
+# module to keep it under the module-size ceiling. They carry the same
+# exemptions as the test module they serve: a ``git ls-files`` subprocess call
+# and one-line private docstrings.
+"tests/site/role_move_scan.py" = [
+    "DOC201",
+    "DOC402",
+    "S404",
+    "S603",
+    "S607",
+    "TC003",
+]
+# The parser-scenario support module is pytest support code: it reads the
+# scenario's plays and reports a malformed case or task with an assertion, so
+# the failure names the contract. Its private readers keep the house one-line
+# docstring style.
+"tests/codegraph_parser_scenario_support.py" = ["DOC201", "S101"]
+# The catalogue-transition recorder is pytest support code: it reports a
+# malformed collaborator call with an assertion, and its scripted failures
+# raise RuntimeError from inside a recorder method, which Pydoclint cannot
+# tie back to the test that asked for the failure.
+"tests/codegraph_fixture_catalogue_recorder.py" = [
+    "DOC501",
+    "DOC502",
+    "PT018",
+    "S101",
+]
+# Pydoclint cannot trace exceptions that are deliberately translated by
+# delegated installer helpers; the public docstrings still describe them.
+"ansible/ansible_collections/df12/workstation/roles/coderabbit_cli/files/coderabbit_install.py" = ["DOC502"]
+"ansible/ansible_collections/df12/workstation/roles/coderabbit_cli/files/coderabbit_install_http.py" = ["DOC502"]
+"ansible/ansible_collections/df12/workstation/roles/coderabbit_cli/files/coderabbit_install_logging.py" = ["DOC502"]
+"ansible/ansible_collections/df12/workstation/roles/coderabbit_cli/files/coderabbit_install_publish.py" = ["DOC502"]
+# These test boundaries preserve their original exception as the assertion
+# cause, which Pydoclint does not recognise as an explicit raise.
+"tests/subagent_manifest.py" = ["DOC502"]
+"tests/test_yaml_task_utils.py" = ["DOC502"]
+# This support module documents the `AssertionError` its delegated
+# `task_module`/`task_module_str` lookups raise; Pydoclint cannot follow the
+# raise into the shared helper.
+"tests/coderabbit_cli_molecule_contract.py" = ["DOC502"]
+# Likewise for `iter_task_modules`, which documents the `AssertionError`
+# `task_module_key` raises for a task naming more than one module.
+"tests/yaml_task_modules.py" = ["DOC502"]
+# Pydoclint only recognises an exception raised by name, so the two log stores
+# that document a delegated `OSError` (the production adapter and its fake)
+# carry a justified inline `docstring-extraneous-exception` ignore on the
+# declaration itself and need no entry here.
+
+[tool.ruff.lint.flake8-import-conventions]
+# Declare the banned `from` imports.
+banned-from = [
+    "typing",
+    "datetime",
+    "collections.abc",
+    "dataclasses",
+    "enum",
+    "unittest.mock",
+    "msgspec",
+]
+
+[tool.ruff.lint.flake8-import-conventions.aliases]
+# Declare the default aliases.
+altair = "alt"
+"matplotlib.pyplot" = "plt"
+numpy = "np"
+pandas = "pd"
+seaborn = "sns"
+scipy = "sp"
+"collections.abc" = "cabc"
+datetime = "dt"
+"unittest.mock" = "mock"
+"msgspec.json" = "msjson"
+typing = "typ"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.AbstractSet".msg = "Use collections.abc.Set instead of deprecated typing generics."
+"typing.AsyncContextManager".msg = "Use contextlib.AbstractAsyncContextManager instead of deprecated typing generics."
+"typing.AsyncGenerator".msg = "Use collections.abc.AsyncGenerator instead of deprecated typing generics."
+"typing.AsyncIterable".msg = "Use collections.abc.AsyncIterable instead of deprecated typing generics."
+"typing.AsyncIterator".msg = "Use collections.abc.AsyncIterator instead of deprecated typing generics."
+"typing.Awaitable".msg = "Use collections.abc.Awaitable instead of deprecated typing generics."
+"typing.Callable".msg = "Use collections.abc.Callable instead of deprecated typing generics."
+"typing.ChainMap".msg = "Use collections.ChainMap instead of deprecated typing generics."
+"typing.Collection".msg = "Use collections.abc.Collection instead of deprecated typing generics."
+"typing.Container".msg = "Use collections.abc.Container instead of deprecated typing generics."
+"typing.ContextManager".msg = "Use contextlib.AbstractContextManager instead of deprecated typing generics."
+"typing.Coroutine".msg = "Use collections.abc.Coroutine instead of deprecated typing generics."
+"typing.Counter".msg = "Use collections.Counter instead of deprecated typing generics."
+"typing.DefaultDict".msg = "Use collections.defaultdict instead of deprecated typing generics."
+"typing.Deque".msg = "Use collections.deque instead of deprecated typing generics."
+"typing.Dict".msg = "Use dict instead of deprecated typing generics."
+"typing.FrozenSet".msg = "Use frozenset instead of deprecated typing generics."
+"typing.Generator".msg = "Use collections.abc.Generator instead of deprecated typing generics."
+"typing.ItemsView".msg = "Use collections.abc.ItemsView instead of deprecated typing generics."
+"typing.Iterable".msg = "Use collections.abc.Iterable instead of deprecated typing generics."
+"typing.Iterator".msg = "Use collections.abc.Iterator instead of deprecated typing generics."
+"typing.KeysView".msg = "Use collections.abc.KeysView instead of deprecated typing generics."
+"typing.List".msg = "Use list instead of deprecated typing generics."
+"typing.Mapping".msg = "Use collections.abc.Mapping instead of deprecated typing generics."
+"typing.Match".msg = "Use re.Match instead of deprecated typing generics."
+"typing.MutableMapping".msg = "Use collections.abc.MutableMapping instead of deprecated typing generics."
+"typing.MutableSequence".msg = "Use collections.abc.MutableSequence instead of deprecated typing generics."
+"typing.MutableSet".msg = "Use collections.abc.MutableSet instead of deprecated typing generics."
+"typing.OrderedDict".msg = "Use collections.OrderedDict instead of deprecated typing generics."
+"typing.Pattern".msg = "Use re.Pattern instead of deprecated typing generics."
+"typing.Reversible".msg = "Use collections.abc.Reversible instead of deprecated typing generics."
+"typing.Sequence".msg = "Use collections.abc.Sequence instead of deprecated typing generics."
+"typing.Set".msg = "Use set instead of deprecated typing generics."
+"typing.Tuple".msg = "Use tuple instead of deprecated typing generics."
+"typing.Type".msg = "Use type instead of deprecated typing generics."
+"typing.ValuesView".msg = "Use collections.abc.ValuesView instead of deprecated typing generics."
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.pydoclint]
+# Public one-line docstrings must still describe their returns and exceptions.
+# Private-helper exceptions are declared at their individual definitions.
+ignore-one-line-docstrings = false
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 4
+max-bool-expr = 2
+max-locals = 10
+
+# Scanning policy for the pinned `nose` duplication detector, read by the
+# installed `df12-duplication` command from df12-python-lints. `version` is the
+# only detector pin; the command verifies the download against the digest table
+# shipped in the package. Every scan channel is named explicitly so a change to
+# nose's own defaults cannot silently widen or narrow the gate.
+[tool.nose]
+version = "0.20.0"
+# Maintained production Python only. Test trees, Molecule fixtures, generated
+# output, and caches are excluded: they are checked-in first-party code, but
+# their parallels are deliberate fixtures rather than duplicated logic. Each
+# root is also a lint target, and nose fails closed on a root that does not
+# exist, so a mistyped or missing scope cannot masquerade as a clean scan.
+roots = [
+    "scripts",
+    "ansible/ansible_collections/df12/agent_configs/plugins",
+    "ansible/ansible_collections/df12/packaging/plugins",
+    "ansible/ansible_collections/df12/buildlimits/plugins",
+]
+# Four of the five roots contain no test tree, so their exclusion is structural.
+# `scripts` is the exception: `scripts/tests` sits inside it and would otherwise
+# be swept in by the root alone, making the gate adjudicate its own scaffolding.
+# Test doubles and fixtures repeat on purpose, and a checked-in expectation
+# repeated across two assertions is not duplicated production logic. Patterns
+# are gitignore-style and anchored at the repository root.
+exclude = ["**/tests/**"]
+# syntax = Type-1 verbatim, semantic = Type-4 exact fingerprints, near = Type-3
+# fuzzy. The semantic channel is a limited witness-backed check, not a
+# guarantee that every Type-4 clone is found.
+mode = "syntax,semantic,near"
+# nose's size unit is IL tokens, not Python lines or AST nodes.
+min-size = 24
+# `all` widens the *reported* surface to families nose keeps off its dashboard.
+surface = "all"
+# Zero asks nose for every family, so the scan can never saturate: a ranked
+# budget would hide the families below it, and the command fails closed on a
+# saturated scan. Every family is therefore either refactored away or recorded
+# below with a reason.
+top = 0
+
+# Reasoned exceptions for the duplication gate. Entries key on locations, not
+# line spans: `path` (a repository-relative POSIX glob) matches any location in
+# matching files, and `path::name` additionally requires nose's unit name. A
+# `unit` entry names one key; a `members` entry names two or more. Either
+# silences a family only when every location in it matches one of the entry's
+# keys, so a new copy in an unlisted file still blocks. Keys reach future
+# locations in their scope, so a path-only or wildcard entry is a standing
+# decision, not a one-off. Record entries with
+# `make duplication-allow FIRST=... [SECOND=...] REASON=...`. The gate reports
+# an entry it cannot match, but that report is not on its own a reason to
+# delete one: an unmatched entry may name a family that has dropped below the
+# ranked surface, which `top` caps and does not enumerate. Remove an entry only
+# after confirming from the detector's report that its duplication is gone.
+[tool.duplication_gate]
+
+# The `df12.agent_configs` copies of these three package modules are stale
+# duplicates of the `df12.packaging` originals: no role, playbook or module
+# invokes the agent_configs names, and packaging's tooling is what the host actually
+# runs. Removing them is a collection-boundary decision with its own migration
+# and release consequences, so ADR-002 defers it to issue #171 rather than
+# folding it into this gate's adoption. The `bun_global` pair is not stale --
+# packaging's copy imports `bun_common`/`bun_paths` and the packaging galaxy
+# manifest depends on the agent_configs collection -- and is deferred separately to
+# issue #129. Until those land, every family whose members are drawn from these
+# pairs is excepted here by name.
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/uv_tool.py",
+    "ansible/ansible_collections/df12/packaging/plugins/modules/uv_tool.py",
+]
+reason = "Stale duplicate module pair deferred to issue #171 by ADR-002; both copies must stay until the collection-boundary migration removes the agent_configs one. The detector reported the module bodies and the module-level action dispatch as two families when this entry was first written; it now partitions them as one, so the second entry that recorded the dispatch separately was merged here rather than kept as a twin. Two entries naming the same key set match the same families -- `AllowEntry.matches` reads only the keys -- so both would have shown as used on every run and neither could have been reported unmatched."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/bun_global.py",
+    "ansible/ansible_collections/df12/packaging/plugins/modules/bun_global.py",
+]
+reason = "Stale duplicate module pair deferred to issue #129, which extracts a shared implementation and thin per-collection adapters; until that lands both copies must stay."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/cargo_binstall.py",
+    "ansible/ansible_collections/df12/packaging/plugins/modules/cargo_binstall.py",
+]
+reason = "Stale duplicate module pair deferred to issue #171 by ADR-002; the packaging copy is the one `rust_crates` invokes, and the agent_configs copy is removed with the migration."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/bun_global.py",
+    "ansible/ansible_collections/df12/packaging/plugins/modules/bun_global.py",
+    "ansible/ansible_collections/df12/packaging/plugins/modules/cargo_binstall.py",
+]
+reason = "The module-level action dispatch shared by the deferred bun_global and cargo_binstall pairs; fixing it here would pre-empt the extractions tracked as issues #129 and #171."
+
+# `make duplication-allow` records at most a pair, so the four-member family
+# above the pairs below is written out by hand. Ansible loads
+# `DOCUMENTATION`, `EXAMPLES` and `RETURN` as each module's published
+# `ansible-doc` contract, and the collection layout forces the absolute import
+# form, so neither block can move to a shared module.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_mcp.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_mcp.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_mcp.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_mcp.py",
+]
+reason = "Four MCP modules whose remaining parallel is Ansible's mandatory documentation blocks and the collection's absolute import block; the transport tables, the payload precedence and the validation contract they had genuinely duplicated live in `mcp_server_params` and `mcp_server_schema`."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_mcp.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_mcp.py",
+]
+reason = "Factory Droid and Claude Code half of the four MCP modules' documentation and import blocks; every payload difference between them is now declared data in `mcp_server_params`."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_mcp.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_mcp.py",
+]
+reason = "Claude Code and Cursor CLI half of the four MCP modules' documentation and import blocks; Cursor's extra redaction is a named policy on `run_mcp_module` rather than a copied body."
+
+# Extracting `config_hooks.run_hook_module` collapsed the two hook modules'
+# `main` bodies into this: the same three lines, differing only in which module
+# the declaration is bound to. That is the shape the skill modules already
+# have, and the same reasoning applies -- what repeats is the entry point
+# Ansible calls by name, not an implementation either module owns.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_hook.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_hook.py",
+]
+reason = "The modules' three-line `main` entry points, which Ansible calls by name and which now only bind their own declaration to the shared runner; the definition sequence, scope resolution and result assembly live in `config_hooks.run_hook_module`, and each CLI's own facts live in its `SPEC`."
+
+# The five slug-addressed skill modules used to be excepted as four overlapping
+# families, each covering a subset. Moving their shared body into
+# `run_skill_module` merged those four into one six-member family, so none of
+# the old entries covered every member any more and all four went stale at once.
+# What remains is Ansible's mandatory RETURN block, the collection's absolute
+# import block, and the one line per CLI naming its own base directories. The
+# run sequence itself now lives in a single place, which is what the gate was
+# failing on before the extraction.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_skill.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_skill.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/deepseek_tui_skill.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_skill.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_skill.py",
+]
+reason = "Six slug-addressed skill modules whose remaining parallel is Ansible's mandatory RETURN block, the collection's absolute import block, and the declaration naming each CLI's own base directories; the shared run sequence lives in `skill_resources.run_skill_module`."
+
+# The remaining adjudicated families fall into three groups. Ansible's module
+# vocabulary -- the mandatory DOCUMENTATION/EXAMPLES/RETURN literals and the
+# collection's absolute import block -- is the largest: the detector sees the
+# same YAML keys and the same import lines in every module of a family, and the
+# branch already extracted the logic half into `config_paths`, `config_io`,
+# `config_validators`, `mcp_server_schema`, `skill_resources` and
+# `hook_ops`. Those entries are recorded by name below.
+#
+# The second group is declaration-only: `if typ.TYPE_CHECKING:` preambles and
+# `from x import y` blocks that say which symbols a module consumes. Moving
+# them behind a shared helper would obscure the module's own dependencies
+# without removing a line from any caller.
+#
+# The third group is the build-limits package's wire vocabulary -- the
+# `Effect`/`Refuse` re-export, the protocol import block, and the stdlib
+# preamble its clients share. The package is a client three processes link
+# against; its import surface is the contract.
+
+# The collection's absolute import preamble, which every module in a family
+# must spell out in full: Ansible resolves module_utils imports by the
+# collection's canonical path rather than by a relative one.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/claude_dom.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_command.py",
+]
+reason = "The collection's absolute import block spanning a module_utils helper and its module. The helper is imported by the module under its canonical path, so the prefix must appear verbatim in both."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_droid.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_hints.py",
+]
+reason = "The collection's absolute import block plus the `if typ.TYPE_CHECKING:` preamble in two unrelated modules. They share no behaviour: the modules address different CLIs and their names are coincidental neighbours in the import-prefix ordering."
+
+# The `if typ.TYPE_CHECKING:` preamble and the sibling import block that two
+# format-specific named-entry modules necessarily repeat, together with the
+# `persist_named_entry` call both end their operation with. One entry covers
+# both families: the two have the same members, so splitting them would let
+# either reason cover either family and make the record say less than it looks
+# like it does.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_named_json.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_named_yaml.py",
+]
+reason = "The `if typ.TYPE_CHECKING:` preamble, the `config_io` import list, and the `persist_named_entry` call that JSON and YAML named-entry management both need. The preamble is `from __future__ import annotations` plus a guarded typing import, which no shared helper can absorb, and a module must name the symbols it imports. What repeats around the publish is `config_io`'s own published shape -- a `NamedEntryLocation` and a `NamedEntryPublication` -- whose format-specific fields (operation, writer, root noun) are declared data rather than a branch. The genuine duplication these modules carried, the root-mapping guard, was extracted to `config_validators.validate_root_mapping`."
+
+# The YAML and JSON file loaders. They share the absent/empty fallback and the
+# deep-copied default, but their parse-error contracts differ: JSON lets the
+# decoder's exception propagate as I/O failure, while YAML converts a parse
+# error into a module failure naming the path.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_yaml.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_io.py",
+]
+reason = "The absent-file, default-copy and cast preamble shared by `load_yaml_file` and `load_json_file`. Their error contracts are deliberately different -- YAML turns a parse error into `fail_json` naming the path, JSON lets it propagate -- so a single loader would need a mode flag, which is a worse contract than the parallel. The duplicated preamble is three lines of path expansion and default handling."
+
+# The packaging collection pair already tracked as issues #129 and #171. These
+# two families are the `fail_json`/`exit_json` trailers of the deferred
+# duplicate module bodies, so they resolve with the same extractions.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_global_state.py",
+    "ansible/ansible_collections/df12/packaging/plugins/module_utils/cargo_package_state.py",
+]
+reason = "The `fail_json`/`exit_json` trailers that both packaging module_utils end their converge helpers with. Both files belong to the bun_global and cargo_binstall families already deferred to issues #129 and #171; the extraction that removes the module-level duplication removes these together."
+
+# The remaining per-module result blocks, which report different keys.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/deepseek_tui_hook.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_hints.py",
+]
+reason = "Two modules' closing `exit_json` blocks. `goose_hints.py` reports a strict subset of the keys `deepseek_tui_hook.py` does -- the DeepSeek module also returns its resolved command -- so unifying them would need a caller-specific payload builder around a three-line exit."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_custom_provider.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_plugin.py",
+]
+reason = "Two `ScopedConfigLocations` constructors. Both carry the same `subject`/`addressed_by` convention because both are addressed the same way, but their paths resolve different resources: one is a provider file under `~/.config/goose`, the other a plugin directory under `~/.agents/plugins`. What repeats is the dataclass's own published shape -- a keyword construction naming those four fields -- which is what the type exists to standardize."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "scripts/ci_image_store.py",
+    "scripts/ci_resource_sampler.py",
+]
+reason = "The standard-library and local-helper import preamble the two CI scripts share, including the `ci_step_summary`/`ci_subcommand` imports their common dispatch now comes from. Each script names the modules it owns below those lines, so the preamble is the only parallel. The two further spans in this family are the `return publish_report(report, destination=arguments.summary, heading=SUMMARY_HEADING)` tail each handler ends with, which is a call into the helper the preamble imports -- the report and its destination differ by handler, the heading differs per script -- and the two `_parser` bootstraps, whose shared lines are three of argparse's own: construct a parser, add a required subcommand action, set the handler default. The flag set around them differs per script in name, type and default, so a helper for those three lines would take four parameters and remove none."
+
+# The wrapper_handover record types. `Setting.address` and `Entry.address` are
+# a cross-class contract: `plan_takeover` keys its record by `Entry.address`
+# and looks it up with `Setting.address`, so the two must agree. The pair is
+# pinned by `test_a_setting_and_its_record_address_the_same_place`.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/wrapper_handover.py::Setting",
+    "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/wrapper_handover.py::Entry",
+]
+reason = "`Setting` and `Entry` are two frozen dataclasses whose fields deliberately mirror each other: a setting describes a key to hand over, an entry records what that key held. The detector sees the shared field declarations and the matching `address` property; the classes differ in meaning, in the two extra fields `Setting` carries, and in which one is persisted."
+
+# Fourteen further entries were removed here rather than kept: the rebase onto
+# main truncated this file and they were reinstated from the branch original,
+# but none of them matched any family in the detector's complete surface at the
+# gate's `min-size` -- 118 families on `main` at the merge base, measured by
+# dropping only `top` and re-running the configured roots, channels and
+# `min-size`. The count is a property of the measured tree, not a constant, so
+# it is cited with the tree it belongs to. A path-only or `::name` key also reaches
+# future locations in its scope, so an entry left in place "just in case" would
+# silence a genuinely new copy rather than a deferred one.
+#
+# Two more were removed for the same reason once the round-5 lint repair moved
+# the module surface: the `codex_registry`/`deepseek_tui_mcp_definition` entry
+# named two files whose absolute import blocks are still verbatim in the tree,
+# but at `min-size` it left only a single-file 1.5-value self-family that no
+# pair entry can cover, and the `codex_subagent_definition`/`claude_dom` entry
+# matched no family at all. Re-running the detector with `top = 4000` confirmed
+# both, so both went.
+#
+# The `codex_ops`/`codex_subagent_definition`/`codex_cli_skill` entry was
+# removed in the same pass on the same evidence, and that was wrong. The
+# family is real; the scan of that revision simply ranked it off the capped
+# surface, and a *later* edit in the same round -- deleting a duplicated
+# `if typ.TYPE_CHECKING:` block from `codex_ops.py` -- re-aligned that file's
+# imports and promoted the family back on. The widened scan is a check for
+# whether an entry still matches, not a licence to delete one: an entry whose
+# family is merely below the budget looks identical to one whose family is
+# gone. It is recorded again below, on the merits recorded there, and the
+# lesson is that only a family *proved* unreachable at every rank may be
+# dropped. The sibling entries that never stopped matching --
+# `codex_cli_hook`/`codex_cli_subagent`, `claude_dom`/`claude_code_command` --
+# are still in place.
+
+
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_ops.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_subagent_definition.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py",
+]
+reason = "The collection's absolute import block in three Codex modules. Every statement in the family is an import -- an AST scan of all three spans found no executable statement at all -- so there is no implementation to extract. Ansible resolves module_utils imports by the collection's canonical path, which cannot be shortened or shared, and a module must name the symbols it consumes. The `AgentSpec`/`RuntimeLimits` import lines that pulled these modules together in earlier revisions were extracted to `codex_subagent_definition`, so what remains is only the preamble every module in the collection necessarily repeats."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "scripts/molecule_toolchain_record.py",
+    "scripts/podman_operation_trace_summary.py",
+    "scripts/podman_runtime_context.py",
+]
+reason = "Three views of one structural fact: three scripts each open their own argparse parser, and the detector reports the shared lines three ways -- as the two `_parser` functions in `podman_runtime_context` and `molecule_toolchain_record`, and then as each of those paired with the same two lines in `podman_operation_trace_summary`. What repeats is argparse's own bootstrap: construct a parser with `description=__doc__`, then read one default out of `MOLECULE_LOG_DIRECTORY`. The flag set around those lines differs per script in name, type and default, so a helper for them would take the flag list and the default and remove none. The entry for `scripts/ci_image_store.py` and `scripts/ci_resource_sampler.py` records the same reasoning for the same bootstrap. The keys here are deliberately path-scoped rather than `::_parser`-scoped, because the detector reports one fact both as named functions and as unnamed spans, and a path key covers both views."
+
+# These six repository adapters expose distinct required Ansible `main`
+# entrypoints. Each binds provider-specific values to one shared engine; the
+# per-adapter values are covered by the module contract tests.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_skill_repos.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill_repos.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_skill_repos.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/deepseek_tui_skill_repos.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_skill_repos.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_skill_repos.py",
+]
+reason = "Ansible's module loader calls each adapter's required `main` entry point. Each function constructs the provider-specific Ansible module through `skill_repository_module.argument_spec` and binds that provider's owner and destination roots to `skill_repository_module.execute`. The execution path is already shared; the remaining declaration carries provider values pinned by `test_skill_repo_adapter_fixtures.py`, and another wrapper would only forward them."
+
+# These modules have independent responsibilities, but their imports of the
+# same standard-library primitives are declarations rather than copied logic.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_io.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py",
+]
+reason = "The reported span contains only the shared standard-library and `TYPE_CHECKING` import preamble. `config_io` owns configuration-file operations while `skill_pack_publish` owns repository-pack publication; each names imports it directly uses. A shared import shim would hide those dependencies without sharing executable behaviour."
+
+# Collection imports remain explicit because module_utils callers use
+# Ansible's canonical collection path and each module names its own helpers.
+[[tool.duplication_gate.allow]]
+members = [
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_cache.py",
+]
+reason = "The reported span contains only canonical absolute collection imports, with each helper naming its own module dependencies. Both helpers use `agent_config_common` and `file_lock`, then import different operations for publication and cache management. A shared import shim would obscure those dependencies and add no shared behaviour."
+
+# `make lint` passes this file to Interrogate with `--config`, so the gate reads
+# its policy here rather than from command-line flags. First-party definitions
+# all count: the ignore toggles stay off, and test modules stay in scope,
+# because test helpers and doubles need their intent explained as much as
+# production code. Only uv's own storage is excluded.
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_command.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_skill.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_skill.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_skill.py"]
+reason = "The collection's absolute import block in one command module and three skill modules. An AST scan of all four spans found only Import and ImportFrom statements, so there is no implementation to extract; Ansible resolves module_utils imports by the collection's canonical path, which cannot be shortened, and a module must name the symbols it consumes. The skill modules' run sequence already lives in skill_resources.run_skill_module and the slug resolution in config_paths.resolve_slug_scoped_path."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_command.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py"]
+reason = "The same four-line canonical import block shared by the Claude Code command module and the Codex CLI skill module. An AST scan of both spans found only Import and ImportFrom statements -- the two modules address different resources and share no executable statement -- so there is no helper to extract. This is the smaller second view of the family recorded above, which the detector reports separately."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_droid.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py"]
+reason = "Temporary exact-file exception for the one reviewed family at factory_droid_droid.py:207-234 and codex_cli_skill.py:218-244. The spans cross a function boundary, so nose reports name=None and cannot match function keys. The module-owned schemas differ; merge_dicts and normalize_mapping_order already share the mechanics. These file keys may match future families in this pair; issue #382 tracks restoration of function-scoped matching after detector attribution improves."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_hook.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_hook.py"]
+reason = "The canonical import block both modules must carry: Ansible loads each module's own documentation in place and the collection layout forces the absolute `ansible_collections.df12.agent_configs` form, so the header cannot move to a shared module. It entered the capped surface only once the `config_io` extraction removed the duplication that previously ranked above it; what remains parallel is that header plus each module's own params type import."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_subagent.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_resources.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py"]
+reason = "Each location is a `try` block around a different call that ends in the same two-line `except ValueError` / `fail_json(msg=str(exc))` handler. The four MCP modules pass different `user_path` and `project_relative_path` values (`~/.claude.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`) to `resolve_scoped_config_path`; the subagent block builds a `SubagentContext`; the two skill blocks call different frontmatter builders. Only the handler idiom repeats, and a helper for it would not shorten any call site."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/mcp_server_params.py::McpServerSpec", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/weave_attributes.py::CleanupResult", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_types.py::CodexCliMcpServerParams", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_provider_definition.py::ProviderDefinitionParams", "scripts/molecule_toolchain_observation.py::ProbeObservation", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_skill.py::CodexCliSkillParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_droid.py::FactoryDroidDroidParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_skill.py::ClaudeCodeSkillParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_skill.py::FactoryDroidSkillParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_command.py::ClaudeCodeCommandParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_skill.py::CursorCliSkillParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_mcp.py::FactoryDroidMcpServerParams", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_types.py::CodexCliHookParams", "ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_mcp.py::ClaudeCodeMcpServerParams", "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_global_state.py::_PresentPlan", "ansible/ansible_collections/df12/packaging/plugins/module_utils/cargo_package_metadata.py::CargoBinstallParams", "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_global_state.py::BunModuleParams"]
+reason = "Seventeen declared schemas (TypedDicts and dataclasses) that each carry a different field set: `McpServerSpec` holds per-CLI constants (`root_key`, `user_path`, `project_relative_path`, transport fields), `ProbeObservation` holds timing readings, and the skill params differ in `allowed_tools`, `disable_model_invocation`, `user_invocable`, `model`, `reasoning_effort` and `tools`. They are data declarations owned by standalone Ansible modules, not logic that could be shared."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_custom_provider.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_hook.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/cursor_cli_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_mcp.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_model.py"]
+reason = "Each `if state == \"present\"` guard calls a different builder: `build_provider_definition`, `ensure_feature_flag` (which returns a flag rather than a definition), `_codex_mcp_server.build_server_definition`, `build_server_definition` and `build_custom_model`. The Goose and `codex_cli_hook` handlers catch `(TypeError, ValueError)` while the others catch `ValueError` only, so the handlers differ too; only the `fail_json(msg=str(exc))` line is common."
+[[tool.duplication_gate.allow]]
+members = ["scripts/ci_molecule_telemetry.py::scenario_records", "scripts/ci_molecule_telemetry.py::run_records", "scripts/ci_molecule_telemetry.py::run_seconds"]
+reason = "`run_records` is the shared source the detector matched against. `scenario_records` keeps the last FINISH record per scenario name and returns a dict of `ScenarioEvidence`; `run_seconds` keeps the last FINISH record of `RUN_OPERATION` and returns a float. The selection predicate (scenario name versus operation) and the result type differ."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/claude_dom.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_subagent_definition.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/file_mode.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_sources.py", "scripts/ci_run_inventory.py", "scripts/ci_run_records.py", "scripts/podman_trace_records.py"]
+reason = "Seven one-line `if <param> is None: return None` guards. Each guards a different parameter of a different function (unset tools, unset server selection, an absent file mode, an absent directory, an exit status that was not recorded) and each has its own return contract. A helper would add an indirection and remove no meaningful code."
+[[tool.duplication_gate.allow]]
+members = ["scripts/molecule_profile_summary.py::render_report", "scripts/molecule_profile_summary.py::_duration_bullets"]
+reason = "The match is containment, not copy: `render_report` calls `_duration_bullets`. `render_report` assembles the whole Markdown document (heading, caveats, bullets, two tables, limitations, and an early return for empty input) while `_duration_bullets` only builds the four duration bullet strings and filters the measured task times. The two bodies share no other statements."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/claude_code_hook.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_hook.py"]
+reason = "The two `build_hook_definition` functions share only a four-key literal (`type`, `command`, `timeout`, `async`). Claude adds `shell` and `if` and reads `async_`; Codex adds `statusMessage` and reads `async_hook`. Each takes its own TypedDict and emits a different per-CLI hook contract, so a shared builder would need a key-mapping argument for little gain."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/deepseek_tui_mcp_definition.py::ServerParams", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_extension_types.py::ExtensionParams"]
+reason = "Two dataclasses with different field sets: `ServerParams` has `connect_timeout`, `execute_timeout`, `read_timeout`, `disabled` and `enabled_tools`, while `ExtensionParams` has `name`, `type`, `cmd`, `envs`, `env_keys`, `uri`, `bundled` and `available_tools`. The shared names (`args`, `enabled`, `extra`) differ in type or default, so this is a coincidence of declaration shape."
+[[tool.duplication_gate.allow]]
+members = ["scripts/molecule_profile_summary.py::_task_table", "scripts/molecule_profile_summary.py::_scenario_table"]
+reason = "`_task_table` renders Scenario, Action, Position, Task, Duration and Handler with `.2f` seconds and a yes/no handler cell from `TaskRow`; `_scenario_table` renders Scenario, Outcome, Process, Task time, Unattributed and Missing through `_seconds` and `_shortfall` from `ScenarioReading`. Headers, cell formatters and row types all differ; only the header-plus-comprehension skeleton is shared."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_hook.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/codex_cli_mcp.py"]
+reason = "Both modules carry the same `TYPE_CHECKING` import of `ConfigurationMapping` and `TomlMapping`, and differ in the re-exported TypedDict (`CodexCliHookParams` versus `CodexCliMcpServerParams`) and its `__all__` entry. The re-export is each module's public name, and sharing the import would need a third module for both to import through."
+[[tool.duplication_gate.allow]]
+members = ["scripts/molecule_collection_record.py::_is_regular_file", "scripts/molecule_collection_record.py::_is_directory"]
+reason = "After extracting `_stat_mode`, what remains are two thin predicates that each bind a different `stat` test (`S_ISREG` for `_is_regular_file`, `S_ISDIR` for `_is_directory`) to that helper. The shared stat-and-absence handling lives once in `_stat_mode`; the residual match is the two-line wrapper shape and their docstrings."
+[[tool.duplication_gate.allow]]
+members = ["scripts/molecule_toolchain_summary.py::summary_lines", "scripts/molecule_toolchain_summary.py::lock_lines"]
+reason = "`summary_lines` composes `fingerprint_lines` and `lock_lines`, adds the resolved-toolchain heading, the no-probe fallback and the conditional lock-freshness section; `lock_lines` is a one-line comprehension over the lock records. The overlap is the shared docstring template, not logic."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/hook_ops.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/goose_recipe.py"]
+reason = "Two frozen, slotted dataclasses describing different documents: `HookParams` (event, command, name, condition, timeout_secs, background, continue_on_error) and `RecipeParams` (id, version, title, description, instructions, activities, extensions, parameters, prompt, settings). Only the optional-`None` fields and the `extra` default-factory tail match, and `goose_recipe` is a standalone module that owns its own parameter spec."
+[[tool.duplication_gate.allow]]
+members = ["scripts/ci_molecule_profile.py", "scripts/ci_environment_fingerprint.py"]
+reason = "One entry for the two families the detector reports between these scripts, because both key on the same pair of files. First, the `_parser` functions: each builds its own argparse parser with different flags (`--log-directory` and `--run-suffix` for the molecule profile, `--output` for the fingerprint), and the one identical line is the `--summary` option, repeated across standalone scripts with no shared argparse module, so extracting one `add_argument` call would add a cross-script import for no gain. Second, the `main` tails: the shared part is the `append_markdown_summary` call followed by a stderr `error:` print. The surrounding `main` bodies differ: the fingerprint writes via `_write_fingerprint` and returns 0 unconditionally, while the molecule profile builds a report with `_diagnostics_section`, prints each diagnostic as a `warning:`, and calls `write_evidence`. Moving the stderr print into `ci_step_summary` would give that module a printing policy to save three lines."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_validators.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_extension_definition.py"]
+reason = "Two typing-only import blocks with no runtime effect: `config_validators` imports `AnsibleModule`, `ConfigModule`, `ConfigurationValue` and `TomlMapping`, while `goose_extension_definition` imports the Goose extension definition and params types. The names differ entirely; only the block shape matches."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/frontmatter_common.py", "ansible/ansible_collections/df12/agent_configs/plugins/modules/factory_droid_skill.py"]
+reason = "The Claude Code builder maps `allowed_tools` to `allowed-tools` and passes the result to `build_managed_frontmatter`; the Factory Droid builder has no `allowed-tools` key, maps `user_invocable` to `user-invocable`, and runs `merge_dicts` plus `normalize_mapping_order`. The pipelines and key sets differ, and `factory_droid_skill` is a standalone module."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/coderabbit_install_console.py::print_status", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/coderabbit_install_console.py::print_success", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/coderabbit_install_console.py::print_warning"]
+reason = "Each is a one-line public wrapper that forwards a distinct label (`INFO`, `SUCCESS`, `WARNING`) and docstring to `_print_level`. These are public names other modules import, so collapsing them would change the module's API; the sibling `print_error` adds a colour argument, which shows the explicit wrapper set is deliberate."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_hook_groups.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_ops.py"]
+reason = "The creation tail matches (`{\"hooks\": []}`, add `matcher` when set, append) but the lookup does not: Goose's `_find_hook_group` compares `group.get(\"matcher\") == matcher` literally, while `config_hook_groups._hook_group_matches` treats `None` and the empty string as the same default group. Reusing one would change behaviour for empty matchers, and `goose_ops` deliberately imports only `agent_config_common` and uses its own `_HookGroup` TypedDict."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_manifest.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py"]
+reason = "Both are `dataclass(slots=True)` plans with a `packs` field built by `default_factory=list`, but the element types differ (`list[dict]` in `PublicationPlan`, `list[pack_discovery.SkillPack]` in `_SourcePlan`) and the other fields are disjoint (`manifest`, `replacements`, `removed`, `changed` versus `repositories`, `ignored`, `pending`). They describe different planning stages; a shared base would couple unrelated plan types for one line."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_markdown.py", "scripts/podman_operation_trace_summary.py"]
+reason = "Both are two-line `if not X: return` guards with different meanings: `validate_executable` skips the executable-bit check when `validate` is false and otherwise raises `ValueError`, while `write_report` returns silently when no destination is named and otherwise appends a Markdown table to a runner step summary. A validator and a report writer have different contracts."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_io.py", "scripts/ci_molecule_profile.py"]
+reason = "The same early-return shape with sentinels from different output contracts: `_state_transition` returns the `\"unchanged\"` module-result label, while `_diagnostics_section` returns `\"\"` to omit a Markdown section. The guards share a form but no logic."
+[[tool.duplication_gate.allow]]
+unit = "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_common.py"
+reason = "The manifest read-and-object-check is now one helper, `_read_global_manifest`. What remains are the two callers' `if data is None: return <default>` guards, which differ in their defaults (`None` for `read_installed_target`, `False` for `is_trusted_dependency`) and in what they read next (`dependencies` versus `trustedDependencies`)."
+[[tool.duplication_gate.allow]]
+unit = "scripts/molecule_scenario_policy.py"
+reason = "Two guard clauses in different functions that validate different arguments: `bounded_identifier` rejects `limit < IDENTIFIER_MIN_LENGTH` with `IDENTIFIER_LIMIT_ERROR`, `scenario_suffix` rejects `ordinal < 0` with `ORDINAL_ERROR`. Each guard validates its own function's contract."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/git_attributes.py::paths", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/git_attributes.py::query_ids"]
+reason = "Two properties that each apply `tuple(dict.fromkeys(...))` to a different projection of `self.slots` (the path versus the query id). A helper would be a one-line wrapper around `dict.fromkeys` and remove no logic."
+[[tool.duplication_gate.allow]]
+unit = "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_layout_observation.py"
+reason = "Two consecutive guards inside the one dispatch function `_unobserved_reason`: line 181 tests `state == \"absent\"` and reports the absent directory, line 185 tests `type == \"symlink\"` and reports that the symlink target is not followed. Different fields, different messages."
+[[tool.duplication_gate.allow]]
+members = ["scripts/ci_resource_sampler.py", "scripts/ci_step_summary.py"]
+reason = "Both are `<path>.parent.mkdir(parents=True, exist_ok=True)` one-liners in different scripts with different error handling: the sampler creates its samples directory once before sampling, while `_append_text` creates the parent before an append and lets `OSError` propagate so each caller decides what a failure means. The shared part is one pathlib call."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/user_manager.py", "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/guildmaster_pool.py"]
+reason = "Both files import the same collection module_utils (QueryError, the systemctl-show parser) so they report one failure type and one parser. The duplicated text is the import block, not logic: the helpers answer different queries (a user manager's credentials versus a guildmaster pool's invocation-bound evidence)."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/claude_dom.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_subagent_definition.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/file_mode.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_sources.py", "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/systemd_show.py", "scripts/ci_run_inventory.py", "scripts/ci_run_records.py", "scripts/podman_trace_records.py"]
+reason = "The shared lines are the two-line guard that returns None for a missing value before stripping a string: an idiom, not logic. The eight members are unrelated parsers of systemd output, DOM text, subagent definitions, file modes, repository sources, CI inventory, run records and podman trace records; extracting a helper for a null guard would add indirection with no shared concept."
+[tool.interrogate]
+fail-under = 100
+# `make interrogate` fails on any MISSED row in the detailed report, which only
+# `verbose = 2` prints, because the percentage alone rounds a lone gap away.
+verbose = 2
+omit-covered-files = true
+# Interrogate matches each candidate file with `fnmatch(path, pattern + "*")`
+# after `os.walk`, so `*` crosses separators and these patterns filter files
+# without pruning the traversal: the scan still descends into each cache and
+# simply ignores what it finds. The leading `*/` and trailing `/*` keep the
+# match separator-bounded, so a first-party module under `.uv-cache-other/`
+# stays in scope. The one form left unmatched is a relative path whose first
+# component is `.uv-cache`, which no `INTERROGATE_PATHS` root can produce.
+exclude = ["*/.uv-cache/*", "*/.uv-tools/*"]
+ignore-regex = []
+ignore-init-method = false
+ignore-init-module = false
+ignore-magic = false
+ignore-module = false
+ignore-nested-classes = false
+ignore-nested-functions = false
+ignore-overloaded-functions = false
+ignore-private = false
+ignore-property-decorators = false
+ignore-semiprivate = false
+ignore-setters = false
+
+# The dead-code gate is the installed `df12-skylos` command from
+# df12-python-lints. `roots` limits liveness analysis to production sources and
+# the exclusion keeps the test trees out of the liveness graph. The scan root is
+# the repository itself, so a module path keeps every directory above it; the
+# command fixes the hash seed that decides which source-root name Skylos strips
+# (see df12-python-lints#81).
+[tool.df12_skylos]
+# The dead-code gate is the installed `df12-skylos` command from
+# df12-python-lints. `roots` limits liveness analysis to production sources and
+# the exclusion keeps the test trees out of the liveness graph. The scan root is
+# the repository itself, so a module path keeps every directory above it; the
+# command fixes the hash seed that decides which source-root name Skylos strips
+# (see df12-python-lints#81).
+#
+# The Lody diagnostics role's files are separate roots because they ship as
+# files rather than an installed package. The five entries enrolled first stay
+# ahead of the modules added by issue #355: Skylos resolves a bare cross-module
+# reference by the first definition it meets, so appending new files keeps the
+# established resolutions stable instead of shadowing them.
+roots = [
+    "ansible/ansible_collections/df12/agent_configs/plugins",
+    "ansible/ansible_collections/df12/packaging/plugins",
+    "ansible/ansible_collections/df12/buildlimits/plugins",
+    "scripts",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-report",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-tree",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_classify.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_cli.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_evidence.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_history.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_index.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_inventory.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_lody.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_logs.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_merge.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_render.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_transcript.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_turns.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_cli.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_labels.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_lody.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_procs.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_session.py",
+    "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_tree_transcript.py",
+]
+python = "3.14"
+
+[tool.skylos]
+exclude = ["tests"]
+
+[tool.skylos.gate]
+strict = true
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["*lody_session_report_logs.Progress.update"]
+path = ["ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_logs.py"]
+reason = "The report calls update on a Progress instance from the CLI and turn-scanning modules. Skylos treats update as a common untyped attribute call, so it cannot rescue the method; tests/test_lody_session_report_cache.py drives the progress path through the installed command. Removal condition tracked by issue #445."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["*skill_pack_publish._PublicationTransaction.swap"]
+path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py"]
+reason = "skill_pack_publish calls swap at line 245 while publishing a staged pack. The rescue heuristic stops matching once the Lody diagnostics roots change the set of live classes; the publication tests exercise the swap. Removal condition tracked by issue #445."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "variable"
+path = [
+    "ansible/ansible_collections/*/plugins/modules/*.py",
+    "ansible/ansible_collections/df12/agent_configs/plugins/doc_fragments/skill_repos.py",
+]
+name = ["DOCUMENTATION", "EXAMPLES", "RETURN"]
+reason = "Ansible loads module documentation globals when it discovers collection modules. Its fragment loader reads ModuleDocFragment.DOCUMENTATION from the repository-skill fragment; ansible-doc --json expands that fragment for all six adapters."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ansible.ansible_collections.df12.agent_configs.plugins.doc_fragments.skill_repos.ModuleDocFragment"]
+path = ["ansible/ansible_collections/df12/agent_configs/plugins/doc_fragments/skill_repos.py"]
+reason = "Ansible's documentation fragment loader constructs ModuleDocFragment when expanding df12.agent_configs.skill_repos. All six adapters declare this fragment, and ansible-doc --json verifies their expanded options, owner defaults, and native paths."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ansible.ansible_collections.df12.packaging.plugins.module_utils.cargo_package_metadata.HandlerContext"]
+path = ["ansible/ansible_collections/df12/packaging/plugins/module_utils/cargo_package_metadata.py"]
+reason = "df12.packaging.cargo_binstall.main constructs this context through cargo_package_metadata.HandlerContext; Skylos 4.33.2 does not resolve that module-qualified constructor edge. The module check-mode test records the construction."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "binary_common.resolve_binary",
+    "bun_common.read_installed_version",
+    "hook_ops.build_hook_definition",
+    "config_toml_read._CheckModeTomlkit.document",
+    "config_toml_read._CheckModeTomlkit.parse",
+    "coderabbit_install_events._clamp_event_metrics",
+]
+reason = "Runtime module loading and dataclass lifecycle dispatch call these verified symbols."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ansible.ansible_collections.df12.agent_configs.plugins.module_utils.skill_repo_cache.CachedRepository.result"]
+path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_cache.py"]
+reason = "skill_pack_publish._collect_packs calls result on resolve_repository's typed return; Skylos 4.33.2 misses that instance edge. Adapter JSON tests execute publication and validate the returned repository metadata."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = [
+    "toml_keys.CheckModeToml.document",
+    "toml_keys.CheckModeToml.table",
+    "coderabbit_install_events.TelemetryEvent.format",
+]
+reason = "Runtime adapters and structured installer events dispatch these verified methods."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = [
+    "scripts.molecule_scenario_adapters.SystemClock.monotonic",
+    "scripts.molecule_scenario_adapters.SystemClock.sleep",
+    "scripts.molecule_scenario_adapters.SubprocessChild.signal_group",
+    "scripts.molecule_scenario_adapters.SubprocessChild.wait_or_kill",
+    "scripts.molecule_scenario_adapters.SubprocessPlatform.start",
+    "scripts.molecule_scenario_adapters.OsEnvironment.scenario_environment",
+    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.install",
+    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.install.handle",
+    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.restore",
+    "scripts.molecule_scenario_adapters.StreamReporter.line",
+    "scripts.molecule_scenario_logs._FileLogSink.write_text",
+    "scripts.molecule_scenario_events._RunServices.run_event",
+    "scripts.molecule_scenario_signals._SignalState.handle",
+    "scripts.molecule_scenario_signals._SignalState.drain_pending",
+    "scripts.molecule_scenario_signals._SignalState.forward_pending",
+    "scripts.molecule_scenario_signals._SignalState.completed_process_ids",
+    "scripts.molecule_scenario_signals._SignalState._forward_to_active",
+    "scripts.molecule_scenario_signals._SignalState._forward",
+    "scripts.molecule_scenario_telemetry.JsonLineTelemetry.emit",
+    "scripts.molecule_scenario_telemetry.RunCorrelatedTelemetry.emit",
+    "scripts.molecule_scenario_telemetry.TelemetryEvent.payload",
+]
+reason = "The scenario scheduler calls these seam members through the SchedulerRuntime it is handed, so no static call site resolves them; the protocols they satisfy are declared in molecule_scenario_protocols."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "scripts.molecule_scenario_adapters.scenario_argv",
+]
+reason = "SubprocessPlatform.start renders the scheduler's ScenarioCommand into Make's argument vector, and the scheduler reaches start itself only through the injected process seam."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "scripts.molecule_scenario_telemetry._validate_bounded",
+    "scripts.molecule_scenario_telemetry._validate_count",
+]
+reason = "TelemetryEvent.__post_init__ calls these validators whenever the scheduler reports through its injected telemetry seam."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = [
+    "scripts.molecule_scenario_adapters.SubprocessChild",
+    "scripts.molecule_scenario_logs._FileLogSink",
+    "scripts.molecule_scenario_telemetry.TelemetryEvent",
+]
+reason = "The injected adapters construct these and the scheduler holds them only as protocol types, so no static construction site resolves them."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ansible.ansible_collections.df12.agent_configs.plugins.module_utils.skill_pack_publish._PublicationTransaction.stage"]
+path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py"]
+reason = "_apply_publication enters _PublicationTransaction and calls transaction.stage before swapping packs. The real complete-pack, source-update and rollback tests exercise this path through manage_skill_repository_packs. Skylos 4.33.2 misses this context-manager receiver edge; its structured finding records no callers despite the direct call."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "ansible.ansible_collections.df12.buildlimits.plugins.filter.process_credentials.process_has_group",
+    "ansible.ansible_collections.df12.buildlimits.plugins.filter.process_credentials._group_id",
+]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/filter/process_credentials.py"]
+reason = "Ansible loads a collection's filter plugins from plugins/filter by name, so role templates call process_has_group as `| df12.buildlimits.process_has_group(...)` and FilterModule.filters hands the loader both functions. Neither the loader's read of filters() nor a template's call appears in a static call graph. tests/unit/plugins/modules/test_proc_credentials.py covers the predicate and tests/test_admission_credentials_role.py renders it through a real Ansible run in the production verification tasks. Remove when Skylos resolves collection filter registration."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.filter.process_credentials.FilterModule"]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/filter/process_credentials.py"]
+reason = "Ansible's filter loader constructs FilterModule and calls filters() when a template names a collection filter. No repository code constructs it, so the class has no static caller. tests/test_admission_credentials_role.py exercises the filter through the production admission preflight tasks."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.module_utils.proc_credentials.ProcessCredentials.has_group"]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/proc_credentials.py"]
+reason = "user_manager.holds_group calls has_group on the credentials returned by process_credentials, and the parser tests call it directly. Skylos 4.33.2 misses the instance edge from the typed return value. tests/unit/plugins/modules/test_proc_credentials.py and tests/test_buildlimits_manager_refresh.py exercise both paths."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.module_utils.user_accounts.SystemAccounts.account"]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/user_accounts.py"]
+reason = "user_manager.inspect calls account on the account database it receives, which defaults to SystemAccounts, so the injected receiver hides the call from Skylos. tests/unit/plugins/modules/test_user_manager_info.py substitutes a scripted database that mirrors this adapter, and tests/test_buildlimits_manager_refresh.py runs the production default through the module."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.filter.process_credentials.FilterModule.filters"]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/filter/process_credentials.py"]
+reason = "Ansible's filter loader calls filters() on the FilterModule it constructs for a collection; no repository code calls it. tests/test_admission_credentials_role.py renders process_has_group through the production admission preflight tasks, which is the loader path in miniature."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.module_utils.query_error.QueryError"]
+path = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/query_error.py"]
+reason = "user_accounts and user_manager raise this type and user_manager_info catches it; Skylos 4.33.2 does not follow an exception class across module_utils imports. tests/unit/plugins/modules/test_user_manager_info.py asserts the failure message from an unreadable unit, and the admission role harness covers an unreadable credential entry."
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "ansible.ansible_collections.df12.agent_configs.plugins.module_utils.config_module_lock._span_fields",
+    "ansible.ansible_collections.df12.agent_configs.plugins.module_utils.config_module_lock._report_timings",
+    "ansible.ansible_collections.df12.agent_configs.plugins.module_utils.config_module_lock._counter_fields",
+]
+path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_module_lock.py"]
+reason = "module_file_lock emits through the observer returned by LockRuntime.observer_factory, which it holds only as the LockObserver protocol, so LockTelemetry.closed is not a resolved caller. Skylos 4.33.2 does not carry liveness across that unresolved edge and reports the class's three private event-schema helpers as dead. test_config_module_lock.py, test_file_lock_properties.py and test_file_lock_robustness.py together exercise every one of them."
+
+[tool.skylos.whitelist]
+names = []
+
+[tool.skylos.whitelist.documented]
+"_clamp_event_metrics" = "TelemetryEvent normalisation invokes this helper during event construction."
+"build_hook_definition" = "Ansible modules load verified hook builders through runtime module discovery."
+"document" = "The TOML check-mode adapters dispatch this property dynamically."
+"emit" = "EventEmitter.emit and LoggingEventSink.emit are the EventPort and EventSink boundaries the sweep dispatches through."
+"format" = "The installer dispatches structured telemetry events through event formatters."
+"is_active" = "ProcActiveBuildDetector.is_active is the ActiveBuildDetector boundary the planner and reclaimer dispatch through."
+"parse" = "The TOML check-mode adapter dispatches this method dynamically."
+"read_installed_version" = "Collection modules import this utility through Ansible's runtime module loader."
+"resolve_binary" = "Collection modules import this utility through Ansible's runtime module loader."
+"save" = "StateStore.save writes the state document through the sweep's injected state store."
+"table" = "The TOML check-mode adapter dispatches this property dynamically."

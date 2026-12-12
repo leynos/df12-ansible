@@ -1,0 +1,42 @@
+---
+- name: Ensure sccache cache directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.cache/sccache"
+    state: directory
+    mode: '0755'
+
+- name: Ensure local bin directory exists
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+    state: directory
+    mode: '0755'
+
+- name: Copy notdeadyet script to ~/.local/bin
+  ansible.builtin.copy:
+    src: "{{ ansible_env.HOME }}/git/agent-helper-scripts/notdeadyet"
+    dest: "{{ ansible_env.HOME }}/.local/bin/notdeadyet"
+    mode: '0755'
+    remote_src: true
+
+- name: Configure sccache environment in Codex config
+  df12.agent_configs.toml_file:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+    key: "env.{{ item.key }}"
+    value: "{{ item.value }}"
+    mode: '0644'
+  loop: "{{ sccache_user_env_vars }}"
+  when: item.key != 'RUSTC_WRAPPER' or sccache_user_manages_rustc_wrapper | bool
+
+- name: Remove obsolete Claude TOML config
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.claude/config.toml"
+    state: absent
+
+- name: Configure sccache environment in Claude settings
+  df12.agent_configs.json_file:
+    path: "{{ ansible_env.HOME }}/.claude/settings.json"
+    key: "env.{{ item.key }}"
+    value: "{{ item.value }}"
+    mode: '0644'
+  loop: "{{ sccache_user_env_vars + sccache_user_claude_extra_env_vars }}"
+  when: item.key != 'RUSTC_WRAPPER' or sccache_user_manages_rustc_wrapper | bool

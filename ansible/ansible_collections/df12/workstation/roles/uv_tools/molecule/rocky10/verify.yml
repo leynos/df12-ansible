@@ -1,0 +1,567 @@
+---
+- name: Verify uv_tools
+  hosts: all
+  gather_facts: false
+
+  vars:
+    fake_uv_log_dir: /tmp/fake-uv-log
+    uv_tools_edge_root: /tmp/uv-tools-edge
+    uv_tools_edge_target: x86_64-unknown-linux-gnu
+    uv_tools_edge_archive: "uv-{{ uv_tools_edge_target }}.tar.gz"
+    uv_tools_edge_archive_path: "{{ uv_tools_edge_root }}/{{ uv_tools_edge_archive }}"
+    uv_tools_edge_download_url: "file://{{ uv_tools_edge_archive_path }}"
+    uv_tools_edge_invalid_archive_path: "{{ uv_tools_edge_root }}/invalid.tar.gz"
+    uv_tools_edge_invalid_download_url: >-
+      file://{{ uv_tools_edge_invalid_archive_path }}
+    uv_tools_edge_common_vars:
+      uv_tools_uv_target: "{{ uv_tools_edge_target }}"
+      uv_tools_uv_archive: "{{ uv_tools_edge_archive }}"
+    ansible_python_tools:
+      - ansible
+      - ansible-playbook
+      - molecule
+      - ansible-lint
+      - nixie
+      - pyscn
+      - post-turn-quality-stop-hook
+    git_donkey_manpages:
+      - git-donkey.1
+      - git-donkey-template.1
+      - git-fafo.1
+      - git-in.1
+      - git-incoming.1
+      - git-out.1
+      - git-outgoing.1
+      - git-plonk.1
+      - git-track.1
+    git_donkey_man_dir: /root/.local/share/man/man1
+    git_donkey_tool_man_dir: /root/.local/share/uv/tools/git-donkey/share/man/man1
+    uv_tools_hook_receipt_path: /root/.local/share/uv/tools/post-turn-quality-stop-hook/uv-receipt.toml
+    uv_tools_hook_unpinned_spec: git+https://github.com/leynos/post-turn-quality-stop-hook.git
+    uv_tools_error_state: "{{ uv_tools_edge_root }}/error-state.json"
+    uv_tools_error_corrupt_state: "{{ uv_tools_edge_root }}/error-state.corrupt"
+
+  tasks:
+    - name: Check fake uv command log exists
+      ansible.builtin.stat:
+        path: "{{ fake_uv_log_dir }}/uv-commands.jsonl"
+      register: uv_tools_uv_command_log_stat
+
+    - name: Fail when fake uv command log is missing
+      ansible.builtin.fail:
+        msg: "fake uv command log was not produced at {{ fake_uv_log_dir }}/uv-commands.jsonl"
+      when: not uv_tools_uv_command_log_stat.stat.exists
+
+    - name: Read fake uv command log
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - >-
+            import json, pathlib;
+            path = pathlib.Path('{{ fake_uv_log_dir }}/uv-commands.jsonl');
+            print(json.dumps([json.loads(line) for line in path.read_text().splitlines() if line]))
+      changed_when: false
+      register: uv_tools_uv_command_log
+      when: uv_tools_uv_command_log_stat.stat.exists
+
+    - name: Decode fake uv command log JSON
+      ansible.builtin.set_fact:
+        uv_tools_uv_command_entries: "{{ uv_tools_uv_command_log.stdout | from_json }}"
+
+    - name: Record fake uv command arguments
+      ansible.builtin.set_fact:
+        uv_tools_uv_command_argvs: >-
+          {{ uv_tools_uv_command_entries | map(attribute='argv') | list }}
+
+    - name: Assert legacy Git tools migrated to PyPI packages
+      ansible.builtin.assert:
+        that:
+          - "['tool', 'uninstall', 'git-donkey'] in uv_tools_uv_command_argvs"
+          - "['tool', 'uninstall', 'lading'] in uv_tools_uv_command_argvs"
+          - "['tool', 'uninstall', 'nixie'] in uv_tools_uv_command_argvs"
+          - "['tool', 'install', 'git-donkey'] in uv_tools_uv_command_argvs"
+          - "['tool', 'install', 'lading'] in uv_tools_uv_command_argvs"
+          - "['tool', 'install', 'nixie-cli'] in uv_tools_uv_command_argvs"
+
+    # The commit is named once, in the role defaults; read it from there so this
+    # scenario cannot drift from the pin it verifies.
+    - name: Load the pinned post-turn quality hook source
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+        name: uv_tools_role_defaults
+
+    - name: Record the pinned post-turn quality hook requirement
+      ansible.builtin.set_fact:
+        uv_tools_hook_pinned_spec: >-
+          post-turn-quality-stop-hook @
+          git+{{ uv_tools_role_defaults.uv_tools_post_turn_hook_repository }}@{{
+          uv_tools_role_defaults.uv_tools_post_turn_hook_rev }}
+        uv_tools_hook_pinned_receipt_source: >-
+          git = "{{ uv_tools_role_defaults.uv_tools_post_turn_hook_repository }}?rev={{
+          uv_tools_role_defaults.uv_tools_post_turn_hook_rev }}"
+        uv_tools_hook_reinstall_argv: >-
+          {{ ['tool', 'install', '--force', '--reinstall',
+          'post-turn-quality-stop-hook @ git+'
+          ~ uv_tools_role_defaults.uv_tools_post_turn_hook_repository
+          ~ '@' ~ uv_tools_role_defaults.uv_tools_post_turn_hook_rev] }}
+
+    - name: Read the installed post-turn quality hook receipt
+      ansible.builtin.slurp:
+        src: "{{ uv_tools_hook_receipt_path }}"
+      register: uv_tools_hook_receipt
+
+    # The scenario seeds an unpinned install, so the first converge must have
+    # replaced it in place: a forced reinstall, never an uninstall.
+    - name: Assert the unpinned hook was replaced by the pinned commit
+      ansible.builtin.assert:
+        that:
+          - uv_tools_hook_reinstall_argv in uv_tools_uv_command_argvs
+          - "['tool', 'uninstall', 'post-turn-quality-stop-hook'] not in uv_tools_uv_command_argvs"
+          - uv_tools_hook_pinned_receipt_source in (uv_tools_hook_receipt.content | b64decode)
+
+    - name: Count hook reinstalls after the first converge
+      ansible.builtin.include_tasks: count_hook_reinstalls.yml
+
+    - name: Keep the hook reinstall count after the first converge
+      ansible.builtin.set_fact:
+        uv_tools_hook_reinstalls_before: "{{ uv_tools_hook_reinstall_count }}"
+
+    - name: Converge again with the pinned hook already installed
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Count hook reinstalls after the idempotent converge
+      ansible.builtin.include_tasks: count_hook_reinstalls.yml
+
+    - name: Keep the hook reinstall count after the idempotent converge
+      ansible.builtin.set_fact:
+        uv_tools_hook_reinstalls_after_current: "{{ uv_tools_hook_reinstall_count }}"
+
+    - name: Assert a current hook is not reinstalled
+      ansible.builtin.assert:
+        that:
+          - uv_tools_hook_reinstalls_before | int == 1
+          - uv_tools_hook_reinstalls_after_current | int == 1
+
+    - name: Reset the hook to an unpinned receipt
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/uv
+          - tool
+          - install
+          - "{{ uv_tools_hook_unpinned_spec }}"
+      changed_when: true
+
+    - name: Converge from the unpinned receipt
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Count hook reinstalls after repairing the unpinned receipt
+      ansible.builtin.include_tasks: count_hook_reinstalls.yml
+
+    - name: Keep the hook reinstall count after the repair
+      ansible.builtin.set_fact:
+        uv_tools_hook_reinstalls_after_repair: "{{ uv_tools_hook_reinstall_count }}"
+
+    - name: Read the repaired hook receipt
+      ansible.builtin.slurp:
+        src: "{{ uv_tools_hook_receipt_path }}"
+      register: uv_tools_hook_repaired_receipt
+
+    - name: Assert the unpinned receipt was repaired exactly once
+      ansible.builtin.assert:
+        that:
+          - uv_tools_hook_reinstalls_after_repair | int == 2
+          - uv_tools_hook_pinned_receipt_source in (uv_tools_hook_repaired_receipt.content | b64decode)
+
+    - name: Remove the hook console script
+      ansible.builtin.file:
+        path: /root/.local/bin/post-turn-quality-stop-hook
+        state: absent
+
+    - name: Converge with the hook console script missing
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Check the hook console script was restored
+      ansible.builtin.stat:
+        path: /root/.local/bin/post-turn-quality-stop-hook
+      register: uv_tools_hook_script_stat
+
+    - name: Assert the missing console script was restored
+      ansible.builtin.assert:
+        that:
+          - uv_tools_hook_script_stat.stat.isreg
+          - uv_tools_hook_script_stat.stat.executable
+
+    # One observer call replaces a stat per page. The expectation stays here:
+    # the observer reports what is on disk and never judges it.
+    - name: Observe published git-donkey manual pages
+      df12.agent_configs.path_stat_info:
+        paths: "{{ git_donkey_manpages | map('regex_replace', '^', git_donkey_man_dir ~ '/') | list }}"
+      register: uv_tools_git_donkey_manpage_observed
+
+    - name: Assert git-donkey manual pages are linked into the user manpath
+      vars:
+        linked_pages: "{{ git_donkey_manpages | reject('equalto', 'git-donkey.1') | list }}"
+        linked_observations: >-
+          {{
+            uv_tools_git_donkey_manpage_observed.observations
+            | rejectattr('path', 'equalto', git_donkey_man_dir ~ '/git-donkey.1')
+            | list
+          }}
+      ansible.builtin.assert:
+        that:
+          - uv_tools_git_donkey_manpage_observed.changed is false
+          - >-
+            uv_tools_git_donkey_manpage_observed.observations | map(attribute='path')
+            | list == git_donkey_manpages | map('regex_replace', '^', git_donkey_man_dir ~ '/') | list
+          - linked_observations | length == linked_pages | length
+          - linked_observations | map(attribute='islnk') | select | list | length == linked_pages | length
+          - >-
+            linked_observations | map(attribute='lnk_target') | list
+            == linked_pages | map('regex_replace', '^', git_donkey_tool_man_dir ~ '/') | list
+
+    - name: Record the operator-owned manual page state
+      ansible.builtin.set_fact:
+        uv_tools_operator_manpage_stat: >-
+          {{
+            uv_tools_git_donkey_manpage_observed.observations
+            | selectattr('path', 'equalto', git_donkey_man_dir ~ '/git-donkey.1')
+            | first
+          }}
+
+    - name: Read the operator-owned git-donkey manual page
+      ansible.builtin.slurp:
+        src: /root/.local/share/man/man1/git-donkey.1
+      register: uv_tools_operator_manpage
+
+    - name: Assert the operator-owned manual page is unchanged
+      ansible.builtin.assert:
+        that:
+          - not uv_tools_operator_manpage_stat.islnk
+          - uv_tools_operator_manpage_stat.isreg
+          - >-
+            uv_tools_operator_manpage.content | b64decode ==
+            '.TH GIT-DONKEY 1 operator-owned\n'
+
+    - name: Run installed Ansible Python tools through PATH
+      ansible.builtin.command:
+        argv:
+          - "{{ item }}"
+          - --version
+      environment:
+        PATH: /root/.local/bin:/usr/local/bin:/usr/bin
+      changed_when: false
+      loop: "{{ ansible_python_tools }}"
+      register: uv_tools_ansible_tool_versions
+
+    - name: Assert installed Ansible Python tools are executable
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+          - item.stdout is search(item.item ~ ' fake uv tool')
+        fail_msg: "{{ item.item }} was not executable through PATH"
+      loop: "{{ uv_tools_ansible_tool_versions.results }}"
+
+    - name: Expect uv tool list failure to surface diagnostics
+      block:
+        - name: Query uv tools with forced list failure
+          df12.packaging.uv_tool:
+            name: list-failure-probe
+            uv_path: /root/.local/bin/uv
+          environment:
+            UV_FAKE_FAIL_CMD: list
+            UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+
+        - name: Fail when list failure did not fail
+          ansible.builtin.fail:
+            msg: "uv_tool unexpectedly succeeded during forced list failure"
+      rescue:
+        - name: Assert list failure was reported by uv_tool
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('Failed to query installed uv tools')
+              - ansible_failed_result.rc == 86
+              - ansible_failed_result.stderr is search('forced list failure')
+
+    - name: Expect uv tool install failure to surface diagnostics
+      block:
+        - name: Install uv tool with forced install failure
+          df12.packaging.uv_tool:
+            name: install-failure-probe
+            uv_path: /root/.local/bin/uv
+          environment:
+            UV_FAKE_FAIL_CMD: install
+            UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+
+        - name: Fail when install failure did not fail
+          ansible.builtin.fail:
+            msg: "uv_tool unexpectedly succeeded during forced install failure"
+      rescue:
+        - name: Assert install failure was reported by uv_tool
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('Failed to install uv tool')
+              - ansible_failed_result.rc == 86
+              - ansible_failed_result.stderr is search('forced install failure')
+
+    - name: Seed uv tool state for uninstall failure
+      df12.packaging.uv_tool:
+        name: uninstall-failure-probe
+        uv_path: /root/.local/bin/uv
+      environment:
+        UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+
+    - name: Expect uv tool uninstall failure to surface diagnostics
+      block:
+        - name: Uninstall uv tool with forced uninstall failure
+          df12.packaging.uv_tool:
+            name: uninstall-failure-probe
+            state: absent
+            uv_path: /root/.local/bin/uv
+          environment:
+            UV_FAKE_FAIL_CMD: uninstall
+            UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+
+        - name: Fail when uninstall failure did not fail
+          ansible.builtin.fail:
+            msg: "uv_tool unexpectedly succeeded during forced uninstall failure"
+      rescue:
+        - name: Assert uninstall failure was reported by uv_tool
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('Failed to uninstall uv tool')
+              - ansible_failed_result.rc == 86
+              - ansible_failed_result.stderr is search('forced uninstall failure')
+
+    - name: Corrupt fake uv state after a successful install
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/uv
+          - tool
+          - install
+          - corrupt-state-seed
+      environment:
+        UV_FAKE_CORRUPT_STATE: '1'
+        UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+      changed_when: false
+
+    - name: Recover from corrupted fake uv state
+      df12.packaging.uv_tool:
+        name: recovered-state-tool
+        uv_path: /root/.local/bin/uv
+      environment:
+        UV_FAKE_STATE: "{{ uv_tools_error_state }}"
+      register: uv_tools_corrupt_state_recovery
+
+    - name: Check corrupted fake uv state was retained for diagnostics
+      ansible.builtin.stat:
+        path: "{{ uv_tools_error_corrupt_state }}"
+      register: uv_tools_corrupt_state_file
+
+    - name: Assert corrupted fake uv state recovered
+      ansible.builtin.assert:
+        that:
+          - uv_tools_corrupt_state_recovery.changed
+          - uv_tools_corrupt_state_file.stat.exists
+
+    - name: Remove previous uv installer edge fixture
+      ansible.builtin.file:
+        path: "{{ uv_tools_edge_root }}"
+        state: absent
+
+    - name: Create fake uv archive source directory
+      ansible.builtin.file:
+        path: "{{ uv_tools_edge_root }}/archive-src/uv-{{ uv_tools_edge_target }}"
+        state: directory
+        mode: '0755'
+
+    - name: Install fake uv binary into archive source
+      ansible.builtin.copy:
+        src: fake-uv.py
+        dest: "{{ uv_tools_edge_root }}/archive-src/uv-{{ uv_tools_edge_target }}/uv"
+        mode: '0755'
+
+    - name: Install fake uvx binary into archive source
+      ansible.builtin.copy:
+        src: fake-uv.py
+        dest: "{{ uv_tools_edge_root }}/archive-src/uv-{{ uv_tools_edge_target }}/uvx"
+        mode: '0755'
+
+    - name: Create fake uv release archive
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -czf
+          - "{{ uv_tools_edge_archive_path }}"
+          - -C
+          - "{{ uv_tools_edge_root }}/archive-src"
+          - "uv-{{ uv_tools_edge_target }}"
+      changed_when: false
+
+    - name: Calculate fake uv release archive checksum
+      ansible.builtin.command:
+        argv:
+          - sha256sum
+          - "{{ uv_tools_edge_archive_path }}"
+      changed_when: false
+      register: uv_tools_edge_archive_checksum
+
+    - name: Write invalid uv release archive fixture
+      ansible.builtin.copy:
+        content: "not a tar archive\n"
+        dest: "{{ uv_tools_edge_invalid_archive_path }}"
+        mode: '0644'
+
+    - name: Calculate invalid uv release archive checksum
+      ansible.builtin.command:
+        argv:
+          - sha256sum
+          - "{{ uv_tools_edge_invalid_archive_path }}"
+      changed_when: false
+      register: uv_tools_edge_invalid_archive_checksum
+
+    - name: Record uv installer edge fixture checksums
+      ansible.builtin.set_fact:
+        uv_tools_edge_checksum: >-
+          sha256:{{ uv_tools_edge_archive_checksum.stdout.split()[0] }}
+        uv_tools_edge_invalid_checksum: >-
+          sha256:{{ uv_tools_edge_invalid_archive_checksum.stdout.split()[0] }}
+
+    - name: Install uv when the configured parent directory is missing
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        uv_tools_uv_path: "{{ uv_tools_edge_root }}/missing-parent/bin/uv"
+        uv_tools_uv_checksum: "{{ uv_tools_edge_checksum }}"
+        uv_tools_uv_download_url: "{{ uv_tools_edge_download_url }}"
+        uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+        uv_tools_uv_archive: "{{ uv_tools_edge_common_vars.uv_tools_uv_archive }}"
+
+    - name: Check uv installed after missing parent directory repair
+      ansible.builtin.stat:
+        path: "{{ uv_tools_edge_root }}/missing-parent/bin/uv"
+      register: uv_tools_missing_parent_stat
+
+    - name: Assert missing parent directory repair installed uv
+      ansible.builtin.assert:
+        that:
+          - uv_tools_missing_parent_stat.stat.exists
+          - uv_tools_missing_parent_stat.stat.isreg
+          - uv_tools_missing_parent_stat.stat.executable
+
+    - name: Re-run with an invalid download URL to prove idempotent detection
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        uv_tools_uv_path: "{{ uv_tools_edge_root }}/missing-parent/bin/uv"
+        uv_tools_uv_checksum: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        uv_tools_uv_download_url: "file://{{ uv_tools_edge_root }}/missing.tar.gz"
+        uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+        uv_tools_uv_archive: "{{ uv_tools_edge_common_vars.uv_tools_uv_archive }}"
+
+    - name: Create directory at configured uv path
+      ansible.builtin.file:
+        path: "{{ uv_tools_edge_root }}/directory-path/bin/uv"
+        state: directory
+        mode: '0755'
+
+    - name: Reinstall uv when the configured path is a directory
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        uv_tools_uv_path: "{{ uv_tools_edge_root }}/directory-path/bin/uv"
+        uv_tools_uv_checksum: "{{ uv_tools_edge_checksum }}"
+        uv_tools_uv_download_url: "{{ uv_tools_edge_download_url }}"
+        uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+        uv_tools_uv_archive: "{{ uv_tools_edge_common_vars.uv_tools_uv_archive }}"
+
+    - name: Check uv installed after directory path repair
+      ansible.builtin.stat:
+        path: "{{ uv_tools_edge_root }}/directory-path/bin/uv"
+      register: uv_tools_directory_path_stat
+
+    - name: Assert directory path repair installed uv
+      ansible.builtin.assert:
+        that:
+          - uv_tools_directory_path_stat.stat.exists
+          - uv_tools_directory_path_stat.stat.isreg
+          - uv_tools_directory_path_stat.stat.executable
+
+    - name: Create non-executable uv parent directory
+      ansible.builtin.file:
+        path: "{{ uv_tools_edge_root }}/non-executable/bin"
+        state: directory
+        mode: '0755'
+
+    - name: Create non-executable file at configured uv path
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ uv_tools_edge_root }}/non-executable/bin/uv"
+        mode: '0644'
+
+    - name: Reinstall uv when the configured path is not executable
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        uv_tools_uv_path: "{{ uv_tools_edge_root }}/non-executable/bin/uv"
+        uv_tools_uv_checksum: "{{ uv_tools_edge_checksum }}"
+        uv_tools_uv_download_url: "{{ uv_tools_edge_download_url }}"
+        uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+        uv_tools_uv_archive: "{{ uv_tools_edge_common_vars.uv_tools_uv_archive }}"
+
+    - name: Check uv installed after non-executable file repair
+      ansible.builtin.stat:
+        path: "{{ uv_tools_edge_root }}/non-executable/bin/uv"
+      register: uv_tools_non_executable_stat
+
+    - name: Assert non-executable file repair installed uv
+      ansible.builtin.assert:
+        that:
+          - uv_tools_non_executable_stat.stat.exists
+          - uv_tools_non_executable_stat.stat.isreg
+          - uv_tools_non_executable_stat.stat.executable
+
+    - name: Expect uv install failure for missing download
+      block:
+        - name: Run uv_tools with missing download archive
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            uv_tools_uv_path: "{{ uv_tools_edge_root }}/failed-download/bin/uv"
+            uv_tools_uv_checksum: "{{ uv_tools_edge_checksum }}"
+            uv_tools_uv_download_url: "file://{{ uv_tools_edge_root }}/missing.tar.gz"
+            uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+            uv_tools_uv_archive: "{{ uv_tools_edge_common_vars.uv_tools_uv_archive }}"
+
+        - name: Fail when missing download did not fail
+          ansible.builtin.fail:
+            msg: "uv_tools unexpectedly installed uv from a missing archive"
+      rescue:
+        - name: Assert missing download failure was reported by uv_tools
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('Failed to install uv from')
+
+    - name: Expect uv install failure for invalid extraction archive
+      block:
+        - name: Run uv_tools with invalid extraction archive
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            uv_tools_uv_path: "{{ uv_tools_edge_root }}/failed-extract/bin/uv"
+            uv_tools_uv_checksum: "{{ uv_tools_edge_invalid_checksum }}"
+            uv_tools_uv_download_url: "{{ uv_tools_edge_invalid_download_url }}"
+            uv_tools_uv_target: "{{ uv_tools_edge_common_vars.uv_tools_uv_target }}"
+            uv_tools_uv_archive: "{{ uv_tools_edge_archive }}"
+
+        - name: Fail when invalid extraction did not fail
+          ansible.builtin.fail:
+            msg: "uv_tools unexpectedly installed uv from an invalid archive"
+      rescue:
+        - name: Assert invalid extraction failure was reported by uv_tools
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result.msg is search('Failed to install uv from')

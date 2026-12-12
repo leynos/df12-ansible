@@ -1,0 +1,242 @@
+---
+# Restart the dedicated CodeGraph engine when it stops answering MCP clients.
+#
+# `Restart=always` on the engine recovers a process that exits. On a managed
+# host the engine instead stayed alive, held at its memory throttle or starving
+# new sessions, and every agent lost CodeGraph until an operator restarted it
+# (issues #420 and #429). A root `oneshot` service, run by a timer, closes that
+# gap: it attaches a fixed probe workspace, sends one MCP `initialize`, and
+# restarts the engine only after repeated failures of the same process, within
+# a restart budget. `files/codegraph_liveness/check.py` documents the decision;
+# ADR 008's 2026-11-21 addendum records why it exists.
+#
+# Included from `codegraph_engine.yml` after the engine's own start or stop, so
+# the hand-off branch also retires the timer.
+
+- name: Verify CodeGraph engine liveness settings
+  # Whole numbers only, with bounded digit counts, so `int` never sees a value
+  # Python refuses to convert and the rendered unit carries plain integers.
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_codegraph_liveness_interval | string)
+        is regex('[1-9][0-9]{0,5}(s|min|h)', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_timeout_seconds | string)
+        is regex('[1-9][0-9]{0,4}', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_attempts | string)
+        is regex('[1-9][0-9]?', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_retry_delay_seconds | string)
+        is regex('0|[1-9][0-9]{0,4}', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_startup_grace_seconds | string)
+        is regex('0|[1-9][0-9]{0,5}', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_max_restarts | string)
+        is regex('0|[1-9][0-9]{0,2}', match_type='fullmatch')
+      - >-
+        (agent_tools_codegraph_liveness_restart_window_seconds | string)
+        is regex('[1-9][0-9]{0,6}', match_type='fullmatch')
+    fail_msg: >-
+      [codegraph-liveness-invalid-settings] The liveness interval must be a
+      whole number of s, min or h (got
+      {{ agent_tools_codegraph_liveness_interval }}); timeout
+      ({{ agent_tools_codegraph_liveness_timeout_seconds }}), attempts
+      ({{ agent_tools_codegraph_liveness_attempts }}, 1-99) and restart window
+      ({{ agent_tools_codegraph_liveness_restart_window_seconds }}) must be
+      positive whole numbers; retry delay
+      ({{ agent_tools_codegraph_liveness_retry_delay_seconds }}), start-up grace
+      ({{ agent_tools_codegraph_liveness_startup_grace_seconds }}) and maximum
+      restarts ({{ agent_tools_codegraph_liveness_max_restarts }}) must be
+      whole numbers of zero or more.
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+
+- name: Ensure the CodeGraph liveness check directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ agent_tools_codegraph_liveness_dir }}"
+    - "{{ agent_tools_codegraph_liveness_dir }}/codegraph_liveness"
+    - "{{ agent_tools_codegraph_liveness_workspace }}"
+  register: agent_tools_codegraph_liveness_dirs
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+
+- name: Install the CodeGraph liveness check
+  # Root-owned and run with `python3 -I`: the service runs as root, so nothing
+  # it loads may be writable by another account.
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ agent_tools_codegraph_liveness_dir }}/{{ item.src }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: codegraph-engine-liveness, mode: '0755'}
+    - {src: codegraph_liveness/__init__.py, mode: '0644'}
+    - {src: codegraph_liveness/budget.py, mode: '0644'}
+    - {src: codegraph_liveness/check.py, mode: '0644'}
+    - {src: codegraph_liveness/cli.py, mode: '0644'}
+    - {src: codegraph_liveness/exchange.py, mode: '0644'}
+    - {src: codegraph_liveness/policy.py, mode: '0644'}
+    - {src: codegraph_liveness/systemd.py, mode: '0644'}
+  loop_control:
+    label: "{{ item.src }}"
+  register: agent_tools_codegraph_liveness_install
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_liveness_dirs.changed)
+
+- name: Describe the CodeGraph liveness probe workspace
+  # The engine indexes whatever the attach frame names, so the workspace holds
+  # one small file and nothing the engine could spend memory on.
+  ansible.builtin.copy:
+    dest: "{{ agent_tools_codegraph_liveness_workspace }}/README"
+    content: |
+      Managed by the agent_tools role. {{ agent_tools_codegraph_liveness_service }}
+      attaches this directory to the CodeGraph engine to check that the engine
+      still answers MCP clients. Keep it small; do not add files.
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_liveness_dirs.changed)
+
+- name: Install the CodeGraph liveness service
+  # Root only because restarting the engine needs it; the bounding set is empty,
+  # which `systemctl` does not need, and the engine's group-only socket is
+  # reached through the shared group. `TimeoutStartSec=` covers every attempt
+  # and retry delay plus the check's own 300-second restart bound.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ agent_tools_codegraph_liveness_service }}
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0008-codegraph-resident-daemon.md.
+      [Unit]
+      Description=CodeGraph engine liveness check
+      After={{ agent_tools_codegraph_engine_unit }}
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 -I {{ agent_tools_codegraph_liveness_dir }}/codegraph-engine-liveness \
+        --unit {{ agent_tools_codegraph_engine_unit }} \
+        --socket {{ agent_tools_codegraph_engine_socket }} \
+        --workspace {{ agent_tools_codegraph_liveness_workspace }} \
+        --timeout {{ agent_tools_codegraph_liveness_timeout_seconds }} \
+        --attempts {{ agent_tools_codegraph_liveness_attempts }} \
+        --retry-delay {{ agent_tools_codegraph_liveness_retry_delay_seconds }} \
+        --startup-grace {{ agent_tools_codegraph_liveness_startup_grace_seconds }} \
+        --max-restarts {{ agent_tools_codegraph_liveness_max_restarts }} \
+        --restart-window {{ agent_tools_codegraph_liveness_restart_window_seconds }} \
+        --state /var/lib/{{ agent_tools_codegraph_liveness_state_dir }}/restarts.json
+      TimeoutStartSec={{
+        (agent_tools_codegraph_liveness_attempts | int)
+        * ((agent_tools_codegraph_liveness_timeout_seconds | int)
+           + (agent_tools_codegraph_liveness_retry_delay_seconds | int))
+        + 360 }}
+      SyslogIdentifier=codegraph-engine-liveness
+      StateDirectory={{ agent_tools_codegraph_liveness_state_dir }}
+      StateDirectoryMode=0700
+      SupplementaryGroups={{ agent_tools_codegraph_engine_group }}
+      CapabilityBoundingSet=
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      PrivateNetwork=yes
+      RestrictAddressFamilies=AF_UNIX
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_liveness_service_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+
+- name: Install the CodeGraph liveness timer
+  # `OnUnitActiveSec=` counts from each run's start, so a failed run, which
+  # exits non-zero, still schedules the next one.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ agent_tools_codegraph_liveness_timer }}
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0008-codegraph-resident-daemon.md.
+      [Unit]
+      Description=Periodic CodeGraph engine liveness check
+
+      [Timer]
+      OnBootSec={{ agent_tools_codegraph_liveness_interval }}
+      OnUnitActiveSec={{ agent_tools_codegraph_liveness_interval }}
+      AccuracySec=30s
+      Unit={{ agent_tools_codegraph_liveness_service }}
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_liveness_timer_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+
+- name: Reload system units for the CodeGraph liveness check
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+    - not ansible_check_mode
+    - >-
+      agent_tools_codegraph_liveness_service_write.changed | default(false) or
+      agent_tools_codegraph_liveness_timer_write.changed | default(false)
+
+- name: Enable and start the CodeGraph liveness timer
+  # A changed timer is restarted so its new interval takes effect; a changed
+  # service needs only the reload, because each run starts it afresh.
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_liveness_timer }}"
+    enabled: true
+    state: >-
+      {{ 'restarted'
+         if agent_tools_codegraph_liveness_timer_write.changed | default(false)
+         else 'started' }}
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_liveness_enabled | bool
+    - not ansible_check_mode
+
+- name: Check the CodeGraph liveness timer unit file
+  ansible.builtin.stat:
+    path: /etc/systemd/system/{{ agent_tools_codegraph_liveness_timer }}
+  register: agent_tools_codegraph_liveness_timer_file
+  when: >-
+    not (agent_tools_manage_codegraph_daemon | bool
+         and agent_tools_codegraph_liveness_enabled | bool)
+
+- name: Stop and disable the CodeGraph liveness timer
+  # The units and the restart history are kept, so re-enabling resumes with the
+  # same budget. Stopping the timer leaves any run in progress to finish.
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_liveness_timer }}"
+    enabled: false
+    state: stopped
+  when:
+    - >-
+      not (agent_tools_manage_codegraph_daemon | bool
+           and agent_tools_codegraph_liveness_enabled | bool)
+    - agent_tools_codegraph_liveness_timer_file.stat.exists
+    - not ansible_check_mode

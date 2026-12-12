@@ -1,0 +1,9 @@
+---
+- name: Enable linger for user {{ user_linger_user }}
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/loginctl
+      - enable-linger
+      - "{{ user_linger_user }}"
+  args:
+    creates: "/var/lib/systemd/linger/{{ user_linger_user }}"

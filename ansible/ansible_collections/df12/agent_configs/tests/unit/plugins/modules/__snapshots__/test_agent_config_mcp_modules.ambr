@@ -1,0 +1,242 @@
+# serializer version: 1
+# name: test_json_mcp_modules_create_idempotently_and_remove[claude-code-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'env': dict({
+        'LOG': 'info',
+      }),
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[claude-code-mcp].1
+  dict({
+    'changed': False,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'env': dict({
+        'LOG': 'info',
+      }),
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[claude-code-mcp].2
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[cursor-cli-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'env': 'REDACTED',
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[cursor-cli-mcp].1
+  dict({
+    'changed': False,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'env': 'REDACTED',
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[cursor-cli-mcp].2
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[deepseek-tui-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'disabled_tools': list([
+        'danger',
+      ]),
+      'enabled_tools': list([
+        'status',
+      ]),
+      'env': dict({
+        'LOG': 'info',
+      }),
+      'required': True,
+      'transport': 'stdio',
+    }),
+    'state_transition': 'created',
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[deepseek-tui-mcp].1
+  dict({
+    'changed': False,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'args': list([
+        '--stdio',
+      ]),
+      'command': 'mcp-context-pack',
+      'disabled_tools': list([
+        'danger',
+      ]),
+      'enabled_tools': list([
+        'status',
+      ]),
+      'env': dict({
+        'LOG': 'info',
+      }),
+      'required': True,
+      'transport': 'stdio',
+    }),
+    'state_transition': 'unchanged',
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[deepseek-tui-mcp].2
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'state_transition': 'removed',
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[factory-droid-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'disabled': True,
+      'disabledTools': list([
+        'danger',
+      ]),
+      'headers': dict({
+        'X-Test': '1',
+      }),
+      'type': 'http',
+      'url': '<URL:url|https|mcp.example.test|root>',
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[factory-droid-mcp].1
+  dict({
+    'changed': False,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'disabled': True,
+      'disabledTools': list([
+        'danger',
+      ]),
+      'headers': dict({
+        'X-Test': '1',
+      }),
+      'type': 'http',
+      'url': '<URL:url|https|mcp.example.test|root>',
+    }),
+  })
+# ---
+# name: test_json_mcp_modules_create_idempotently_and_remove[factory-droid-mcp].2
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:mcp.json>',
+    'scope': 'user',
+  })
+# ---
+# name: test_mcp_module_resolves_project_scoped_path[cursor-cli-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:repo/.cursor/mcp.json>',
+    'scope': 'project',
+    'server': dict({
+      'headers': dict({
+      }),
+      'type': 'http',
+      'url': '<URL:url|https|mcp.example.test|root>',
+    }),
+  })
+# ---
+# name: test_mcp_module_resolves_project_scoped_path[cursor-cli-mcp].1
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:home/.cursor/mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'headers': dict({
+      }),
+      'type': 'http',
+      'url': '<URL:url|https|mcp.example.test|root>',
+    }),
+  })
+# ---
+# name: test_mcp_module_resolves_project_scoped_path[deepseek-tui-mcp]
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:repo/.deepseek/mcp.json>',
+    'scope': 'project',
+    'server': dict({
+      'transport': 'http',
+      'url': '<URL:url|http|localhost|3000|mcp>',
+    }),
+    'state_transition': 'created',
+  })
+# ---
+# name: test_mcp_module_resolves_project_scoped_path[deepseek-tui-mcp].1
+  dict({
+    'changed': True,
+    'name': 'repo-tools',
+    'path': '<TMP:home/.deepseek/mcp.json>',
+    'scope': 'user',
+    'server': dict({
+      'transport': 'http',
+      'url': '<URL:url|http|localhost|3000|mcp>',
+    }),
+    'state_transition': 'created',
+  })
+# ---

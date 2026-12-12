@@ -1,0 +1,64 @@
+---
+- name: Select the package for this platform
+  ansible.builtin.set_fact:
+    guildmaster_platform: >-
+      {{ ('fc' if ansible_facts['distribution'] == 'Fedora' else 'el')
+         ~ ansible_facts['distribution_major_version'] }}
+
+- name: Require a platform with a published package
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'x86_64'
+      - guildmaster_platform in guildmaster_packages
+      - (guildmaster_tokens | int) >= 1
+    fail_msg: >-
+      guildmaster packages exist for x86_64 {{ guildmaster_packages.keys() | join(', ') }};
+      this host is {{ ansible_facts['architecture'] }} {{ guildmaster_platform }}.
+      guildmaster_tokens must be a positive integer.
+    quiet: true
+
+- name: Check that the running kernel has the cuse module
+  ansible.builtin.command:
+    argv: [modinfo, --field=filename, cuse]
+  register: guildmaster_cuse_module
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: guildmaster_activate | bool
+
+- name: Install kernel-modules-extra for the running kernel
+  ansible.builtin.dnf:
+    name: "kernel-modules-extra-{{ ansible_facts['kernel'] }}"
+    state: present
+  register: guildmaster_modules_extra
+  # A missing package is reported by the check below, with the operator action.
+  failed_when: false
+  when:
+    - guildmaster_activate | bool
+    - guildmaster_cuse_module.rc != 0
+    - guildmaster_manage_kernel_modules | bool
+
+- name: Check again for the cuse module
+  ansible.builtin.command:
+    argv: [modinfo, --field=filename, cuse]
+  register: guildmaster_cuse_module_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - guildmaster_activate | bool
+    - guildmaster_cuse_module.rc != 0
+
+- name: Refuse to activate without the cuse module
+  ansible.builtin.fail:
+    msg: >-
+      The running kernel {{ ansible_facts['kernel'] }} has no cuse module
+      ({{ (guildmaster_modules_extra.msg | default('kernel-modules-extra was not installed'))
+          if guildmaster_manage_kernel_modules | bool
+          else 'guildmaster_manage_kernel_modules is false' }}).
+      Operator action: update the kernel together with kernel-modules-extra,
+      reboot, and run the playbook again.
+  when:
+    - guildmaster_activate | bool
+    - guildmaster_cuse_module.rc != 0
+    - guildmaster_cuse_module_after.rc != 0

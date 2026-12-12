@@ -1,0 +1,44 @@
+---
+# Configuration-file-driven goose model deployment. Each catalogue provider's
+# API key is upserted into the shared secrets.yaml first (serialised and kept
+# out of the log), then the provider JSON document is written under
+# ~/.config/goose/custom_providers/. Both loops are gated on the runtime-config
+# flag, the goose-models guard, and a token for the provider being defined in
+# `agent_tools_goose_provider_keys`, so a host that supplies only some provider
+# tokens provisions those providers and skips the rest.
+- name: Configure goose model-provider secrets
+  df12.agent_configs.goose_secret:
+    name: "{{ item.api_key_env }}"
+    value: "{{ agent_tools_goose_provider_keys[item.provider] | default(omit) }}"
+    state: present
+  loop: "{{ agent_tools_goose_model_providers }}"
+  loop_control:
+    label: "{{ item.provider }}"
+  # Serialise loop iterations because each entry performs a read-modify-write
+  # on the shared secrets.yaml file.
+  throttle: 1
+  no_log: true
+  register: agent_tools_goose_secret_results
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_goose_models_enabled | bool
+    - agent_tools_goose_provider_keys[item.provider] is defined
+
+- name: Configure goose model providers
+  df12.agent_configs.goose_custom_provider:
+    name: "{{ item.provider }}"
+    state: present
+    engine: "{{ item.engine }}"
+    display_name: "{{ item.display_name | default(omit) }}"
+    description: "{{ item.description | default(omit) }}"
+    api_key_env: "{{ item.api_key_env }}"
+    base_url: "{{ item.base_url }}"
+    models: "{{ item.models }}"
+  loop: "{{ agent_tools_goose_model_providers }}"
+  loop_control:
+    label: "{{ item.provider }}"
+  register: agent_tools_goose_provider_results
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_goose_models_enabled | bool
+    - agent_tools_goose_provider_keys[item.provider] is defined

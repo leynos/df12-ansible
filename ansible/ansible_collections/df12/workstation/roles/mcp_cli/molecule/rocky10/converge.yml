@@ -1,0 +1,26 @@
+---
+- name: Converge mcp_cli
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    mcp_cli_lock_timeout_seconds: 5
+    rust_crates_pg_embed_release_base: file:///tmp/pg-embed-release
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  # Mirror the site order: the driver is installed before it is enrolled.
+  roles:
+    - df12.workstation.node_packages
+    - df12.workstation.rust_crates
+    - df12.workstation.weave
+    - df12.workstation.mcp_cli
+
+  post_tasks:
+    - name: Verify the Weave migration and user-wide enrolment
+      ansible.builtin.import_tasks: verify-weave.yml

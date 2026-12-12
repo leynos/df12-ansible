@@ -1,0 +1,21 @@
+namespace: df12
+name: buildlimits
+version: 0.1.0
+authors:
+  - Payton McIntosh
+readme: README.md
+description: >-
+  Roles and modules that limit concurrent compilation on a development host
+  with a guildmaster token pool and a per-owner admission supervisor.
+license:
+  - ISC
+tags:
+  - rust
+  - cargo
+  - compilation
+  - systemd
+dependencies:
+  df12.agent_configs: ">=0.1.0"
+repository: https://github.com/leynos/df12-ansible
+homepage: https://github.com/leynos/df12-ansible
+issues: https://github.com/leynos/df12-ansible/issues

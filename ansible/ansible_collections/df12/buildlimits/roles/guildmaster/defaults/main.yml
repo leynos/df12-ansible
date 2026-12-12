@@ -1,0 +1,50 @@
+---
+# The number of tokens in the pool: how many compiler groups run at once.
+guildmaster_tokens: 2
+
+# Accounts whose processes may open the token device, through the guild group.
+# Never list them in the guildmaster group: /dev/cuse can create arbitrary
+# character devices.
+guildmaster_clients: []
+
+# Seconds to wait for a restarted user manager to report a live, credentialed
+# process that answers through `systemctl --user`.
+guildmaster_client_manager_timeout: 120
+
+# Where the manager's process entries and runtime directory are read. The
+# defaults are the host's own; a fixture scenario points them at its own trees.
+guildmaster_analysis_roots:
+  proc_root: /proc
+  linger_root: /var/lib/systemd/linger
+  runtime_root: /run/user
+
+# The reviewed guildmaster-rpm release. Each checksum is taken from that
+# release's published SHA256SUMS, never from bytes just downloaded; the RPMs
+# are unsigned, so the checksum is the integrity control.
+guildmaster_release: v0.1-20251202git463382b-1
+guildmaster_release_url: >-
+  https://github.com/leynos/guildmaster-rpm/releases/download/{{ guildmaster_release }}
+guildmaster_packages:
+  el10:
+    file: guildmaster-0.1.20251202git463382b-1.el10.x86_64.rpm
+    sha256: 5258f002be25a8e03355dfa4483f00dba5b0b50d1445b4be57f28eb780aec33f
+  fc43:
+    file: guildmaster-0.1.20251202git463382b-1.fc43.x86_64.rpm
+    sha256: 37c5b1ecb03a6b8a6ec41a1d278f30e98bd088c479d47a8cf768b3bafcba1946
+guildmaster_download_dir: /var/cache/guildmaster-rpm
+
+# Install kernel-modules-extra for the running kernel when cuse is missing.
+guildmaster_manage_kernel_modules: true
+
+# Enable, start and verify the service. With false the role only installs and
+# configures, which suits hosts and containers without CUSE.
+guildmaster_activate: true
+
+# Seconds to wait for a started daemon to log its capacity.
+guildmaster_start_timeout: 30
+
+# User services that hold the pool. Before an intentional restart the role
+# stops each one that is running, waits for the device to have no holders,
+# restarts the daemon, and starts them again.
+guildmaster_drain_user_units: []
+guildmaster_drain_timeout: 600

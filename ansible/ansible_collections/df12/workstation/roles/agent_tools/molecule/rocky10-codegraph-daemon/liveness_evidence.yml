@@ -1,0 +1,104 @@
+---
+# Real-guest evidence about a finished liveness run, taken after the oneshot
+# has exited. It establishes three facts the reader's PID fallback relies on:
+# whether systemd still reports the run's ExecMainPID and start time, what
+# journald recorded as the structured `_PID` and invocation fields for the
+# outcome record (including its `_STREAM_ID`), and whether the reader's own `systemd_run_facts` agrees with
+# the real systemctl. It cannot show *why* a record ever lacks an invocation
+# ID: that needs the late-record race, which this healthy run does not hit.
+- name: Show the finished run's systemd properties
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --system
+      - show
+      - codegraph-engine-liveness.service
+      - --property=InvocationID,ExecMainPID,ExecMainStartTimestampMonotonic,ActiveState,SubState,Result
+  register: agent_tools_fixture_evidence_show
+  changed_when: false
+
+- name: Show the run's structured journal records
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --system
+      - --no-pager
+      - -u
+      - codegraph-engine-liveness.service
+      - "--since=@{{ agent_tools_fixture_liveness_started.stdout | int - 2 }}"
+      - --output=json
+      - --output-fields=_SYSTEMD_INVOCATION_ID,INVOCATION_ID,_PID,_STREAM_ID,_TRANSPORT,SYSLOG_IDENTIFIER,MESSAGE_ID,UNIT,JOB_TYPE,JOB_ID,__MONOTONIC_TIMESTAMP,MESSAGE
+  register: agent_tools_fixture_evidence_records
+  changed_when: false
+
+- name: Show the liveness timer after the run
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --system
+      - show
+      - codegraph-engine-liveness.timer
+      - --property=ActiveState,LastTriggerUSec,LastTriggerUSecMonotonic,NextElapseUSecRealtime,NextElapseUSecMonotonic
+  register: agent_tools_fixture_evidence_timer
+  changed_when: false
+
+- name: Ask the reader's own fallback for the run's facts, against the real systemctl
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import sys
+        sys.path.insert(0, "/usr/local/bin")
+        import codegraph_fixture_journal as journal
+        print(journal.systemd_run_facts(sys.argv[1], 10.0))
+      - "{{ agent_tools_fixture_liveness_invocation.stdout }}"
+  register: agent_tools_fixture_evidence_facts
+  changed_when: false
+
+- name: Record what the guest showed
+  ansible.builtin.debug:
+    msg:
+      systemctl: "{{ agent_tools_fixture_evidence_show.stdout_lines }}"
+      journal_outcome_records: >-
+        {{ agent_tools_fixture_evidence_records.stdout_lines
+           | select('search', 'outcome=') | list }}
+      journal_all_records: "{{ agent_tools_fixture_evidence_records.stdout_lines }}"
+      reader_facts: "{{ agent_tools_fixture_evidence_facts.stdout }}"
+      timer: "{{ agent_tools_fixture_evidence_timer.stdout_lines }}"
+
+- name: Require the facts the PID fallback depends on to hold in the guest
+  vars:
+    agent_tools_fixture_evidence_properties: >-
+      {{ dict(agent_tools_fixture_evidence_show.stdout_lines | map('split', '=', 1) | list) }}
+    agent_tools_fixture_evidence_pid1: >-
+      {{ agent_tools_fixture_evidence_records.stdout_lines | map('from_json')
+         | selectattr('_PID', 'equalto', '1') | list }}
+    agent_tools_fixture_evidence_start_records: >-
+      {{ agent_tools_fixture_evidence_pid1
+         | selectattr('MESSAGE_ID', 'defined')
+         | selectattr('MESSAGE_ID', 'equalto', '7d4958e842da4a758f6c1cdc7b36dcc5')
+         | selectattr('UNIT', 'equalto', 'codegraph-engine-liveness.service')
+         | list }}
+    agent_tools_fixture_evidence_outcome: >-
+      {{ (agent_tools_fixture_evidence_records.stdout_lines
+          | select('search', 'outcome=') | map('from_json') | list)[0] }}
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_evidence_properties.ExecMainPID | int > 0
+      - agent_tools_fixture_evidence_properties.InvocationID == agent_tools_fixture_liveness_invocation.stdout
+      - agent_tools_fixture_evidence_outcome._PID == agent_tools_fixture_evidence_properties.ExecMainPID
+      - agent_tools_fixture_evidence_outcome._TRANSPORT == 'stdout'
+      - agent_tools_fixture_evidence_pid1 | length >= 2
+      - >-
+        agent_tools_fixture_evidence_pid1 | map(attribute='INVOCATION_ID', default='')
+        | unique | list == [agent_tools_fixture_liveness_invocation.stdout]
+      - agent_tools_fixture_evidence_start_records | length == 1
+      - agent_tools_fixture_evidence_outcome._STREAM_ID | length == 32
+      - agent_tools_fixture_evidence_outcome.__MONOTONIC_TIMESTAMP | int >= agent_tools_fixture_evidence_properties.ExecMainStartTimestampMonotonic | int
+      - "'RunFacts(main_pid=' ~ agent_tools_fixture_evidence_properties.ExecMainPID in agent_tools_fixture_evidence_facts.stdout"
+    fail_msg: >-
+      The finished run's identity is not readable as the fallback assumes:
+      systemd {{ agent_tools_fixture_evidence_properties }}, journal record
+      {{ agent_tools_fixture_evidence_outcome }}, reader
+      {{ agent_tools_fixture_evidence_facts.stdout }}

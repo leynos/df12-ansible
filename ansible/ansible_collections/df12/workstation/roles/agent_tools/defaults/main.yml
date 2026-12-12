@@ -1,0 +1,384 @@
+---
+agent_tools_git_root: "{{ ansible_env.HOME }}/git"
+
+agent_tools_repos:
+  agent_helper: "{{ agent_tools_git_root }}/agent-helper-scripts"
+
+# The active checkout supplies helper executables and the subagent manifest.
+# Repository skill packs use collection-owned bare caches instead.
+agent_tools_public_repositories:
+  - repo: https://github.com/leynos/agent-helper-scripts.git
+    dest: "{{ agent_tools_repos.agent_helper }}"
+    version: main
+
+# Skill repositories the catalogue below publishes to every agent that does not
+# name its own `skill_repositories`. Each entry is a mapping with a `url` and a
+# `version`, and optionally `include` (the packs to take) and `refresh`. The
+# role has no opinion about which packs to install, so both lists are empty
+# until the caller supplies its own.
+agent_tools_skill_repositories: []
+
+# DeepSeek-TUI's publication scope. It is a separate list because that agent
+# takes a narrower set of packs than the others.
+agent_tools_deepseek_skill_repositories: []
+
+# Instructions the role copies to each supported agent's user-level file
+# (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` and `~/.factory/AGENTS.md`). Name
+# a file on the controller; an empty path installs no instructions.
+agent_tools_agent_instructions_src: ''
+
+agent_tools_skill_cache_max_age: 300
+agent_tools_skill_conflict: adopt
+
+# Feature switches. The site decides which hosts run Factory Droid, its
+# daemon and the Lody daemon; each is off unless the caller turns it on.
+# `agent_tools_enable_droid_server` implies the client-side Droid surface.
+agent_tools_install_droid: false
+agent_tools_enable_droid_server: false
+agent_tools_enable_lody: false
+
+agent_tools_clone_remote_repos: true
+agent_tools_run_runtime_config: true
+agent_tools_configure_factory_droid_runtime: true
+# Keep Codex feature toggles enabled in normal installs while allowing
+# runtime-configuration fixtures to limit themselves to the client writers
+# under test.
+
+agent_tools_configure_codex_features: true
+# Keep the default production install path intact while allowing isolated
+# Molecule fixtures to exercise local runtime configuration without a network
+# request to the pinned context_pack installer.
+
+agent_tools_install_context_pack: true
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+agent_tools_download_timeout: 30
+agent_tools_download_retries: 3
+agent_tools_download_delay: 5
+
+# Production hosts manage the resident CodeGraph engine. Isolated role
+# fixtures without a systemd user manager may disable only this service path.
+agent_tools_manage_codegraph_daemon: true
+
+# CodeGraph publishes native Linux engine binaries for the architectures that
+# the node_packages role supports. An unsupported architecture fails before the
+# role writes or enables a unit pointing at a non-executable binary.
+agent_tools_codegraph_daemon_binary_arch_map:
+  x86_64: x64
+  aarch64: arm64
+agent_tools_codegraph_daemon_binary_arch: >-
+  {{ agent_tools_codegraph_daemon_binary_arch_map[ansible_architecture] | default('') }}
+
+# CPU controls for the resident engine, rendered into the
+# `/etc/systemd/system/codegraph-engine.service.d/resources.conf` drop-in.
+# Unconstrained, a heavy indexing burst measured about eleven logical CPUs on a
+# 24-CPU host and starved concurrent builds. The weight lowers the daemon's
+# share against other system services (the default is 100); it does not rank
+# it against builds under `user.slice`, so the quota is what bounds it: eight
+# logical CPUs of execution time, not 800% of the whole host. Four was too few:
+# when several new worktrees attach at once, each starts a background embedding
+# job, and at a 400% quota those jobs starved the engine's MCP `initialize`
+# replies past the clients' 60-second deadline (issue #420, measured
+# 2026-12-03); 600% and 800% kept every reply under a second. Lower values
+# lengthen indexing and query latency. `CPUWeight=` takes 1-10000 or `idle`, and
+# `CPUQuota=` takes a whole percentage from 1 to 21474836, such as `400%`; an
+# empty string omits the directive so systemd leaves that control unset. The
+# controls sit on the service rather than on a shared slice, which other
+# applications would inherit.
+agent_tools_codegraph_daemon_cpu_weight: 25
+agent_tools_codegraph_daemon_cpu_quota: 800%
+
+# Descriptor cap for the resident engine, rendered as `LimitNOFILE=` in the same
+# drop-in. The engine exhausted 256 descriptors once workspace count grew, so
+# the default leaves a wide margin for client sockets and index files. Linux
+# limits inotify per user, not per process, and each instance is a descriptor;
+# the engine now runs under a dedicated UID, so an instance leak is contained
+# to that UID rather than starving the container manager. Values below 64 would
+# starve the engine, so the role accepts 64-1048576, or an empty string to omit
+# the directive. This does not bound watches; the engine's dedicated UID's
+# quota does.
+agent_tools_codegraph_daemon_nofile_limit: 4096
+
+# Memory bounds and swap policy for the resident engine, rendered as
+# `MemoryHigh=`, `MemoryMax=` and `MemorySwapMax=` in the same drop-in.
+#
+# The engine's index and embedding model are the largest resident allocations
+# on a shared host, so a hard ceiling keeps one runaway index from exhausting
+# host memory. A `MemoryHigh` throttle is deliberately not set: above that
+# point the kernel throttles every allocation until the cgroup reclaims memory,
+# and the engine's memory is almost entirely anonymous, so once host swap is
+# full it cannot reclaim anything. The engine then stays throttled
+# indefinitely: alive, so `Restart=always` never fires, but unable to answer
+# MCP clients. A managed host wedged that way on 2026-11-19 and again on
+# 2026-11-20 (issues #420 and #426). The hard ceiling gives the engine a known bound
+# instead: at `MemoryMax` the kernel reclaims what it can, and if usage cannot
+# be brought under the limit it OOM-kills the engine, which `Restart=always`
+# then attempts to restart. That is an attempt, not a guarantee: an engine that
+# keeps exceeding the ceiling can reach `StartLimitBurst=5` in
+# `StartLimitIntervalSec=300` and stay down, so the ceiling must be sized for
+# the real working set. `MemorySwapMax=0` keeps the engine resident so reclaim
+# cannot move the problem into host swap and extend the stall.
+#
+# Size the ceiling against the host's memory budget, not its total RAM: a unit
+# limit reserves nothing for other workloads, so a ceiling at a small host's
+# total memory can exhaust the host before the engine ever reaches it. The 32G
+# default assumes a host with substantially more memory than that; lower it on
+# a smaller host and leave headroom for everything else.
+#
+# `MemoryHigh` and `MemoryMax` use systemd's size grammar (`32G`, `80%`); an
+# empty string omits that directive. `MemorySwapMax` accepts the grammar's
+# byte-count and `infinity` forms plus a literal `0`, which disables swap for
+# the unit, and it refuses percentages: systemd scales a percentage swap limit
+# against physical memory rather than swap. The ceiling must not be lower than
+# the throttle when both are set, and a change restarts an active engine
+# through the same path as a unit change.
+agent_tools_codegraph_daemon_memory_high: ''
+agent_tools_codegraph_daemon_memory_max: 32G
+agent_tools_codegraph_daemon_memory_swap_max: '0'
+# The role refuses a measured ceiling above the host's total memory, because a
+# unit limit reserves nothing for other workloads. Set this true only for a
+# deliberate exception, such as the disposable Molecule fixture whose container
+# reports the runner's memory while the managed policy must stay at its
+# production default.
+agent_tools_codegraph_daemon_memory_max_above_host_allowed: false
+
+# Directory names the resident engine leaves out of its index, rendered as one
+# `--exclude <name>` argument each on the unit's `ExecStart`. CodeGraph 0.21.0
+# matches each entry against a directory's basename at any depth and adds it to
+# its built-in exclusion list, so an entry also covers nested trees such as a
+# workspace member's `crates/member/target/`.
+#
+# Both the initial index and later watcher events use these exclusions.
+# They shrink the index only. The engine's file watcher still puts
+# one inotify watch on every directory of an attached worktree, excluded or
+# not, and on every directory created later. ADR-008 records the measurement;
+# bounding watches is tracked in issue #327. Directory counts below are from a
+# read-only inventory of the managed worktrees on 24 October 2026.
+#
+# Override the whole list to change it; Ansible does not merge lists. An empty
+# list renders no `--exclude` argument and leaves only the built-in exclusions.
+# Each entry must be a bare directory name: letters, digits, `.`, `_` and `-`,
+# not starting with `-`, and neither `.` nor `..`. That character set needs no
+# systemd quoting and cannot be read as a flag or a systemd specifier.
+agent_tools_codegraph_daemon_exclude_dirs:
+  # Cargo build output, including `incremental/` and `deps/`: compiled
+  # artefacts, never source. 322,929 directories.
+  - target
+  # npm, Bun and pnpm installed dependencies; third-party code. 41,996.
+  - node_modules
+  # Git object store and metadata in a primary clone; linked worktrees carry
+  # a `.git` file instead. Not source.
+  - .git
+  # Bundler and packaging output (JavaScript bundles, Python sdists and
+  # wheels). 110.
+  - dist
+  # Generic build output from setuptools, CMake, Sphinx and others. 187.
+  - build
+  # uv and venv virtual environments; installed third-party packages. 173,952.
+  - .venv
+  # Alternative virtual environment name used by older tooling. 85.
+  - venv
+  # CPython bytecode caches. 2,750.
+  - __pycache__
+  # Per-role uv caches created by Molecule and the uv_tools role tests; they
+  # unpack whole package trees. 321,655, and not in the built-in list.
+  - .uv-cache
+  # Tool caches (pre-commit, Molecule, mypy daemons). 4,030.
+  - .cache
+  # Per-worktree Cargo homes holding registry sources. 3,830.
+  - .cargo
+  # Python packages installed outside a `.venv`, such as uv tool trees. 3,172.
+  - site-packages
+  # Hypothesis example databases; generated, not in the built-in list. 877.
+  - .hypothesis
+  # pytest cache. 678.
+  - .pytest_cache
+  # Ruff cache. 636.
+  - .ruff_cache
+  # mypy cache. 4.
+  - .mypy_cache
+
+# Liveness check for the resident engine. `Restart=always` recovers an engine
+# that exits, but not one that stays alive and stops answering MCP clients,
+# which on a managed host left every agent without CodeGraph for hours (issues
+# #420 and #429). A root timer therefore attaches a fixed probe workspace and sends one
+# MCP `initialize` every interval; after `attempts` consecutive failures on the
+# same engine process it restarts the engine. It never judges an inactive
+# engine or one younger than the start-up grace, and at most `max_restarts`
+# restarts fall in any `restart_window_seconds`; `max_restarts: 0` only
+# observes. Durations are whole seconds; the interval uses systemd's `s`,
+# `min` or `h` suffix. Setting `enabled` to false stops and disables the timer.
+agent_tools_codegraph_liveness_enabled: true
+agent_tools_codegraph_liveness_interval: 5min
+agent_tools_codegraph_liveness_timeout_seconds: 60
+agent_tools_codegraph_liveness_attempts: 3
+agent_tools_codegraph_liveness_retry_delay_seconds: 30
+agent_tools_codegraph_liveness_startup_grace_seconds: 600
+agent_tools_codegraph_liveness_max_restarts: 3
+agent_tools_codegraph_liveness_restart_window_seconds: 3600
+
+# Set the Lody daemon's persistent systemd task cap. This renders TasksMax= in
+# an Ansible-owned drop-in; an empty string leaves the limit unmanaged.
+agent_tools_lody_daemon_tasks_max: 16384
+
+# Move the owner's Lody data directory onto shared storage so the dedicated
+# CodeGraph user can read it. The root is bind-mounted at `~/.lody`, so every
+# agent, worktree and MCP configuration keeps the path it already names. See
+# `docs/adrs/adr-0016-codegraph-dedicated-user.md` and the issue 331 migration guide.
+#
+# `agent_tools_lody_shared_storage_root` names that root. It has no default,
+# because the volume that suits it is a site choice, and the entry points require
+# it whenever `agent_tools_lody_shared_storage_enabled` is true.
+#
+# `agent_tools_lody_storage_migrate` opts into moving an existing populated
+# `~/.lody` onto the storage root. It is deliberately false by default: the
+# migration stops the Lody daemon and rewrites where its data lives, so an
+# operator opts in per host for the transition run and then unsets it.
+agent_tools_lody_shared_storage_enabled: false
+agent_tools_lody_storage_migrate: false
+
+# A migrating run restarts the owner's `user@<uid>.service` when that manager
+# lacks the shared group, because the restart stops every user service. Compile
+# admission is one of them, and ADR 011 requires a quiet, accounted drain before
+# it is stopped, so the role probes `build-limits-status` as the owner and
+# restarts only while no group holds a token and no request waits. A host that
+# runs no compile admission (the packaged role does not install it) sets this
+# to false and takes the unverified restart instead.
+agent_tools_lody_owner_manager_refresh: true
+
+# Point managed CodeGraph MCP clients at the resident engine. Keep this
+# separate from service ownership so clients can use a daemon supervised by
+# another component. Standalone client mode is retired because the upstream
+# client can promote itself to an engine and claim the shared socket.
+agent_tools_use_codegraph_daemon: "{{ agent_tools_manage_codegraph_daemon }}"
+agent_tools_codegraph_launcher_path: "{{ ansible_env.HOME }}/.local/bin/codegraph-mcp"
+
+# The storage migration restarts the owner's user manager, so it repeats the
+# compile-admission check in the same process as the restart (ADR 011's
+# "immediately before"). Both helpers are root-installed rather than launcher
+# modules: `site.yml` runs the storage play before the owner's play installs
+# the launcher, and the root play's `ansible_env.HOME` is root's home. The
+# guard decides one document; the refresh command runs the probe, asks the
+# guard, and issues the restart, so the query and the mutation have named
+# boundaries instead of sharing one anonymous shell.
+agent_tools_lody_admission_guard_path: /usr/local/libexec/codegraph-admission-guard.py
+agent_tools_lody_manager_refresh_path: /usr/local/libexec/codegraph-lody-manager-refresh.py
+
+# Non-interactive Ansible sessions do not inherit the managed user's login
+# environment. Every user-systemd command in this role reuses this mapping so
+# systemctl can reach the correct per-user manager and D-Bus socket.
+agent_tools_systemd_user_runtime_dir: "/run/user/{{ ansible_facts['user_uid'] }}"
+agent_tools_systemd_user_environment:
+  XDG_RUNTIME_DIR: "{{ agent_tools_systemd_user_runtime_dir }}"
+  DBUS_SESSION_BUS_ADDRESS: "unix:path={{ agent_tools_systemd_user_runtime_dir }}/bus"
+
+# Playwright MCP wrapper. It remains available for independently managed client
+# configuration, but this role intentionally does not add it to any agent's
+# MCP server inventory.
+agent_tools_playwright_wrapper_path: "{{ ansible_env.HOME }}/.local/bin/playwright-mcp-podman"
+
+# Pre-computed guards consumed by the catalogue below. Keeping the
+# multi-clause Jinja here lets each `agent_tools_agents` entry stay a
+# simple bool literal or single-variable reference, so the catalogue
+# reads as data rather than expression soup.
+#
+# `agent_tools_cursor_copy_allowed` repeats the
+# `agent_tools_cursor_skills_directory.stat.isdir` check the dedicated
+# Cursor copy tasks used to perform; the Cursor stat is registered before
+# the catalogue is consumed, so the expression does not rely on
+# undefined-variable fallback. The argument-spec check at the start of the role
+# renders this value before that stat exists; the `is defined` guard keeps that
+# early render from failing in check mode, and the value is rendered again, with
+# the stat registered, wherever the catalogue is used.
+agent_tools_cursor_copy_allowed: >-
+  {{ not ansible_check_mode
+  or (agent_tools_cursor_skills_directory is defined
+  and agent_tools_cursor_skills_directory.stat.isdir) }}
+
+# `agent_tools_factory_droid_requested` folds in the role-level Droid flags.
+# Server mode implies the client-side Droid surface because the daemon is not
+# useful without the CLI, skills, MCPs, hooks, and model configuration.
+agent_tools_factory_droid_requested: "{{ (agent_tools_install_droid | bool) or (agent_tools_enable_droid_server | bool) }}"
+agent_tools_factory_droid_enabled: >-
+  {{
+  (agent_tools_factory_droid_requested | bool)
+  and (agent_tools_configure_factory_droid_runtime | default(false) | bool)
+  }}
+
+# The catalogue retains host eligibility and native destination policy.
+# Each supported agent may override `skill_repositories`; otherwise it uses
+# agent_tools_skill_repositories. `enabled` and optional `copy_allowed` remain
+# bool literals or single-variable references. Compound conditions belong in
+# the precomputed guards above; Cursor retains its check-mode safety guard.
+# Guard for the configuration-file-driven goose model deployment. The provider
+# catalogue below is only provisioned on hosts that both opt into runtime
+# configuration and supply a token for the provider in
+# `agent_tools_goose_provider_keys`.
+agent_tools_goose_models_enabled: true
+
+# Secrets the role receives from its caller. The role never names a secrets
+# store: the site maps its own variables onto these. All four are `no_log` in
+# the argument spec. An empty Firecrawl or DeepSeek key fails the role at the
+# task that needs it, with a message naming the argument; an empty goose
+# provider key or Lody token skips the configuration that needs it.
+#
+# `agent_tools_goose_provider_keys` maps a catalogue provider name to its API
+# key. A provider without an entry is neither written to the goose secrets file
+# nor configured.
+agent_tools_goose_provider_keys: {}
+agent_tools_firecrawl_api_key: ''
+agent_tools_deepseek_api_key: ''
+agent_tools_lody_auth_token: ''
+
+# Results of the Bun global package install, as registered by the role that ran
+# it. The Lody daemon restarts when that install changed the `lody` package.
+agent_tools_lody_package_results: []
+
+# Data catalogue of goose language-model providers. Each entry is rendered into
+# a goose custom-provider JSON document and its API key is upserted into
+# secrets.yaml under `api_key_env`. The token itself is read at run time from
+# `agent_tools_goose_provider_keys[<provider>]`. Context limits are recorded
+# where confirmed (131072 for the DeepSeek pro/flash slugs, 1000000 for the
+# 1M-window variant); OpenRouter limits are omitted until confirmed.
+agent_tools_goose_model_providers:
+  - provider: deepseek
+    engine: anthropic
+    display_name: DeepSeek
+    description: DeepSeek Anthropic-compatible endpoint.
+    api_key_env: DEEPSEEK_API_KEY
+    base_url: https://api.deepseek.com/anthropic
+    models:
+      - name: deepseek-v4-pro
+        context_limit: 131072
+      - name: "deepseek-v4-pro[1m]"
+        context_limit: 1000000
+      - name: deepseek-v4-flash
+        context_limit: 131072
+  - provider: openrouter
+    engine: openai
+    display_name: OpenRouter
+    description: OpenRouter OpenAI-compatible endpoint.
+    api_key_env: OPENROUTER_API_KEY
+    base_url: https://openrouter.ai/api/v1
+    models:
+      - name: minimax/minimax-m3
+      - name: nvidia/nemotron-3-ultra-550b-a55b
+
+agent_tools_agents:
+  - name: codex
+    skills_dir: "{{ ansible_env.HOME }}/.agents/skills"
+    enabled: true
+  - name: claude
+    skills_dir: "{{ ansible_env.HOME }}/.claude/skills"
+    enabled: true
+  - name: cursor
+    skills_dir: "{{ ansible_env.HOME }}/.cursor/skills"
+    enabled: true
+    copy_allowed: "{{ agent_tools_cursor_copy_allowed }}"
+  - name: factory_droid
+    skills_dir: "{{ ansible_env.HOME }}/.factory/skills"
+    enabled: "{{ agent_tools_factory_droid_enabled }}"
+  - name: goose
+    skills_dir: "{{ ansible_env.HOME }}/.agents/skills"
+    enabled: true

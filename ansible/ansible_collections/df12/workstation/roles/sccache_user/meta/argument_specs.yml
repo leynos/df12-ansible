@@ -1,0 +1,50 @@
+---
+argument_specs:
+  main:
+    short_description: Wire sccache and the Rust compiler wrapper into agent configuration
+    description:
+      - Creates the sccache cache directory and C(~/.local/bin), copies the
+        C(notdeadyet) helper from C(~/git/agent-helper-scripts), and writes the
+        compiler environment into the Codex C(config.toml) and the Claude
+        C(settings.json) of the account the play runs as.
+    options:
+      sccache_user_env_vars:
+        type: list
+        elements: dict
+        description:
+          - Environment entries written to both the Codex and the Claude
+            configuration. The default sets C(RUSTC_WRAPPER),
+            C(RUSTC_HEARTBEAT_SECS), C(SCCACHE_DIR) and C(SCCACHE_CACHE_SIZE),
+            with paths under the account's home directory.
+        options:
+          key:
+            type: str
+            required: true
+            description: The environment variable name.
+          value:
+            type: str
+            required: true
+            description: The environment variable value.
+      sccache_user_manages_rustc_wrapper:
+        type: bool
+        default: true
+        description:
+          - Whether the role writes C(RUSTC_WRAPPER). When false the role
+            leaves that key alone, which keeps one writer per key while another
+            role owns the wrapper.
+      sccache_user_claude_extra_env_vars:
+        type: list
+        elements: dict
+        description:
+          - Entries written to the Claude configuration only. The default sets
+            C(PATH) to the user toolchain directories followed by the system
+            directories.
+        options:
+          key:
+            type: str
+            required: true
+            description: The environment variable name.
+          value:
+            type: str
+            required: true
+            description: The environment variable value.

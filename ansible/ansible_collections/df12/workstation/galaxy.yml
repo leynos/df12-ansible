@@ -1,0 +1,24 @@
+namespace: df12
+name: workstation
+version: 0.1.0
+authors:
+  - Payton McIntosh
+readme: README.md
+description: >-
+  Roles that provision a Rocky Linux development workstation: system packages,
+  language toolchains, command-line tools and the agent tooling that runs on
+  them.
+license:
+  - ISC
+tags:
+  - rocky
+  - workstation
+  - development
+  - rust
+  - agents
+dependencies:
+  df12.agent_configs: ">=0.1.0"
+  df12.packaging: ">=0.1.0"
+repository: https://github.com/leynos/df12-ansible
+homepage: https://github.com/leynos/df12-ansible
+issues: https://github.com/leynos/df12-ansible/issues

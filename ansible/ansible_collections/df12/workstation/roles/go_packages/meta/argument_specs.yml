@@ -1,0 +1,27 @@
+---
+argument_specs:
+  main:
+    short_description: Install Go command-line tools with go install
+    description:
+      - Installs each listed Go command into C(~/go/bin) with C(go install ...@latest),
+        skipping any whose binary already exists.
+      - The role installs nothing unless the caller supplies the list.
+    options:
+      go_packages_commands:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - The Go commands to install. Each entry names the C(package) import
+            path, installed at C(@latest), and the C(binary) it leaves in
+            C(~/go/bin), which doubles as the guard that skips an existing
+            install.
+        options:
+          package:
+            type: str
+            required: true
+            description: Go import path of the command, without a version suffix.
+          binary:
+            type: str
+            required: true
+            description: File name the install leaves in C(~/go/bin).

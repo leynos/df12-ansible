@@ -1,0 +1,190 @@
+# serializer version: 1
+# name: test_directory_skill_modules_create_extra_files_and_remove[claude-code-skill]
+  dict({
+    'changed': True,
+    'directory': '<TMP:claude_code_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:claude_code_skill>',
+      '<TMP:claude_code_skill/SKILL.md>',
+      '<TMP:claude_code_skill/references/release.md>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[claude-code-skill].1
+  dict({
+    'changed': False,
+    'directory': '<TMP:claude_code_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[claude-code-skill].2
+  dict({
+    'changed': True,
+    'directory': '<TMP:claude_code_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:claude_code_skill>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[codex-cli-skill]
+  dict({
+    'changed': True,
+    'directory': '<TMP:codex_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:codex_cli_skill>',
+      '<TMP:codex_cli_skill/SKILL.md>',
+      '<TMP:codex_cli_skill/agents/openai.yaml>',
+      '<TMP:codex_cli_skill/references/release.md>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[codex-cli-skill].1
+  dict({
+    'changed': False,
+    'directory': '<TMP:codex_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[codex-cli-skill].2
+  dict({
+    'changed': True,
+    'directory': '<TMP:codex_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:codex_cli_skill>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[cursor-cli-skill]
+  dict({
+    'changed': True,
+    'directory': '<TMP:cursor_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:cursor_cli_skill>',
+      '<TMP:cursor_cli_skill/SKILL.md>',
+      '<TMP:cursor_cli_skill/references/release.md>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[cursor-cli-skill].1
+  dict({
+    'changed': False,
+    'directory': '<TMP:cursor_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[cursor-cli-skill].2
+  dict({
+    'changed': True,
+    'directory': '<TMP:cursor_cli_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:cursor_cli_skill>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[deepseek-tui-skill]
+  dict({
+    'changed': True,
+    'directory': '<TMP:deepseek_tui_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:deepseek_tui_skill>',
+      '<TMP:deepseek_tui_skill/SKILL.md>',
+      '<TMP:deepseek_tui_skill/references/release.md>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+    'state_transition': 'created',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[deepseek-tui-skill].1
+  dict({
+    'changed': False,
+    'directory': '<TMP:deepseek_tui_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+    'state_transition': 'unchanged',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[deepseek-tui-skill].2
+  dict({
+    'changed': True,
+    'directory': '<TMP:deepseek_tui_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:deepseek_tui_skill>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+    'state_transition': 'removed',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[factory-droid-skill]
+  dict({
+    'changed': True,
+    'directory': '<TMP:factory_droid_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:factory_droid_skill>',
+      '<TMP:factory_droid_skill/SKILL.md>',
+      '<TMP:factory_droid_skill/references/release.md>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[factory-droid-skill].1
+  dict({
+    'changed': False,
+    'directory': '<TMP:factory_droid_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---
+# name: test_directory_skill_modules_create_extra_files_and_remove[factory-droid-skill].2
+  dict({
+    'changed': True,
+    'directory': '<TMP:factory_droid_skill>',
+    'name': 'Release checklist',
+    'paths': list([
+      '<TMP:factory_droid_skill>',
+    ]),
+    'scope': 'user',
+    'slug': 'release-checklist',
+  })
+# ---

@@ -1,0 +1,179 @@
+---
+- name: Verify goose role
+  hosts: all
+  gather_facts: false
+
+  vars:
+    goose_home: /root
+    goose_config_dir: /root/.config/goose
+
+  tasks:
+    - name: Read goose config.yaml
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/config.yaml"
+      register: goose_config_raw
+
+    - name: Read goose .goosehints
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/.goosehints"
+      register: goose_hints_raw
+
+    - name: Read goose quality-gate hooks.json
+      ansible.builtin.slurp:
+        src: "{{ goose_home }}/.agents/plugins/goose-quality-gate/hooks/hooks.json"
+      register: goose_hooks_raw
+
+    - name: Read wyvern recipe
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/recipes/wyvern.yaml"
+      register: goose_wyvern_raw
+
+    - name: Read goose DeepSeek custom provider
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/custom_providers/deepseek.json"
+      register: goose_deepseek_raw
+
+    - name: Read goose OpenRouter custom provider
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/custom_providers/openrouter.json"
+      register: goose_openrouter_raw
+
+    - name: Read goose secrets.yaml
+      ansible.builtin.slurp:
+        src: "{{ goose_config_dir }}/secrets.yaml"
+      register: goose_secrets_raw
+
+    - name: Decode goose artefacts
+      ansible.builtin.set_fact:
+        goose_config_data: "{{ goose_config_raw.content | b64decode | from_yaml }}"
+        goose_hints_text: "{{ goose_hints_raw.content | b64decode }}"
+        goose_hooks_data: "{{ goose_hooks_raw.content | b64decode | from_json }}"
+        goose_wyvern_data: "{{ goose_wyvern_raw.content | b64decode | from_yaml }}"
+        goose_deepseek_data: "{{ goose_deepseek_raw.content | b64decode | from_json }}"
+        goose_openrouter_data: "{{ goose_openrouter_raw.content | b64decode | from_json }}"
+        goose_secrets_data: "{{ goose_secrets_raw.content | b64decode | from_yaml }}"
+
+    - name: Assert goose extensions were rendered
+      ansible.builtin.assert:
+        that:
+          - goose_config_data.extensions['context_pack'].type == 'stdio'
+          - goose_config_data.extensions['context_pack'].cmd == 'context-pack-mcp'
+          - goose_config_data.extensions['context_pack'].args == ['--stdio']
+          - >-
+            goose_config_data.extensions['context_pack'].envs.CONTEXT_PACK_ROOT
+            == '/tmp/context'
+          - goose_config_data.extensions['context_pack'].timeout == 300
+          - goose_config_data.extensions['deepwiki'].type == 'streamable_http'
+          - >-
+            goose_config_data.extensions['deepwiki'].uri
+            == 'https://mcp.deepwiki.com/mcp'
+          - >-
+            goose_config_data.extensions['deepwiki'].headers
+            == {'X-Molecule-Test': 'goose-deepwiki'}
+          - goose_config_data.extensions['firecrawl'].cmd == 'firecrawl-mcp'
+          - >-
+            goose_config_data.extensions['firecrawl'].envs.FIRECRAWL_API_KEY
+            == 'fake-firecrawl-key'
+        fail_msg: goose config.yaml did not contain the expected extensions
+
+    - name: Assert Playwright is absent from the rendered goose extensions
+      ansible.builtin.assert:
+        that:
+          - "'playwright' not in goose_config_data.extensions"
+        fail_msg: >-
+          goose config.yaml must not register a Playwright extension; the
+          wrapper stays installed for independently managed configuration only
+
+    - name: Assert goose hints managed block
+      ansible.builtin.assert:
+        that:
+          - "'<!-- BEGIN ANSIBLE MANAGED BLOCK: goose-hints -->' in goose_hints_text"
+          - "'<!-- END ANSIBLE MANAGED BLOCK: goose-hints -->' in goose_hints_text"
+          - "'Read AGENTS.md before making changes.' in goose_hints_text"
+        fail_msg: goose .goosehints did not contain the managed block
+
+    - name: Assert goose quality-gate hook mapping
+      ansible.builtin.assert:
+        that:
+          - >-
+            goose_hooks_data.hooks.SessionEnd[0].hooks[0].command
+            == 'post-turn-quality-stop-hook'
+          - goose_hooks_data.hooks.SessionEnd[0].hooks[0].timeout == 600
+          - goose_hooks_data.hooks.SessionEnd[0].hooks[0].type == 'command'
+        fail_msg: goose quality-gate hooks.json did not map SessionEnd as expected
+
+    - name: Check goose recipe files
+      ansible.builtin.stat:
+        path: "{{ goose_config_dir }}/recipes/{{ item }}.yaml"
+      loop:
+        - wyvern
+        - scribe
+      register: goose_recipe_files
+
+    - name: Assert goose recipe files exist
+      ansible.builtin.assert:
+        that:
+          - goose_recipe_files.results | map(attribute='stat.exists') | list is all
+        fail_msg: goose recipe files were not created
+
+    - name: Assert wyvern recipe content
+      ansible.builtin.assert:
+        that:
+          - goose_wyvern_data.id == 'wyvern'
+          - goose_wyvern_data.title == 'wyvern'
+          - >-
+            goose_wyvern_data.description
+            == 'Investigate and resolve repository issues.'
+          - >-
+            goose_wyvern_data.instructions
+            == 'Read AGENTS.md before changing code.'
+        fail_msg: wyvern recipe did not contain the expected fields
+
+    - name: Check goose skill files
+      ansible.builtin.stat:
+        path: "{{ goose_home }}/.agents/skills/repo-reviewer/{{ item }}"
+      loop:
+        - SKILL.md
+        - references/checklist.md
+      register: goose_skill_files
+
+    - name: Assert goose skill files exist
+      ansible.builtin.assert:
+        that:
+          - goose_skill_files.results | map(attribute='stat.exists') | list is all
+        fail_msg: goose skill files were not created
+
+    - name: Assert DeepSeek custom provider document
+      ansible.builtin.assert:
+        that:
+          - goose_deepseek_data.engine == 'anthropic'
+          - goose_deepseek_data.base_url == 'https://api.deepseek.com/anthropic'
+          - goose_deepseek_data.api_key_env == 'DEEPSEEK_API_KEY'
+          - >-
+            goose_deepseek_data.models | map(attribute='name') | list
+            == ['deepseek-v4-pro', 'deepseek-v4-pro[1m]', 'deepseek-v4-flash']
+          - >-
+            (goose_deepseek_data.models
+            | selectattr('name', 'equalto', 'deepseek-v4-pro[1m]')
+            | map(attribute='context_limit') | first) == 1000000
+        fail_msg: deepseek.json did not contain the expected provider document
+
+    - name: Assert OpenRouter custom provider document
+      ansible.builtin.assert:
+        that:
+          - goose_openrouter_data.engine == 'openai'
+          - goose_openrouter_data.base_url == 'https://openrouter.ai/api/v1'
+          - goose_openrouter_data.api_key_env == 'OPENROUTER_API_KEY'
+          - >-
+            goose_openrouter_data.models | map(attribute='name') | list
+            == ['minimax/minimax-m3', 'nvidia/nemotron-3-ultra-550b-a55b']
+        fail_msg: openrouter.json did not contain the expected provider document
+
+    - name: Assert goose secrets.yaml keys exist
+      ansible.builtin.assert:
+        that:
+          - "'DEEPSEEK_API_KEY' in goose_secrets_data"
+          - "'OPENROUTER_API_KEY' in goose_secrets_data"
+          - goose_secrets_data.DEEPSEEK_API_KEY == 'fake-deepseek-token'
+          - goose_secrets_data.OPENROUTER_API_KEY == 'fake-openrouter-token'
+        fail_msg: secrets.yaml did not contain the expected provider keys

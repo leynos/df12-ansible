@@ -1,0 +1,3 @@
+---
+- name: Exercise the shared Dafny converge and check-mode contract
+  ansible.builtin.import_playbook: ../rocky10/converge.yml

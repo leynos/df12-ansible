@@ -1,0 +1,357 @@
+---
+- name: Prepare the admission role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install the fixture's tools
+      ansible.builtin.dnf:
+        name:
+          - python3-pip
+          - procps-ng
+          # Hosts run the role as the owner through sudo.
+          - sudo
+          # The role installs the package from its Git repository, and uv
+          # fetches a Git requirement with the git client.
+          - git
+        state: present
+
+    - name: Create the device group
+      ansible.builtin.group:
+        name: guild
+        system: true
+
+    - name: Create the owner in the device group
+      ansible.builtin.user:
+        name: builder
+        groups: guild
+        create_home: true
+
+    - name: Create the token FIFO
+      ansible.builtin.command:
+        argv: [mkfifo, --mode=0660, /run/guild-fifo]
+        creates: /run/guild-fifo
+
+    - name: Give the FIFO to the device group
+      ansible.builtin.file:
+        path: /run/guild-fifo
+        owner: root
+        group: guild
+        mode: '0660'
+
+    - name: Create the one-token upgrade FIFO
+      ansible.builtin.command:
+        argv: [mkfifo, --mode=0660, /run/guild-upgrade-fifo]
+        creates: /run/guild-upgrade-fifo
+
+    - name: Give the upgrade FIFO to the device group
+      ansible.builtin.file:
+        path: /run/guild-upgrade-fifo
+        owner: root
+        group: guild
+        mode: '0660'
+
+    - name: Create the fixture program directory
+      ansible.builtin.file:
+        path: /usr/local/lib/buildlimits-fixture
+        state: directory
+        mode: '0755'
+
+    - name: Install the fixture programs
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/usr/local/lib/buildlimits-fixture/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: fifo_pool.py, dest: fifo_pool.py, mode: '0644'}
+        - {src: fake-sccache, dest: fake-sccache, mode: '0755'}
+        - {src: fake_sccache.py, dest: fake_sccache.py, mode: '0644'}
+        - {src: nofile_smoke.py, dest: nofile_smoke.py, mode: '0644'}
+        - {src: cached_build.py, dest: cached_build.py, mode: '0644'}
+        - {src: cached_wait.py, dest: cached_wait.py, mode: '0644'}
+        - {src: cached_wait_status.py, dest: cached_wait_status.py, mode: '0644'}
+        - {src: cached_starved.py, dest: cached_starved.py, mode: '0644'}
+        - {src: graceful_upgrade.py, dest: graceful_upgrade.py, mode: '0644'}
+        - src: outcome_retention_fixtures.py
+          dest: outcome_retention_fixtures.py
+          mode: '0644'
+
+    # Seed an existing store before the first converge. That pass runs with
+    # recording off, so its writer never opens the store; the opt-in pass must
+    # preserve this salt, record domain and rows while switching the policy to
+    # segmentation.
+    - name: Seed an existing cache-outcome store
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - /usr/local/lib/buildlimits-fixture/outcome_retention_fixtures.py
+          - seed-store
+          - /home/builder/.local/state/buildlimits
+      become: true
+      become_user: builder
+      register: admission_fixture_seeded_store
+      changed_when: false
+
+    - name: Hold the FIFO open with two tokens
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/fifo-pool.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=A FIFO standing in for the guildmaster pool
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/lib/buildlimits-fixture/fifo_pool.py /run/guild-fifo 2
+
+    - name: Start the FIFO pool
+      ansible.builtin.systemd_service:
+        name: fifo-pool.service
+        state: started
+        daemon_reload: true
+
+    # The live-upgrade exercise needs one physical token. Its configured slot
+    # count cannot remove a byte from the two-token pool used by other tests.
+    - name: Hold the upgrade FIFO open with one token
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/fifo-upgrade-pool.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=A one-token FIFO for the live admission upgrade
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/lib/buildlimits-fixture/fifo_pool.py /run/guild-upgrade-fifo 1
+
+    - name: Start the upgrade FIFO pool
+      ansible.builtin.systemd_service:
+        name: fifo-upgrade-pool.service
+        state: started
+        daemon_reload: true
+
+    - name: Install uv for the owner
+      ansible.builtin.command:
+        argv: [python3, -m, pip, install, --user, uv]
+        creates: /home/builder/.local/bin/uv
+      become: true
+      become_user: builder
+
+    # A host provisioned before the standalone package has the vendored one:
+    # a `build-limits` tool environment whose console scripts are linked from
+    # the owner's bin directory, and the source tree the old role staged. The
+    # converge must replace the links, retire both, and leave the new tool's
+    # scripts intact. The stale script exits 99 so that a run which failed to
+    # replace it cannot pass for the new status command.
+    - name: Seed the vendored package's tool environment
+      become: true
+      become_user: builder
+      block:
+        - name: Create the legacy environment and staged source directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: '0755'
+          loop:
+            - /home/builder/.local/share/uv/tools/build-limits/bin
+            - /home/builder/.local/src/build-limits/src/build_limits
+            - /home/builder/.local/bin
+
+        - name: Write the legacy receipt, script and staged module
+          ansible.builtin.copy:
+            dest: "{{ item.dest }}"
+            content: "{{ item.content }}"
+            mode: "{{ item.mode }}"
+          loop:
+            - dest: /home/builder/.local/share/uv/tools/build-limits/uv-receipt.toml
+              content: "[tool]\n"
+              mode: '0644'
+            - dest: /home/builder/.local/share/uv/tools/build-limits/bin/build-limits-status
+              content: "#!/bin/sh\nexit 99\n"
+              mode: '0755'
+            - dest: /home/builder/.local/src/build-limits/src/build_limits/__init__.py
+              content: ""
+              mode: '0644'
+
+        - name: Link the legacy console script as the old install did
+          ansible.builtin.file:
+            src: /home/builder/.local/share/uv/tools/build-limits/bin/build-limits-status
+            dest: /home/builder/.local/bin/build-limits-status
+            state: link
+
+    - name: Read the owner's user id
+      ansible.builtin.command:
+        argv: [id, -u, builder]
+      register: admission_fixture_uid
+      changed_when: false
+
+    # The init image masks logind, which lingering and the owner's user
+    # manager need; hosts run it.
+    - name: Run logind
+      ansible.builtin.systemd_service:
+        name: systemd-logind.service
+        masked: false
+        state: started
+
+    # PAM's account check for the owner's user manager runs unix_chkpwd, which
+    # reads /etc/shadow (mode 0000 on Rocky, so only a capability lets root
+    # read it). Ubuntu runners confine unix_chkpwd with an AppArmor profile
+    # that grants no such capability, because Ubuntu's unix_chkpwd reads the
+    # file through its group. Letting the owner, root, read it keeps the check
+    # working in this throwaway container.
+    - name: Let unix_chkpwd read /etc/shadow as its owner
+      ansible.builtin.file:
+        path: /etc/shadow
+        mode: '0400'
+
+    - name: Preserve evidence when admission lingering fails
+      block:
+        - name: Give the owner a lingering user manager
+          ansible.builtin.command:
+            argv: [loginctl, enable-linger, builder]
+            creates: /var/lib/systemd/linger/builder
+      rescue:
+        - name: Diagnose the original admission lingering failure
+          ansible.builtin.include_tasks: tasks/failure_diagnostics.yml
+          vars:
+            admission_fixture_diagnostic_stage: linger
+            admission_fixture_diagnostic_uid: "{{ admission_fixture_uid.stdout }}"
+            admission_fixture_diagnostic_home: /home/builder
+
+    # Lingering asks logind to start the manager, but the fixture starts it
+    # explicitly so that a manager that cannot start fails here, with its own
+    # status, rather than as a missing bus.
+    - name: Start the owner's user manager and wait for its bus
+      block:
+        - name: Start the owner's user manager
+          ansible.builtin.systemd_service:
+            name: "user@{{ admission_fixture_uid.stdout }}.service"
+            state: started
+
+        - name: Wait for the owner's user bus
+          ansible.builtin.wait_for:
+            path: "/run/user/{{ admission_fixture_uid.stdout }}/bus"
+            timeout: 60
+      rescue:
+        - name: Record why the user manager is not ready
+          ansible.builtin.set_fact:
+            admission_fixture_failure: "{{ ansible_failed_result.msg | default('') }}"
+
+        - name: Collect the user manager's and logind's status
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - status
+              - --no-pager
+              - --lines=0
+              - "user@{{ admission_fixture_uid.stdout }}.service"
+              - systemd-logind.service
+          register: admission_fixture_status
+          changed_when: false
+          failed_when: false
+
+        - name: Collect the user manager's and logind's journal
+          ansible.builtin.command:
+            argv:
+              - journalctl
+              - --no-pager
+              - --lines=60
+              - --unit
+              - "user@{{ admission_fixture_uid.stdout }}.service"
+              - --unit
+              - systemd-logind.service
+          register: admission_fixture_journal
+          changed_when: false
+          failed_when: false
+
+        # PAM's account check reads the owner's shadow entry, through
+        # unix_chkpwd when pam_unix decides it cannot read it directly. Record
+        # what that check depends on, never the password hash itself.
+        - name: Collect what the PAM account check depends on
+          ansible.builtin.command:
+            argv:
+              - sh
+              - -c
+              - |
+                if getent shadow builder >/dev/null; then
+                  echo "shadow entry: present"
+                else
+                  echo "shadow entry: absent"
+                fi
+                id builder
+                stat -c '%A %U:%G %n' /etc/passwd /etc/shadow /usr/sbin/unix_chkpwd
+                getcap /usr/sbin/unix_chkpwd 2>&1 || echo "getcap: unavailable"
+                grep -E '^Cap(Prm|Eff|Bnd)' /proc/1/status
+                context=unavailable
+                for attr in /proc/1/attr/apparmor/current /proc/1/attr/current; do
+                  value=$(tr -d '\000' <"$attr" 2>/dev/null)
+                  if [ -n "$value" ]; then
+                    context=$value
+                    break
+                  fi
+                done
+                echo "security context: $context"
+                awk '$5 == "/" { print "root mount options:", $6 }' /proc/self/mountinfo
+                if [ -e /sys/fs/selinux/enforce ]; then
+                  echo "selinuxfs: mounted"
+                else
+                  echo "selinuxfs: absent"
+                fi
+                /usr/sbin/unix_chkpwd builder chkexpiry </dev/null
+                echo "unix_chkpwd chkexpiry as root: rc=$?"
+                grep -H -v -e '^#' -e '^$' /usr/lib/pam.d/systemd-user
+                grep -H '^account' /etc/pam.d/system-auth
+          register: admission_fixture_pam
+          changed_when: false
+          failed_when: false
+
+        # The trace names the file operation that fails and its errno, which
+        # separates a denied /etc/shadow from a missing one or a dropped
+        # capability. Only open, exec and credential calls are traced, so the
+        # shadow entry's contents never reach the log.
+        - name: Install strace for the PAM trace
+          ansible.builtin.dnf:
+            name: strace
+            state: present
+          failed_when: false
+
+        - name: Trace the files the PAM account check opens
+          ansible.builtin.command:
+            argv:
+              - sh
+              - -c
+              - |
+                if ! command -v strace >/dev/null; then
+                  echo "strace: unavailable"
+                  exit 0
+                fi
+                trace() {
+                  label=$1
+                  shift
+                  log=$(mktemp)
+                  strace -f -o "$log" \
+                    -e trace=openat,open,execve,setresuid,setuid,capset \
+                    "$@" </dev/null >/dev/null 2>&1
+                  echo "$label: rc=$?"
+                  grep -v -e '\.so' -e 'ENOENT.*locale' "$log"
+                  rm -f "$log"
+                }
+                trace "unix_chkpwd chkexpiry" /usr/sbin/unix_chkpwd builder chkexpiry
+                trace "getent shadow" getent shadow builder
+          register: admission_fixture_trace
+          changed_when: false
+          failed_when: false
+
+        - name: Report the user manager's failure
+          ansible.builtin.fail:
+            msg:
+              failure: "{{ admission_fixture_failure }}"
+              status: "{{ admission_fixture_status.stdout_lines[-40:] }}"
+              journal: "{{ admission_fixture_journal.stdout_lines[-60:] }}"
+              pam: >-
+                {{ (admission_fixture_pam.stdout_lines
+                    + admission_fixture_pam.stderr_lines)[-60:] }}
+              trace: >-
+                {{ (admission_fixture_trace.stdout_lines
+                    + admission_fixture_trace.stderr_lines)[-80:] }}

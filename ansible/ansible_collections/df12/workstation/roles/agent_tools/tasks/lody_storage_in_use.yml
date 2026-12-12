@@ -1,0 +1,66 @@
+---
+# Refuse a Lody migration step while any process still uses a data directory.
+#
+# Included by `lody_storage.yml` with `lody_in_use_path` set, once before the
+# copy and once before the pre-migration copy is deleted. Stopping
+# `lody-daemon.service` does not stop agent sessions running in tmux or SSH
+# session scopes, and those commonly work inside `~/.lody/repos/*/worktrees/*`.
+# A process whose working directory or open file is under the tree keeps writing
+# after the copy; once the data directory is renamed aside, those writes land in
+# the pre-migration copy, and deleting that copy would lose them silently. The
+# post-copy comparison only sees writes made before it runs, so the only safe
+# answer is to refuse while anything is still there.
+#
+# Read-only: it reads `/proc/<pid>/cwd` and `/proc/<pid>/fd/*` targets, so it
+# must run as root to see every user's processes. It never signals a process.
+
+# One interpreter walks `/proc` and reads every link itself. A shell loop that
+# forked `readlink` per descriptor took minutes on a busy host with a thousand
+# agent processes; this takes a fraction of a second.
+- name: List processes that still use {{ lody_in_use_path }}
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import os
+        import sys
+
+        # The /proc links below are kernel-canonical, but this path comes from
+        # the inventory. Resolve it, or a symlinked home such as /home ->
+        # /var/home would match nothing and the guard would let the migration
+        # delete the copy out from under a live writer.
+        root = os.path.realpath(sys.argv[1]).rstrip("/") or "/"
+        found = set()
+        for entry in os.scandir("/proc"):
+            if not entry.name.isdigit():
+                continue
+            base = f"/proc/{entry.name}"
+            try:
+                links = [f"{base}/fd/{fd}" for fd in os.listdir(f"{base}/fd")]
+            except OSError:
+                links = []
+            for link in (f"{base}/cwd", *links):
+                try:
+                    target = os.readlink(link)
+                except OSError:
+                    continue
+                if target == root or target.startswith(root + "/"):
+                    found.add(int(entry.name))
+                    break
+        print("\n".join(map(str, sorted(found))))
+      - "{{ lody_in_use_path }}"
+  register: agent_tools_lody_in_use
+  changed_when: false
+
+- name: Refuse to continue while processes use {{ lody_in_use_path }}
+  ansible.builtin.fail:
+    msg: >-
+      [lody-storage-in-use] Processes
+      {{ agent_tools_lody_in_use.stdout_lines | join(', ') }} still use
+      {{ lody_in_use_path }}. Anything they write after the copy would be lost
+      when the pre-migration copy is removed. End those agent sessions
+      (inspect each with `tr '\0' ' ' < /proc/<pid>/cmdline`), then converge
+      again. See docs/migration-issue-331-codegraph-dedicated-user.md.
+  when: agent_tools_lody_in_use.stdout_lines | length > 0

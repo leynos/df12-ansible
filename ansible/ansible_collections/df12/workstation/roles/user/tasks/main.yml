@@ -1,0 +1,60 @@
+---
+# A dry run cannot create the groups earlier plays would create, and the `user`
+# module refuses a missing group even in check mode. Reading the group database
+# lets check mode model only the memberships it can.
+- name: Read the existing groups for a dry run
+  ansible.builtin.getent:
+    database: group
+  when: ansible_check_mode
+
+- name: Create owner user
+  ansible.builtin.user:
+    name: "{{ user_name }}"
+    state: present
+    shell: /bin/bash
+    create_home: true
+    home: "{{ user_home }}"
+    # mock refuses to build for users outside its group. The packages role
+    # runs before this one in site.yml, so the group already exists, as does
+    # `lody`, which the identities play creates first. append keeps any group
+    # membership the host already had.
+    groups: >-
+      {{ user_supplementary_groups
+         if not ansible_check_mode
+         else user_supplementary_groups
+              | select('in', ansible_facts.getent_group | default({}))
+              | list }}
+    append: true
+
+- name: Ensure SSH directories exist
+  ansible.builtin.file:
+    path: "{{ item.home }}/.ssh"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.group }}"
+    mode: '0700'
+  loop:
+    - name: root
+      group: root
+      home: /root
+    - name: "{{ user_name }}"
+      group: "{{ user_name }}"
+      home: "{{ user_home }}"
+
+- name: Add authorized keys for root and owner user
+  ansible.builtin.lineinfile:
+    path: "{{ item.0.home }}/.ssh/authorized_keys"
+    create: true
+    owner: "{{ item.0.name }}"
+    group: "{{ item.0.group }}"
+    mode: '0600'
+    line: "{{ item.1 }}"
+  loop: "{{ user_key_targets | product(user_authorized_keys) }}"
+  vars:
+    user_key_targets:
+      - name: root
+        group: root
+        home: /root
+      - name: "{{ user_name }}"
+        group: "{{ user_name }}"
+        home: "{{ user_home }}"

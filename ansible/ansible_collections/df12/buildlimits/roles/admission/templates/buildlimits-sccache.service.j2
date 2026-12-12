@@ -1,0 +1,30 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Managed sccache server for admitted compilations
+Documentation={{ admission_package_repository }}/blob/{{ admission_package_rev }}/docs/users-guide.md
+
+After=buildlimits-supervisor.service
+# The supervisor's restart barrier. While it exists the cache must not start,
+# because the supervisor stops the cache exactly when it must prove that
+# detached work can no longer start, and removes the barrier (then starts the
+# cache) only after that proof.
+ConditionPathExists=!%t/buildlimits/cache-recovery
+
+[Service]
+Slice=buildlimits.slice
+# Only admitted compiler groups are told about this socket. The server runs
+# in the foreground so that its cache-miss compilations stay in this unit.
+Environment=SCCACHE_SERVER_UDS=%t/buildlimits/sccache.sock
+Environment=SCCACHE_NO_DAEMON=1
+Environment=SCCACHE_START_SERVER=1
+Environment=SCCACHE_IDLE_TIMEOUT=0
+Environment=SCCACHE_DIR={{ admission_sccache_dir }}
+Environment=SCCACHE_CACHE_SIZE={{ admission_sccache_cache_size }}
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/buildlimits
+ExecStartPre=/usr/bin/rm -f %t/buildlimits/sccache.sock
+ExecStart={{ admission_sccache }}
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

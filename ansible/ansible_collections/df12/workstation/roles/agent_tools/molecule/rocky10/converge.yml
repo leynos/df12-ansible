@@ -1,0 +1,202 @@
+---
+- name: Converge agent_tools role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    agent_tools_user: root
+    agent_tools_clone_remote_repos: false
+    agent_tools_agent_instructions_src: "{{ playbook_dir }}/files/agent-instructions.md"
+    agent_tools_skill_repositories:
+      - url: "file://{{ ansible_env.HOME }}/git/agent-helper-scripts"
+        version: main
+      - url: "file://{{ ansible_env.HOME }}/git/git-donkey"
+        version: main
+      - url: "file://{{ ansible_env.HOME }}/git/rust-skill"
+        version: main
+      - url: "file://{{ ansible_env.HOME }}/git/python-skill"
+        version: main
+      - url: "file://{{ ansible_env.HOME }}/git/df12-documentation-skills"
+        version: main
+      - url: "file://{{ ansible_env.HOME }}/git/agent-browser"
+        version: v0.34.0
+        include:
+          - agent-browser
+        refresh: missing
+    agent_tools_deepseek_skill_repositories:
+      - url: "file://{{ ansible_env.HOME }}/git/agent-browser"
+        version: v0.34.0
+        include:
+          - agent-browser
+        refresh: missing
+    agent_tools_skill_cache_max_age: 300
+    agent_tools_skill_conflict: adopt
+    # This fixture disables remote clones after prepare builds the local Git
+    # sources. Networked context_pack installation, Goose models, and unrelated
+    # Lody features stay disabled for this self-contained scenario.
+    agent_tools_run_runtime_config: true
+    agent_tools_install_context_pack: false
+    agent_tools_manage_codegraph_daemon: false
+    agent_tools_use_codegraph_daemon: true
+    agent_tools_configure_codex_features: false
+    agent_tools_goose_models_enabled: false
+    agent_tools_configure_factory_droid_runtime: true
+    agent_tools_install_droid: true
+    agent_tools_enable_droid_server: false
+    agent_tools_enable_lody: false
+    agent_tools_deepseek_api_key: test-deepseek-token
+    agent_tools_firecrawl_api_key: test-firecrawl-token
+    fake_bun_log_dir: /tmp/fake-bun-log
+    deepseek_tui_manage_python_dependencies: true
+    deepseek_tui_python_pip_extra_args: --break-system-packages
+    deepseek_tui_skills:
+      - name: agent-helper-skill
+        description: Test helper for agent-tools Molecule coverage.
+      - name: nextest
+        description: Test skill for agent-tools Molecule coverage.
+      - name: vidai-mock
+        description: Test skill for agent-tools Molecule coverage.
+      - name: git-donkey-worktrees
+        description: Test skill for agent-tools Molecule coverage.
+      - name: rust-skill
+        description: Test skill for agent-tools Molecule coverage.
+      - name: python-skill
+        description: Test skill for agent-tools Molecule coverage.
+      - name: df12-documentation-skill
+        description: Test documentation skill for agent-tools Molecule coverage.
+
+  environment:
+    BUN_FAKE_LOG: "{{ fake_bun_log_dir }}/bun-commands.jsonl"
+
+  pre_tasks:
+    - name: Ensure fake Bun directory exists
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.bun/bin"
+        state: directory
+        mode: '0755'
+
+    - name: Remove previous fake Bun command log
+      ansible.builtin.file:
+        path: "{{ fake_bun_log_dir }}"
+        state: absent
+      changed_when: false
+
+    - name: Install fake Bun executable
+      ansible.builtin.copy:
+        dest: "{{ ansible_env.HOME }}/.bun/bin/bun"
+        mode: '0755'
+        content: |
+          #!/usr/bin/env python3
+          """Fake Bun executable for Molecule."""
+          import fcntl
+          import json
+          import os
+          import pathlib
+          import stat
+          import sys
+
+
+          EXPECTED = "deepseek-tui"
+          GLOBAL_DIR_ENV = "BUN_INSTALL_GLOBAL_DIR"
+          BIN_DIR_ENV = "BUN_INSTALL_BIN"
+
+
+          def _append_log(argv: list[str]) -> None:
+              log_path = pathlib.Path(os.environ["BUN_FAKE_LOG"])
+              log_path.parent.mkdir(parents=True, exist_ok=True)
+              entry = {
+                  "argv": argv,
+                  "BUN_INSTALL_GLOBAL_DIR": os.environ.get(GLOBAL_DIR_ENV),
+                  "BUN_INSTALL_BIN": os.environ.get(BIN_DIR_ENV),
+                  "PATH": os.environ.get("PATH"),
+              }
+              with log_path.open("a", encoding="utf-8") as handle:
+                  fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                  try:
+                      handle.write(json.dumps(entry, sort_keys=True) + "\n")
+                  finally:
+                      fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+          def _write_executable(path: pathlib.Path) -> None:
+              path.parent.mkdir(parents=True, exist_ok=True)
+              with path.open("w", encoding="utf-8") as handle:
+                  fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                  try:
+                      handle.write("#!/usr/bin/env sh\nexit 0\n")
+                  finally:
+                      fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+              path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+          def _install_package(argv: list[str]) -> int:
+              if len(argv) != 3 or argv[:2] != ["install", "-g"] or argv[2] != EXPECTED:
+                  print(f"unsupported fake bun install invocation: {argv}", file=sys.stderr)
+                  return 2
+
+              global_dir = pathlib.Path(os.environ[GLOBAL_DIR_ENV])
+              global_bin_dir = pathlib.Path(os.environ[BIN_DIR_ENV])
+              package_json = global_dir / "node_modules" / "deepseek-tui" / "package.json"
+              package_json.parent.mkdir(parents=True, exist_ok=True)
+              package_data = {
+                  "name": "deepseek-tui",
+                  "version": "0.8.24",
+                  "bin": {
+                      "deepseek": "bin/deepseek.js",
+                      "deepseek-tui": "bin/deepseek-tui.js",
+                  },
+              }
+              with package_json.open("w", encoding="utf-8") as handle:
+                  fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                  try:
+                      handle.write(json.dumps(package_data, indent=2, sort_keys=True) + "\n")
+                  finally:
+                      fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+              _write_executable(global_bin_dir / "deepseek")
+              _write_executable(global_bin_dir / "deepseek-tui")
+              return 0
+
+
+          def _trust_package() -> int:
+              global_dir = pathlib.Path(os.environ[GLOBAL_DIR_ENV])
+              package_json = global_dir / "package.json"
+              package_json.parent.mkdir(parents=True, exist_ok=True)
+              trust_data = {"trustedDependencies": ["deepseek-tui"]}
+              with package_json.open("w", encoding="utf-8") as handle:
+                  fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                  try:
+                      handle.write(json.dumps(trust_data, indent=2, sort_keys=True) + "\n")
+                  finally:
+                      fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+              return 0
+
+
+          def main() -> int:
+              argv = sys.argv[1:]
+              if "BUN_FAKE_LOG" not in os.environ:
+                  print("missing required env var BUN_FAKE_LOG", file=sys.stderr)
+                  return 2
+              if argv[:2] == ["install", "-g"] and (GLOBAL_DIR_ENV not in os.environ or BIN_DIR_ENV not in os.environ):
+                  print("missing Bun install env", file=sys.stderr)
+                  return 2
+              if argv == ["pm", "trust", "deepseek-tui"] and GLOBAL_DIR_ENV not in os.environ:
+                  print("missing BUN_INSTALL_GLOBAL_DIR", file=sys.stderr)
+                  return 2
+
+              _append_log(argv)
+              if argv[:2] == ["install", "-g"]:
+                  return _install_package(argv)
+              if argv == ["pm", "trust", "deepseek-tui"]:
+                  return _trust_package()
+              print(f"unsupported fake bun invocation: {argv}", file=sys.stderr)
+              return 2
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    - role: df12.agent_configs.deepseek_tui

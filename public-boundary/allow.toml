@@ -1,0 +1,9 @@
+# Narrow exceptions to denylist.txt, in the style of ambrleaks.toml.
+# Each [[allow]] excuses one class on the paths one pattern covers, and needs a
+# reason. Never baseline findings here: a finding is work to do, not an exception.
+# Entries are for text that is permanently legitimate.
+
+[[allow]]
+path = "docs/users-guide.md"
+class = "ssh-remote"
+reason = "The GitHub client section documents the scp-style remote with the placeholders OWNER/REPO that the managed agent instructions require; it names no account."

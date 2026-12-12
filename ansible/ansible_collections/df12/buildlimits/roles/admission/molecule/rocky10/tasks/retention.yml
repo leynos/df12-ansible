@@ -1,0 +1,372 @@
+---
+# Scaled retention and migration evidence. The archive command runs against
+# stores written in the package's documented on-disk format, so age and byte
+# eviction are exercised without a 30-day wait or a 15 GB fixture. The seeded
+# legacy store is the one prepare.yml created before the first converge.
+#
+# The timer is stopped for the duration of the migration read: a firing could
+# move sealed history into the archive this check does not decode. The repeat
+# role run at the end starts it again.
+- name: Stop the archive timer before reading retained history
+  ansible.builtin.systemd_service:
+    name: buildlimits-outcome-archive.timer
+    state: stopped
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Stop any running archive command before reading retained history
+  ansible.builtin.systemd_service:
+    name: buildlimits-outcome-archive.service
+    state: stopped
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Read the seeded migration manifest
+  ansible.builtin.slurp:
+    src: "{{ ansible_env.HOME }}/.local/state/buildlimits/migration-fixture.json"
+  register: admission_verify_migration_manifest_raw
+
+- name: Parse the seeded migration manifest
+  ansible.builtin.set_fact:
+    admission_verify_migration:
+      "{{ admission_verify_migration_manifest_raw.content | b64decode | from_json }}"
+  changed_when: false
+
+- name: Read the retained state and record files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ ansible_env.HOME }}/.local/state/buildlimits"
+    - "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.salt"
+    - "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.jsonl"
+  register: admission_verify_private_state
+
+- name: Require private owner-only state and record files
+  ansible.builtin.assert:
+    that:
+      - admission_verify_private_state.results[0].stat.mode == '0700'
+      - admission_verify_private_state.results[1].stat.mode == '0600'
+      - admission_verify_private_state.results[2].stat.mode == '0600'
+      - admission_verify_private_state.results | map(attribute='stat.pw_name')
+        | unique | list == ['builder']
+    fail_msg: >-
+      retained state is not private owner state:
+      {{ admission_verify_private_state.results | map(attribute='stat') | list }}
+
+- name: Read the retained store salt
+  ansible.builtin.slurp:
+    src: "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.salt"
+  register: admission_verify_migration_salt
+
+- name: Require the rollout to preserve the existing salt
+  ansible.builtin.assert:
+    that:
+      - admission_verify_migration_salt.content == admission_verify_migration.salt_b64
+    fail_msg: "the rollout changed the retained salt"
+
+# A segmented rollout may seal the seeded active file, so the record domain
+# and rows must be found in the active file or a sealed segment, never only in
+# the active file. The data files are decoded rather than grepped: metadata
+# sidecars repeat the first and last timestamps, so a recursive text search
+# would accept a sidecar as a retained row.
+- name: Find the sealed retained record files
+  ansible.builtin.find:
+    paths:
+      - "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.sealed"
+    patterns: ["*.jsonl"]
+    file_type: file
+  register: admission_verify_sealed_records
+  changed_when: false
+
+- name: Read the active and sealed retained record files
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: >-
+    {{ [ansible_env.HOME ~ '/.local/state/buildlimits/cache-outcomes.jsonl']
+       + (admission_verify_sealed_records.files
+          | map(attribute='path') | list) }}
+  register: admission_verify_record_documents
+
+# A firing that raced the timer stop may have compressed sealed history, so the
+# archive members are decoded too. Each is one XZ stream of JSON Lines rows.
+- name: Find the compressed retained archive members
+  ansible.builtin.find:
+    paths:
+      - "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.archive"
+    patterns: ["*.jsonl.xz"]
+    file_type: file
+  register: admission_verify_archive_members
+  changed_when: false
+
+- name: Read the compressed retained archive members
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - >-
+        import lzma,pathlib,sys;
+        sys.stdout.write(
+        lzma.decompress(pathlib.Path(sys.argv[1]).read_bytes()).decode())
+      - "{{ item.path }}"
+  loop: "{{ admission_verify_archive_members.files }}"
+  register: admission_verify_archive_documents
+  changed_when: false
+
+- name: Decode the retained record documents
+  ansible.builtin.set_fact:
+    admission_verify_records: >-
+      {{ (admission_verify_record_documents.results
+          | map(attribute='content') | map('b64decode') | list
+          + (admission_verify_archive_documents.results
+             | map(attribute='stdout') | list))
+         | map('regex_findall', '(?m)^.+$') | flatten
+         | map('from_json') | list }}
+  changed_when: false
+
+- name: Require every seeded row and the record domain in decoded history
+  vars:
+    observations: >-
+      {{ admission_verify_records | selectattr('kind', 'defined')
+         | map(attribute='observed_at') | list }}
+    salts: >-
+      {{ admission_verify_records | selectattr('format', 'defined')
+         | map(attribute='salt_id') | list }}
+  ansible.builtin.assert:
+    that:
+      - admission_verify_migration.salt_id in salts
+      - >-
+        admission_verify_migration.row_markers | difference(observations)
+        | length == 0
+      - >-
+        admission_verify_migration.row_documents
+        | select('in', admission_verify_records) | list | length
+        == admission_verify_migration.row_documents | length
+    fail_msg: >-
+      the rollout lost seeded retained history: expected the record domain
+      {{ admission_verify_migration.salt_id }} and rows
+      {{ admission_verify_migration.row_markers | join(', ') }}; decoded
+      {{ observations | length }} row(s) and salts {{ salts }}.
+
+- name: Inspect the retained outcome history
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_verify_bin }}/build-limits-outcome-archive"
+      - inspect
+      - --config
+      - "{{ ansible_env.HOME }}/.config/buildlimits/supervisor.toml"
+      - --store
+      - "{{ ansible_env.HOME }}/.local/state/buildlimits/cache-outcomes.jsonl"
+      - --json
+  register: admission_verify_retained_inspection
+  changed_when: false
+
+- name: Require the retained history report to match the configured policy
+  vars:
+    report: "{{ admission_verify_retained_inspection.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - report.status == 'ok'
+      - report.limits.max_age_days == 30
+      - report.limits.max_bytes == 15000000000
+      - report.limits.max_records is none
+      - report.limits.segmented is sameas true
+      - report.retained_records | int >= admission_verify_migration.records | int
+      - report.retained_logical_bytes | int >= admission_verify_migration.store_bytes | int
+      - report.observed_from is not none
+      - report.observed_until is not none
+      - report.unmeasured_entries == 0
+      - report.failures | length == 0
+      - report.gaps | length == 0
+      - report.missing_sidecars | length == 0
+      - report.corrupt_sidecars | length == 0
+    fail_msg: >-
+      retained history report did not match the seeded store and policy:
+      {{ report }}
+
+- name: Build the scaled retention fixtures
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - /usr/local/lib/buildlimits-fixture/outcome_retention_fixtures.py
+      - fixtures
+      - "{{ ansible_env.HOME }}/.local/state/buildlimits-retention-fixture"
+  register: admission_verify_retention_fixtures_raw
+  changed_when: false
+
+- name: Parse the scaled retention fixtures
+  ansible.builtin.set_fact:
+    admission_verify_retention_fixtures:
+      "{{ admission_verify_retention_fixtures_raw.stdout | from_json }}"
+  changed_when: false
+
+- name: Run age eviction against the scaled fixture
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_verify_bin }}/build-limits-outcome-archive"
+      - run
+      - --config
+      - "{{ admission_verify_retention_fixtures.age.config }}"
+      - --store
+      - "{{ admission_verify_retention_fixtures.age.store }}"
+      - --json
+  register: admission_verify_age_run
+  changed_when: true
+
+- name: Require age eviction to delete the expired sequence and keep the newer one
+  vars:
+    report: "{{ admission_verify_age_run.stdout | from_json }}"
+    fixture: "{{ admission_verify_retention_fixtures.age }}"
+  ansible.builtin.assert:
+    that:
+      - report.status == 'ok'
+      - report.retained_records == fixture.expected_records
+      - report.evictions.age | int >= 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_expired_sequence)
+        | selectattr('action', 'equalto', 'deleted') | list | length == 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_kept_sequence)
+        | selectattr('action', 'equalto', 'archived') | list | length == 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_kept_sequence)
+        | map(attribute='action') | select('in', ['deleted', 'trimmed'])
+        | list | length == 0
+      - report.failures | length == 0
+      - report.gaps | length == 0
+    fail_msg: "age eviction report: {{ report }}"
+
+- name: Run byte eviction against the scaled fixture
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_verify_bin }}/build-limits-outcome-archive"
+      - run
+      - --config
+      - "{{ admission_verify_retention_fixtures.bytes.config }}"
+      - --store
+      - "{{ admission_verify_retention_fixtures.bytes.store }}"
+      - --json
+  register: admission_verify_byte_run
+  changed_when: true
+
+- name: Require the byte budget to evict the oldest sequence only
+  vars:
+    report: "{{ admission_verify_byte_run.stdout | from_json }}"
+    fixture: "{{ admission_verify_retention_fixtures.bytes }}"
+  ansible.builtin.assert:
+    that:
+      - report.status == 'ok'
+      - report.retained_logical_bytes | int <= fixture.budget_bytes | int
+      - report.evictions.bytes | int >= 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_removed_sequence)
+        | map(attribute='action') | select('in', ['deleted', 'trimmed'])
+        | list | length == 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_kept_sequence)
+        | selectattr('action', 'equalto', 'archived') | list | length == 1
+      - >-
+        report.actions | selectattr('sequence', 'equalto', fixture.expected_kept_sequence)
+        | map(attribute='action') | select('in', ['deleted', 'trimmed'])
+        | list | length == 0
+      - report.failures | length == 0
+      - report.gaps | length == 0
+    fail_msg: "byte eviction report: {{ report }}"
+
+- name: Run retention over history beyond the legacy row and byte bounds
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_verify_bin }}/build-limits-outcome-archive"
+      - run
+      - --config
+      - "{{ admission_verify_retention_fixtures.large.config }}"
+      - --store
+      - "{{ admission_verify_retention_fixtures.large.store }}"
+      - --json
+  register: admission_verify_large_run
+  changed_when: true
+
+- name: Require the scaled policy to retain beyond 10,000 rows and 12 MiB
+  vars:
+    report: "{{ admission_verify_large_run.stdout | from_json }}"
+    fixture: "{{ admission_verify_retention_fixtures.large }}"
+  ansible.builtin.assert:
+    that:
+      - report.status == 'ok'
+      - report.retained_records | int == fixture.expected_records | int
+      - report.retained_records | int > 10000
+      - report.retained_logical_bytes | int >= fixture.minimum_logical_bytes | int
+      - report.unmeasured_entries == 0
+      - report.failures | length == 0
+      - report.gaps | length == 0
+      - report.actions | selectattr('action', 'equalto', 'archived') | list | length == 2
+    fail_msg: "large-history report: {{ report }}"
+
+- name: Read the supervisor main process before reapplying the policy
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-supervisor.service
+      - --property=MainPID
+      - --value
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_repeat_pid_before
+  changed_when: false
+
+- name: Reapply the archive-enabled policy to prove idempotence
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+  vars:
+    admission_device: /run/guild-fifo
+    admission_nofile_limit: 65536
+    admission_slots: 2
+    admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+    admission_cache_outcomes: record
+    admission_cache_outcomes_max_age_days: 30
+    admission_cache_outcomes_max_bytes: 15000000000
+    admission_cache_outcomes_max_records: 0
+    admission_cache_outcomes_archive_enabled: true
+
+- name: Read the supervisor main process after reapplying the policy
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-supervisor.service
+      - --property=MainPID
+      - --value
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_repeat_pid_after
+  changed_when: false
+
+- name: Read the archive timer state after reapplying the policy
+  ansible.builtin.command:
+    argv: [systemctl, --user, "{{ item }}", buildlimits-outcome-archive.timer]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  loop:
+    - is-active
+    - is-enabled
+  register: admission_verify_repeat_timer
+  changed_when: false
+  failed_when: false
+
+- name: Require the repeat to keep the same supervisor and active timer
+  ansible.builtin.assert:
+    that:
+      - admission_verify_repeat_pid_before.stdout == admission_verify_repeat_pid_after.stdout
+      - admission_verify_repeat_pid_after.stdout not in ['', '0']
+      - admission_verify_repeat_timer.results[0].stdout == 'active'
+      - admission_verify_repeat_timer.results[1].stdout == 'enabled'
+    fail_msg: >-
+      a repeat run restarted the supervisor or left the archive timer inactive:
+      pid before={{ admission_verify_repeat_pid_before.stdout }},
+      pid after={{ admission_verify_repeat_pid_after.stdout }},
+      timer active={{ admission_verify_repeat_timer.results[0].stdout | default('') }},
+      enabled={{ admission_verify_repeat_timer.results[1].stdout | default('') }}

@@ -1,0 +1,50 @@
+---
+# Remove legacy activation first: it only narrows enrolment. Then register the
+# driver before enrolling any path, so no merge ever selects a driver that Git
+# cannot find (ADR 011).
+- name: Remove legacy global Weave activation
+  ansible.builtin.import_tasks: legacy.yml
+
+- name: Configure base-aware Git conflict style
+  community.general.git_config:
+    name: merge.conflictStyle
+    value: zdiff3
+    scope: global
+
+- name: Configure weave merge driver name
+  community.general.git_config:
+    name: merge.weave.name
+    value: "Entity-level semantic merge (user-wide enrolment)"
+    scope: global
+
+- name: Configure weave merge driver command
+  # The canonical absolute path stops a PATH-shadowing binary intercepting
+  # enrolled merges; events go to stderr, not new working-tree files.
+  community.general.git_config:
+    name: merge.weave.driver
+    value: >-
+      WEAVE_EVENT=1 {{ weave_driver_path | quote }} %O %A %B %L %P
+    scope: global
+
+- name: Inspect the registered Weave driver executable
+  ansible.builtin.stat:
+    path: "{{ weave_driver_path }}"
+  register: weave_driver_stat
+
+- name: Assert the Weave driver is installed before enrolment
+  # Enrolment routes every matching merge through this executable. Enrolling
+  # without it would turn each such merge into a driver failure, so the
+  # installation (``rust_crates``) must converge first.
+  ansible.builtin.assert:
+    that:
+      - weave_driver_stat.stat.exists
+      - weave_driver_stat.stat.executable
+    fail_msg: >-
+      {{ weave_driver_path }} is missing or not executable. Install the pinned
+      Weave tools (the rust_crates role) before enrolling file types
+      user-wide.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Enrol reviewed file types in Weave through global attributes
+  ansible.builtin.import_tasks: attributes.yml

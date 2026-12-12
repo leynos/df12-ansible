@@ -1,0 +1,12 @@
+namespace: dev_env_rocky_tests
+name: role_harness
+version: 0.1.0
+readme: README.md
+authors:
+  - Example Author
+description: Fixture collection used by the role-test harness; not for production use.
+license:
+  - MIT
+tags:
+  - testing
+  - harness

@@ -1,0 +1,18 @@
+---
+- name: Converge rust_crates
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+    - env
+
+  environment:
+    CARGO_FAKE_LOG: /tmp/fake-cargo/commands.jsonl
+    CARGO_FAKE_STATE: /tmp/fake-cargo/state.json
+    CARGO_FAKE_WEAVE: /tmp/fake-cargo/fake-weave.py
+
+  vars:
+    rust_crates_pg_embed_release_base: file:///tmp/pg-embed-release
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

@@ -1,0 +1,9 @@
+---
+- name: Install Go packages
+  ansible.builtin.command:
+    cmd: "go install {{ item.package }}@latest"
+  args:
+    creates: "{{ ansible_env.HOME }}/go/bin/{{ item.binary }}"
+  environment:
+    GOPATH: "{{ ansible_env.HOME }}/go"
+  loop: "{{ go_packages_commands }}"

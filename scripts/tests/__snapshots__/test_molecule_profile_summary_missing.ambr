@@ -1,0 +1,24 @@
+# serializer version: 1
+# name: test_a_scenario_whose_actions_timed_no_task_is_not_a_zero
+  '''
+  ### Molecule scenario timings
+  
+  Scenario durations overlap under the worker bound, so this total is the sum of the work the gate scheduled: it is neither wall-clock nor billed time.
+  
+  The run duration is what the scheduler held the gate for, including scenario discovery, admission and cleanup. It is larger than the scenario work it contains.
+  
+  - Scenarios: 1
+  - Run duration: 305.7s
+  - Scheduled scenario work: 240.0s
+  - Measured task time: unavailable
+  
+  | Scenario | Outcome | Process | Task time | Unattributed | Missing |
+  | --- | --- | --- | --- | --- | --- |
+  | `molecule-scenario-demo-rocky10` | failure | 240.0s | unavailable | unavailable | task timings |
+  
+  #### Limitations
+  
+  - No action in these scenarios produced a task, so their task time is unmeasured rather than zero -- either every action was Molecule's own bookkeeping or the playbook output did not survive: molecule-scenario-demo-rocky10.
+  
+  '''
+# ---

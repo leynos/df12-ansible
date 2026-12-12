@@ -1,0 +1,203 @@
+---
+- name: Ensure goose configuration directory exists
+  ansible.builtin.file:
+    path: "{{ goose_config_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Ensure goose recipes directory exists
+  ansible.builtin.file:
+    path: "{{ goose_recipes_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Ensure goose plugins directory exists
+  ansible.builtin.file:
+    path: "{{ goose_plugins_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Ensure goose skills directory exists
+  ansible.builtin.file:
+    path: "{{ goose_skills_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Ensure local command directory exists
+  ansible.builtin.file:
+    path: "{{ goose_local_bin_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Manage goose module Python dependencies
+  when: goose_manage_python_dependencies | bool
+  block:
+    - name: Ensure goose module Python dependencies are available
+      become: "{{ goose_python_dependencies_become | bool }}"
+      become_user: "{{ goose_python_dependencies_become_user }}"
+      ansible.builtin.package:
+        name: "{{ goose_python_system_packages }}"
+        state: present
+      register: goose_python_dependencies_install
+  always:
+    - name: Log goose module Python dependency status
+      df12.agent_configs.log_operation:
+        operation: install_python_dependencies
+        action: package
+        fields:
+          changed: "{{ goose_python_dependencies_install.changed | default(false) }}"
+          desired_packages: "{{ goose_python_system_packages }}"
+          failed: "{{ goose_python_dependencies_install.failed | default(false) }}"
+          message: "{{ goose_python_dependencies_install.msg | default('') }}"
+          status: >-
+            {{ 'failed' if (goose_python_dependencies_install.failed |
+            default(false)) else 'installed' }}
+
+    - name: Report goose module Python dependency status
+      ansible.builtin.debug:
+        msg:
+          attempted: true
+          changed: "{{ goose_python_dependencies_install.changed | default(false) }}"
+          desired_packages: "{{ goose_python_system_packages }}"
+          expected_behaviour: >-
+            Install system Python packages required by goose modules before
+            module execution.
+          failed: "{{ goose_python_dependencies_install.failed | default(false) }}"
+          message: "{{ goose_python_dependencies_install.msg | default('') }}"
+          recovery_guidance: >-
+            Check package manager availability, network access, repository
+            configuration, and privileges for become_user root.
+          status: >-
+            {{ 'failed' if (goose_python_dependencies_install.failed |
+            default(false)) else 'installed' }}
+
+- name: Install goose CLI
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      curl --retry 3 --connect-timeout 10 -fsSL '{{ goose_install_url }}'
+      | CONFIGURE=false bash
+    executable: /bin/bash
+  args:
+    creates: "{{ goose_bin_path }}"
+  environment:
+    GOOSE_BIN_DIR: "{{ goose_local_bin_dir }}"
+  register: goose_install_result
+  when: goose_install | bool
+
+- name: Configure goose extensions
+  df12.agent_configs.goose_extension:
+    path: "{{ item.path | default(goose_config_path) }}"
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    type: "{{ item.type | default(omit) }}"
+    cmd: "{{ item.cmd | default(omit) }}"
+    args: "{{ item.args | default(omit) }}"
+    envs: "{{ item.envs | default(omit) }}"
+    env_keys: "{{ item.env_keys | default(omit) }}"
+    uri: "{{ item.uri | default(omit) }}"
+    headers: "{{ item.headers | default(omit) }}"
+    enabled: "{{ item.enabled | default(omit) }}"
+    bundled: "{{ item.bundled | default(omit) }}"
+    description: "{{ item.description | default(omit) }}"
+    timeout: "{{ item.timeout | default(omit) }}"
+    available_tools: "{{ item.available_tools | default(omit) }}"
+    extra: "{{ item.extra | default(omit) }}"
+  loop: "{{ goose_extensions }}"
+  throttle: 1
+  no_log: "{{ item.no_log | default(true) | bool }}"
+
+- name: Configure goose hints
+  df12.agent_configs.goose_hints:
+    path: "{{ goose_hints_path }}"
+    content: "{{ goose_hints_content }}"
+    marker: "{{ goose_hints_marker }}"
+    state: present
+  when: goose_manage_hints | bool
+
+- name: Configure goose plugins
+  df12.agent_configs.goose_plugin:
+    path: "{{ item.path | default(omit) }}"
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    version: "{{ item.version | default(omit) }}"
+    description: "{{ item.description | default(omit) }}"
+    hooks: "{{ item.hooks | default(omit) }}"
+    manifest_extra: "{{ item.manifest_extra | default(omit) }}"
+  loop: "{{ goose_plugins }}"
+  no_log: "{{ item.no_log | default(true) | bool }}"
+
+- name: Configure goose recipes
+  df12.agent_configs.goose_recipe:
+    path: "{{ item.path | default(omit) }}"
+    name: "{{ item.name }}"
+    id: "{{ item.id | default(omit) }}"
+    slug: "{{ item.slug | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    version: "{{ item.version | default(omit) }}"
+    title: "{{ item.title | default(omit) }}"
+    description: "{{ item.description | default(omit) }}"
+    instructions: "{{ item.instructions | default(omit) }}"
+    activities: "{{ item.activities | default(omit) }}"
+    extensions: "{{ item.extensions | default(omit) }}"
+    parameters: "{{ item.parameters | default(omit) }}"
+    prompt: "{{ item.prompt | default(omit) }}"
+    settings: "{{ item.settings | default(omit) }}"
+    extra: "{{ item.extra | default(omit) }}"
+  loop: "{{ goose_recipes }}"
+  no_log: "{{ item.no_log | default(true) | bool }}"
+
+- name: Configure goose skills
+  df12.agent_configs.goose_skill:
+    path: "{{ item.path | default(omit) }}"
+    name: "{{ item.name }}"
+    slug: "{{ item.slug | default(omit) }}"
+    scope: "{{ item.scope | default('user') }}"
+    project_dir: "{{ item.project_dir | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+    description: "{{ item.description | default(omit) }}"
+    body: "{{ item.body | default('') }}"
+    metadata: "{{ item.metadata | default(omit) }}"
+    extra_files: "{{ item.extra_files | default(omit) }}"
+  loop: "{{ goose_skills }}"
+  no_log: true
+
+# Register language-model providers as goose custom-provider JSON documents.
+# Each provider is written to its own file under
+# ~/.config/goose/custom_providers/; API keys are referenced by api_key_env and
+# delivered separately through goose_secret below.
+- name: Configure goose custom providers
+  df12.agent_configs.goose_custom_provider:
+    path: "{{ item.path | default(omit) }}"
+    scope: "{{ item.scope | default('user') }}"
+    project_dir: "{{ item.project_dir | default(omit) }}"
+    name: "{{ item.name }}"
+    state: "{{ item.state | default('present') }}"
+    engine: "{{ item.engine | default(omit) }}"
+    display_name: "{{ item.display_name | default(omit) }}"
+    description: "{{ item.description | default(omit) }}"
+    api_key_env: "{{ item.api_key_env | default(omit) }}"
+    base_url: "{{ item.base_url | default(omit) }}"
+    models: "{{ item.models | default(omit) }}"
+    headers: "{{ item.headers | default(omit) }}"
+    supports_streaming: "{{ item.supports_streaming | default(omit) }}"
+    requires_auth: "{{ item.requires_auth | default(omit) }}"
+    extra: "{{ item.extra | default(omit) }}"
+  loop: "{{ goose_custom_providers }}"
+  no_log: "{{ item.no_log | default(true) | bool }}"
+
+# Upsert provider API keys into the shared secrets.yaml. Each entry performs a
+# read-modify-write on the same file, so iterations are serialised with
+# throttle: 1 and secret-bearing output is suppressed by default.
+- name: Configure goose secrets
+  df12.agent_configs.goose_secret:
+    path: "{{ item.path | default(omit) }}"
+    scope: "{{ item.scope | default('user') }}"
+    project_dir: "{{ item.project_dir | default(omit) }}"
+    name: "{{ item.name }}"
+    value: "{{ item.value | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
+  loop: "{{ goose_secrets }}"
+  throttle: 1
+  no_log: "{{ item.no_log | default(true) | bool }}"

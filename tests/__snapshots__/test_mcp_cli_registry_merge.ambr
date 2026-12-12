@@ -1,0 +1,29 @@
+# serializer version: 1
+# name: test_mcp_cli_merged_registry_json_snapshot
+  '''
+  {
+    "mcpServers": {
+      "codegraph": {
+        "args": [],
+        "command": "{{ mcp_cli_codegraph_launcher_path }}",
+        "env": {
+          "CODEGRAPH_ENGINE": "1"
+        }
+      },
+      "deepwiki": {
+        "url": "https://mcp.deepwiki.com/mcp"
+      },
+      "operator": {
+        "url": "https://operator.example/mcp"
+      }
+    },
+    "operatorSetting": {
+      "enabled": true
+    },
+    "serverAuth": {
+      "token": "<redacted>"
+    }
+  }
+  
+  '''
+# ---

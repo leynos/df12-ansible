@@ -1,0 +1,40 @@
+---
+# Leaves the files the earlier role copied from this repository: the three
+# launchers and the loose modules. The launchers exit 99, so that a run which
+# failed to replace them cannot pass for the pinned tool. The module list is the
+# role's own, which a unit test holds equal to what the earlier role installed.
+- name: Read the role's retirement list
+  ansible.builtin.include_vars:
+    file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/vars/main.yml"
+    name: lody_diagnostics_fx_role_vars
+
+- name: Create the user-local command directory
+  ansible.builtin.file:
+    path: "{{ lody_diagnostics_fx_bin }}"
+    state: directory
+    mode: '0755'
+
+# A link would send the write through to the tool's own script, so the earlier
+# copy is replaced as a file, not written through.
+- name: Remove any launcher before planting a copy
+  ansible.builtin.file:
+    path: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+    state: absent
+  loop: "{{ lody_diagnostics_fx_role_vars.lody_diagnostics_sysdoctor_commands }}"
+
+- name: Plant the copied launchers
+  ansible.builtin.copy:
+    dest: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+    content: |
+      #!/bin/sh
+      echo "legacy copied sysdoctor"
+      exit 99
+    mode: '0755'
+  loop: "{{ lody_diagnostics_fx_role_vars.lody_diagnostics_sysdoctor_commands }}"
+
+- name: Plant the copied modules
+  ansible.builtin.copy:
+    dest: "{{ lody_diagnostics_fx_bin }}/{{ item }}"
+    content: "# copied sysdoctor module\n"
+    mode: '0644'
+  loop: "{{ lody_diagnostics_fx_role_vars.lody_diagnostics_sysdoctor_former_modules }}"

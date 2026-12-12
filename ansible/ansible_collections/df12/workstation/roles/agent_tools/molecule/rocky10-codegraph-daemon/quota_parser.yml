@@ -1,0 +1,174 @@
+---
+# The real `systemd-analyze --system verify` runs only on the disposable
+# platform, against the system scope, so it cannot disturb the owner's user
+# manager. One module invocation carries the whole structured case vector: the
+# module writes one container-owned probe unit per case, runs the parser once
+# per case, returns the evidence and reclaims its directory. Run last, after
+# every live-engine assertion.
+#
+# These cases prove grammar acceptance only: the parser was not asked to drop
+# the directive. The value systemd actually applies to the running engine is
+# asserted from `systemctl show` and the cgroup in `engine_unit.yml`, not here.
+- name: Observe the container systemd parser for the limit grammar
+  vars:
+    # `id` is the case's identity in the module's per-case observations. The
+    # values are parser test data, so the rejected forms are deliberate.
+    agent_tools_quota_parser_cases:
+      - id: invalid-control
+        directives: [{name: CPUQuota, value: 'banana%'}]
+      - id: default
+        directives: [{name: CPUQuota, value: '400%'}]
+      - id: largest-bound
+        directives: [{name: CPUQuota, value: '21474836%'}]
+      - id: first-overflow
+        directives: [{name: CPUQuota, value: '21474837%'}]
+      - id: huge
+        directives: [{name: CPUQuota, value: '999999999999999999%'}]
+      - id: gigabytes
+        directives: [{name: MemoryHigh, value: '8G'}, {name: MemoryMax, value: '8G'}]
+      - id: fractional
+        directives: [{name: MemoryHigh, value: '1.5G'}, {name: MemoryMax, value: '1.5G'}]
+      - id: percentage
+        directives: [{name: MemoryHigh, value: '80%'}, {name: MemoryMax, value: '80%'}]
+      - id: infinity
+        directives: [{name: MemoryHigh, value: 'infinity'}, {name: MemoryMax, value: 'infinity'}]
+      - id: bytes
+        directives: [{name: MemoryHigh, value: '12884901888'}, {name: MemoryMax, value: '12884901888'}]
+      - id: mebibytes
+        directives: [{name: MemoryHigh, value: '512MiB'}, {name: MemoryMax, value: '512MiB'}]
+      - id: two-letter-suffix
+        directives: [{name: MemoryHigh, value: '8GB'}, {name: MemoryMax, value: '8GB'}]
+      - id: zero
+        directives: [{name: MemoryHigh, value: '0'}, {name: MemoryMax, value: '0'}]
+      - id: zero-gigabytes
+        directives: [{name: MemoryHigh, value: '0G'}, {name: MemoryMax, value: '0G'}]
+      # `MemorySwapMax=` is the one memory control where a literal zero is not
+      # out of range: systemd documents `0` as "no swap" and honours it. These
+      # cases prove that difference against the real parser, and that the role
+      # gate agrees with it. systemd also accepts `0G`, `0B`, `0K` and a
+      # percentage here; the role deliberately admits none of those, so they
+      # are not in this agreeing vector and are recorded in the developers'
+      # guide. systemd 257 scales a percentage against physical memory rather
+      # than swap, so the role refuses the form.
+      - id: swap-zero
+        directives: [{name: MemorySwapMax, value: '0'}]
+      - id: swap-gigabytes
+        directives: [{name: MemorySwapMax, value: '8G'}]
+      - id: swap-infinity
+        directives: [{name: MemorySwapMax, value: 'infinity'}]
+      - id: swap-two-letter-suffix
+        directives: [{name: MemorySwapMax, value: '8GB'}]
+      - id: swap-fractional
+        directives: [{name: MemorySwapMax, value: '1.5G'}]
+      - id: swap-bytes
+        directives: [{name: MemorySwapMax, value: '8589934592'}]
+      - id: swap-mebibytes
+        directives: [{name: MemorySwapMax, value: '512MiB'}]
+    # The expected verdicts belong to this playbook, not to the observer: the
+    # module returns evidence, and the calling play owns the oracle.
+    agent_tools_quota_parser_expected:
+      - {id: invalid-control, honoured: false}
+      - {id: default, honoured: true}
+      - {id: largest-bound, honoured: true}
+      - {id: first-overflow, honoured: false}
+      - {id: huge, honoured: false}
+      - {id: gigabytes, honoured: true}
+      - {id: fractional, honoured: true}
+      - {id: percentage, honoured: true}
+      - {id: infinity, honoured: true}
+      - {id: bytes, honoured: true}
+      - {id: mebibytes, honoured: false}
+      - {id: two-letter-suffix, honoured: false}
+      - {id: zero, honoured: false}
+      - {id: zero-gigabytes, honoured: false}
+      - {id: swap-zero, honoured: true}
+      - {id: swap-gigabytes, honoured: true}
+      - {id: swap-infinity, honoured: true}
+      - {id: swap-two-letter-suffix, honoured: false}
+      - {id: swap-fractional, honoured: true}
+      - {id: swap-bytes, honoured: true}
+      - {id: swap-mebibytes, honoured: false}
+  block:
+    - name: Run the real parser against every boundary case
+      codegraph_quota_parser_info:
+        required_parser_version: '257'
+        cases: "{{ agent_tools_quota_parser_cases }}"
+      register: agent_tools_quota_parser
+
+    - name: Assert the run observed every case and changed nothing
+      vars:
+        observed_ids: >-
+          {{ agent_tools_quota_parser.observations | map(attribute='id') | list }}
+        expected_ids: >-
+          {{ agent_tools_quota_parser_expected | map(attribute='id') | list }}
+      ansible.builtin.assert:
+        that:
+          - observed_ids == expected_ids
+          - agent_tools_quota_parser.changed is false
+          - agent_tools_quota_parser.check_mode is false
+          - agent_tools_quota_parser.parser.version == '257'
+        fail_msg: >-
+          Observed {{ observed_ids }} but requested {{ expected_ids }};
+          parser {{ agent_tools_quota_parser.parser | default({}) }}
+
+    # systemd 257 reports an unparseable CPU quota as "Invalid CPU quota '<value>'",
+    # an unparseable size as "Invalid memory limit '<value>', ignoring: Invalid
+    # argument" and a zero size as "Memory limit '<value>' out of range,
+    # ignoring." The verifier exits 0 for all three, so stderr is the only
+    # evidence that a directive was dropped.
+    - name: Assert each case returns the expected verdict
+      vars:
+        expected: "{{ agent_tools_quota_parser_expected[ansible_loop.index0] }}"
+        dropped: >-
+          {{ item.stderr is search('Invalid CPU quota|Invalid memory limit|Memory limit .* out of range') }}
+      ansible.builtin.assert:
+        that:
+          - expected.id == item.id
+          - item.returncode == 0
+          - (not dropped | bool) == expected.honoured
+        fail_msg: >-
+          {{ item.id }}: honoured={{ expected.honoured }} dropped={{ dropped }}
+          rc={{ item.returncode }} stderr={{ item.stderr }}
+      loop: "{{ agent_tools_quota_parser.observations }}"
+      loop_control:
+        extended: true
+        label: "{{ item.id }}"
+
+    # The role's own gates decide from the same size-form list, and the swap
+    # gate additionally admits a literal `0`. Comparing each case with the gate
+    # for the directive it asks about proves the role and the real parser agree
+    # on the size grammar and on the one place it differs.
+    - name: Assert the parser and the role grammar agree on every memory case
+      vars:
+        expected: "{{ agent_tools_quota_parser_expected[ansible_loop.index0] }}"
+        forms: >-
+          {{ agent_tools_codegraph_engine_memory_swap_forms
+             if item.directives[0].name == 'MemorySwapMax'
+             else agent_tools_codegraph_engine_memory_size_forms }}
+        role_admits: >-
+          {{ (item.directives[0].value | string) is regex(
+               forms | join('|'),
+               match_type='fullmatch') }}
+      ansible.builtin.assert:
+        that:
+          - role_admits | bool == expected.honoured
+        fail_msg: >-
+          {{ item.id }}: {{ item.directives[0].value }} role admits={{ role_admits }}
+          expected honoured={{ expected.honoured }}
+      loop: "{{ agent_tools_quota_parser.observations }}"
+      when: item.family == 'memory'
+      loop_control:
+        extended: true
+        label: "{{ item.id }}"
+
+    - name: Stat the probe directory the observation created
+      ansible.builtin.stat:
+        path: "{{ agent_tools_quota_parser.probe_directory }}"
+      register: agent_tools_quota_parser_probe
+
+    - name: Assert the observation reclaimed its container-owned probe units
+      ansible.builtin.assert:
+        that:
+          - not agent_tools_quota_parser_probe.stat.exists
+        fail_msg: >-
+          Probe units were left behind in {{ agent_tools_quota_parser.probe_directory }}

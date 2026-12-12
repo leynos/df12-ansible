@@ -1,0 +1,55 @@
+---
+- name: Prepare packages
+  hosts: all
+  gather_facts: false
+
+  vars:
+    # Keep this identical to the `interpreter_python` pinned in molecule.yml.
+    # That is the interpreter Ansible runs modules with on the scenario host,
+    # and so the one that must import the rpm binding. `ansible_python_interpreter`
+    # is a connection-plugin option rather than a play variable, so it cannot be
+    # read here; the contract test requires this value to equal that pin.
+    packages_verification_interpreter: /usr/bin/python3
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    # `python3-rpm` supplies the binding that ansible.builtin.package_facts
+    # imports, so observation never has to fall back on one `rpm -q` per name.
+    # Verification itself stays read-only and never installs what it checks.
+    - name: Install sudo and the RPM Python binding for scenario verification
+      ansible.builtin.dnf:
+        name:
+          - sudo
+          - python3-rpm
+        state: present
+
+    # The scenario's DNF tasks can succeed without the selected interpreter
+    # being able to import rpm, so the binding is proved here rather than
+    # assumed from a successful package installation.
+    - name: Probe the RPM Python binding in the scenario interpreter
+      ansible.builtin.command:
+        argv:
+          - "{{ packages_verification_interpreter }}"
+          - -c
+          - import rpm
+      changed_when: false
+      register: packages_rpm_binding_probe
+      ignore_errors: true
+
+    - name: Assert the scenario interpreter imports the RPM Python binding
+      ansible.builtin.assert:
+        that:
+          - packages_rpm_binding_probe.rc | default(1) | int == 0
+        fail_msg: >-
+          {{ packages_verification_interpreter }} cannot import the rpm Python
+          binding, which ansible.builtin.package_facts needs:
+          rc={{ packages_rpm_binding_probe.rc | default('unknown') }},
+          stderr={{ packages_rpm_binding_probe.stderr | default('<none>') }}.
+          Install python3-rpm for the interpreter pinned as interpreter_python
+          in molecule.yml.
+        success_msg: >-
+          {{ packages_verification_interpreter }} imports the rpm Python binding

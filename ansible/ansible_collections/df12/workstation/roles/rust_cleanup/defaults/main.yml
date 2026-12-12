@@ -1,0 +1,36 @@
+---
+rust_cleanup_home: "{{ ansible_env.HOME | default('~') }}"
+rust_cleanup_entrypoint: "{{ rust_cleanup_home }}/.local/bin/rust-cleanup"
+rust_cleanup_timer_interval: 5min
+
+# The package is developed in leynos/rust-cleanup and installed from there as a
+# uv tool. `rust_cleanup_package_rev` is the one pin: the full commit that is
+# installed. The argument spec repeats it, and a test holds the two equal. To
+# adopt a newer release, change both (see the developers' guide) and run the
+# role; the install replaces the tool and the next sweep runs the new code.
+rust_cleanup_package_repository: https://github.com/leynos/rust-cleanup
+rust_cleanup_package_rev: 21dcb641d263bfbb6d7b2982e4db1ed20f3e7d6e
+
+# The role must render without gathered facts, so ``ansible_env`` may be
+# undefined here. Looking the variable up as a mapping miss keeps that case an
+# empty value rather than a template error.
+rust_cleanup_xdg_config_home: >-
+  {{ (ansible_env | default({})).get('XDG_CONFIG_HOME', '') | string }}
+
+# A relative or empty XDG_CONFIG_HOME is ignored, matching the CLI's own XDG
+# rule, so the service and an interactive invocation read the same file.
+rust_cleanup_config_home: >-
+  {{ rust_cleanup_xdg_config_home
+     if rust_cleanup_xdg_config_home.startswith('/')
+     else rust_cleanup_home ~ '/.config' }}
+rust_cleanup_config_path: "{{ rust_cleanup_config_home }}/rust-cleanup/config.toml"
+rust_cleanup_config_mode: '0644'
+
+# Managing the roots is opt-in: the service already sweeps the built-in
+# defaults, and a managed file replaces any root list the user wrote by hand.
+# Only ``scan.roots`` is written; retention settings in the same file stay
+# untouched, and disabling management leaves the whole file as it is.
+rust_cleanup_manage_scan_roots: false
+rust_cleanup_scan_roots:
+  - "~/.lody/repos"
+  - "~/Projects"

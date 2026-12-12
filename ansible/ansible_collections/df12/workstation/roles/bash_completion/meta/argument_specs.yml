@@ -1,0 +1,49 @@
+---
+argument_specs:
+  main:
+    short_description: Install a pinned, checksummed bash-completion RPM
+    description:
+      - Installs the pinned upstream bash-completion release through DNF, after
+        verifying its checksum, when the installed epoch-version-release differs.
+        Verifies the installed version afterwards.
+    options:
+      bash_completion_version:
+        type: str
+        default: 2.18.0
+        description: The pinned upstream bash-completion version.
+      bash_completion_rpm_release:
+        type: str
+        default: 1.el10
+        description: The RPM release suffix of the pinned build.
+      bash_completion_release_tag:
+        type: str
+        default: v2.18.0-1
+        description: The upstream release tag the RPM is downloaded from. Update
+          it together with the checksum.
+      bash_completion_evr:
+        type: str
+        description: The epoch, version and release the installed package must report.
+          Epoch 1 matches the Fedora and EL packaging so upgrade paths behave correctly.
+      bash_completion_rpm_file:
+        type: str
+        description: The RPM file name inside the release.
+      bash_completion_download_url:
+        type: str
+        description: The URL of the release asset.
+      bash_completion_checksum:
+        type: str
+        default: sha256:736a0b59faf72768cdf51ededdff45d0b8fbb60d3a8408e5d9df05cc180e03b4
+        description: The checksum of the release asset, with its algorithm prefix.
+          Update it together with the release tag.
+      bash_completion_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      bash_completion_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      bash_completion_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.

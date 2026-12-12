@@ -1,0 +1,5 @@
+---
+# RPM packages to install once the CRB and EPEL repositories are enabled. The
+# role has no opinion about a host's tool profile, so the list is empty until the
+# caller supplies one.
+packages_dnf_packages: []

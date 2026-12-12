@@ -1,0 +1,6 @@
+# Public-bound paths for a repository whose tracked tree is entirely public.
+# Same syntax as the manifest of a repository that keeps private paths: every
+# tracked path must match exactly one of this file, private-paths.txt and
+# split-pending.txt. Here the whole tree is public, so this file claims all of it
+# and the other two lists stay empty.
+**

@@ -1,0 +1,59 @@
+---
+argument_specs:
+  main:
+    short_description: Enrol the Weave merge driver user-wide
+    description:
+      - Enrols the Weave merge driver in the account's global Git attributes for
+        the listed source extensions, inside a managed block, and removes the activation
+        lines that earlier revisions wrote elsewhere.
+    options:
+      weave_global_merge_extensions:
+        type: list
+        elements: str
+        default:
+          - rs
+          - py
+          - ts
+          - tsx
+        description: Extensions enrolled user-wide, each rendered as C(*.<extension>
+          merge=weave) inside the managed block. Keep the default to reviewed source
+          languages; data, Markdown and lock files are refused. A repository can
+          still opt other paths in through its own attributes.
+      weave_legacy_merge_extensions:
+        type: list
+        elements: str
+        default:
+          - ts
+          - tsx
+          - js
+          - mjs
+          - cjs
+          - jsx
+          - py
+          - go
+          - rs
+          - java
+          - c
+          - h
+          - cpp
+          - cc
+          - cxx
+          - hpp
+          - hh
+          - hxx
+          - rb
+          - cs
+          - php
+          - f90
+          - f95
+          - f03
+          - f08
+          - json
+          - yaml
+          - yml
+          - toml
+          - md
+        description: Extensions the pre-v0.5.1 role enrolled through C(~/.config/git/attributes).
+          The list only identifies legacy activation lines to remove by content
+          and enrols no path. Lines for extensions still enrolled by C(weave_global_merge_extensions)
+          are left alone.

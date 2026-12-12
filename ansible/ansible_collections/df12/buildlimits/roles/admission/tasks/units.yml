@@ -1,0 +1,44 @@
+---
+- name: Create the configuration directories
+  ansible.builtin.include_tasks: config_dirs.yml
+
+# The role entry point runs the preflight before it retires the archive timer.
+# A harness that enters this file directly still needs its own decision, so it
+# runs only when those results are absent.
+- name: Check whether the supervisor inputs would change
+  ansible.builtin.include_tasks: config_preflight.yml
+  when: admission_supervisor_config_dry_run is not defined
+
+- name: Record that the supervisor must be restarted
+  ansible.builtin.include_tasks: restart_pending.yml
+  when: >-
+    admission_supervisor_config_dry_run.changed
+    or admission_units_dry_run.changed
+    or admission_sccache_unit_dry_run.changed
+
+- name: Write the supervisor configuration
+  ansible.builtin.template:
+    src: supervisor.toml.j2
+    dest: "{{ admission_home }}/.config/buildlimits/supervisor.toml"
+    mode: '0644'
+  register: admission_supervisor_config
+  notify: Restart the admission supervisor
+
+- name: Install the admission slice and supervisor units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ admission_home }}/.config/systemd/user/{{ item }}"
+    mode: '0644'
+  loop:
+    - buildlimits.slice
+    - buildlimits-supervisor.service
+  register: admission_units
+  notify: Restart the admission supervisor
+
+- name: Install the managed sccache server unit
+  ansible.builtin.template:
+    src: buildlimits-sccache.service.j2
+    dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service"
+    mode: '0644'
+  register: admission_sccache_unit
+  notify: Restart the managed sccache server

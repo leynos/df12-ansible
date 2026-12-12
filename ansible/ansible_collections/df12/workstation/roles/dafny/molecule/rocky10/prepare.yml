@@ -1,0 +1,11 @@
+---
+- name: Prepare Dafny role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Install fake dotnet command
+      ansible.builtin.copy:
+        src: fake-dotnet.py
+        dest: /usr/bin/dotnet
+        mode: '0755'

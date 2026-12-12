@@ -1,0 +1,97 @@
+---
+- name: Install Rust stable via rustup
+  ansible.builtin.command:
+    cmd: "{{ ansible_env.HOME }}/.cargo/bin/rustup install stable"
+  args:
+    creates: "{{ ansible_env.HOME }}/.cargo/bin/rustc"
+
+- name: Set Rust stable as default
+  ansible.builtin.command:
+    cmd: "{{ ansible_env.HOME }}/.cargo/bin/rustup default stable"
+  changed_when: false
+
+- name: Install wasm32-wasip2 target
+  ansible.builtin.command:
+    cmd: "{{ ansible_env.HOME }}/.cargo/bin/rustup target add wasm32-wasip2"
+  changed_when: false
+
+- name: Check if cargo-binstall is installed
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.cargo/bin/cargo-binstall"
+  register: rust_crates_cargo_binstall_check
+
+- name: Install cargo-binstall via Cargo
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+      - install
+      - --locked
+      - cargo-binstall
+  when: not rust_crates_cargo_binstall_check.stat.exists
+  changed_when: true
+
+# Older converges installed agent-browser through this role. Remove that
+# package through Cargo so its earlier PATH entry cannot shadow Bun's pin.
+- name: Remove legacy Cargo agent-browser installation
+  df12.packaging.cargo_binstall:
+    name: agent-browser
+    cargo_path: "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+    state: absent
+
+- name: Install Rust crates via cargo-binstall
+  # One module run converges the whole list (2026-12-07, DF12-124).
+  df12.packaging.cargo_binstall:
+    cargo_path: "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+    no_confirm: true
+    names:
+      - cargo-nextest
+      - cross
+      - mergiraf
+      - git-delta
+      - eza
+      - hyperfine
+      - flamegraph
+      - inferno
+      - merman-cli
+      - action-validator
+      - sccache
+      # - sem-cli
+      - leta
+      - srgn
+
+# pg-embed-setup-unpriv is pinned (see defaults) and installed from its
+# release archive only after the archive matches its `.sha256` sidecar.
+- name: Install the pinned, checksum-verified pg-embed-setup-unpriv
+  ansible.builtin.import_tasks: pg_embed.yml
+
+- name: Query installed Cargo packages for pinned Git installs
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+      - install
+      - --list
+  register: rust_crates_installed_packages
+  changed_when: false
+
+- name: Install and verify the pinned Weave tools
+  ansible.builtin.import_tasks: weave.yml
+
+# The mcp CLI is not published on crates.io, so it is installed from the
+# upstream repository's tag. Its existing install-list query remains separate
+# from Weave's canonical-root probes. Force replaces a wrong-source install
+# even when Cargo sees the same package version.
+- name: Install the pinned mcp CLI from GitHub
+  df12.packaging.cargo_binstall:
+    name: mcp
+    cargo_path: "{{ ansible_env.HOME }}/.cargo/bin/cargo"
+    git: https://github.com/avelino/mcp.git
+    tag: v0.6.2
+    locked: true
+    force: true
+  vars:
+    rust_crates_mcp_install_pattern: >-
+      {{ '(?im)^mcp v0[.]6[.]2 [(]https://github[.]com/'
+         ~ 'avelino/mcp([.]git)?[?]tag=v0[.]6[.]2#[0-9a-f]+[)]:$' }}
+  when: >-
+    rust_crates_installed_packages.stdout is not
+    regex(rust_crates_mcp_install_pattern)

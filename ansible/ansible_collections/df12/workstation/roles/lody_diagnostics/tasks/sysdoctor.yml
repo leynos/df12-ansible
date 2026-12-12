@@ -1,0 +1,168 @@
+---
+# sysdoctor is developed in leynos/sysdoctor and installed from there at one
+# pinned commit. uv fetches and builds the commit on the managed host, so there
+# is nothing to stage from the controller and nothing to keep in step with it.
+#
+# The pin is validated before anything runs: a branch, a tag or an abbreviated
+# SHA would move under the host, and an upper-case SHA would never match the
+# receipt that uv writes, so every run would reinstall.
+- name: Require a pinned sysdoctor package source
+  ansible.builtin.assert:
+    that:
+      - lody_diagnostics_sysdoctor_rev is match('^[0-9a-f]{40}$')
+      - lody_diagnostics_sysdoctor_repository | length > 0
+    fail_msg: >-
+      lody_diagnostics_sysdoctor_rev must be the full 40-digit lower-case commit
+      of lody_diagnostics_sysdoctor_repository to install.
+    quiet: true
+
+- name: Read the uv tool directory
+  ansible.builtin.command:
+    argv: ["{{ lody_diagnostics_uv }}", tool, dir]
+  environment:
+    PATH: "{{ lody_diagnostics_uv | dirname }}:{{ ansible_env.PATH }}"
+  register: lody_diagnostics_uv_tool_dir
+  check_mode: false
+  changed_when: false
+
+# `stat.lnk_source` reports the link target as written, but `uv tool dir` may
+# name a symlinked directory. Resolve it even before the first install creates
+# it.
+- name: Resolve the uv tool directory for link comparison
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ lody_diagnostics_uv_tool_dir.stdout }}"]
+  register: lody_diagnostics_uv_tool_dir_realpath
+  check_mode: false
+  changed_when: false
+
+# uv records what it installed in the tool environment's receipt: the
+# requirement (`git = "<repository>?rev=<commit>"`) and the interpreter
+# version. The receipt, not a separate marker, therefore says whether the
+# pinned package is the installed one, and it cannot drift from the install. A
+# host that still has the copied launchers has no receipt. The module only
+# reads, so it runs in check mode too; a receipt that exists but cannot be read
+# fails the run rather than being replaced unseen.
+- name: Read the installed sysdoctor receipt
+  df12.packaging.uv_tool_receipt_info:
+    tool_dir: "{{ lody_diagnostics_uv_tool_dir.stdout }}"
+    tools: [sysdoctor]
+  register: lody_diagnostics_sysdoctor_receipts
+
+# Each console script must be a link into this tool's own environment (a link
+# into another tool's environment resolves, yet is not this package), not the
+# copied file that earlier runs placed there, and what it leads to must be an
+# executable file.
+- name: Inspect the sysdoctor entry points
+  ansible.builtin.stat:
+    path: "{{ lody_diagnostics_bin_dir }}/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ lody_diagnostics_sysdoctor_commands }}"
+  register: lody_diagnostics_sysdoctor_links
+
+- name: Inspect the installed sysdoctor scripts
+  ansible.builtin.stat:
+    path: "{{ lody_diagnostics_uv_tool_dir_realpath.stdout }}/sysdoctor/bin/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: "{{ lody_diagnostics_sysdoctor_commands }}"
+  register: lody_diagnostics_sysdoctor_scripts
+
+# A missing attribute reads as an empty link target or a false flag, so a launcher
+# that is absent or still a copied file fails the comparison rather than the
+# template. The link targets, taken together, must be exactly the tool's own
+# `bin` directory and the three command names.
+- name: Decide whether the pinned sysdoctor package is installed
+  ansible.builtin.set_fact:
+    lody_diagnostics_sysdoctor_is_current: >-
+      {{
+        lody_diagnostics_sysdoctor_receipts.receipts[0].content
+        is search('git = "' ~ (lody_diagnostics_sysdoctor_repository | regex_escape)
+                  ~ '[?]rev=' ~ lody_diagnostics_sysdoctor_rev ~ '"')
+        and lody_diagnostics_sysdoctor_receipts.receipts[0].content
+        is search('(?m)^python = "' ~ (lody_diagnostics_sysdoctor_python | regex_escape) ~ '"$')
+        and (lody_diagnostics_sysdoctor_links.results | map(attribute='stat')
+             | map(attribute='lnk_source', default='') | map('dirname') | unique | list)
+        == [lody_diagnostics_uv_tool_dir_realpath.stdout ~ '/sysdoctor/bin']
+        and (lody_diagnostics_sysdoctor_links.results | map(attribute='stat')
+             | map(attribute='lnk_source', default='') | map('basename') | sort | list)
+        == (lody_diagnostics_sysdoctor_commands | sort | list)
+        and (lody_diagnostics_sysdoctor_scripts.results | map(attribute='stat')
+             | map(attribute='isreg', default=false) | select | list | length)
+        == (lody_diagnostics_sysdoctor_commands | length)
+        and (lody_diagnostics_sysdoctor_scripts.results | map(attribute='stat')
+             | map(attribute='xusr', default=false) | select | list | length)
+        == (lody_diagnostics_sysdoctor_commands | length)
+      }}
+
+# uv fetches a Git requirement with the git client, so a host without one cannot
+# install the pin. Say so, with the remedy, before uv starts and fails with its
+# own message. A current install needs no client, so the check waits for need.
+- name: Check the Git client
+  ansible.builtin.command:
+    argv: [git, --version]
+  environment:
+    PATH: "{{ lody_diagnostics_uv | dirname }}:{{ ansible_env.PATH }}"
+  register: lody_diagnostics_git_check
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not lody_diagnostics_sysdoctor_is_current
+
+- name: Require a Git client to install the package
+  ansible.builtin.assert:
+    that:
+      - lody_diagnostics_git_check.rc | default(1) == 0
+    fail_msg: >-
+      sysdoctor is installed from its Git repository, and git could not be run.
+      Install git on the managed host (dnf install git), then rerun
+      provisioning.
+    quiet: true
+  when: not lody_diagnostics_sysdoctor_is_current
+
+# `command` skips check mode without `creates` or `removes`; those guards do
+# not describe this receipt-based identity. Report the install decision without
+# invoking uv.
+- name: Report the pinned sysdoctor install in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Would install sysdoctor from {{ lody_diagnostics_sysdoctor_repository }}
+      at {{ lody_diagnostics_sysdoctor_rev }} with Python
+      {{ lody_diagnostics_sysdoctor_python }}.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - not lody_diagnostics_sysdoctor_is_current
+
+# `--force` replaces the launchers that earlier runs copied, and uv only
+# replaces them once the new environment has been built, so a failed install
+# leaves the previous commands working. `--reinstall` rebuilds from the pinned
+# commit instead of trusting whatever environment is present.
+- name: Install the pinned sysdoctor package
+  ansible.builtin.command:
+    argv:
+      - "{{ lody_diagnostics_uv }}"
+      - tool
+      - install
+      - --python
+      - "{{ lody_diagnostics_sysdoctor_python }}"
+      - --reinstall
+      - --force
+      - "sysdoctor @ git+{{ lody_diagnostics_sysdoctor_repository }}@{{ lody_diagnostics_sysdoctor_rev }}"
+  environment:
+    PATH: "{{ lody_diagnostics_uv | dirname }}:{{ ansible_env.PATH }}"
+    UV_TOOL_BIN_DIR: "{{ lody_diagnostics_bin_dir }}"
+  when: not lody_diagnostics_sysdoctor_is_current
+  changed_when: true
+
+# The modules are retired only after the pinned install has succeeded, because
+# a failed install stops the run first. Each is removed by name: the Lody
+# modules beside them are still this repository's, and uv's links do not need
+# them.
+- name: Remove the copied sysdoctor modules
+  ansible.builtin.file:
+    path: "{{ lody_diagnostics_bin_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ lody_diagnostics_sysdoctor_former_modules }}"

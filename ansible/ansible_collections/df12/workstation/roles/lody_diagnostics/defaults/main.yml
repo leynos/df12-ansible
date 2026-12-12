@@ -1,0 +1,11 @@
+---
+lody_diagnostics_home: "{{ ansible_env.HOME | default('~') }}"
+lody_diagnostics_bin_dir: "{{ lody_diagnostics_home }}/.local/bin"
+
+# sysdoctor is developed in leynos/sysdoctor and installed from there as a uv
+# tool. `lody_diagnostics_sysdoctor_rev` is the one pin: the full commit that is
+# installed. The argument spec repeats it, and a test holds the two equal. To
+# adopt a newer release, change both (see the developers' guide) and run the
+# role; the install replaces the tool.
+lody_diagnostics_sysdoctor_repository: https://github.com/leynos/sysdoctor
+lody_diagnostics_sysdoctor_rev: 5c2e6f56e23bd8e27459a07c22377a70f2921524

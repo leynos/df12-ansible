@@ -1,0 +1,133 @@
+---
+- name: Verify rust_crates
+  hosts: all
+  gather_facts: false
+
+  vars:
+    rust_crates_expected_install_argv:
+      - install
+      - --git
+      - https://github.com/Ataraxy-Labs/weave.git
+      - --tag
+      - v0.7.1
+      - --locked
+      - --force
+      - --root
+      - /root/.cargo
+    rust_crates_expected_install_count: >-
+      {{
+        0
+        if 'weave_correct' in group_names
+        else 2
+        if 'weave_absent' in group_names or 'weave_wrong_source' in group_names
+        else -1
+      }}
+
+  environment:
+    CARGO_FAKE_LOG: /tmp/fake-cargo/commands.jsonl
+    CARGO_FAKE_STATE: /tmp/fake-cargo/state.json
+    CARGO_FAKE_WEAVE: /tmp/fake-cargo/fake-weave.py
+
+  tasks:
+    - name: Read fake Cargo command log when present
+      ansible.builtin.slurp:
+        path: /tmp/fake-cargo/commands.jsonl
+      register: rust_crates_command_log
+      failed_when: false
+
+    - name: Decode fake Cargo command entries
+      ansible.builtin.set_fact:
+        rust_crates_command_entries: >-
+          {{
+            (rust_crates_command_log.content | default('') | b64decode).splitlines()
+            | map('from_json')
+            | list
+          }}
+
+    - name: Separate legacy removal from Weave installation commands
+      ansible.builtin.set_fact:
+        rust_crates_weave_install_commands: >-
+          {{
+            rust_crates_command_entries
+            | selectattr('argv.0', 'equalto', 'install')
+            | list
+          }}
+        rust_crates_agent_browser_uninstalls: >-
+          {{
+            rust_crates_command_entries
+            | selectattr('argv', 'equalto', ['uninstall', '--package', 'agent-browser'])
+            | list
+          }}
+
+    - name: Assert Weave install count distinguishes skip from forced replacement
+      ansible.builtin.assert:
+        that:
+          - rust_crates_weave_install_commands | length == rust_crates_expected_install_count | int
+        fail_msg: >-
+          {{ group_names }} recorded {{ rust_crates_weave_install_commands | length }}
+          Weave installs; expected {{ rust_crates_expected_install_count }}
+
+    - name: Assert each Weave install is locked and forced
+      ansible.builtin.assert:
+        that:
+          - item.argv[:-1] == rust_crates_expected_install_argv
+          - item.argv[-1] in ['weave-cli', 'weave-driver']
+      loop: "{{ rust_crates_weave_install_commands }}"
+
+    - name: Assert legacy Cargo agent-browser was removed
+      ansible.builtin.assert:
+        that:
+          - rust_crates_agent_browser_uninstalls | length == 1
+        fail_msg: "legacy Cargo agent-browser was not removed exactly once"
+
+    - name: Query final fake Cargo package state
+      ansible.builtin.command:
+        argv:
+          - /root/.cargo/bin/cargo
+          - install
+          - --list
+      changed_when: false
+      register: rust_crates_final_packages
+
+    - name: Assert both crates have the correct tagged source
+      ansible.builtin.assert:
+        that:
+          - >-
+            rust_crates_final_packages.stdout is regex(
+              '(?m)^weave-cli v0[.]7[.]1 [(]https://github[.]com/Ataraxy-Labs/'
+              ~ 'weave[.]git[?]tag=v0[.]7[.]1#[0-9a-f]+[)]:$'
+            )
+          - >-
+            rust_crates_final_packages.stdout is regex(
+              '(?m)^weave-driver v0[.]7[.]1 [(]https://github[.]com/Ataraxy-Labs/'
+              ~ 'weave[.]git[?]tag=v0[.]7[.]1#[0-9a-f]+[)]:$'
+            )
+          - rust_crates_final_packages.stdout is not regex('(?m)^agent-browser v')
+
+    - name: Probe the pg-embed-setup-unpriv installed from the verified archive
+      ansible.builtin.command:
+        argv:
+          - /root/.cargo/bin/pg_embedded_setup_unpriv
+          - --version
+      register: rust_crates_pg_embed_version_probe
+      changed_when: false
+
+    - name: Assert the verified archive's executables were installed
+      ansible.builtin.assert:
+        that:
+          - rust_crates_pg_embed_version_probe.stdout | trim == 'pg-embed-setup-unpriv 0.5.2'
+        fail_msg: >-
+          pg_embedded_setup_unpriv reported
+          {{ rust_crates_pg_embed_version_probe.stdout | trim }}, expected the
+          pinned 0.5.2 from the checksum-verified fixture archive
+
+    - name: Stat the installed pg_worker
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/pg_worker
+      register: rust_crates_pg_worker_stat
+
+    - name: Assert pg_worker was installed executable
+      ansible.builtin.assert:
+        that:
+          - rust_crates_pg_worker_stat.stat.exists
+          - rust_crates_pg_worker_stat.stat.executable

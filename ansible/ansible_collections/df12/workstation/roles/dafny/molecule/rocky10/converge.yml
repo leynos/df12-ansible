@@ -1,0 +1,37 @@
+---
+- name: Converge dafny
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  vars:
+    dafny_check_paths:
+      - "{{ dafny_dotnet_tools_dir }}"
+      - "{{ dafny_executable_path }}"
+      - "{{ dafny_managed_link_path | dirname }}"
+      - "{{ dafny_managed_link_path }}"
+      - /tmp/fake-dotnet-log/dotnet-commands.jsonl
+
+  environment:
+    DAFNY_FAKE_DOTNET_LOG: /tmp/fake-dotnet-log/dotnet-commands.jsonl
+
+  pre_tasks:
+    - name: Capture Dafny state before check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        dafny_check_phase: before
+      when: ansible_check_mode
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+  post_tasks:
+    - name: Verify Dafny state and decisions after check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        dafny_check_phase: after
+      when: ansible_check_mode

@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+# One timer firing maintains closed cache-outcome history. The command takes
+# the package's documented non-blocking archive lock, seals only through the
+# writer's coordination and never restarts the supervisor. A held lock, an
+# unsettled store or exhausted headroom exits 75, and the next timer firing
+# retries without changing admission policy.
+[Unit]
+Description=Maintain buildlimits cache-outcome history
+Documentation=https://github.com/leynos/buildlimits/blob/{{ admission_package_rev }}/docs/users-guide.md
+After=buildlimits-supervisor.service
+# A missing or unreadable configuration must not fall back to the package's
+# legacy 12 MiB default and evict history the operator meant to retain.
+ConditionPathExists=%h/.config/buildlimits/supervisor.toml
+
+[Service]
+Type=oneshot
+# Exit 75 is the package's retryable outcome for a held lock, an unsettled
+# store or exhausted headroom; the next firing retries rather than reporting
+# the timer as failed.
+SuccessExitStatus=75
+ExecStart={{ admission_bin_dir }}/build-limits-outcome-archive run
+# The supervisor and the archiver share the owner's private state directory.
+# A user StateDirectory resolves below $XDG_STATE_HOME (default
+# ~/.local/state), which is where the package keeps the store and archives.
+StateDirectory=buildlimits
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+CPUQuota={{ admission_cache_outcomes_archive_cpu_quota }}
+IOWeight={{ admission_cache_outcomes_archive_io_weight | int }}
+MemoryMax={{ admission_cache_outcomes_archive_memory_max }}
+# The first firing over a backlog is slower than steady state; the package's
+# benchmark measures about 3 MB/s of logical input at preset 6.
+TimeoutStartSec={{ admission_cache_outcomes_archive_timeout_start_sec }}

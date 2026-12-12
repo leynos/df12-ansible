@@ -1,0 +1,219 @@
+---
+- name: Refresh the stale user manager during client provisioning
+  hosts: all
+  gather_facts: false
+  become: true
+
+  vars:
+    admission_mgr_uid: 4200
+
+  tasks:
+    - name: Read the initial manager process recorded by prepare
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-initial-manager-pid
+      register: admission_mgr_converge_initial
+      changed_when: false
+
+    # Its presence distinguishes the idempotence converge, which must replace
+    # nothing, from the first converge, which must replace the stale manager.
+    - name: Read whether a replacement manager was already recorded
+      ansible.builtin.stat:
+        path: /var/tmp/manager-refresh-replaced-manager-pid
+      register: admission_mgr_converge_replaced
+      changed_when: false
+
+    - name: Flush the journal before capturing the baseline cursor
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Capture the manager journal cursor before provisioning
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - -n
+          - '0'
+          - --show-cursor
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_converge_cursor
+      changed_when: false
+
+    - name: Read the bystander process before provisioning
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - bystander.service
+          - --property=MainPID
+          - --value
+      register: admission_mgr_converge_bystander
+      changed_when: false
+
+    # The idempotence converge must leave this process running; verify.yml
+    # compares the file with the process that exists after that step.
+    - name: Record the bystander process that must survive the second converge
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_converge_bystander.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-bystander-pid
+        mode: '0644'
+      changed_when: false
+
+    - name: Grant the client group and refresh a stale manager
+      ansible.builtin.include_role:
+        name: df12.buildlimits.guildmaster
+        tasks_from: clients
+      vars:
+        guildmaster_clients:
+          - builder
+        guildmaster_activate: true
+        guildmaster_client_manager_timeout: 120
+        # Nothing is installed on the first converge; the drain policy is
+        # exercised after installation in verify.yml.
+        guildmaster_drain_user_units: []
+
+    - name: Read the replacement manager process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_converge_manager
+      changed_when: false
+
+    - name: Read the replacement manager the first converge recorded
+      ansible.builtin.slurp:
+        src: /var/tmp/manager-refresh-replaced-manager-pid
+      register: admission_mgr_converge_replaced_previous
+      changed_when: false
+      when: admission_mgr_converge_replaced.stat.exists
+
+    - name: Flush the journal before reading the converge's records
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Read the manager starts the converge caused
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - "--after-cursor={{ admission_mgr_converge_cursor.stdout
+                               | regex_findall('-- cursor: (\\S+)') | first }}"
+          - --unit
+          - "user@{{ admission_mgr_uid }}.service"
+      register: admission_mgr_converge_journal
+      changed_when: false
+      # A first converge must show its one start; journald may deliver the
+      # message just after the manager answers, so the read is bounded-waited.
+      until: >-
+        (admission_mgr_converge_journal.stdout_lines
+         | select('search', '^Started user@' ~ admission_mgr_uid
+                           ~ '[.]service - User Manager for UID '
+                           ~ admission_mgr_uid)
+         | list | length)
+        >= (0 if admission_mgr_converge_replaced.stat.exists else 1)
+      retries: 20
+      delay: 1
+
+    - name: Count the manager starts the converge caused
+      ansible.builtin.set_fact:
+        admission_mgr_converge_starts: >-
+          {{ admission_mgr_converge_journal.stdout_lines
+             | select('search', '^Started user@' ~ admission_mgr_uid
+                               ~ '[.]service - User Manager for UID '
+                               ~ admission_mgr_uid)
+             | list | length }}
+
+    - name: Require the first converge to replace the stale manager exactly once
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_converge_manager.stdout | trim | int > 0
+          - admission_mgr_converge_manager.stdout | trim
+            != (admission_mgr_converge_initial.content | b64decode | trim)
+          - admission_mgr_converge_starts | int == 1
+        fail_msg: >-
+          manager {{ admission_mgr_converge_manager.stdout | trim }},
+          initial {{ admission_mgr_converge_initial.content | b64decode | trim }},
+          starts since the cursor {{ admission_mgr_converge_starts }}
+      when: not admission_mgr_converge_replaced.stat.exists
+
+    - name: Require the idempotence converge to leave the manager alone
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_converge_manager.stdout | trim | int > 0
+          - admission_mgr_converge_manager.stdout | trim
+            == (admission_mgr_converge_replaced_previous.content | b64decode | trim)
+          - admission_mgr_converge_starts | int == 0
+        fail_msg: >-
+          manager {{ admission_mgr_converge_manager.stdout | trim }},
+          recorded {{ admission_mgr_converge_replaced_previous.content
+                      | b64decode | trim }},
+          starts since the cursor {{ admission_mgr_converge_starts }}
+      when: admission_mgr_converge_replaced.stat.exists
+
+    - name: Record the replacement manager process
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_converge_manager.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-replaced-manager-pid
+        mode: '0644'
+      changed_when: false
+
+    # force: false keeps the first converge's evidence when the idempotence
+    # converge runs the same play again.
+    - name: Record the manager starts the first converge caused
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_converge_starts }}\n"
+        dest: /var/tmp/manager-refresh-converge-starts
+        mode: '0644'
+        force: false
+      changed_when: false
+
+- name: Install and activate admission for the refreshed manager
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+  become: true
+  become_user: builder
+
+  roles:
+    - role: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_device_group: guild
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 65536
+
+  tasks:
+    - name: Read the supervisor's process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - --property=MainPID
+          - --value
+          - buildlimits-supervisor.service
+      environment:
+        XDG_RUNTIME_DIR: /run/user/4200
+      register: admission_mgr_converge_supervisor
+      changed_when: false
+
+    - name: Require the supervisor to be running
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_converge_supervisor.stdout | trim | int > 0
+
+    - name: Record the supervisor's process
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_converge_supervisor.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-supervisor-pid
+        mode: '0644'

@@ -1,0 +1,39 @@
+---
+- name: Ensure the mcp CLI configuration directory exists
+  ansible.builtin.file:
+    path: "{{ mcp_cli_config_dir }}"
+    state: directory
+    mode: "0700"
+
+# The module keeps this entire transaction under one narrow registry lock:
+# it checks the size, reads and validates JSON, merges managed server names,
+# then atomically replaces the file. Running those steps in separate Ansible
+# tasks would allow two playbook processes to lose each other's operator data.
+- name: Transactionally merge the mcp CLI server registry
+  df12.agent_configs.mcp_cli_registry:
+    path: "{{ mcp_cli_servers_path }}"
+    lock_path: "{{ mcp_cli_registry_lock_path }}"
+    managed_servers: "{{ mcp_cli_servers }}"
+    max_bytes: "{{ mcp_cli_max_registry_bytes }}"
+    mode: "0600"
+    lock_timeout: "{{ mcp_cli_lock_timeout_seconds }}"
+  register: mcp_cli_registry_transaction
+  diff: false
+
+- name: Report mcp CLI registry merge outcome
+  ansible.builtin.debug:
+    msg: >-
+      mcp_cli registry={{ mcp_cli_registry_transaction.registry_state }};
+      merge={{ 'updated' if mcp_cli_registry_transaction.changed else 'already-converged' }};
+      lock={{ mcp_cli_registry_transaction.metrics.lock.outcome }};
+      lock_retries={{ mcp_cli_registry_transaction.metrics.lock.retries }};
+      lock_wait_ms={{ mcp_cli_registry_transaction.metrics.lock.duration_ms }};
+      read_merge_write_ms={{ mcp_cli_registry_transaction.metrics.read_merge_write.duration_ms }};
+      transaction_ms={{ mcp_cli_registry_transaction.metrics.transaction.duration_ms }};
+      managed_entries={{ mcp_cli_servers.keys() | sort | join(',') }};
+      transaction=locked-atomic;
+      install_providers=codegraph-mcp:node_packages,mcp:rust_crates;
+      registry contents omitted.
+    verbosity: 1
+  when:
+    - mcp_cli_debug | bool

@@ -1,0 +1,30 @@
+---
+# UID whose systemd user manager the fixture needs. A scenario declares the
+# user-manager capability by setting this variable in its molecule.yml
+# inventory; the bootstrap and the verify play read the same value. A non-zero
+# UID must belong to an existing account: the bootstrap enables linger for it
+# and proves readiness by running `systemctl --user` as that user.
+molecule_support_user_manager_uid: 0
+
+# Upper bounds, in seconds, so a wedged user manager fails the fixture instead
+# of stalling the scenario.
+molecule_support_user_manager_socket_timeout: 60
+molecule_support_user_manager_ready_timeout: 120
+
+# Lines kept from each diagnostic command when the bootstrap fails.
+molecule_support_user_manager_diagnostic_lines: 40
+
+# Hostname service queries prove the system bus used by the hostname module.
+# Four retries after the initial attempt give five attempts per query. The
+# command/delay budget for both queries is 2 * (5 * (10 + 2) + 4 * 2) = 136s;
+# Ansible transport and task-dispatch overhead is outside that command budget.
+molecule_support_hostname_timeout: 10
+molecule_support_hostname_kill_after: 2
+molecule_support_hostname_retries: 4
+molecule_support_hostname_delay: 2
+
+# Each of seven diagnostic commands has a 3s timeout and 1s kill grace. Output
+# is truncated while executing, before Ansible captures it in memory.
+molecule_support_system_bus_diagnostic_timeout: 3
+molecule_support_system_bus_diagnostic_kill_after: 1
+molecule_support_system_bus_diagnostic_bytes: 4096

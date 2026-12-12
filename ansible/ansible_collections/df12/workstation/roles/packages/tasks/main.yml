@@ -1,0 +1,35 @@
+---
+- name: Install DNF config-manager plugin
+  ansible.builtin.dnf:
+    name:
+      - dnf-plugins-core
+    state: present
+  become: true
+
+- name: Enable CRB repository
+  community.general.dnf_config_manager:
+    name: crb
+  become: true
+  register: packages_crb_repository
+
+- name: Install EPEL release
+  ansible.builtin.dnf:
+    name:
+      - epel-release
+    state: present
+  become: true
+  register: packages_epel_release
+
+- name: Install system packages (RPM)
+  ansible.builtin.dnf:
+    name: "{{ packages_dnf_packages }}"
+    state: present
+  become: true
+  when:
+    - packages_dnf_packages | length > 0
+    - >-
+      (not ansible_check_mode)
+      or (
+        not packages_crb_repository.changed
+        and not packages_epel_release.changed
+      )

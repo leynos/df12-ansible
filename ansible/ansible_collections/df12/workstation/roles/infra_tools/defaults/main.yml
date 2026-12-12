@@ -1,0 +1,40 @@
+---
+# Pinned TFLint release. Bump deliberately and update the per-architecture
+# checksums below from the release's published checksums.txt. Committing the
+# digests pins authenticity, not just integrity: a tampered release cannot pass
+# verification by also swapping its checksum file.
+infra_tools_tflint_version: "0.63.1"
+# TFLint release assets use Go-style architecture names (amd64, arm64).
+infra_tools_tflint_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+infra_tools_tflint_arch: "{{ infra_tools_tflint_arch_map[ansible_architecture] | default('') }}"
+infra_tools_tflint_checksums:
+  amd64: "sha256:8441a7d97df20431f19c9b9d27ff4c63e308c964e86660bc7cc0cf7bbe0725e8"
+  arm64: "sha256:6d858ca7f11858c3fe3c5e29cc746823abccb55e2d2e2da130fa7ad7ea4eecb8"
+infra_tools_tflint_checksum: "{{ infra_tools_tflint_checksums[infra_tools_tflint_arch] | default('') }}"
+infra_tools_tflint_download_url: >-
+  https://github.com/terraform-linters/tflint/releases/download/v{{ infra_tools_tflint_version }}/tflint_linux_{{ infra_tools_tflint_arch }}.zip
+
+# Pinned Conftest release. Bump deliberately and update the per-architecture
+# checksums below from the release's published checksums.txt.
+infra_tools_conftest_version: "0.68.2"
+# Conftest release archives are named with x86_64/arm64.
+infra_tools_conftest_arch_map:
+  x86_64: x86_64
+  aarch64: arm64
+infra_tools_conftest_arch: "{{ infra_tools_conftest_arch_map[ansible_architecture] | default('') }}"
+infra_tools_conftest_archive: "conftest_{{ infra_tools_conftest_version }}_Linux_{{ infra_tools_conftest_arch }}.tar.gz"
+infra_tools_conftest_checksums:
+  x86_64: "sha256:e8144c6d6d2ae0260b869caa60c7c262a1f95ac63ec1e5d2fb19be452d606347"
+  arm64: "sha256:4005441089655ded475384cb87d57762ae08ebef78305bada49c70530d2f4184"
+infra_tools_conftest_checksum: "{{ infra_tools_conftest_checksums[infra_tools_conftest_arch] | default('') }}"
+infra_tools_conftest_download_url: >-
+  https://github.com/open-policy-agent/conftest/releases/download/v{{ infra_tools_conftest_version }}/{{ infra_tools_conftest_archive }}
+
+# Bound both upstream downloads: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+# Shared by the TFLint and Conftest archives so the policy stays in one place.
+infra_tools_download_timeout: 30
+infra_tools_download_retries: 3
+infra_tools_download_delay: 5

@@ -1,0 +1,1485 @@
+---
+- name: Verify the admission role
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+  become: true
+  become_user: builder
+
+  vars:
+    admission_verify_bin: "{{ ansible_env.HOME }}/.local/bin"
+    # The role's one pin, read from its defaults so that the scenario follows a
+    # bump without a second copy of the commit.
+    admission_verify_pin: >-
+      {{ (lookup('file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/defaults/main.yml')
+          | from_yaml).admission_package_rev }}
+    # A buildlimits commit from before the graceful supervisor restart (its
+    # pull request 14): the import of the package that dev-env-rocky vendored.
+    admission_verify_earlier_rev: eba08ad8d0e17812e184ac60e61d3636233672dc
+    # The merge of upstream pull request 14, which implements graceful stop
+    # and cache restart-barrier handling but predates the role's current pin.
+    admission_verify_graceful_rev: ce7d0809f35ef56b458fb337d4bff655b70702d4
+
+  tasks:
+    - name: Read the owner's user id
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: admission_verify_uid
+      changed_when: false
+
+    # Converge installed and verified the new package with recording off.
+    # Opt in only now, after idempotence, while the fixture has no work.
+    - name: Read the archive timer state before the policy opt-in
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_archive_timer_before
+      changed_when: false
+      failed_when: false
+
+    - name: Require the archive timer to stay disabled without the policy
+      ansible.builtin.assert:
+        that:
+          - admission_verify_archive_timer_before.stdout == 'disabled'
+        fail_msg: >-
+          the default role run left the archive timer
+          {{ admission_verify_archive_timer_before.stdout | default('unreadable') }}
+
+    - name: Enable outcome recording after the staged package install
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_nofile_limit: 65536
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_cache_outcomes: record
+        admission_cache_outcomes_max_age_days: 30
+        admission_cache_outcomes_max_bytes: 15000000000
+        admission_cache_outcomes_max_records: 0
+        admission_cache_outcomes_archive_enabled: true
+
+    - name: Read the supervisor's status
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_status
+      changed_when: false
+
+    - name: Read the rendered outcome recorder configuration
+      ansible.builtin.slurp:
+        src: "{{ ansible_env.HOME }}/.config/buildlimits/supervisor.toml"
+      register: admission_verify_config
+
+    - name: Require the opt-in setting and an observable recorder status
+      ansible.builtin.assert:
+        that:
+          - "'cache_outcomes = \"record\"' in (admission_verify_config.content | b64decode)"
+          - "'cache_outcomes' in (admission_verify_status.stdout | from_json)"
+          - (admission_verify_status.stdout | from_json).cache_outcomes.enabled
+
+    - name: Require the rendered 30-day / 15 GB retention policy
+      vars:
+        config: "{{ admission_verify_config.content | b64decode }}"
+        status: "{{ admission_verify_status.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - "'cache_outcomes_max_age_days = 30' in config"
+          - "'cache_outcomes_max_bytes = 15000000000' in config"
+          - "'cache_outcomes_max_records = 0' in config"
+          - "'cache_outcomes_archive_headroom_bytes = 25165824' in config"
+          - "'cache_outcomes_archive_preset = 6' in config"
+          - status.retention.limits.max_age_days == 30
+          - status.retention.limits.max_bytes == 15000000000
+          - status.retention.limits.max_records is none
+          - status.retention.limits.headroom_bytes == 25165824
+          - status.retention.limits.segmented is sameas true
+        fail_msg: >-
+          expected the exact 30-day / 15000000000-byte segmented policy;
+          config={{ config }}; retention={{ status.retention | default('missing') }}
+
+    - name: Read the outcome archive timer state
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-active, buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_archive_timer_active
+      changed_when: false
+
+    - name: Read whether the outcome archive timer is enabled
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-enabled, buildlimits-outcome-archive.timer]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_archive_timer_enabled
+      changed_when: false
+
+    - name: Require the outcome archive timer to be enabled and active
+      ansible.builtin.assert:
+        that:
+          - admission_verify_archive_timer_active.stdout == 'active'
+          - admission_verify_archive_timer_enabled.stdout == 'enabled'
+        fail_msg: >-
+          archive timer active={{ admission_verify_archive_timer_active.stdout }},
+          enabled={{ admission_verify_archive_timer_enabled.stdout }}
+
+    - name: Exercise retention, eviction and migration evidence
+      ansible.builtin.include_tasks: tasks/retention.yml
+
+    - name: Require a healthy, caching supervisor with the configured capacity
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_status.stdout | from_json).healthy
+          - (admission_verify_status.stdout | from_json).capacity == 2
+          - (admission_verify_status.stdout | from_json).cache_mode == 'sccache'
+          - (admission_verify_status.stdout | from_json).admission.ready
+          - (admission_verify_status.stdout | from_json).admission.running == 0
+          - (admission_verify_status.stdout | from_json).admission.draining == 0
+          - (admission_verify_status.stdout | from_json).admission.queued == 0
+          - (admission_verify_status.stdout | from_json).caching
+          - (admission_verify_status.stdout | from_json).descriptors.open > 0
+          - (admission_verify_status.stdout | from_json).descriptors.soft_limit == 65536
+          - (admission_verify_status.stdout | from_json).descriptors.hard_limit == 65536
+          - (admission_verify_status.stdout | from_json).descriptors.sampling_errno is none
+        # The prefix stops Ansible turning the JSON back into a mapping, which
+        # assert rejects and which would hide the status.
+        fail_msg: "supervisor status: {{ admission_verify_status.stdout }}"
+
+    # The role installs the standalone package from its pinned commit with the
+    # real uv. The scenario runs the same role the site does, over the vendored
+    # package's environment that prepare.yml seeded, so these assertions cover
+    # what the install and the retirement left on a managed host.
+    - name: Read the installed tool environment directory
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/uv", tool, dir]
+      register: admission_verify_tools
+      changed_when: false
+
+    - name: Read the installed package's receipt
+      ansible.builtin.slurp:
+        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+      register: admission_verify_receipt
+
+    - name: Read the tool environment's interpreter
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_tools.stdout }}/buildlimits/bin/python", --version]
+      register: admission_verify_python
+      changed_when: false
+
+    - name: Read the tools uv lists
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/uv", tool, list]
+      register: admission_verify_tool_list
+      changed_when: false
+
+    - name: Read the retired vendored-package paths
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ admission_verify_tools.stdout }}/build-limits"
+        - "{{ ansible_env.HOME }}/.local/src/build-limits"
+      register: admission_verify_retired
+
+    # `readlink --canonicalize-existing` fails for a dangling link, so a console
+    # script whose environment is missing fails here instead of passing as a
+    # link that merely exists.
+    - name: Resolve the console scripts
+      ansible.builtin.command:
+        argv: [readlink, --canonicalize-existing, "{{ admission_verify_bin }}/{{ item }}"]
+      loop:
+        - build-limits-metrics
+        - build-limits-outcome-archive
+        - build-limits-recover
+        - build-limits-rustc
+        - build-limits-rustdoc
+        - build-limits-status
+        - build-limits-supervisor
+      register: admission_verify_scripts
+      changed_when: false
+
+    - name: Require the pinned package to be installed and the vendored one gone
+      vars:
+        receipt: "{{ admission_verify_receipt.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          # The receipt names the standalone repository at the pinned commit
+          # and the interpreter the package needs.
+          - receipt is search('git = "https://github.com/leynos/buildlimits[?]rev=' ~ admission_verify_pin ~ '"')
+          - receipt is search('(?m)^python = "3[.]14"$')
+          - "'Python 3.14' in admission_verify_python.stdout"
+          # Exactly the new tool is installed: stale executables cannot shadow it.
+          - admission_verify_tool_list.stdout is search('(?m)^buildlimits v')
+          - admission_verify_tool_list.stdout is not search('(?m)^build-limits v')
+          - admission_verify_retired.results | selectattr('stat.exists') | list | length == 0
+          # Every console script resolves, and each belongs to the new tool: the
+          # seeded stale `build-limits-status` exited 99 and has been replaced.
+          - admission_verify_scripts.results | length == 7
+          - >-
+            admission_verify_scripts.results | map(attribute='stdout')
+            | select('search', '/tools/buildlimits/bin/build-limits-') | list | length == 7
+        fail_msg: >-
+          receipt: {{ receipt }}; tools: {{ admission_verify_tool_list.stdout }};
+          retired: {{ admission_verify_retired.results | map(attribute='stat.exists') | list }}
+        success_msg: "the pinned buildlimits package is installed and the vendored one is gone"
+
+    - name: Preserve evidence when cached admission verification fails
+      block:
+        - name: Compile through the adapter with the cache
+          ansible.builtin.command:
+            argv:
+              - /bin/sh
+              - -c
+              - 'ulimit -Sn 1024; exec "$@"'
+              - controlled-caller
+              - "{{ admission_verify_bin }}/build-limits-rustc"
+              - /bin/sh
+              - -c
+              - cat /proc/self/cgroup; exit 3
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+          register: admission_verify_cached
+          changed_when: false
+          failed_when: admission_verify_cached.rc != 3
+
+        - name: Read the rendered supervisor unit
+          ansible.builtin.slurp:
+            src: "{{ ansible_env.HOME }}/.config/systemd/user/buildlimits-supervisor.service"
+          register: admission_verify_unit
+
+        - name: Require explicit fixture soft and hard descriptor limits
+          ansible.builtin.assert:
+            that:
+              - "'LimitNOFILE=65536:65536\n' in (admission_verify_unit.content | b64decode)"
+
+        - name: Read each service's process and configured descriptor limits
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - --user
+              - show
+              - "{{ item }}"
+              - --property=MainPID,LimitNOFILE,LimitNOFILESoft
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+          loop:
+            - buildlimits-supervisor.service
+            - buildlimits-sccache.service
+          register: admission_verify_service_limits
+          changed_when: false
+
+        # The fake server's limits are observed separately. It cannot establish the
+        # production sccache server's needs or explain the historical launch failure.
+        - name: Read each service's effective process limits
+          ansible.builtin.slurp:
+            src: >-
+              /proc/{{ item.stdout | regex_findall('(?m)^MainPID=([0-9]+)$') | first }}/limits
+          loop: "{{ admission_verify_service_limits.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          register: admission_verify_process_limits
+
+        - name: Require the provisioned supervisor's effective descriptor headroom
+          ansible.builtin.assert:
+            that:
+              - >-
+                admission_verify_process_limits.results[0].content | b64decode
+                is search('(?m)^Max open files\s+65536\s+65536\s+files\s*$')
+            fail_msg: "{{ admission_verify_service_limits.results[0].stdout }}"
+
+        - name: Report the server's independently observed limits
+          ansible.builtin.debug:
+            msg:
+              configured: "{{ admission_verify_service_limits.results[1].stdout }}"
+              effective: >-
+                {{ admission_verify_process_limits.results[1].content | b64decode
+                   | regex_findall('(?m)^Max open files.*$') }}
+
+        # sccache compiles a cache miss as a child of its server, so the compiler
+        # runs in the managed server's unit, not in the client's scope.
+        - name: Require the cached compile to have run in the managed server
+          ansible.builtin.assert:
+            that:
+              - admission_verify_cached.stdout is search('/buildlimits-sccache[.]service$', multiline=True)
+            fail_msg: >-
+              The compiler ran in {{ admission_verify_cached.stdout }};
+              {{ admission_verify_cached.stderr }}
+      rescue:
+        - name: Diagnose the original cached admission failure
+          ansible.builtin.include_tasks: tasks/failure_diagnostics.yml
+          vars:
+            admission_fixture_diagnostic_stage: cached-launch
+            admission_fixture_diagnostic_uid: "{{ admission_verify_uid.stdout }}"
+            admission_fixture_diagnostic_home: "{{ ansible_env.HOME }}"
+
+    - name: Stop the managed sccache server
+      ansible.builtin.systemd_service:
+        name: buildlimits-sccache.service
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+    - name: Wait for the supervisor to stop caching
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_uncaching
+      changed_when: false
+      until: not (admission_verify_uncaching.stdout | from_json).caching
+      retries: 15
+      delay: 1
+
+    # Give only the disposable caller a supported soft limit. Its inherited
+    # hard limit can exceed the supervisor's; launch must cap that hard limit.
+    - name: Read the direct caller's descriptor limits
+      ansible.builtin.command:
+        argv: [/bin/sh, -c, 'ulimit -Sn 1024; ulimit -Sn; ulimit -Hn']
+      register: admission_verify_caller_limits
+      changed_when: false
+
+    - name: Compile through the adapter without the server
+      ansible.builtin.command:
+        argv:
+          - /bin/sh
+          - -c
+          - 'ulimit -Sn 1024; exec "$@"'
+          - controlled-caller
+          - "{{ admission_verify_bin }}/build-limits-rustc"
+          - /bin/sh
+          - -c
+          - 'ulimit -Sn; ulimit -Hn; cat /proc/self/cgroup'
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_direct
+      changed_when: false
+
+    - name: Require the direct compile to have run in an admitted scope
+      ansible.builtin.assert:
+        that:
+          - >-
+            admission_verify_direct.stdout is search(
+            '/buildlimits[.]slice/buildlimits-compilers[.]slice/buildlimits-[0-9]+-g[0-9]+[.]scope$',
+            multiline=True)
+          - "'compiling without the cache' in admission_verify_direct.stderr"
+          - admission_verify_direct.stdout_lines[0] == admission_verify_caller_limits.stdout_lines[0]
+          - >-
+            admission_verify_direct.stdout_lines[1] | int ==
+            (65536 if admission_verify_caller_limits.stdout_lines[1] == 'unlimited'
+             else ([admission_verify_caller_limits.stdout_lines[1] | int, 65536] | min))
+        fail_msg: >-
+          The compiler ran in {{ admission_verify_direct.stdout }};
+          {{ admission_verify_direct.stderr }}
+
+    - name: Queue real requests beyond the old descriptor ceiling
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/nofile_smoke.py
+          - "/run/user/{{ admission_verify_uid.stdout }}/buildlimits/supervisor.sock"
+          - >-
+            {{ admission_verify_service_limits.results[0].stdout
+               | regex_findall('(?m)^MainPID=([0-9]+)$') | first }}
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_smoke
+      changed_when: false
+
+    - name: Require every launch to succeed under descriptor pressure
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_smoke.stdout | from_json).completed == 160
+          - (admission_verify_smoke.stdout | from_json).supervisor_descriptors > 1024
+        fail_msg: "{{ admission_verify_smoke.stdout }} {{ admission_verify_smoke.stderr }}"
+
+    - name: Require every token to be back once the build ended
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_after
+      changed_when: false
+      until: (admission_verify_after.stdout | from_json).held == 0
+      retries: 10
+      delay: 1
+
+    # Recovery stops the managed cache, so this exercise runs at the end of the
+    # checks that need a ready cache. It re-converges the role to pin the
+    # candidate's recovery policy: the accepted default is "starved", and an
+    # automatic transaction would race the operator's own command here.
+    #
+    # The services are stopped first. Activation refuses to start admission
+    # while a previous managed cache is active, and the exercise below needs the
+    # supervisor to start with the recovery policy it pins.
+    - name: Stop the fixture services before pinning the recovery policy
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    - name: Converge with the operator-driven recovery policy
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 65536
+        admission_cache_recovery: manual
+
+    - name: Require no recovery transaction before any work is detached
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_pinned
+      changed_when: false
+      until:
+        - (admission_verify_pinned.stdout | from_json).healthy
+        - (admission_verify_pinned.stdout | from_json).caching
+        - (admission_verify_pinned.stdout | from_json).held == 0
+        - (admission_verify_pinned.stdout | from_json).cache_recovery.phase == 'idle'
+      retries: 15
+      delay: 1
+
+    - name: Require the pinned supervisor to be idle and caching
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_pinned.stdout | from_json).healthy
+          - (admission_verify_pinned.stdout | from_json).caching
+          - (admission_verify_pinned.stdout | from_json).held == 0
+          - (admission_verify_pinned.stdout | from_json).cache_recovery.phase == 'idle'
+        fail_msg: >-
+          The pinned supervisor is not ready for the recovery exercise:
+          {{ admission_verify_pinned.stdout }}
+          {{ admission_verify_pinned.stderr }}
+
+    # Cached work that outlives its requester retains every admitted token, the
+    # request that follows it waits, and only the operator's own command can
+    # release the token that lets it finish. The fixture asserts each of those
+    # observations against the supervisor's status document and prints its
+    # evidence as the last thing it does.
+    - name: Detach cached work, queue a request, and recover admission
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/cached_wait.py
+          - "{{ admission_verify_bin }}/build-limits-rustc"
+          - "{{ admission_verify_bin }}"
+          - "2"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+        PATH: "{{ admission_verify_bin }}:{{ ansible_env.PATH }}"
+      register: admission_verify_recovery
+      changed_when: false
+
+    - name: Require verified recovery to have released exactly the retained work
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_recovery.stdout | from_json).detached_held == 2
+          - (admission_verify_recovery.stdout | from_json).detached_kind == 'live_work'
+          - (admission_verify_recovery.stdout | from_json).retained_groups == 2
+          - (admission_verify_recovery.stdout | from_json).roots_visible
+          - (admission_verify_recovery.stdout | from_json).queued_seen
+          - (admission_verify_recovery.stdout | from_json).recover_code == 0
+          - (admission_verify_recovery.stdout | from_json).held_after == 0
+          - (admission_verify_recovery.stdout | from_json).fault_after is none
+          - (admission_verify_recovery.stdout | from_json).caching_after
+        fail_msg: >-
+          The recovery exercise printed
+          {{ admission_verify_recovery.stdout }}
+          {{ admission_verify_recovery.stderr }}
+
+    # A release that left the queue blocked would still strand the next
+    # provision run: activation restarts these units and the acceptance run
+    # must find the held count it started with.
+    - name: Require the pool to be at capacity after recovery
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_settled
+      changed_when: false
+      until:
+        - (admission_verify_settled.stdout | from_json).held == 0
+        - (admission_verify_settled.stdout | from_json).caching
+      retries: 15
+      delay: 1
+
+    # The default policy is "starved", and the exercise above pinned "manual"
+    # so that an automatic transaction could not race the operator's command.
+    # Proving the default itself needs the other policy back, which means one
+    # more convergence; the services stop first for the same reasons as above.
+    - name: Stop the fixture services before restoring the default policy
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    - name: Converge with the default starvation recovery policy
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 65536
+        admission_cache_recovery: starved
+
+    - name: Require the default policy to be idle and caching before the exercise
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_starved_ready
+      changed_when: false
+      until:
+        - (admission_verify_starved_ready.stdout | from_json).healthy
+        - (admission_verify_starved_ready.stdout | from_json).caching
+        - (admission_verify_starved_ready.stdout | from_json).held == 0
+        - (admission_verify_starved_ready.stdout | from_json).cache_recovery.phase == 'idle'
+      retries: 15
+      delay: 1
+
+    # No operator command is run here, and no file the supervisor reads is
+    # written by the fixture: the retained tokens can only come back through
+    # the supervisor's own starvation trigger, its stop under the barrier, and
+    # the drain probe's verified stopped-and-empty accounting.
+    - name: Detach cached work and let the starvation trigger recover admission
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/cached_starved.py
+          - "{{ admission_verify_bin }}/build-limits-rustc"
+          - "{{ admission_verify_bin }}"
+          - "2"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+        PATH: "{{ admission_verify_bin }}:{{ ansible_env.PATH }}"
+      register: admission_verify_starved
+      changed_when: false
+
+    - name: Require the automatic recovery to have released the retained work
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_starved.stdout | from_json).detached_held == 2
+          - (admission_verify_starved.stdout | from_json).detached_kind == 'live_work'
+          - (admission_verify_starved.stdout | from_json).roots_visible
+          - (admission_verify_starved.stdout | from_json).phases_seen | length > 0
+          # The stop path, not an attribution-only retirement: the barrier is
+          # written only by a recovery transaction, and the cache's main
+          # process differs only after the recovery stopped and restarted it.
+          - (admission_verify_starved.stdout | from_json).barrier_seen
+          - (admission_verify_starved.stdout | from_json).cache_restarted
+          - (admission_verify_starved.stdout | from_json).held_after == 0
+          - (admission_verify_starved.stdout | from_json).fault_after is none
+          - (admission_verify_starved.stdout | from_json).caching_after
+        fail_msg: >-
+          The starvation exercise printed
+          {{ admission_verify_starved.stdout }}
+          {{ admission_verify_starved.stderr }}
+
+    - name: Require the pool to be at capacity after the automatic recovery
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_starved_settled
+      changed_when: false
+      until:
+        - (admission_verify_starved_settled.stdout | from_json).held == 0
+        - (admission_verify_starved_settled.stdout | from_json).caching
+        - (admission_verify_starved_settled.stdout | from_json).queued | length == 0
+      retries: 15
+      delay: 1
+
+    - name: Install the disposable pressure-journal acceptance helper
+      ansible.builtin.copy:
+        src: pressure_journal.py
+        dest: /usr/local/lib/buildlimits-fixture/pressure_journal.py
+        mode: '0644'
+      become: true
+      become_user: root
+
+    - name: Verify trusted pressure records and live reclamation
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/pressure_journal.py
+          - active
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_pressure_metrics
+      changed_when: false
+      until: admission_verify_pressure_metrics.rc == 0
+      retries: 10
+      delay: 1
+
+    # The pressure exercise has completed and returned every token. Settings
+    # changes still require an explicit stop of these disposable services.
+    - name: Stop drained fixture services before changing the descriptor limit
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    # The installed package forces a final gauge record immediately before
+    # the terminal supervisor-stopped event. The helper requires that adjacent
+    # snapshot to show zero retained descriptors and a known baseline, so the
+    # stopped record proves the native consumer observed final reclamation.
+    - name: Verify the final trusted zero-retention journal snapshot
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/pressure_journal.py
+          - stopped
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_stopped_metrics
+      changed_when: false
+      until: admission_verify_stopped_metrics.rc == 0
+      retries: 10
+      delay: 1
+
+    - name: Verify an overridden descriptor limit after quiet startup
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 32768
+
+    - name: Refuse a descriptor limit above the user manager's hard ceiling
+      block:
+        - name: Try an unreachable descriptor limit
+          ansible.builtin.include_role:
+            name: df12.buildlimits.admission
+          vars:
+            admission_nofile_limit: 2147483647
+
+        - name: Record a limit that should have been refused
+          ansible.builtin.set_fact:
+            admission_verify_limit_accepted: true
+      rescue:
+        - name: Record the descriptor limit refusal
+          ansible.builtin.set_fact:
+            admission_verify_limit_refusal: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Require a clear descriptor limit refusal
+      ansible.builtin.assert:
+        that:
+          - not (admission_verify_limit_accepted | default(false))
+          - "'Cannot grant admission_nofile_limit=' in admission_verify_limit_refusal"
+          - "'user@' in admission_verify_limit_refusal"
+
+    - name: Try to activate a supervisor that lacks the device group
+      block:
+        - name: Converge requiring a group the owner is not in
+          ansible.builtin.include_role:
+            name: df12.buildlimits.admission
+          vars:
+            admission_device: /run/guild-fifo
+            admission_slots: 2
+            admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+            # Keep the verified override; this case tests group membership.
+            admission_nofile_limit: 32768
+            admission_device_group: wheel
+
+        - name: Record a verification that should have failed
+          ansible.builtin.set_fact:
+            admission_verify_accepted: true
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            admission_verify_refusal: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Require the refusal to name the operator action
+      ansible.builtin.assert:
+        that:
+          - not (admission_verify_accepted | default(false))
+          - "'does not hold the wheel group' in admission_verify_refusal"
+          - "'user@' in admission_verify_refusal"
+        fail_msg: "{{ admission_verify_refusal | default('the check passed') }}"
+
+    # The Podman mount-detection investigation (#288) turns on what the
+    # connection plugin does for a transfer: the plugin may carry `put_file`
+    # and `fetch_file` over `podman cp`, over a filesystem mount it probes for
+    # first, or over neither if both fail silently. This block therefore
+    # exercises both directions with content, ownership and modes that would
+    # expose a wrong path — a fallback that drops the mode, or a fast path that
+    # works for one direction only. Every fixture is disposable: one directory
+    # inside the container, one under Molecule's ephemeral directory on the
+    # controller. No developer home or shared container is touched.
+    - name: Exercise the connection's file transfers
+      vars:
+        admission_verify_transfer_root: /var/tmp/admission-verify-transfers
+        admission_verify_fixture_controller: >-
+          {{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/admission-verify-transfers
+      block:
+        # `lookup('env', …)` returns `''` when the variable is unset, and
+        # `'' ~ '/admission-verify-transfers'` is `/admission-verify-transfers`:
+        # an absolute path that names nothing disposable, and that the
+        # `is match('^/')` check below accepts. The emptiness is therefore
+        # tested on the variable itself, before the path is built, so the
+        # removal and creation tasks cannot run against a directory at the
+        # filesystem root.
+        - name: Require a disposable controller directory for the fixtures
+          ansible.builtin.assert:
+            that:
+              - lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') != ''
+              - admission_verify_fixture_controller is match('^/')
+            fail_msg: >-
+              MOLECULE_EPHEMERAL_DIRECTORY gave
+              "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}", so the
+              fixtures would be built at
+              "{{ admission_verify_fixture_controller }}", which is not inside
+              an ephemeral directory and is therefore not disposable.
+
+        # A fixture left by a run that stopped before its `always` block is
+        # what would make the fetch below vacuous: the action plugin compares
+        # the remote checksum with the local destination and never calls
+        # `fetch_file` when they already agree, so a stale `fetched.txt` leaves
+        # the reverse direction unmeasured while the content check still
+        # passes. Removing the directory first means the fetch has to bring the
+        # file back; the `changed` assertion then fails loudly if it does not.
+        #
+        # `force: true` is inert beside `state: absent` — the option governs
+        # link creation, not removal — and is written out to state the intent
+        # that whatever an earlier run left goes, whatever its type. It is not
+        # what makes this safe on a first run: `state: absent` already reports
+        # no change for a missing path rather than failing.
+        - name: Remove a controller fixture left by an earlier run
+          ansible.builtin.file:
+            path: "{{ admission_verify_fixture_controller }}"
+            state: absent
+            force: true
+          delegate_to: localhost
+          become: false
+
+        - name: Create the controller fixture directory
+          ansible.builtin.file:
+            path: "{{ admission_verify_fixture_controller }}"
+            state: directory
+            mode: '0755'
+          delegate_to: localhost
+          become: false
+
+        - name: Write the fixture the container will receive
+          ansible.builtin.copy:
+            content: "admission transfer fixture\n"
+            dest: "{{ admission_verify_fixture_controller }}/payload.txt"
+            mode: '0644'
+          delegate_to: localhost
+          become: false
+          register: admission_verify_fixture_written
+
+        - name: Read the fixture's checksum on the controller
+          ansible.builtin.stat:
+            path: "{{ admission_verify_fixture_controller }}/payload.txt"
+          delegate_to: localhost
+          become: false
+          register: admission_verify_fixture_stat
+
+        # The container-side half of the same guard, for the put direction: a
+        # stale `owned.txt` holding the fixture's content would make the first
+        # `copy` find its destination already equal and skip the transfer, so
+        # the reverse-direction guard above would not help. Remove the whole
+        # root before recreating it, because the block owns every path beneath
+        # it and nothing else lives there.
+        #
+        # A remote task, so it keeps the root escalation the block's other
+        # container steps use rather than the play's builder user.
+        - name: Remove a container fixture left by an earlier run
+          ansible.builtin.file:
+            path: "{{ admission_verify_transfer_root }}"
+            state: absent
+            force: true
+          become: true
+          become_user: root
+
+        - name: Create the container fixture directory
+          ansible.builtin.file:
+            path: "{{ admission_verify_transfer_root }}"
+            state: directory
+            mode: '0755'
+          become: true
+          become_user: root
+
+        # The owner differs from the user the play runs commands as, so a
+        # transfer that reported success while leaving the file owned by
+        # whoever unpacked it fails here rather than passing unnoticed.
+        - name: Put the fixture with an explicit owner, group and mode
+          ansible.builtin.copy:
+            src: "{{ admission_verify_fixture_controller }}/payload.txt"
+            dest: "{{ admission_verify_transfer_root }}/owned.txt"
+            owner: builder
+            group: builder
+            mode: '0640'
+          become: true
+          become_user: root
+          register: admission_verify_put
+
+        - name: Read what actually landed in the container
+          ansible.builtin.stat:
+            path: "{{ admission_verify_transfer_root }}/owned.txt"
+          register: admission_verify_put_stat
+
+        - name: Require the transfer to preserve content, ownership and mode
+          ansible.builtin.assert:
+            that:
+              - admission_verify_put_stat.stat.exists
+              - admission_verify_put_stat.stat.checksum == admission_verify_fixture_stat.stat.checksum
+              - admission_verify_put_stat.stat.pw_name == 'builder'
+              - admission_verify_put_stat.stat.gr_name == 'builder'
+              - admission_verify_put_stat.stat.mode == '0640'
+            fail_msg: >-
+              The fixture arrived as
+              {{ admission_verify_put_stat.stat | to_json }};
+              the controller holds checksum
+              {{ admission_verify_fixture_stat.stat.checksum }}.
+
+        # The content assertions above pass whether or not a transfer ran, so
+        # they cannot on their own prove the block measured the plugin's put
+        # path. The removal at the top of the block makes this a real check:
+        # the destination cannot already hold identical content.
+        - name: Require the first put to transfer rather than compare
+          ansible.builtin.assert:
+            that:
+              - admission_verify_put.changed
+            fail_msg: >-
+              The first transfer reported no change, so nothing travelled and
+              the put path was never exercised.
+
+        # An unchanged iteration may only perform a check, so this pins that
+        # the repeated transfer is genuinely a no-op rather than a second
+        # upload that happens not to be counted.
+        - name: Put the same fixture again
+          ansible.builtin.copy:
+            src: "{{ admission_verify_fixture_controller }}/payload.txt"
+            dest: "{{ admission_verify_transfer_root }}/owned.txt"
+            owner: builder
+            group: builder
+            mode: '0640'
+          become: true
+          become_user: root
+          register: admission_verify_repeat_put
+
+        - name: Require the repeated transfer to change nothing
+          ansible.builtin.assert:
+            that:
+              - not admission_verify_repeat_put.changed
+            fail_msg: >-
+              The repeated transfer reported a change, so a comparison of two
+              runs cannot treat transfers as stable.
+
+        - name: Create the nested parent for the spaced destination
+          ansible.builtin.file:
+            path: "{{ admission_verify_transfer_root }}/a directory/nested"
+            state: directory
+            mode: '0755'
+          become: true
+          become_user: root
+
+        - name: Put the fixture at a path containing spaces
+          ansible.builtin.copy:
+            src: "{{ admission_verify_fixture_controller }}/payload.txt"
+            dest: >-
+              {{ admission_verify_transfer_root }}/a directory/nested/payload copy.txt
+            owner: builder
+            group: builder
+            mode: '0644'
+          become: true
+          become_user: root
+
+        - name: Read the spaced destination back
+          ansible.builtin.stat:
+            path: >-
+              {{ admission_verify_transfer_root }}/a directory/nested/payload copy.txt
+          register: admission_verify_spaced_stat
+
+        - name: Require the spaced path to carry the same content
+          ansible.builtin.assert:
+            that:
+              - admission_verify_spaced_stat.stat.exists
+              - admission_verify_spaced_stat.stat.checksum == admission_verify_fixture_stat.stat.checksum
+            fail_msg: >-
+              The spaced destination reads
+              {{ admission_verify_spaced_stat.stat | to_json }}.
+
+        # The reverse direction travels the plugin's other code path, so a
+        # fast path that only serves `put_file` still fails here.
+        #
+        # `become` must be off for this task even though the play enables it.
+        # The fetch action plugin reads the file locally with `slurp` whenever
+        # become is active, and only calls the connection's `fetch_file`
+        # otherwise, so with become on this would measure a module transfer and
+        # never touch the plugin under test. The file is mode 0640, so it is
+        # readable here only because the Podman connection's default user is
+        # root; the point of `become: false` is to stay on the connection's own
+        # path, not to read as an unprivileged account.
+        - name: Fetch the fixture back to the controller
+          ansible.builtin.fetch:
+            src: "{{ admission_verify_transfer_root }}/owned.txt"
+            dest: "{{ admission_verify_fixture_controller }}/fetched.txt"
+            flat: true
+          become: false
+          register: admission_verify_fetch
+
+        - name: Read the fetched copy on the controller
+          ansible.builtin.stat:
+            path: "{{ admission_verify_fixture_controller }}/fetched.txt"
+          delegate_to: localhost
+          become: false
+          register: admission_verify_fetched_stat
+
+        # As with the put, the content check alone cannot distinguish a
+        # transfer from a comparison that found the destination already equal:
+        # `fetch` sets `changed: false` and never calls `fetch_file` when the
+        # local copy already matches. The controller fixture directory was
+        # removed at the top of the block, so a matching destination here would
+        # mean the removal did not happen, not that the fetch was redundant.
+        - name: Require the first fetch to transfer rather than compare
+          ansible.builtin.assert:
+            that:
+              - admission_verify_fetch.changed
+            fail_msg: >-
+              The fetch reported no change, so nothing travelled back and the
+              fetch path was never exercised.
+
+        - name: Require the fetch to return the same content
+          ansible.builtin.assert:
+            that:
+              - admission_verify_fetched_stat.stat.exists
+              - admission_verify_fetched_stat.stat.checksum == admission_verify_fixture_stat.stat.checksum
+            fail_msg: >-
+              The fetch returned
+              {{ admission_verify_fetched_stat.stat | to_json }}.
+
+        # The owner here is the user context the scenarios already run as, so
+        # this pins that the transfer keeps that mapping rather than relying on
+        # a privileged helper to repair it afterwards.
+        - name: Put the fixture under the scenario's own user context
+          ansible.builtin.copy:
+            src: "{{ admission_verify_fixture_controller }}/payload.txt"
+            dest: "{{ ansible_env.HOME }}/admission-verify-owner.txt"
+            mode: '0644'
+          become: true
+          become_user: builder
+
+        - name: Read the owner of the transferred fixture
+          ansible.builtin.stat:
+            path: "{{ ansible_env.HOME }}/admission-verify-owner.txt"
+          register: admission_verify_owner_stat
+
+        - name: Require the unprivileged transfer to keep the caller's identity
+          ansible.builtin.assert:
+            that:
+              - admission_verify_owner_stat.stat.exists
+              - admission_verify_owner_stat.stat.pw_name == 'builder'
+            fail_msg: >-
+              The unprivileged transfer left
+              {{ admission_verify_owner_stat.stat | to_json }}.
+
+        # A genuine copy failure must still reach the caller: the investigation
+        # reads transfer counts, and a suppressed failure would make a broken
+        # path look like a working one.
+        - name: Copy from a source that does not exist
+          block:
+            - name: Try to transfer a missing fixture
+              ansible.builtin.copy:
+                src: "{{ admission_verify_fixture_controller }}/absent.txt"
+                dest: "{{ admission_verify_transfer_root }}/absent.txt"
+                mode: '0644'
+              become: true
+              become_user: root
+
+            - name: Record a transfer that should have been refused
+              ansible.builtin.set_fact:
+                admission_verify_transfer_accepted: true
+          rescue:
+            - name: Record the transfer refusal
+              ansible.builtin.set_fact:
+                admission_verify_transfer_refusal: "{{ ansible_failed_result.msg | default('') }}"
+
+        - name: Require the missing source to be reported
+          ansible.builtin.assert:
+            that:
+              - not (admission_verify_transfer_accepted | default(false))
+              - "'absent.txt' in admission_verify_transfer_refusal"
+            fail_msg: >-
+              The missing source produced
+              "{{ admission_verify_transfer_refusal | default('no failure at all') }}",
+              which does not name it.
+      always:
+        - name: Remove the container transfer fixtures
+          ansible.builtin.file:
+            path: "{{ admission_verify_transfer_root }}"
+            state: absent
+          become: true
+          become_user: root
+
+        - name: Remove the fixture the unprivileged transfer wrote
+          ansible.builtin.file:
+            path: "{{ ansible_env.HOME }}/admission-verify-owner.txt"
+            state: absent
+          become: true
+          become_user: builder
+
+        - name: Remove the controller transfer fixtures
+          ansible.builtin.file:
+            path: "{{ admission_verify_fixture_controller }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+
+    # An upgrade is the case the handler exists for. The role first installs a
+    # buildlimits commit from before the graceful restart, with the services
+    # stopped (a pre-restart supervisor refuses to start over a live cache), then
+    # runs again with the pinned commit while the services are active and no
+    # operator has stopped anything. The handler must reinstall the package and
+    # restart the supervisor onto it, and the cache must come back behind it.
+    - name: Stop drained fixture services before installing the earlier commit
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    - name: Install the earlier commit
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_package_rev: "{{ admission_verify_earlier_rev }}"
+        admission_cache_outcomes: ''
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 32768
+
+    - name: Read the earlier commit's receipt
+      ansible.builtin.slurp:
+        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+      register: admission_verify_earlier_receipt
+
+    - name: Read the earlier supervisor's process id
+      ansible.builtin.command:
+        argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-supervisor.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_earlier_pid
+      changed_when: false
+
+    - name: Require the earlier commit to be installed and running
+      ansible.builtin.assert:
+        that:
+          - admission_verify_earlier_receipt.content | b64decode is search('[?]rev=' ~ admission_verify_earlier_rev ~ '"')
+          - admission_verify_earlier_pid.stdout | int > 0
+
+    # The upgrade is applied in two runs, as an operator who defers activation
+    # or an interrupted deployment would: the first installs the pin but leaves
+    # the earlier supervisor running, and the second finds the receipt current
+    # and every input unchanged, so nothing notifies a restart. Only the role's
+    # pending-restart marker can tell that the running supervisor has not yet
+    # been restarted onto the install. A stand-in for the vendored
+    # package's environment is seeded first: it must survive the first run, and
+    # must not be retired until the supervisor has adopted the pin.
+    - name: Seed a stand-in for the vendored package's tool environment
+      ansible.builtin.file:
+        path: "{{ admission_verify_tools.stdout }}/build-limits/bin"
+        state: directory
+        mode: '0755'
+
+    - name: Install the pinned commit with activation deferred
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_activate: false
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 40000
+
+    - name: Read the supervisor's process id after the deferred install
+      ansible.builtin.command:
+        argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-supervisor.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_deferred_pid
+      changed_when: false
+
+    - name: Read whether the stand-in environment survived
+      ansible.builtin.stat:
+        path: "{{ admission_verify_tools.stdout }}/build-limits"
+      register: admission_verify_deferred_legacy
+
+    - name: Require the deferred run to install without restarting or retiring
+      ansible.builtin.assert:
+        that:
+          - admission_verify_deferred_pid.stdout == admission_verify_earlier_pid.stdout
+          - admission_verify_deferred_legacy.stat.exists
+        fail_msg: >-
+          pid {{ admission_verify_earlier_pid.stdout }} ->
+          {{ admission_verify_deferred_pid.stdout }}; stand-in environment
+          present: {{ admission_verify_deferred_legacy.stat.exists }}
+
+    - name: Activate with every input unchanged since the deferred install
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 40000
+
+    - name: Read whether the stand-in environment was retired
+      ansible.builtin.stat:
+        path: "{{ admission_verify_tools.stdout }}/build-limits"
+      register: admission_verify_retired_after
+
+    - name: Read the upgraded receipt
+      ansible.builtin.slurp:
+        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+      register: admission_verify_upgraded_receipt
+
+    - name: Read the upgraded supervisor's process id
+      ansible.builtin.command:
+        argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-supervisor.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_upgraded_pid
+      changed_when: false
+
+    - name: Require the handler to have restarted the supervisor onto the pin
+      ansible.builtin.assert:
+        that:
+          - admission_verify_upgraded_receipt.content | b64decode is search('[?]rev=' ~ admission_verify_pin ~ '"')
+          - admission_verify_upgraded_pid.stdout | int > 0
+          - admission_verify_upgraded_pid.stdout != admission_verify_earlier_pid.stdout
+          - not admission_verify_retired_after.stat.exists
+        fail_msg: >-
+          pid {{ admission_verify_earlier_pid.stdout }} ->
+          {{ admission_verify_upgraded_pid.stdout }};
+          receipt {{ admission_verify_upgraded_receipt.content | b64decode }}
+
+    - name: Require the upgraded supervisor to be healthy with its cache back
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_upgraded
+      changed_when: false
+      until:
+        - (admission_verify_upgraded.stdout | from_json).healthy
+        - (admission_verify_upgraded.stdout | from_json).caching
+        - (admission_verify_upgraded.stdout | from_json).held == 0
+      retries: 30
+      delay: 1
+
+    # The deferred run also raised the descriptor limit in the unit file.
+    # `systemctl restart` alone would start the new process with the limit the
+    # manager had loaded earlier, so the effective limit shows that the manager
+    # was reloaded before the recovered restart.
+    - name: Read the upgraded supervisor's effective process limits
+      ansible.builtin.slurp:
+        src: "/proc/{{ admission_verify_upgraded_pid.stdout }}/limits"
+      register: admission_verify_upgraded_limits
+
+    - name: Require the deferred unit change to have taken effect
+      ansible.builtin.assert:
+        that:
+          - >-
+            admission_verify_upgraded_limits.content | b64decode
+            is search('(?m)^Max open files\s+40000\s+40000\s+files\s*$')
+        fail_msg: "{{ admission_verify_upgraded_limits.content | b64decode }}"
+
+    - name: Read whether a restart is still pending
+      ansible.builtin.stat:
+        path: "{{ ansible_env.HOME }}/.local/state/buildlimits/restart-pending"
+      register: admission_verify_marker
+
+    - name: Require the marker to have been cleared by the restart
+      ansible.builtin.assert:
+        that:
+          - not admission_verify_marker.stat.exists
+
+    # The earlier upgrade above deliberately starts with no work because its
+    # source predates graceful shutdown. This one starts from the first
+    # graceful release, then makes the role's real handler restart the running
+    # supervisor while one build holds the only slot and another is queued.
+    - name: Stop drained fixture services before installing a graceful release
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    - name: Install the earlier graceful release with one admission slot
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_package_rev: "{{ admission_verify_graceful_rev }}"
+        admission_cache_outcomes: ''
+        admission_device: /run/guild-upgrade-fifo
+        admission_slots: 1
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 40000
+
+    - name: Remove any prior live-upgrade evidence
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/graceful-upgrade"
+        state: absent
+
+    - name: Create a directory for the live-upgrade evidence
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/graceful-upgrade"
+        state: directory
+        mode: '0700'
+
+    - name: Hold a running and a queued build across the upgrade
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/graceful_upgrade.py
+          - "{{ admission_verify_bin }}/build-limits-rustc"
+          - "{{ ansible_env.HOME }}/graceful-upgrade"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      async: 900
+      poll: 0
+      register: admission_verify_live_job
+      changed_when: false
+
+    - name: Wait for one held slot and a queued build before upgrading
+      ansible.builtin.wait_for:
+        path: "{{ ansible_env.HOME }}/graceful-upgrade/ready.json"
+        # The driver allows 60 seconds for the cached wait and 30 more for
+        # the queue; leave headroom for status queries and Ansible scheduling.
+        timeout: 180
+
+    - name: Read the live-upgrade starting state
+      ansible.builtin.slurp:
+        src: "{{ ansible_env.HOME }}/graceful-upgrade/ready.json"
+      register: admission_verify_live_start
+
+    - name: Require both builds to precede the role's upgrade
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_live_start.content | b64decode | from_json).held_before == 1
+          - (admission_verify_live_start.content | b64decode | from_json).queued_before >= 1
+
+    - name: Upgrade the graceful release while both builds are present
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-upgrade-fifo
+        admission_slots: 1
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 40000
+
+    - name: Read the installed receipt after the live upgrade
+      ansible.builtin.slurp:
+        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+      register: admission_verify_live_receipt
+
+    - name: Require the live upgrade to install the pinned package
+      ansible.builtin.assert:
+        that:
+          - >-
+            admission_verify_live_receipt.content | b64decode
+            is search('[?]rev=' ~ admission_verify_pin ~ '"')
+
+    - name: Wait for both builds to finish across the role restart
+      ansible.builtin.async_status:
+        jid: "{{ admission_verify_live_job.ansible_job_id }}"
+      register: admission_verify_live_result
+      until: admission_verify_live_result.finished
+      retries: 180
+      delay: 5
+      changed_when: false
+
+    - name: Require the running and queued builds to survive the role restart
+      ansible.builtin.assert:
+        that:
+          - admission_verify_live_result.rc == 0
+          - (admission_verify_live_result.stdout | from_json).stopping_with_work
+          - (admission_verify_live_result.stdout | from_json).running_rc == 0
+          - (admission_verify_live_result.stdout | from_json).queued_rc == 0
+        fail_msg: >-
+          Live upgrade result: {{ admission_verify_live_result }}
+
+    - name: Require healthy admission after the live upgrade
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_live_health
+      changed_when: false
+      until:
+        - (admission_verify_live_health.stdout | from_json).healthy
+        - (admission_verify_live_health.stdout | from_json).held == 0
+        - (admission_verify_live_health.stdout | from_json).queued | length == 0
+      retries: 30
+      delay: 1
+
+    # Exercise the role's real activation and status rescue in a nested play.
+    # The user manager belongs to the outer Molecule connection, so the nested
+    # invocation must reuse every source in the inventory rather than invent a
+    # second connection path.
+    - name: Stop services before injecting the startup failure
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-sccache.service
+        - buildlimits-supervisor.service
+
+    - name: Run the startup failure playbook against this host
+      ansible.builtin.shell:
+        cmd: >-
+          {{ ansible_playbook_python | quote }} -m ansible.cli.playbook
+          {% for inventory_source in ansible_inventory_sources %}
+          -i {{ inventory_source | quote }}
+          {% endfor %}
+          --limit {{ inventory_hostname | quote }}
+          {{ (playbook_dir ~ '/startup-failure.yml') | quote }} 2>&1
+      register: admission_verify_startup_failure
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      failed_when: admission_verify_startup_failure.rc == 0
+
+    - name: Require the failed readiness check to report startup diagnostics
+      ansible.builtin.assert:
+        that:
+          - "'Report the failed supervisor status query' in admission_verify_startup_failure.stdout"
+          - "'build-limits-status:' in admission_verify_startup_failure.stdout"
+          - >-
+            "build-limits-supervisor: start-up failed: [Errno 2] No such file or
+            directory: '/run/guild-missing'" in admission_verify_startup_failure.stdout
+          - >-
+            admission_verify_startup_failure.stdout is search(
+            'ActiveState=(?!active(?![A-Za-z-]))[a-z-]+')
+            or admission_verify_startup_failure.stdout is search(
+            'SubState=(?!running(?![A-Za-z-]))[a-z-]+')
+          - >-
+            admission_verify_startup_failure.stdout is not
+            search("Read the supervisor.?s credentials")
+          # The credential diagnosis is identified by its own wording. A
+          # skipped task's name may legitimately mention the device group, so
+          # matching the phrase alone would misread a readiness failure.
+          - >-
+            'does not hold the' not in
+            admission_verify_startup_failure.stdout
+        fail_msg: >-
+          The startup failure did not stop at readiness or report the expected
+          service and journal diagnostics:
+          {{ admission_verify_startup_failure.stdout }}
+          {{ admission_verify_startup_failure.stderr }}
+
+    # Cancel supervisor start retries before stopping its wanted cache.
+    - name: Stop failed fixture services before recovery
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-supervisor.service
+        - buildlimits-sccache.service
+
+    - name: Read fixture service states before recovery
+      ansible.builtin.command:
+        argv: [systemctl, --user, is-active, "{{ item }}"]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      loop:
+        - buildlimits-supervisor.service
+        - buildlimits-sccache.service
+      register: admission_verify_stopped_services
+      changed_when: false
+      failed_when: false
+
+    - name: Require stopped fixture services before recovery
+      ansible.builtin.assert:
+        that:
+          - item.stdout in ['inactive', 'failed']
+        fail_msg: "{{ item.item }} remained {{ item.stdout }} before recovery"
+      loop: "{{ admission_verify_stopped_services.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Recover the supervisor with the active scenario settings
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+      vars:
+        admission_device: /run/guild-fifo
+        admission_slots: 2
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+        admission_nofile_limit: 32768
+
+    - name: Read the recovered supervisor status
+      ansible.builtin.command:
+        argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_recovered_status
+      changed_when: false
+
+    - name: Read the recovered supervisor service state
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - buildlimits-supervisor.service
+          - --property=ActiveState,SubState,MainPID
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+      register: admission_verify_recovered_service
+      changed_when: false
+
+    - name: Require successful recovery after the injected failure
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_recovered_status.stdout | from_json).healthy
+          - (admission_verify_recovered_status.stdout | from_json).capacity == 2
+          - "'ActiveState=active' in admission_verify_recovered_service.stdout"
+          - "'SubState=running' in admission_verify_recovered_service.stdout"
+          - admission_verify_recovered_service.stdout is search('(?m)^MainPID=[1-9][0-9]*$')
+        fail_msg: >-
+          Recovery status:
+          {{ admission_verify_recovered_status.stdout }}
+          Service:
+          {{ admission_verify_recovered_service.stdout }}

@@ -1,0 +1,35 @@
+---
+- name: Converge user
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  pre_tasks:
+    - name: Report Molecule instance suffix
+      ansible.builtin.debug:
+        msg: "MOLECULE_INSTANCE_SUFFIX={{ lookup('env', 'MOLECULE_INSTANCE_SUFFIX') }}"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+  # Exercise the same user-to-Git boundary as the site playbook without
+  # installing the unrelated owner-user tool roles. Import the role by its
+  # qualified name: ansible-lint rejects imports that carry a path, and
+  # molecule.yml puts the repository's collections on the collections path.
+  tasks:
+    - name: Configure Git as the owner user
+      ansible.builtin.import_role:
+        name: df12.workstation.git
+      become: true
+      become_user: "{{ user_name }}"
+
+    # This account's diff.external arrives only through an included file. The
+    # removal guard must skip it rather than churn: git's --unset-all exits 5
+    # when the key is absent from the global file, which the git_config module
+    # reports as a change on every converge.
+    - name: Configure Git as the included-config owner
+      ansible.builtin.import_role:
+        name: df12.workstation.git
+      become: true
+      become_user: "{{ owner_included_user }}"

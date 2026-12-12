@@ -1,0 +1,200 @@
+---
+# This support role is exclusively for Molecule fixtures. It starts the real
+# systemd user manager for one UID inside a systemd-booted Rocky 10 container
+# and proves, through `systemctl --user`, that the manager answers. It never
+# substitutes a fake `systemctl`, and it never hides a failed start: on
+# failure it prints bounded diagnostics and then fails with the original error.
+- name: Bootstrap the systemd user manager
+  vars:
+    molecule_support_runtime_dir: "/run/user/{{ molecule_support_user_manager_uid }}"
+    molecule_support_user_unit: "user@{{ molecule_support_user_manager_uid }}.service"
+    molecule_support_runtime_dir_unit: >-
+      user-runtime-dir@{{ molecule_support_user_manager_uid }}.service
+  block:
+    # Rocky's ubi-init image masks systemd-logind.service. The user manager's
+    # PAM session (pam_systemd) needs logind to create a session and to export
+    # XDG_RUNTIME_DIR; with logind masked the session fails with "unit is
+    # invalid", XDG_RUNTIME_DIR stays unset, and `systemd --user` exits 1
+    # ("Trying to run as user instance, but $XDG_RUNTIME_DIR is not set").
+    # Reproduced on image digest sha256:8edd9a54fbe6d418f86b060e4ddc0d39036f407bfbe84e059471d14865a54bb9,
+    # systemd 257-23.el10_2.2; no package is missing, so only the mask changes.
+    - name: Unmask systemd-logind
+      ansible.builtin.systemd:
+        name: systemd-logind.service
+        masked: false
+
+    - name: Start systemd-logind
+      ansible.builtin.systemd:
+        name: systemd-logind.service
+        state: started
+
+    # The profile's account phase only asks whether the password has expired,
+    # but on Rocky it reaches pam_unix's account module, which forks the setuid
+    # unix_chkpwd helper to read the shadow entry. A container runtime that
+    # cannot execute that helper -- a storage layer mounted nosuid, a helper
+    # replaced by an unreadable file -- makes pam_systemd fail the session, and
+    # systemd --user exits 224/PAM ("Authentication service cannot retrieve
+    # authentication info") before any session or XDG_RUNTIME_DIR exists.
+    # Reproduced on digest sha256:8edd9a54fbe6d418f86b060e4ddc0d39036f407bfbe84e059471d14865a54bb9
+    # by making the helper unexecutable or absent: the vendor stack produced
+    # ExecMainStatus=224, and this overlay produced Result=success. The writer
+    # keeps the whole vendor session stack and replaces the account phase, and
+    # removes the overlay when a future image drops the account phase.
+    - name: Replace the password-expiry account check in systemd-user PAM
+      ansible.builtin.script:
+        cmd: relaxed_systemd_user_pam.py
+
+    # Starting the unit directly avoids depending on linger inside the
+    # container for a root owner; the role under test only needs the manager's
+    # private socket, which `systemctl --user` reaches through XDG_RUNTIME_DIR.
+    - name: Start the user manager
+      ansible.builtin.systemd:
+        name: "{{ molecule_support_user_unit }}"
+        state: started
+
+    # A non-root UID is resolved to its account name because linger, `runuser`
+    # and the readiness probe below take names. The account must already exist.
+    - name: Resolve the user manager's account
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ molecule_support_user_manager_uid }}"
+      when: molecule_support_user_manager_uid | int != 0
+
+    # Without linger, logind stops a non-root manager and removes its runtime
+    # directory as soon as the last session closes, and every later `runuser`
+    # or `su` opens and closes one. Root's manager is never torn down this way,
+    # so the root path is left exactly as it was.
+    - name: Keep a non-root user manager running between sessions
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - enable-linger
+          - "{{ ansible_facts.getent_passwd | first }}"
+        creates: >-
+          /var/lib/systemd/linger/{{ ansible_facts.getent_passwd | first }}
+      when: molecule_support_user_manager_uid | int != 0
+
+    - name: Wait for the user manager socket
+      ansible.builtin.wait_for:
+        path: "{{ molecule_support_runtime_dir }}/systemd/private"
+        timeout: "{{ molecule_support_user_manager_socket_timeout }}"
+
+    # A socket can exist before the manager serves requests, so readiness is
+    # proved by the manager itself. `degraded` is accepted because unrelated
+    # units in a container may fail; the units under test are asserted by the
+    # scenario's own verify play.
+    - name: Prove the user manager answers through systemctl --user
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ molecule_support_user_manager_ready_timeout }}"
+          - systemctl
+          - --user
+          - is-system-running
+          - --wait
+      environment:
+        XDG_RUNTIME_DIR: "{{ molecule_support_runtime_dir }}"
+      register: molecule_support_user_manager_state
+      changed_when: false
+      failed_when: molecule_support_user_manager_state.stdout | trim not in ['running', 'degraded']
+      when: molecule_support_user_manager_uid | int == 0
+
+    # systemd refuses `systemctl --user` from root against another UID's
+    # manager ("Operation not permitted"), so a non-root manager is probed as
+    # its own user.
+    - name: Prove the non-root user manager answers through systemctl --user
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ ansible_facts.getent_passwd | first }}"
+          - --
+          - timeout
+          - "{{ molecule_support_user_manager_ready_timeout }}"
+          - systemctl
+          - --user
+          - is-system-running
+          - --wait
+      environment:
+        XDG_RUNTIME_DIR: "{{ molecule_support_runtime_dir }}"
+      # A distinct name from the root probe: Ansible still stores a skipped
+      # task's result, so reusing the root probe's variable would replace its
+      # stdout with the skip on a root run.
+      register: molecule_support_user_manager_user_state
+      changed_when: false
+      failed_when: molecule_support_user_manager_user_state.stdout | trim not in ['running', 'degraded']
+      when: molecule_support_user_manager_uid | int != 0
+
+  rescue:
+    # Capture the original failure first: the diagnostic tasks below replace
+    # `ansible_failed_result` as they run.
+    - name: Remember the original user manager failure
+      ansible.builtin.set_fact:
+        molecule_support_original_failure: >-
+          {{ ansible_failed_task.name }}:
+          {{ ansible_failed_result.msg | default(ansible_failed_result.stdout | default('no message')) }}
+
+    # Diagnostics gathering must not mask the failure it explains, so each
+    # command tolerates a non-zero exit; the fail task below re-raises.
+    - name: Collect bounded user manager diagnostics
+      ansible.builtin.command:
+        argv: "{{ item.argv }}"
+      loop:
+        - argv: [rpm, -q, systemd, systemd-pam, dbus-broker, pam]
+        - argv: [systemctl, --no-pager, --lines=30, status, "{{ molecule_support_user_unit }}"]
+        - argv: [systemctl, --no-pager, --lines=30, status, "{{ molecule_support_runtime_dir_unit }}"]
+        - argv: [systemctl, show, "{{ molecule_support_user_unit }}", "--property=ActiveState,SubState,Result,ExecMainStatus,StatusErrno"]
+        - argv: [systemctl, is-enabled, systemd-logind.service, dbus-broker.service, dbus.socket]
+        - argv: [systemctl, is-system-running]
+        - argv:
+            - journalctl
+            - --no-pager
+            - -n
+            - "{{ molecule_support_user_manager_diagnostic_lines }}"
+            - -u
+            - "{{ molecule_support_user_unit }}"
+            - -u
+            - "{{ molecule_support_runtime_dir_unit }}"
+            - -u
+            - systemd-logind.service
+        - argv: [ls, -l, /usr/lib/pam.d/systemd-user, /etc/pam.d/systemd-user, /usr/lib64/security/pam_systemd.so]
+        - argv: [ls, -l, /usr/sbin/unix_chkpwd]
+        # `first` runs before `default`, so the fallback has to be applied to
+        # the mapping, not to its first key. The fact is undefined on a root
+        # run (the resolve task is skipped) and whenever the block failed
+        # before it -- the 224/PAM failure this bootstrap exists to explain.
+        # Rendering `undefined | first` would fail the diagnostics task and
+        # stop the rescue before the diagnostics print or the original error
+        # is re-raised.
+        - argv:
+            - getent
+            - passwd
+            - "{{ ansible_facts.getent_passwd | default({'nobody': none}) | first }}"
+        - argv:
+            - getent
+            - shadow
+            - "{{ ansible_facts.getent_passwd | default({'nobody': none}) | first }}"
+        - argv: [grep, -E, '^(passwd|shadow|group):', /etc/nsswitch.conf]
+        - argv: [cat, /proc/self/cgroup, /sys/fs/cgroup/cgroup.controllers]
+      loop_control:
+        label: "{{ item.argv | join(' ') }}"
+      register: molecule_support_user_manager_diagnostics
+      changed_when: false
+      failed_when: false
+
+    # A list message prints one line per entry, which a folded scalar's
+    # `join('\n')` would leave as a literal backslash-n.
+    - name: Report bounded user manager diagnostics
+      ansible.builtin.debug:
+        msg: >-
+          {{
+            ['$ ' ~ (item.item.argv | join(' ')) ~ ' (rc=' ~ (item.rc | default('n/a')) ~ ')']
+            + ((item.stdout_lines | default([])) + (item.stderr_lines | default([])))[:molecule_support_user_manager_diagnostic_lines]
+          }}
+      loop: "{{ molecule_support_user_manager_diagnostics.results }}"
+      loop_control:
+        label: "{{ item.item.argv | join(' ') }}"
+
+    - name: Fail with the original user manager error
+      ansible.builtin.fail:
+        msg: "User manager bootstrap failed in {{ molecule_support_original_failure }}"

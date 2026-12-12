@@ -1,0 +1,28 @@
+---
+# The archive units are installed before the supervisor configuration is
+# written. They never restart the supervisor, so they take no part in the
+# restart marker, and installing them first lets a disabled timer be retired
+# before a new policy can be read by its next firing.
+- name: Create the configuration directories for the archive units
+  ansible.builtin.include_tasks: config_dirs.yml
+
+- name: Check whether the outcome archive units would change
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ admission_home }}/.config/systemd/user/{{ item }}"
+    mode: '0644'
+  loop:
+    - buildlimits-outcome-archive.service
+    - buildlimits-outcome-archive.timer
+  check_mode: true
+  register: admission_archive_units_dry_run
+
+- name: Install the outcome archive service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ admission_home }}/.config/systemd/user/{{ item }}"
+    mode: '0644'
+  loop:
+    - buildlimits-outcome-archive.service
+    - buildlimits-outcome-archive.timer
+  register: admission_archive_units

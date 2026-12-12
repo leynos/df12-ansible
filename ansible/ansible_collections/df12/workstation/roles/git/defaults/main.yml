@@ -1,0 +1,10 @@
+---
+# Committer identity written to the global Git configuration. The fallbacks
+# derive a placeholder from the account the role runs as; real callers set both.
+git_user_name: "{{ ansible_user_id }}"
+git_user_email: "{{ ansible_user_id ~ '@' ~ ansible_hostname }}"
+
+# Global settings to apply, each a mapping with the git configuration key as
+# `name` and its `value`. The role has no opinion about a site's merge driver,
+# pager or aliases, so the list is empty until the caller supplies one.
+git_settings: []

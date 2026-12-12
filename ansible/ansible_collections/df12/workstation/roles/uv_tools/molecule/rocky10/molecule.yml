@@ -1,0 +1,99 @@
+---
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  - name: uv-tools-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10
+    pre_build_image: true
+    command: /usr/bin/sleep infinity
+    extra_opts:
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  # The role installs no tools of its own, so the scenario supplies a
+  # representative profile: the tools the verify play inspects, a legacy Git
+  # install to migrate, and a tool whose manual pages the role links.
+  inventory:
+    group_vars:
+      all:
+        uv_tools_tools:
+          - {name: ruff}
+          - {name: ansible, with_executables_from: ["ansible-core,ansible-lint"]}
+          - {name: molecule, with_packages: ["molecule-plugins[podman]"]}
+          - {name: ansible-lint}
+          - {name: pyrefly}
+          - {name: ty}
+          - {name: yamllint}
+          - {name: copier}
+          - {name: mbake}
+          - {name: pyscn}
+          - {name: py-spy}
+          - {name: basedpyright}
+          - {name: repomix}
+          - {name: python-slugify}
+          - {name: git-donkey}
+          - {name: nixie-cli}
+          - {name: lading}
+        uv_tools_legacy_receipt_names:
+          - git-donkey
+          - lading
+          - nixie
+        uv_tools_man_page_tools:
+          - git-donkey
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+    ANSIBLE_LIBRARY: ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/packaging/plugins/modules:${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/modules # noqa: yaml[line-length]
+    ANSIBLE_MODULE_UTILS: ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/module_utils
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  ANSIBLE_COLLECTIONS_PATH=../../../.. \
+  ANSIBLE_LIBRARY=../../../../df12/packaging/plugins/modules:../../../../df12/agent_configs/plugins/modules \
+  ANSIBLE_MODULE_UTILS=../../../../df12/agent_configs/plugins/module_utils \
+  ANSIBLE_ROLES_PATH=../.. \
+    ansible-playbook --syntax-check molecule/rocky10/converge.yml
+  ANSIBLE_COLLECTIONS_PATH=../../../.. \
+  ANSIBLE_LIBRARY=../../../../df12/packaging/plugins/modules:../../../../df12/agent_configs/plugins/modules \
+  ANSIBLE_MODULE_UTILS=../../../../df12/agent_configs/plugins/module_utils \
+  ANSIBLE_ROLES_PATH=../.. \
+    ansible-playbook --syntax-check molecule/rocky10/verify.yml

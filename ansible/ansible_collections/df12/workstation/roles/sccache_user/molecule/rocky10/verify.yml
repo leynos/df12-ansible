@@ -1,0 +1,85 @@
+---
+- name: Verify sccache_user
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    verify_home_dir: "{{ ansible_facts.env.HOME }}"
+    verify_expected_env:
+      RUSTC_WRAPPER: "{{ ansible_facts.env.HOME }}/.local/bin/notdeadyet"
+      RUSTC_HEARTBEAT_SECS: "45"
+      SCCACHE_DIR: "{{ ansible_facts.env.HOME }}/.cache/sccache"
+      SCCACHE_CACHE_SIZE: 120G
+    verify_expected_claude_path: >-
+      {{ ansible_facts.env.HOME }}/.cargo/bin:{{ ansible_facts.env.HOME }}/.local/bin:{{ ansible_facts.env.HOME }}/.bun/bin:/usr/local/bin:/usr/bin:/usr/sbin
+
+  tasks:
+    - name: Check sccache cache directory
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.cache/sccache"
+      register: sccache_user_cache_dir
+
+    - name: Check copied notdeadyet script
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.local/bin/notdeadyet"
+      register: sccache_user_notdeadyet
+
+    - name: Check obsolete Claude TOML config
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.claude/config.toml"
+      register: sccache_user_obsolete_claude_config
+
+    - name: Assert managed file and directory metadata
+      ansible.builtin.assert:
+        that:
+          - sccache_user_cache_dir.stat.isdir
+          - sccache_user_cache_dir.stat.mode == '0755'
+          - sccache_user_notdeadyet.stat.exists
+          - sccache_user_notdeadyet.stat.executable
+          - sccache_user_notdeadyet.stat.mode == '0755'
+          - not sccache_user_obsolete_claude_config.stat.exists
+        fail_msg: "sccache_user did not manage expected files and permissions"
+
+    - name: Read Codex sccache environment
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            import sys
+            import tomllib
+
+            with open(sys.argv[1], "rb") as handle:
+                print(json.dumps(tomllib.load(handle)["env"], sort_keys=True))
+          - "{{ verify_home_dir }}/.codex/config.toml"
+      changed_when: false
+      register: sccache_user_codex_env
+
+    - name: Read Claude sccache environment
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            import sys
+
+            with open(sys.argv[1], encoding="utf-8") as handle:
+                print(json.dumps(json.load(handle)["env"], sort_keys=True))
+          - "{{ verify_home_dir }}/.claude/settings.json"
+      changed_when: false
+      register: sccache_user_claude_env
+
+    - name: Assert structured agent configuration content
+      ansible.builtin.assert:
+        that:
+          - (sccache_user_codex_env.stdout | from_json) == verify_expected_env
+          - (sccache_user_claude_env.stdout | from_json).RUSTC_WRAPPER == verify_expected_env.RUSTC_WRAPPER
+          - (sccache_user_claude_env.stdout | from_json).RUSTC_HEARTBEAT_SECS == verify_expected_env.RUSTC_HEARTBEAT_SECS
+          - (sccache_user_claude_env.stdout | from_json).SCCACHE_DIR == verify_expected_env.SCCACHE_DIR
+          - (sccache_user_claude_env.stdout | from_json).SCCACHE_CACHE_SIZE == verify_expected_env.SCCACHE_CACHE_SIZE
+          - (sccache_user_claude_env.stdout | from_json).PATH == verify_expected_claude_path
+        fail_msg: "sccache_user did not write expected Codex or Claude environment content"

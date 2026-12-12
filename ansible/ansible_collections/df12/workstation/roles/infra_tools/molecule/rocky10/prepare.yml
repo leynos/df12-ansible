@@ -1,0 +1,315 @@
+---
+- name: Prepare deterministic infrastructure tool archives
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  vars:
+    infra_tools_fixture_root: /opt/infra-tools-fixture
+    # The installed executables and the exact version lines their fixture
+    # scripts print. Preparation derives the expected-state marker from these
+    # probes, so a repeated `molecule prepare --force` records the pair that is
+    # actually installed rather than resetting the marker to a stale guess.
+    infra_tools_fixture_tools:
+      - name: tflint
+        path: /usr/local/bin/tflint
+        output: "TFLint version {{ infra_tools_tflint_version }}"
+      - name: conftest
+        path: /usr/local/bin/conftest
+        output: "Conftest: {{ infra_tools_conftest_version }}"
+    # Each published archive, the staging file it is rebuilt through, and the
+    # commands that read its root member, validate its structure and rebuild
+    # it. `zip -j` and `tar -C` both store the source's basename as the archive
+    # member, so the member and the fixture source share one name.
+    #
+    # Matching bytes are not enough: a member marked as a symlink, or a tar
+    # stream missing its end-of-archive blocks, can hash like the source and
+    # still extract into something the role cannot install. The structure
+    # commands therefore also require exactly one member, whose name is the
+    # declared root member and whose type is an executable regular file, plus a
+    # valid container and, for the tar stream, its end-of-archive blocks. The
+    # single-member test comes first because both readers concatenate every
+    # entry of that name: a second entry could otherwise supply the bytes the
+    # source hash expects while the shell still extracts the first, unusable
+    # one. Each command reads the archive path and member from `$1` and `$2`,
+    # which the task passes as arguments, so a fixture root containing spaces
+    # is never split by the shell and a valid archive is never mistaken for a
+    # stale one.
+    infra_tools_fixture_archives:
+      - name: tflint.zip
+        staging: tflint.new.zip
+        member: tflint
+        member_command:
+          - unzip
+          - -p
+          - "{{ infra_tools_fixture_root }}/tflint.zip"
+          - tflint
+        verify_command: >-
+          test "$(unzip -Z1 "$1")" = "$2" &&
+          unzip -tqq "$1" &&
+          unzip -Z -l "$1" "$2" |
+          grep -Eq '^-[rwx-]{2}x'
+        build_command:
+          - zip
+          - -j
+          - "{{ infra_tools_fixture_root }}/tflint.new.zip"
+          - "{{ infra_tools_fixture_root }}/tflint"
+      - name: conftest.tar.gz
+        staging: conftest.new.tar.gz
+        member: conftest
+        member_command:
+          - tar
+          - -xOzf
+          - "{{ infra_tools_fixture_root }}/conftest.tar.gz"
+          - conftest
+        verify_command: >-
+          test "$(tar -tzf "$1")" = "$2" &&
+          tar -tvzf "$1" "$2" |
+          grep -Eq '^-[rwx-]{2}x' &&
+          test -z "$(gzip -dc "$1" |
+          tail -c 1024 | tr -d '\0')"
+        build_command:
+          - tar
+          - -czf
+          - "{{ infra_tools_fixture_root }}/conftest.new.tar.gz"
+          - -C
+          - "{{ infra_tools_fixture_root }}"
+          - conftest
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install fixture build and extraction prerequisites
+      ansible.builtin.dnf:
+        name:
+          - rpm-build
+          - sudo
+          - zip
+          - unzip
+        state: present
+
+    # The role only requires OpenTofu to be present. A local RPM keeps this
+    # archive/check-mode fixture independent of the external OpenTofu repository.
+    - name: Write the fixture OpenTofu package specification
+      ansible.builtin.copy:
+        dest: /tmp/infra-tools-tofu.spec
+        mode: '0644'
+        content: |
+          Name: tofu
+          Version: 0.0.0
+          Release: fixture
+          Summary: Stand-in for the infrastructure role's existing OpenTofu RPM
+          License: MIT
+          BuildArch: noarch
+
+          %description
+          Deterministic prerequisite for infrastructure archive tests.
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          printf '#!/bin/sh\necho fixture tofu\n' > %{buildroot}/usr/bin/tofu
+          chmod 0755 %{buildroot}/usr/bin/tofu
+
+          %files
+          /usr/bin/tofu
+
+    - name: Build the fixture OpenTofu RPM
+      ansible.builtin.command:
+        argv: [rpmbuild, -bb, /tmp/infra-tools-tofu.spec]
+        creates: /root/rpmbuild/RPMS/noarch/tofu-0.0.0-fixture.noarch.rpm
+
+    - name: Install the fixture OpenTofu RPM
+      ansible.builtin.dnf:
+        name: /root/rpmbuild/RPMS/noarch/tofu-0.0.0-fixture.noarch.rpm
+        state: present
+        # This unsigned RPM is built locally only for the disposable fixture.
+        disable_gpg_check: true
+
+    - name: Create the local archive source directory
+      ansible.builtin.file:
+        path: "{{ infra_tools_fixture_root }}"
+        state: directory
+        mode: '0755'
+
+    - name: Inspect the installed fixture executables
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+        get_checksum: false
+        get_mime: false
+      loop: "{{ infra_tools_fixture_tools }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: infra_tools_fixture_installed
+
+    - name: Probe the installed fixture executables
+      ansible.builtin.command:
+        argv:
+          - "{{ item.item.path }}"
+          - --version
+      loop: "{{ infra_tools_fixture_installed.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      when: item.stat.exists
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      register: infra_tools_fixture_probes
+
+    - name: Reset the derived installed-tool state
+      ansible.builtin.set_fact:
+        infra_tools_fixture_pinned: true
+
+    # A pair where only one executable resolves is not representable by the
+    # fixture oracle, so any mismatch resets both to the fresh absent state.
+    - name: Derive whether the installed tools match the pinned versions
+      ansible.builtin.set_fact:
+        infra_tools_fixture_pinned: >-
+          {{ infra_tools_fixture_pinned
+             and (installed.isreg | default(false))
+             and (installed.executable | default(false))
+             and ((probe.rc | default(1)) == 0)
+             and ((probe.stdout | default('')) == expected_output) }}
+      loop: "{{ range(infra_tools_fixture_tools | length) | list }}"
+      loop_control:
+        label: "{{ infra_tools_fixture_tools[item].name }}"
+      vars:
+        installed: "{{ infra_tools_fixture_installed.results[item].stat }}"
+        probe: "{{ infra_tools_fixture_probes.results[item] }}"
+        expected_output: "{{ infra_tools_fixture_tools[item].output }}"
+
+    - name: Remove installed tools that do not match the pinned versions
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ infra_tools_fixture_tools }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: not infra_tools_fixture_pinned
+
+    - name: Record the derived installed-tool state
+      ansible.builtin.copy:
+        dest: "{{ infra_tools_fixture_root }}/expected-state"
+        mode: '0644'
+        content: "{{ 'pinned' if infra_tools_fixture_pinned else 'absent' }}\n"
+
+    - name: Write the pinned-version fixture executables
+      ansible.builtin.copy:
+        dest: "{{ infra_tools_fixture_root }}/{{ item.name }}"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          printf '%s\n' '{{ item.output }}'
+      loop: "{{ infra_tools_fixture_tools }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Checksum the fixture executable sources
+      ansible.builtin.stat:
+        path: "{{ infra_tools_fixture_root }}/{{ item.member }}"
+        checksum_algorithm: sha256
+        get_mime: false
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: infra_tools_fixture_sources
+
+    # `pipefail` makes a missing, unreadable or corrupt archive, and a missing
+    # member, fail the pipeline instead of hashing empty input successfully.
+    - name: Read the published archive root members' checksums
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -o
+          - pipefail
+          - -c
+          - "{{ item.member_command | map('quote') | join(' ') }} | sha256sum"
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      register: infra_tools_fixture_members
+
+    - name: Verify each published archive's structure and root member type
+      ansible.builtin.command:
+        argv:
+          - /bin/bash
+          - -o
+          - pipefail
+          - -c
+          - "{{ item.verify_command }}"
+          - verify-archive
+          - "{{ infra_tools_fixture_root }}/{{ item.name }}"
+          - "{{ item.member }}"
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      register: infra_tools_fixture_archive_structure
+
+    - name: Reset the stale archive decisions
+      ansible.builtin.set_fact:
+        infra_tools_fixture_stale_archives: []
+
+    - name: Derive which published archives are stale
+      ansible.builtin.set_fact:
+        infra_tools_fixture_stale_archives: >-
+          {{ infra_tools_fixture_stale_archives
+             + ([item.name] if stale else []) }}
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+        index_var: archive_index
+      vars:
+        source: "{{ infra_tools_fixture_sources.results[archive_index].stat }}"
+        member: "{{ infra_tools_fixture_members.results[archive_index] }}"
+        structure: "{{ infra_tools_fixture_archive_structure.results[archive_index] }}"
+        member_output: "{{ member.stdout | default('') | trim }}"
+        member_checksum: >-
+          {{ (member_output.split() | first) if member_output.split() else '' }}
+        stale: >-
+          {{ (member.rc | default(1)) != 0
+             or (structure.rc | default(1)) != 0
+             or member_checksum != (source.checksum | default('')) }}
+
+    # Staging beside the published archive keeps a partial build invisible: the
+    # rename is atomic within the directory, so readers see either the previous
+    # archive or the complete new one. Each archive is rebuilt independently.
+    - name: Remove stale fixture archive staging files
+      ansible.builtin.file:
+        path: "{{ infra_tools_fixture_root }}/{{ item.staging }}"
+        state: absent
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name in infra_tools_fixture_stale_archives
+
+    - name: Build each stale fixture archive beside its published path
+      ansible.builtin.command:
+        argv: "{{ item.build_command }}"
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name in infra_tools_fixture_stale_archives
+      changed_when: true
+
+    - name: Publish each rebuilt fixture archive
+      ansible.builtin.command:
+        argv:
+          - mv
+          - -f
+          - "{{ infra_tools_fixture_root }}/{{ item.staging }}"
+          - "{{ infra_tools_fixture_root }}/{{ item.name }}"
+      loop: "{{ infra_tools_fixture_archives }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name in infra_tools_fixture_stale_archives
+      changed_when: true

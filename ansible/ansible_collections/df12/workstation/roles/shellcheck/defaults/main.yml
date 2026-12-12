@@ -1,0 +1,34 @@
+---
+# Pinned upstream ShellCheck release. ShellCheck has no package in the Rocky 10
+# DNF repositories, so it is installed from the official static binary release
+# with checksum verification instead of being managed by DNF.
+shellcheck_version: "0.10.0"
+
+# Map Ansible's reported architecture onto the upstream release asset suffix.
+# Unsupported architectures resolve to an empty string, which fails the
+# architecture assertion in tasks/main.yml with a clear message.
+shellcheck_arch_map:
+  x86_64: x86_64
+  aarch64: aarch64
+shellcheck_arch: "{{ shellcheck_arch_map[ansible_architecture] | default('') }}"
+
+# SHA256 checksums for the official linux.<arch>.tar.xz release assets, keyed by
+# resolved architecture. Update these together with shellcheck_version.
+shellcheck_checksums:
+  x86_64: "sha256:6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
+  aarch64: "sha256:324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb"
+shellcheck_checksum: "{{ shellcheck_checksums[shellcheck_arch] | default('') }}"
+
+shellcheck_download_url: >-
+  https://github.com/koalaman/shellcheck/releases/download/v{{ shellcheck_version }}/shellcheck-v{{ shellcheck_version }}.linux.{{ shellcheck_arch }}.tar.xz
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+shellcheck_download_timeout: 30
+shellcheck_download_retries: 3
+shellcheck_download_delay: 5
+
+# ShellCheck is installed under a versioned directory so multiple releases can
+# coexist, with a stable symlink published onto PATH.
+shellcheck_install_root: /opt/shellcheck
+shellcheck_bin_dir: /usr/local/bin

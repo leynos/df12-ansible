@@ -1,0 +1,14 @@
+---
+# Run by verify.yml. The revision is a well-formed commit that the repository
+# does not hold, so uv fails to fetch it after the pin check has passed.
+- name: Run lody_diagnostics with a commit that does not exist
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    lody_diagnostics_sysdoctor_rev: "0000000000000000000000000000000000000000"
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

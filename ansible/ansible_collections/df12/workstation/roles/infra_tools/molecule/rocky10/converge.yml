@@ -1,0 +1,44 @@
+---
+- name: Converge infrastructure tools from local fixture archives
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  vars_files:
+    - ../../defaults/main.yml
+
+  vars:
+    infra_tools_check_paths:
+      - /etc/yum.repos.d/opentofu.repo
+      - /etc/yum.repos.d/opentofu-source.repo
+      - /usr/local/bin/tflint
+      - /usr/local/bin/conftest
+      - /opt/infra-tools-fixture/expected-state
+
+  pre_tasks:
+    - name: Select the fixture archives
+      ansible.builtin.include_tasks: fixture_archives.yml
+
+    - name: Capture infrastructure state before check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        infra_tools_check_phase: before
+      when: ansible_check_mode
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+  post_tasks:
+    - name: Record the settled fixture state after real convergence
+      ansible.builtin.copy:
+        dest: /opt/infra-tools-fixture/expected-state
+        mode: '0644'
+        content: "pinned\n"
+      when: not ansible_check_mode
+
+    - name: Verify infrastructure state and decisions after check-mode execution
+      ansible.builtin.include_tasks: check_state.yml
+      vars:
+        infra_tools_check_phase: after
+      when: ansible_check_mode

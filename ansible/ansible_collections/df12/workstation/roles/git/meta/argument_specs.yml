@@ -1,0 +1,38 @@
+---
+argument_specs:
+  main:
+    short_description: Configure the invoking account's global Git settings
+    description:
+      - Writes the global Git configuration of the account the play runs as,
+        covering the committer identity and each setting in C(git_settings).
+      - Removes C(diff.external) from that account's global file when present,
+        instead of making Difftastic the default diff engine.
+      - Run the role as the intended account rather than root.
+    options:
+      git_user_name:
+        type: str
+        description:
+          - The C(user.name) value written to the global Git configuration.
+          - Defaults to the login name of the account the role runs as.
+      git_user_email:
+        type: str
+        description:
+          - The C(user.email) value written to the global Git configuration.
+          - Defaults to the login name and host name of the account the role
+            runs as, joined by C(@).
+      git_settings:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Global settings to apply, in order. The role sets nothing beyond the
+            committer identity unless the caller supplies entries.
+        options:
+          name:
+            type: str
+            required: true
+            description: The Git configuration key, such as C(init.defaultBranch).
+          value:
+            type: str
+            required: true
+            description: The value to write for the key.

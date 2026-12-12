@@ -1,0 +1,16 @@
+---
+# Written when something the running supervisor loaded has changed. `force:
+# false` keeps an existing marker untouched, so a rerun that finds the marker
+# already present reports no change.
+- name: Create the restart marker directory
+  ansible.builtin.file:
+    path: "{{ admission_restart_marker | dirname }}"
+    state: directory
+    mode: '0755'
+
+- name: Write the restart marker
+  ansible.builtin.copy:
+    content: "restart the supervisor before retiring the earlier package\n"
+    dest: "{{ admission_restart_marker }}"
+    force: false
+    mode: '0644'

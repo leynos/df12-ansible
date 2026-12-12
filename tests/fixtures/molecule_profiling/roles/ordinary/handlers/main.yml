@@ -1,0 +1,7 @@
+---
+# Raised by the role's own task. The handler is deliberately inside the role
+# rather than notified from the play that includes it, because
+# `ansible.builtin.include_role` does not accept `notify`.
+- name: Note the marker was rendered
+  ansible.builtin.debug:
+    msg: "the marker file was rendered"

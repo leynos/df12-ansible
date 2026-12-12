@@ -1,0 +1,102 @@
+---
+# The owner's home directory; the role runs as the owner.
+admission_home: "{{ ansible_env.HOME }}"
+
+# The compile-admission package is developed in leynos/buildlimits and
+# installed from there as a uv tool. `admission_package_rev` is the one pin: the
+# full commit that is installed, and the only place the role names it. To adopt
+# a newer release, change this line (see the developers' guide) and run the
+# role; the install reinstalls and the supervisor restarts gracefully.
+admission_package_repository: https://github.com/leynos/buildlimits
+admission_package_rev: 795c0aba4762976dbe08a997a41fb8b0200817f2
+# The interpreter of the tool environment; the package needs 3.14 or newer.
+admission_python: "3.14"
+# Present while the supervisor still has to be restarted onto a change; see
+# tasks/supervisor_adoption.yml.
+admission_restart_marker: "{{ admission_home }}/.local/state/buildlimits/restart-pending"
+
+admission_bin_dir: "{{ admission_home }}/.local/bin"
+admission_uv: "{{ admission_bin_dir }}/uv"
+
+# Supervisor settings, written to ~/.config/buildlimits/supervisor.toml.
+admission_device: /dev/guild
+admission_slots: 2
+# Descriptor headroom for queued requests and launch-time relocation. This is
+# a capacity mitigation; it does not bound queued descriptor retention.
+admission_nofile_limit: 524288
+admission_cancel_grace_seconds: 10
+admission_drain_timeout_seconds: 120
+admission_compilers_slice: buildlimits-compilers.slice
+
+# sccache composes admitted compilers with a managed server (ADR 011); direct
+# runs each compiler without a cache.
+admission_cache_mode: sccache
+# manual recovers the managed cache only on build-limits-recover; starved also
+# recovers it when a queued request cannot progress.
+admission_cache_recovery: starved
+# Recording is observational and opt-in; the site selects it per host.
+admission_cache_outcomes: 'off'
+
+# Cache-outcome retention policy. These settings describe retained history,
+# not admission: the writer and the archive command read the same keys, and
+# each bound evicts the oldest retained history first.
+#
+# The byte budget counts logical uncompressed bytes across active, sealed and
+# archived history, including every row's terminating newline and the segment
+# header. An archive contributes its sidecar's logical size, so compression
+# never moves the boundary; XZ physical bytes are reported but never compared
+# with the budget. A positive budget larger than one 12 MiB segment, or zero
+# for an unlimited budget, switches the store to segmentation.
+#
+# The defaults reproduce the package's legacy policy, so a host that writes
+# none of the keys keeps its current store shape. A host that retains more
+# history sets these explicitly.
+admission_cache_outcomes_max_age_days: 30
+admission_cache_outcomes_max_bytes: 12582912
+# Zero means no count cap in segmented mode and the legacy 10,000-row cap in
+# legacy mode. A segmented policy therefore retains beyond 10,000 rows.
+admission_cache_outcomes_max_records: 0
+# Temporary disk space an archive run may use beside the archive directory for
+# atomic replacement. It is checked before a run and never counts against the
+# retained-byte budget. Must hold at least one 12 MiB segment.
+admission_cache_outcomes_archive_headroom_bytes: 25165824
+admission_cache_outcomes_archive_preset: 6
+
+# Install the owner's archive/retention oneshot and daily timer. The units are
+# installed disabled unless this is true. Enabling the timer requires record
+# mode and a segmented byte budget: a legacy 12 MiB budget would make the timer
+# evict archived history down to the old bound.
+admission_cache_outcomes_archive_enabled: false
+admission_cache_outcomes_archive_memory_max: "512M"
+admission_cache_outcomes_archive_cpu_quota: "50%"
+admission_cache_outcomes_archive_io_weight: 10
+admission_cache_outcomes_archive_timeout_start_sec: "2h"
+admission_cache_outcomes_archive_on_calendar: daily
+
+admission_sccache: "{{ admission_home }}/.cargo/bin/sccache"
+admission_sccache_dir: "{{ admission_home }}/.cache/sccache"
+admission_sccache_cache_size: 120G
+
+# Start the user services and verify the supervisor. With false the role only
+# installs and configures.
+admission_activate: true
+
+# Readiness polling bounds startup retries before verification fails.
+admission_status_retries: 15
+admission_status_delay: 2
+
+# The group whose membership lets the supervisor open the device. Activation
+# fails unless the running user manager and supervisor hold it; empty skips
+# the check.
+admission_device_group: guild
+
+# Where the manager's and supervisor's process credentials are read. The
+# defaults are the host's own; a fixture scenario points them at its own files.
+admission_proc_root: /proc
+
+# Before installing anything, wait for the owner's user manager to answer.
+# A manager that is restarting keeps its bus unavailable until it is up, so a
+# delayed bus is waited for rather than reported as a missing manager.
+admission_manager_ready_retries: 15
+admission_manager_ready_delay: 2
+admission_manager_ready_timeout: 10

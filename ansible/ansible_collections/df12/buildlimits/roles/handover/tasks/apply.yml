@@ -1,0 +1,20 @@
+---
+- name: Apply the TOML edits
+  df12.agent_configs.toml_file:
+    path: "{{ item.path }}"
+    key: "{{ item.key }}"
+    value: "{{ item.value if item.state == 'present' else omit }}"
+    state: "{{ item.state }}"
+  loop: "{{ handover_changes | selectattr('format', 'equalto', 'toml') }}"
+  loop_control:
+    label: "{{ item.path }}: {{ item.key }}"
+
+- name: Apply the JSON edits
+  df12.agent_configs.json_file:
+    path: "{{ item.path }}"
+    key: "{{ item.key }}"
+    value: "{{ item.value if item.state == 'present' else omit }}"
+    state: "{{ item.state }}"
+  loop: "{{ handover_changes | selectattr('format', 'equalto', 'json') }}"
+  loop_control:
+    label: "{{ item.path }}: {{ item.key }}"

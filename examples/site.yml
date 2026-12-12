@@ -1,0 +1,34 @@
+---
+# Example site playbook for the df12.workstation collection.
+#
+# It shows the shape every site playbook takes: a play per concern, public roles
+# addressed by fully qualified name, and each role argument supplied by the
+# play. The roles read no variable that the site owns, so the mapping from site
+# values (here `example_owner_user`, set in group_vars/all.yml) to role arguments
+# lives in this file. `make ansible-lint` lints it with the in-tree collections.
+#
+# Run it against a placeholder inventory with:
+#   ansible-playbook -i examples/inventory.ini.example examples/site.yml --check
+- name: Configure the example workstation
+  hosts: workstation
+  become: true
+  roles:
+    - df12.workstation.system
+    - df12.workstation.packages
+    - df12.workstation.shellcheck
+    - df12.workstation.bash_completion
+    - role: df12.workstation.user
+      vars:
+        user_name: "{{ example_owner_user }}"
+    - role: df12.workstation.user_linger
+      vars:
+        user_linger_user: "{{ example_owner_user }}"
+
+- name: Configure the example owner's tools
+  hosts: workstation
+  become: true
+  become_user: "{{ example_owner_user }}"
+  roles:
+    - df12.workstation.git
+    - df12.workstation.paths
+    - df12.workstation.rustup

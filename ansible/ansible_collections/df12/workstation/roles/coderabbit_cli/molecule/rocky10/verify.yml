@@ -1,0 +1,510 @@
+---
+- name: Verify coderabbit_cli
+  hosts: all
+  gather_facts: false
+  vars:
+    verify_owner_user: root
+    verify_home_dir: /root
+    # The credential the fixture binary rejects, and a home for the case that
+    # uses it. The rejected-key install needs its own home because a successful
+    # authentication would otherwise have already written the credential file
+    # the `creates` guard keys on, which would suppress the login and hide the
+    # rejection. A separate home keeps that guard from masking this case.
+    verify_rejected_api_key: molecule-rejected-token
+    verify_rejected_key_home_dir: /root/coderabbit-rejected-key-home
+    verify_broken_release_root: /tmp/coderabbit-broken-releases
+    verify_blank_version_release_root: /tmp/coderabbit-blank-releases
+    # The blank-version root holds a VERSION file whose content is empty, so
+    # the installer resolves the metadata and then rejects it. That failure is
+    # distinct from the broken root's download failure, which is what lets the
+    # two expected-failure assertions prove different things.
+    verify_blank_version_content: ''
+    verify_failure_home_dir: /root/coderabbit-failure-home
+    # The auth file the fixture binary writes. Asserting on its exact content is
+    # what distinguishes "the login ran" from "the creates guard suppressed it".
+    verify_fixture_auth_content: |-
+      {"provider":"apiKey","workspaceId":"molecule"}
+    # Content of the operator-written credential file used by the mode-repair
+    # case. It deliberately differs from the fixture, so a login that wrongly
+    # ran would be visible as a content change.
+    verify_preserved_auth_content: '{"provider":"apiKey","workspaceId":"preserved"}'
+
+  tasks:
+    - name: Check CodeRabbit CLI binary
+      ansible.builtin.command:
+        argv:
+          - "{{ verify_home_dir }}/.local/bin/coderabbit"
+          - -V
+      changed_when: false
+      register: coderabbit_cli_version_result
+
+    - name: Assert CodeRabbit CLI version fixture runs
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_version_result.stdout == 'coderabbit 0.0.0-molecule'
+        fail_msg: "CodeRabbit CLI binary did not run from the managed install directory"
+
+    - name: Check CodeRabbit CLI alias
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.local/bin/cr"
+      register: coderabbit_cli_alias
+
+    - name: Assert CodeRabbit CLI alias points at binary
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_alias.stat.islnk
+          - >-
+            (coderabbit_cli_alias.stat.lnk_source | realpath)
+            == (([verify_home_dir, '.local', 'bin', 'coderabbit'] | path_join) | realpath)
+          - coderabbit_cli_alias.stat.pw_name == verify_owner_user
+          - coderabbit_cli_alias.stat.gr_name == verify_owner_user
+        fail_msg: "CodeRabbit CLI alias was not linked to the managed binary"
+
+    - name: Check CodeRabbit CLI binary metadata
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.local/bin/coderabbit"
+      register: coderabbit_cli_binary
+
+    - name: Assert CodeRabbit CLI binary permissions
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_binary.stat.exists
+          - coderabbit_cli_binary.stat.executable
+          - coderabbit_cli_binary.stat.pw_name == verify_owner_user
+          - coderabbit_cli_binary.stat.gr_name == verify_owner_user
+        fail_msg: "CodeRabbit CLI binary permissions or ownership are invalid"
+
+    - name: Check CodeRabbit auth file
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_verify_auth_file
+
+    - name: Assert CodeRabbit CLI was authenticated
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_verify_auth_file.stat.exists
+          - coderabbit_cli_verify_auth_file.stat.mode == '0600'
+          - coderabbit_cli_verify_auth_file.stat.pw_name == verify_owner_user
+          - coderabbit_cli_verify_auth_file.stat.gr_name == verify_owner_user
+        fail_msg: "CodeRabbit CLI auth file was not created"
+
+    - name: Remove CodeRabbit CLI binary before installer output check
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/coderabbit"
+        state: absent
+
+    - name: Remove CodeRabbit CLI alias before installer output check
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/cr"
+        state: absent
+
+    - name: Remove CodeRabbit auth file before reinstall check
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+        state: absent
+
+    - name: Rerun CodeRabbit CLI role to capture module result
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Assert module result from first converge is stable and redacted
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is changed
+          - coderabbit_cli_install.binary_path == verify_home_dir ~ '/.local/bin/coderabbit'
+          - "'molecule-coderabbit-token' not in (coderabbit_cli_install | to_json)"
+        fail_msg: "CodeRabbit CLI module result changed or leaked a test token"
+
+    - name: Rerun CodeRabbit CLI role again to verify idempotence
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Assert module is unchanged after the first converge
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is not changed
+        fail_msg: "CodeRabbit CLI module did not remain idempotent"
+
+    - name: Run CodeRabbit CLI agent review fixture
+      ansible.builtin.command:
+        argv:
+          - "{{ verify_home_dir }}/.local/bin/coderabbit"
+          - review
+          - --agent
+      changed_when: false
+      register: coderabbit_cli_review
+
+    - name: Assert CodeRabbit CLI agent mode runs
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_review.stdout == '{"findings":[]}'
+        fail_msg: "CodeRabbit CLI agent review mode did not run successfully"
+
+    # ------------------------------------------------------------------
+    # Partial-state edge cases for the installer's executable guard and the
+    # auth task's `creates` guard. Each case leaves one half of the managed
+    # state in place and asserts what the role does with the other half.
+    # ------------------------------------------------------------------
+
+    - name: Remove CodeRabbit auth file leaving the installed binary
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+        state: absent
+
+    - name: Reapply CodeRabbit CLI role with the binary already installed
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Assert an installed binary stops installer work but not auth
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is not changed
+        fail_msg: >-
+          The installer must report no change when the managed binary already
+          exists, even though authentication still has to run.
+
+    - name: Check the auth file restored while the binary was left alone
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_binary_only_auth
+
+    - name: Read the restored credential file
+      ansible.builtin.slurp:
+        src: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_binary_only_auth_content
+
+    - name: Assert auth ran despite the skipped installer
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_binary_only_auth.stat.exists
+          - coderabbit_cli_binary_only_auth.stat.mode == '0600'
+          - >-
+            (coderabbit_cli_binary_only_auth_content.content | b64decode | trim)
+            == verify_fixture_auth_content
+        fail_msg: >-
+          Authentication must still run when only the credential file is
+          missing; the installer's early return must not skip the auth block.
+
+    # Operator-written credential file with the wrong mode: the `creates` guard
+    # must suppress the login, so only the mode may change.
+    - name: Remove the fixture credential file before the mode-repair case
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+        state: absent
+
+    - name: Write an operator credential file with a permissive mode
+      ansible.builtin.copy:
+        content: "{{ verify_preserved_auth_content }}\n"
+        dest: "{{ verify_home_dir }}/.coderabbit/auth.json"
+        mode: '0644'
+
+    - name: Record the operator credential file checksum
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_preserved_auth
+
+    # Without this precondition the case would be vacuous under become: if the
+    # fixture landed at 0600 already, the `0600` assertion below would pass
+    # with no repair by the role, so the mode task would go untested.
+    - name: Assert the operator credential file starts permissive
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_preserved_auth.stat.mode == '0644'
+        fail_msg: >-
+          The mode-repair fixture started at
+          {{ coderabbit_cli_preserved_auth.stat.mode }} rather than 0644, so
+          the case could not show the role repairing the mode.
+
+    - name: Reapply CodeRabbit CLI role over the operator credential file
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Check the operator credential file after the role reapply
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_repaired_auth
+
+    - name: Assert the credential file mode is repaired without a relogin
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is not changed
+          - coderabbit_cli_repaired_auth.stat.exists
+          - coderabbit_cli_repaired_auth.stat.mode == '0600'
+          - coderabbit_cli_repaired_auth.stat.checksum == coderabbit_cli_preserved_auth.stat.checksum
+        fail_msg: >-
+          A pre-existing credential file must have its mode corrected to 0600
+          and its contents left untouched: the command's `creates` guard must
+          suppress the login, and the installer must not rewrite the binary.
+
+    # Credential file present, binary removed: the installer must run, and the
+    # `creates` guard must still suppress the login.
+    - name: Record the credential file checksum before removing the binary
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_auth_before_reinstall
+
+    - name: Remove the CodeRabbit CLI binary but keep the credential file
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/coderabbit"
+        state: absent
+
+    - name: Remove the CodeRabbit CLI alias but keep the credential file
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/cr"
+        state: absent
+
+    - name: Reapply CodeRabbit CLI role with only the credential file present
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Check the reinstalled binary and the untouched credential file
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.local/bin/coderabbit"
+      register: coderabbit_cli_reinstalled_binary
+
+    - name: Check the credential file surviving the reinstall
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_auth_after_reinstall
+
+    - name: Assert a missing binary reinstalls without reauthenticating
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is changed
+          - coderabbit_cli_reinstalled_binary.stat.exists
+          - coderabbit_cli_reinstalled_binary.stat.executable
+          - coderabbit_cli_auth_after_reinstall.stat.exists
+          - coderabbit_cli_auth_after_reinstall.stat.checksum == coderabbit_cli_auth_before_reinstall.stat.checksum
+        fail_msg: >-
+          Removing only the binary must reinstall it and must not re-run or
+          rewrite the credential file.
+
+    - name: Reapply CodeRabbit CLI role with both artefacts present
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: molecule-coderabbit-token
+
+    - name: Assert the role is a no-op with both artefacts present
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is not changed
+        fail_msg: >-
+          A fully converged host must report no change for the installer.
+
+    # Absent API key: neither the auth directory nor the credential file may
+    # appear, even though the binary is reinstalled.
+    - name: Remove CodeRabbit auth state for the absent-key case
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.coderabbit"
+        state: absent
+
+    - name: Remove CodeRabbit CLI binary for the absent-key case
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/coderabbit"
+        state: absent
+
+    - name: Remove the CodeRabbit CLI alias for the absent-key case
+      ansible.builtin.file:
+        path: "{{ verify_home_dir }}/.local/bin/cr"
+        state: absent
+
+    - name: Reapply CodeRabbit CLI role without an API key
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        coderabbit_cli_user: "{{ verify_owner_user }}"
+        coderabbit_cli_home_dir: "{{ verify_home_dir }}"
+        coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+        coderabbit_cli_api_key: ""
+
+    - name: Check for a credential directory created without an API key
+      ansible.builtin.stat:
+        path: "{{ verify_home_dir }}/.coderabbit"
+      register: coderabbit_cli_unauthenticated_state
+
+    - name: Assert the absent key creates no credential state
+      ansible.builtin.assert:
+        that:
+          - coderabbit_cli_install is changed
+          - not coderabbit_cli_unauthenticated_state.stat.exists
+        fail_msg: >-
+          An empty API key must leave the credential directory and file absent
+          while the binary itself is still installed.
+
+    # ------------------------------------------------------------------
+    # Failure modes. Each block runs the role against a broken release root
+    # and fails if the role succeeds; the rescue asserts the reported error.
+    # ------------------------------------------------------------------
+
+    - name: Create a release root whose archives are absent
+      ansible.builtin.file:
+        path: "{{ verify_broken_release_root }}/latest"
+        state: directory
+        mode: '0755'
+
+    - name: Publish a version whose archive is absent
+      ansible.builtin.copy:
+        content: "v9.9.9-molecule\n"
+        dest: "{{ verify_broken_release_root }}/latest/VERSION"
+        mode: '0644'
+
+    - name: Create a release root that publishes a blank version
+      ansible.builtin.file:
+        path: "{{ verify_blank_version_release_root }}/latest"
+        state: directory
+        mode: '0755'
+
+    - name: Publish a blank version in the blank-version release root
+      ansible.builtin.copy:
+        content: "{{ verify_blank_version_content }}\n"
+        dest: "{{ verify_blank_version_release_root }}/latest/VERSION"
+        mode: '0644'
+
+    - name: Create a home directory for the expected-failure installs
+      ansible.builtin.file:
+        path: "{{ verify_failure_home_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Expect a download failure for a release root without archives
+      block:
+        - name: Apply CodeRabbit CLI role against a release root with no archive
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            coderabbit_cli_user: "{{ verify_owner_user }}"
+            coderabbit_cli_home_dir: "{{ verify_failure_home_dir }}"
+            coderabbit_cli_download_url: "file://{{ verify_broken_release_root }}"
+            coderabbit_cli_api_key: ""
+
+        - name: Fail when the missing archive did not stop the role
+          ansible.builtin.fail:
+            msg: >-
+              The role published a CodeRabbit CLI from a release root whose
+              latest/VERSION names an archive that does not exist.
+      rescue:
+        - name: Assert the missing archive was reported as a download failure
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_result.msg is search('CodeRabbit CLI installation
+                failed')
+              - >-
+                ansible_failed_result.msg is search('download filesystem error')
+            fail_msg: >-
+              Expected the installer's download failure to reach the operator,
+              but the reported message was
+              {{ ansible_failed_result.msg | default('(none)') }}.
+
+    - name: Expect a failure for a release root with blank version metadata
+      block:
+        - name: Apply CodeRabbit CLI role against a release root with a blank version
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            coderabbit_cli_user: "{{ verify_owner_user }}"
+            coderabbit_cli_home_dir: "{{ verify_failure_home_dir }}"
+            coderabbit_cli_download_url: "file://{{ verify_blank_version_release_root }}"
+            coderabbit_cli_api_key: ""
+
+        - name: Fail when a blank version did not stop the role
+          ansible.builtin.fail:
+            msg: >-
+              The role published a CodeRabbit CLI from a release root whose
+              version metadata is blank.
+      rescue:
+        - name: Assert the blank version was reported as a fetch failure
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_result.msg is search('CodeRabbit CLI installation
+                failed')
+              - >-
+                ansible_failed_result.msg is search('Failed to fetch version
+                information')
+            fail_msg: >-
+              Expected the installer's version-metadata failure to reach the
+              operator, but the reported message was
+              {{ ansible_failed_result.msg | default('(none)') }}.
+
+    - name: Create a home directory for the rejected-key install
+      ansible.builtin.file:
+        path: "{{ verify_rejected_key_home_dir }}"
+        state: directory
+        mode: '0755'
+
+    # An invalid key is a different path from an absent one: the role's
+    # `when: coderabbit_cli_api_key | length > 0` guard lets a non-empty key
+    # through, the login runs, the CLI rejects the credential, and the role's
+    # own rescue turns that into the reported failure. Passing "" instead would
+    # skip the block entirely and prove nothing about the rescue.
+    - name: Expect a rejected API key to fail authentication
+      block:
+        - name: Apply CodeRabbit CLI role with an API key the CLI rejects
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+          vars:
+            coderabbit_cli_user: "{{ verify_owner_user }}"
+            coderabbit_cli_home_dir: "{{ verify_rejected_key_home_dir }}"
+            coderabbit_cli_download_url: file:///tmp/coderabbit-releases
+            coderabbit_cli_api_key: "{{ verify_rejected_api_key }}"
+
+        - name: Fail when a rejected API key did not stop the role
+          ansible.builtin.fail:
+            msg: >-
+              The role reported success after the CLI rejected the API key.
+      rescue:
+        - name: Assert the rejected key was reported as an authentication failure
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_failed_result.msg is search('CodeRabbit CLI
+                authentication failed')
+              - >-
+                ansible_failed_result.msg is search('rc=86')
+            fail_msg: >-
+              Expected the role's authentication failure to name the CLI's
+              status, but the reported message was
+              {{ ansible_failed_result.msg | default('(none)') }}.
+
+    - name: Check for a credential file written under a rejected API key
+      ansible.builtin.stat:
+        path: "{{ verify_rejected_key_home_dir }}/.coderabbit/auth.json"
+      register: coderabbit_cli_rejected_key_auth
+
+    - name: Assert a rejected key left no credential file behind
+      ansible.builtin.assert:
+        that:
+          - not coderabbit_cli_rejected_key_auth.stat.exists
+        fail_msg: >-
+          A rejected API key must not leave a credential file behind; the
+          fixture binary refuses to write one when it rejects the key.

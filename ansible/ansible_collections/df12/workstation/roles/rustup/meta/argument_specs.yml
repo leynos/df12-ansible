@@ -1,0 +1,55 @@
+---
+argument_specs:
+  main:
+    short_description: Bootstrap rustup from a pinned, checksummed rustup-init
+    description:
+      - Downloads the pinned rustup-init for the host architecture, verifies its
+        checksum, and installs the Rust toolchain for the account the play runs
+        as when no user-scoped cargo exists.
+    options:
+      rustup_cargo_home:
+        type: str
+        description: The base directory under which rustup places the cargo binary.
+          Override it when managing an account whose home differs from the connecting
+          user's.
+      rustup_init_version:
+        type: str
+        default: 1.28.2
+        description: The pinned rustup-init release. Bump it deliberately and refresh
+          the checksums from the matching C(rustup-init.sha256).
+      rustup_init_target_map:
+        type: dict
+        default:
+          x86_64: x86_64-unknown-linux-gnu
+          aarch64: aarch64-unknown-linux-gnu
+        description: Maps the host architecture to the Rust target triple that names
+          the artefact.
+      rustup_init_target:
+        type: str
+        description: The target triple for this host, empty when the architecture
+          has no pinned build. Looked up in C(rustup_init_target_map).
+      rustup_init_checksums:
+        type: dict
+        default:
+          x86_64-unknown-linux-gnu: sha256:20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+          aarch64-unknown-linux-gnu: sha256:e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c
+        description: Checksums of the pinned rustup-init artefacts, keyed by target
+          triple.
+      rustup_init_checksum:
+        type: str
+        description: The checksum for this host's artefact. Looked up in C(rustup_init_checksums).
+      rustup_init_download_url:
+        type: str
+        description: The rustup-init URL, built from the version and target triple.
+      rustup_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      rustup_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      rustup_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.

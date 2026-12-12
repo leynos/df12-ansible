@@ -1,0 +1,18 @@
+---
+# Internal location and ownership of the journald retention drop-in. Tests
+# override these through extra vars to exercise the tasks in a temporary tree;
+# operators tune the limits in defaults/main.yml instead.
+system_journald_dropin_directory: /etc/systemd/journald.conf.d
+system_journald_dropin_name: 60-dev-env-retention.conf
+system_journald_dropin_owner: root
+system_journald_dropin_group: root
+# The handler records this marker before it touches the service and clears it
+# only after a confirmed activation. It covers a metadata-only notification or
+# a drop-in whose timestamp is not newer than the stamp.
+system_journald_retry_marker: >-
+  {{ system_journald_dropin_directory }}/.60-dev-env-retention.restart-pending
+# This stamp records the last confirmed journald activation. A later run
+# compares it with the drop-in's modification time, so an activation
+# interrupted after the write is retried even when the content now matches.
+system_journald_restart_stamp: >-
+  {{ system_journald_dropin_directory }}/.60-dev-env-retention.last-restart

@@ -1,0 +1,231 @@
+---
+# Recover from an interrupted OOM experiment before any engine assertion.
+#
+# That experiment writes a runtime fixture drop-in and a pending-restore marker.
+# A verifier killed before its `always` section can leave the fixture policy
+# loaded and the engine stopped, which would fail the live-unit assertions that
+# run next. This fragment clears the fixture policy and restores the engine
+# first; with nothing stale it leaves the engine untouched.
+- name: Check for stale fixture policy before probing the engine
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+    - /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+    - /var/lib/codegraph/fixture-oom-trigger
+    # Written before the fixture policy is applied and cleared only after the
+    # managed policy and socket are verified. It therefore survives an
+    # interruption that leaves no drop-in behind, while the manager may still
+    # hold the fixture policy.
+    - /var/lib/codegraph/fixture-oom-pending
+  register: agent_tools_fixture_oom_stale
+
+# The marker is the promise that a restore is still owed, so it is recorded
+# before anything is deleted: a reload or restart that fails afterwards leaves
+# it behind for the next run to retry. A marker that already exists makes this
+# a no-op.
+- name: Record the recovery obligation before clearing stale fixture policy
+  vars:
+    stale_paths: >-
+      {{ agent_tools_fixture_oom_stale.results
+         | selectattr('stat.exists') | map(attribute='item') | list }}
+  ansible.builtin.copy:
+    dest: /var/lib/codegraph/fixture-oom-pending
+    content: ""
+    owner: root
+    group: root
+    mode: '0644'
+  when: stale_paths | length > 0
+
+- name: Clear stale fixture policy before probing the engine
+  vars:
+    stale_files: >-
+      {{ agent_tools_fixture_oom_stale.results
+         | selectattr('stat.exists') | map(attribute='item')
+         | reject('equalto', '/var/lib/codegraph/fixture-oom-pending') | list }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ stale_files }}"
+  failed_when: false
+
+# The marker outlives the clear loop and is removed only once the manager has
+# the managed policy back. A run that starts with only the marker therefore
+# still retries the restore.
+- name: Restore the engine when stale fixture policy was removed
+  vars:
+    stale_paths: >-
+      {{ agent_tools_fixture_oom_stale.results
+         | selectattr('stat.exists') | map(attribute='item') | list }}
+  when: stale_paths | length > 0
+  block:
+    # The recovery must replace the process, not only rewrite the manager's
+    # loaded configuration: a reload can update the unit properties while the
+    # old engine keeps its cgroup.
+    - name: Record the engine PID before stale-policy recovery
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=MainPID
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_stale_pid_before
+      changed_when: false
+
+    - name: Reload the manager after clearing stale fixture policy
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      register: agent_tools_fixture_oom_stale_reload
+      until: agent_tools_fixture_oom_stale_reload.rc == 0
+      retries: 5
+      delay: 1
+      changed_when: true
+
+    - name: Clear a failed state left by the stale fixture policy
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - reset-failed
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      changed_when: false
+      failed_when: false
+
+    # The kernel keeps the fixture ceiling on the running cgroup until the
+    # unit restarts, so a reload alone does not restore the managed policy.
+    - name: Restart the engine under the managed policy after stale recovery
+      ansible.builtin.systemd:
+        name: "{{ agent_tools_codegraph_engine_unit }}"
+        state: restarted
+
+    - name: Wait for the recovered engine to become active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_stale_active
+      until: agent_tools_fixture_oom_stale_active.stdout | trim == 'active'
+      retries: 20
+      delay: 1
+      changed_when: false
+
+    - name: Read the recovered engine's PID
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=MainPID
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_stale_pid_after
+      changed_when: false
+
+    - name: Read the recovered engine's cgroup
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - --property=ControlGroup
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      register: agent_tools_fixture_oom_stale_control_group
+      changed_when: false
+
+    - name: Assert the recovery replaced the engine process
+      ansible.builtin.assert:
+        that:
+          - agent_tools_fixture_oom_stale_pid_after.stdout | trim | int > 0
+          - >-
+            agent_tools_fixture_oom_stale_pid_after.stdout | trim
+            != agent_tools_fixture_oom_stale_pid_before.stdout | trim
+          - agent_tools_fixture_oom_stale_control_group.stdout | trim | length > 0
+        fail_msg: >-
+          The stale-policy recovery did not restart the engine: PID
+          {{ agent_tools_fixture_oom_stale_pid_before.stdout }} became
+          {{ agent_tools_fixture_oom_stale_pid_after.stdout }}
+          (cgroup {{ agent_tools_fixture_oom_stale_control_group.stdout }}).
+
+    # `Type=simple` reports active before the stand-in binds, so prove the
+    # socket answers before releasing the marker.
+    - name: Verify the recovered engine answers a request
+      ansible.builtin.include_tasks: oom_ready.yml
+      vars:
+        agent_tools_fixture_oom_ready_label: stale-recovery
+
+    - name: Read the recovered unit's memory properties
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "--property={{ item }}"
+          - --value
+          - "{{ agent_tools_codegraph_engine_unit }}"
+      loop: [MemoryHigh, MemoryMax, MemorySwapMax]
+      register: agent_tools_fixture_oom_stale_properties
+      changed_when: false
+
+    - name: Assert the managed memory policy is back in force after recovery
+      vars:
+        recovered: >-
+          {{ dict(agent_tools_fixture_oom_stale_properties.results
+             | map(attribute='item')
+             | zip(agent_tools_fixture_oom_stale_properties.results
+                   | map(attribute='stdout') | map('trim'))) }}
+      ansible.builtin.assert:
+        that:
+          - recovered['MemoryHigh'] == 'infinity'
+          - recovered['MemoryMax'] == '34359738368'
+          - recovered['MemorySwapMax'] == '0'
+        fail_msg: "The managed memory policy was not restored: {{ recovered }}"
+
+    # The properties show the manager's loaded policy; the cgroup files show
+    # what the kernel applies to the running engine. Both must be managed
+    # before the marker stops asking for another recovery.
+    - name: Read the recovered cgroup's memory controls
+      ansible.builtin.slurp:
+        src: >-
+          /sys/fs/cgroup{{ agent_tools_fixture_oom_stale_control_group.stdout
+          | trim }}/{{ item }}
+      loop: [memory.high, memory.max, memory.swap.max]
+      register: agent_tools_fixture_oom_stale_cgroup
+
+    - name: Assert the kernel enforces the managed memory policy
+      vars:
+        observed: >-
+          {{ dict(agent_tools_fixture_oom_stale_cgroup.results
+             | map(attribute='item')
+             | zip(agent_tools_fixture_oom_stale_cgroup.results
+                   | map(attribute='content') | map('b64decode') | map('trim'))) }}
+      ansible.builtin.assert:
+        that:
+          - observed['memory.high'] == 'max'
+          - observed['memory.max'] == '34359738368'
+          - observed['memory.swap.max'] == '0'
+        fail_msg: "The kernel does not enforce the managed policy: {{ observed }}"
+
+    # A removal above is best-effort, so prove the fixture state is gone before
+    # the marker stops asking for another recovery.
+    - name: Read the stale fixture artefacts after recovery
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /run/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        - /etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}.d/zz-oom-fixture.conf
+        - /var/lib/codegraph/fixture-oom-trigger
+      register: agent_tools_fixture_oom_stale_after
+
+    - name: Assert no stale fixture artefact remains before releasing the marker
+      ansible.builtin.assert:
+        that: >-
+          agent_tools_fixture_oom_stale_after.results
+          | selectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          A stale fixture artefact survived recovery:
+          {{ agent_tools_fixture_oom_stale_after.results
+             | selectattr('stat.exists') | map(attribute='item') | list }}
+
+    - name: Clear the pending-restore marker after stale-policy recovery
+      ansible.builtin.file:
+        path: /var/lib/codegraph/fixture-oom-pending
+        state: absent

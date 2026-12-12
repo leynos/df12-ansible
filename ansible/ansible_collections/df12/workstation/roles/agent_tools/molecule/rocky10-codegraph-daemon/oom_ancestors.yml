@@ -1,0 +1,47 @@
+---
+# Record every ancestor's ceiling for the engine cgroup the experiment uses.
+#
+# `memory.max` reports `max` for an unlimited cgroup. An absent file at the
+# cgroup-v2 mount root is no ceiling; an absent file elsewhere, or one that
+# cannot be read, is unverifiable. Any finite ancestor blocks the experiment,
+# whatever its headroom: only when every ancestor is unlimited is the engine's
+# own `MemoryMax` the only cgroup limit that can kill it. The experiment
+# re-imports this fragment after it moves the unit into its dedicated fixture
+# slice.
+- name: Read the memory ceilings of the engine cgroup's ancestors
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      path="{{ agent_tools_fixture_engine_cgroup }}"
+      while :; do
+        path=$(dirname "$path")
+        if [ ! -e "$path/memory.max" ]; then
+          if [ "$path" = /sys/fs/cgroup ]; then
+            : # a cgroup-v2 mount root may expose no memory.max; no ceiling
+          else
+            printf 'unverified %s memory.max is missing\n' "$path"
+          fi
+        elif ! max=$(cat "$path/memory.max" 2>/dev/null); then
+          printf 'unverified %s memory.max is unreadable\n' "$path"
+        elif [ "$max" != max ]; then
+          printf 'finite %s max=%s\n' "$path" "$max"
+        fi
+        [ "$path" = /sys/fs/cgroup ] && break
+      done
+    executable: /bin/sh
+  register: agent_tools_fixture_oom_ancestors
+  changed_when: false
+  failed_when: false
+
+- name: Record the ancestor verdict for the experiment
+  vars:
+    ancestor_lines: >-
+      {{ agent_tools_fixture_oom_ancestors.stdout_lines | default([])
+         if (agent_tools_fixture_oom_ancestors.rc | default(1)) == 0
+         else ['probe failed rc=' ~ (agent_tools_fixture_oom_ancestors.rc | default('unknown'))
+               ~ ' stderr=' ~ (agent_tools_fixture_oom_ancestors.stderr | default('') | trim)] }}
+  ansible.builtin.set_fact:
+    agent_tools_fixture_oom_ancestor_problems: >-
+      {{ ancestor_lines | reject('search', '^finite ') | list }}
+    agent_tools_fixture_oom_finite_ancestors: >-
+      {{ ancestor_lines | select('search', '^finite ') | list }}

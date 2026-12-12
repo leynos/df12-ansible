@@ -1,0 +1,57 @@
+---
+# Remove the pre-v0.5.1 global activation, which enrolled data and Markdown
+# too (ADR 010, ADR 011). Removal only narrows enrolment, so it runs before
+# the tools are installed. Preserve every operator-owned line and other tools'
+# blocks in this shared file. The file is the one Git reads, which a custom
+# ``core.attributesFile`` can move away from ``~/.config/git/attributes``;
+# historical lines in an unread file are inert.
+- name: Resolve the global Git attributes file
+  ansible.builtin.import_tasks: path.yml
+
+- name: Inspect the legacy global Git attributes file
+  # ``blockinfile`` fails on a missing path even with ``create: false``, so a
+  # host that never had the legacy file must skip its removal instead.
+  ansible.builtin.stat:
+    path: "{{ weave_global_attributes_path }}"
+  register: weave_legacy_attributes_stat
+
+- name: Remove legacy global Weave attributes
+  ansible.builtin.blockinfile:
+    path: "{{ weave_global_attributes_path }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - weave merge driver"
+    state: absent
+    create: false
+  when: weave_legacy_attributes_stat.stat.exists
+
+- name: Remove unmarked legacy Weave activation lines
+  # Removal must not depend on the marker comments surviving: an operator can
+  # hand-edit this shared file and drop them, which would turn the removal
+  # above into a silent no-op. One module call reads the file once and removes
+  # every exact historical activation line, so operator lines and other tools'
+  # blocks remain byte-for-byte intact. The module computes the removable set
+  # from the role's vectors: extensions still enrolled are kept because their
+  # legacy line is identical to the managed block's own. This runs before
+  # attributes.yml validates the list, so a refused extension is removed even
+  # if an invalid inventory enrols it; legacy extensions are all lower case.
+  df12.agent_configs.weave_attributes_cleanup:
+    path: "{{ weave_global_attributes_path }}"
+    historical_extensions: "{{ weave_legacy_merge_extensions }}"
+    enrolled_extensions: "{{ weave_cleanup_enrolled }}"
+    refused_extensions: "{{ weave_global_merge_refused_extensions }}"
+  vars:
+    # The module validates its typed inputs, so an invalid inventory value
+    # would fail this task before it removed anything, whereas the previous
+    # loop's Jinja membership test still cleaned the refused line. Reduce the
+    # value to the extensions that test treated as enrolled: a mapping enrols
+    # its keys, a bare string enrols itself, a list or other iterable enrols
+    # its string elements, and any other value enrols nothing. Validation in
+    # attributes.yml still fails the converge, but only after cleanup.
+    weave_cleanup_enrolled: >-
+      {{ (weave_global_merge_extensions | list | select('string') | list)
+         if weave_global_merge_extensions is mapping
+         else ([weave_global_merge_extensions]
+               if weave_global_merge_extensions is string
+               else ((weave_global_merge_extensions | select('string') | list)
+                     if weave_global_merge_extensions is iterable
+                     else [])) }}
+  when: weave_legacy_attributes_stat.stat.exists

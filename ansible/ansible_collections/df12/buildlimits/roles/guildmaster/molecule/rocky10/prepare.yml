@@ -1,0 +1,22 @@
+---
+- name: Prepare the guildmaster role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Create a client account
+      ansible.builtin.user:
+        name: builder
+        create_home: true
+
+    # A host always has modinfo, which the activation preflight uses to look
+    # for the cuse module; a minimal image may not.
+    - name: Install kmod
+      ansible.builtin.dnf:
+        name: kmod
+        state: present

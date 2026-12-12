@@ -1,0 +1,109 @@
+---
+- name: Query the installed bash-completion version
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - --qf
+      - "%{EVR}"
+      - bash-completion
+  register: bash_completion_installed
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Determine whether the pinned RPM needs installing
+  ansible.builtin.set_fact:
+    bash_completion_needs_install: >-
+      {{ bash_completion_installed.rc != 0
+         or bash_completion_installed.stdout != bash_completion_evr }}
+
+# Surface the resolved release source before fetching so a failed download or
+# checksum mismatch can be diagnosed from `-v` output.
+- name: Report the resolved bash-completion release source
+  ansible.builtin.debug:
+    msg:
+      - "pinned EVR: {{ bash_completion_evr }}"
+      - "installed: {{ bash_completion_installed.stdout | default('absent') }}"
+      - "url: {{ bash_completion_download_url }}"
+      - "checksum: {{ bash_completion_checksum }}"
+    verbosity: 1
+
+# In check mode get_url does not write its destination, so the DNF step
+# cannot stat the RPM; report the pending install instead of executing it.
+- name: Report the install that check mode would perform
+  ansible.builtin.debug:
+    msg: >-
+      Would install bash-completion {{ bash_completion_evr }} from
+      {{ bash_completion_download_url }}
+  when: bash_completion_needs_install and ansible_check_mode
+  changed_when: true
+
+- name: Install the pinned bash-completion release
+  when: bash_completion_needs_install and not ansible_check_mode
+  block:
+    # The release asset is fetched from GitHub, so the request carries an
+    # explicit timeout and bounded retries: a stalled connection or transient
+    # upstream error must not hang the play or fail it on the first attempt.
+    - name: Download the pinned bash-completion RPM
+      ansible.builtin.get_url:
+        url: "{{ bash_completion_download_url }}"
+        dest: "/tmp/{{ bash_completion_rpm_file }}"
+        mode: "0644"
+        checksum: "{{ bash_completion_checksum }}"
+        timeout: "{{ bash_completion_download_timeout }}"
+      become: true
+      register: bash_completion_download
+      until: bash_completion_download is succeeded
+      retries: "{{ bash_completion_download_retries }}"
+      delay: "{{ bash_completion_download_delay }}"
+
+    # The release RPMs are not GPG-signed; integrity is enforced by the
+    # sha256 checksum on the download instead.
+    - name: Install the bash-completion RPM via DNF
+      ansible.builtin.dnf:
+        name: "/tmp/{{ bash_completion_rpm_file }}"
+        state: present
+        disable_gpg_check: true
+        allow_downgrade: true
+      become: true
+      when: bash_completion_download is succeeded
+
+    - name: Remove the downloaded RPM
+      ansible.builtin.file:
+        path: "/tmp/{{ bash_completion_rpm_file }}"
+        state: absent
+      become: true
+  rescue:
+    - name: Fail with bash-completion installation diagnostics
+      ansible.builtin.fail:
+        msg: >-
+          bash-completion {{ bash_completion_evr }} could not be installed
+          from {{ bash_completion_download_url }};
+          download result: {{ bash_completion_download | default('not attempted') }}
+
+# The verification below reflects real state, which check mode has not
+# changed; skip it when the install is still pending.
+- name: Verify the installed bash-completion EVR
+  when: not (ansible_check_mode and bash_completion_needs_install)
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - -q
+      - --qf
+      - "%{EVR}"
+      - bash-completion
+  register: bash_completion_verify
+  check_mode: false
+  changed_when: false
+
+- name: Assert bash-completion reports the pinned EVR
+  when: not (ansible_check_mode and bash_completion_needs_install)
+  ansible.builtin.assert:
+    that:
+      - bash_completion_verify.stdout == bash_completion_evr
+    fail_msg: >-
+      Installed bash-completion EVR {{ bash_completion_verify.stdout }}
+      does not match the pinned {{ bash_completion_evr }}.
+    success_msg: >-
+      bash-completion {{ bash_completion_evr }} is installed.

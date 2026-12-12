@@ -1,0 +1,17 @@
+---
+- name: Read the local fixture archive checksums
+  ansible.builtin.stat:
+    path: "/opt/infra-tools-fixture/{{ item }}"
+    checksum_algorithm: sha256
+    get_mime: false
+  loop:
+    - tflint.zip
+    - conftest.tar.gz
+  register: infra_tools_fixture_archives
+
+- name: Select the checksummed local fixture releases
+  ansible.builtin.set_fact:
+    infra_tools_tflint_download_url: file:///opt/infra-tools-fixture/tflint.zip
+    infra_tools_tflint_checksum: "sha256:{{ infra_tools_fixture_archives.results[0].stat.checksum }}"
+    infra_tools_conftest_download_url: file:///opt/infra-tools-fixture/conftest.tar.gz
+    infra_tools_conftest_checksum: "sha256:{{ infra_tools_fixture_archives.results[1].stat.checksum }}"

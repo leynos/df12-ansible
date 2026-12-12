@@ -1,0 +1,308 @@
+---
+- name: Prepare the user-manager refresh fixture
+  hosts: all
+  gather_facts: false
+
+  vars:
+    admission_mgr_uid: 4200
+    admission_mgr_primary_group: builders
+    admission_mgr_primary_gid: 4300
+    admission_mgr_device_group: guild
+    admission_mgr_device_gid: 4400
+    admission_mgr_fixture_dir: /usr/local/lib/buildlimits-fixture
+    # The reference scenario owns the FIFO pool and the fake cache; reusing its
+    # fixtures keeps one implementation of the token-pool stand-in.
+    admission_mgr_reference_files: >-
+      {{ lookup('env', 'MOLECULE_SCENARIO_DIRECTORY') }}/../rocky10/files
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install the fixture's tools
+      ansible.builtin.dnf:
+        name:
+          - python3-pip
+          - procps-ng
+          # Hosts run the role as the owner through sudo.
+          - sudo
+          # The role installs the package from its Git repository, and uv
+          # fetches a Git requirement with the git client.
+          - git
+        state: present
+
+    - name: Create the account's primary group
+      ansible.builtin.group:
+        name: "{{ admission_mgr_primary_group }}"
+        gid: "{{ admission_mgr_primary_gid }}"
+
+    # The device group must exist with its explicit identifier before the FIFO
+    # or any process tries to hold it.
+    - name: Create the device group
+      ansible.builtin.group:
+        name: "{{ admission_mgr_device_group }}"
+        gid: "{{ admission_mgr_device_gid }}"
+        system: true
+
+    - name: Create the client account outside the device group
+      ansible.builtin.user:
+        name: builder
+        uid: "{{ admission_mgr_uid }}"
+        group: "{{ admission_mgr_primary_group }}"
+        create_home: true
+        state: present
+
+    - name: Read the account's groups before the grant
+      ansible.builtin.command:
+        argv: [id, -nG, builder]
+      register: admission_mgr_prepare_account_groups
+      changed_when: false
+
+    - name: Require the account to start outside the device group
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_device_group
+            not in admission_mgr_prepare_account_groups.stdout.split()
+        fail_msg: >-
+          builder already holds {{ admission_mgr_device_group }} before the
+          scenario granted it, so the fixture would not start stale.
+
+    - name: Create the token FIFO
+      ansible.builtin.command:
+        argv: [mkfifo, --mode=0660, /run/guild-fifo]
+        creates: /run/guild-fifo
+
+    - name: Give the FIFO to the device group
+      ansible.builtin.file:
+        path: /run/guild-fifo
+        owner: root
+        group: "{{ admission_mgr_device_group }}"
+        mode: '0660'
+
+    - name: Create the fixture program directory
+      ansible.builtin.file:
+        path: "{{ admission_mgr_fixture_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Install the fixture programs
+      ansible.builtin.copy:
+        src: "{{ admission_mgr_reference_files }}/{{ item.src }}"
+        dest: "{{ admission_mgr_fixture_dir }}/{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: fifo_pool.py, dest: fifo_pool.py, mode: '0644'}
+        - {src: fake-sccache, dest: fake-sccache, mode: '0755'}
+        - {src: fake_sccache.py, dest: fake_sccache.py, mode: '0644'}
+        - {src: nofile_smoke.py, dest: nofile_smoke.py, mode: '0644'}
+        - {src: cached_build.py, dest: cached_build.py, mode: '0644'}
+        - {src: cached_wait.py, dest: cached_wait.py, mode: '0644'}
+        - {src: cached_wait_status.py, dest: cached_wait_status.py, mode: '0644'}
+        - {src: cached_starved.py, dest: cached_starved.py, mode: '0644'}
+        - {src: graceful_upgrade.py, dest: graceful_upgrade.py, mode: '0644'}
+
+    - name: Hold the FIFO open with two tokens
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/fifo-pool.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=A FIFO standing in for the guildmaster pool
+          [Service]
+          ExecStart=/usr/bin/python3 /usr/local/lib/buildlimits-fixture/fifo_pool.py /run/guild-fifo 2
+
+    - name: Start the FIFO pool
+      ansible.builtin.systemd_service:
+        name: fifo-pool.service
+        state: started
+        daemon_reload: true
+
+    - name: Install uv for the owner
+      ansible.builtin.command:
+        argv: [python3, -m, pip, install, --user, uv]
+        creates: /home/builder/.local/bin/uv
+      become: true
+      become_user: builder
+
+    # PAM's account check for the owner's user manager runs unix_chkpwd, which
+    # reads /etc/shadow (mode 0000 on Rocky, so only a capability lets root
+    # read it). Letting the owner, root, read it keeps the check working in
+    # this throwaway container.
+    - name: Let unix_chkpwd read /etc/shadow as its owner
+      ansible.builtin.file:
+        path: /etc/shadow
+        mode: '0400'
+
+    # The init image masks logind, which lingering and the owner's user
+    # manager need; hosts run it.
+    - name: Run logind
+      ansible.builtin.systemd_service:
+        name: systemd-logind.service
+        masked: false
+        state: started
+
+    - name: Give the owner a lingering user manager
+      ansible.builtin.command:
+        argv: [loginctl, enable-linger, builder]
+        creates: /var/lib/systemd/linger/builder
+
+    # The manager starts before the account joins the device group. This is the
+    # stale credential state a first provisioning run has to repair.
+    - name: Start the owner's user manager
+      ansible.builtin.systemd_service:
+        name: "user@{{ admission_mgr_uid }}.service"
+        state: started
+
+    - name: Wait for the owner's user bus and private socket
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ admission_mgr_uid }}/{{ item }}"
+        timeout: 60
+      loop:
+        - bus
+        - systemd/private
+
+    - name: Prove the owner's user manager answers
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - '120'
+          - systemctl
+          - --user
+          - is-system-running
+          - --wait
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_mgr_uid }}"
+      register: admission_mgr_prepare_manager_state
+      changed_when: false
+      failed_when: >-
+        admission_mgr_prepare_manager_state.stdout | trim
+        not in ['running', 'degraded']
+
+    - name: Read the initial manager process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - "user@{{ admission_mgr_uid }}.service"
+          - --property=MainPID
+          - --value
+      register: admission_mgr_prepare_manager_pid
+      changed_when: false
+
+    - name: Require the initial manager process to be running
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_prepare_manager_pid.stdout | trim | int > 0
+
+    - name: Record the initial manager process
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_prepare_manager_pid.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-initial-manager-pid
+        mode: '0644'
+
+    - name: Create the owner's user unit directory
+      ansible.builtin.file:
+        path: /home/builder/.config/systemd/user
+        state: directory
+        owner: builder
+        group: "{{ admission_mgr_primary_group }}"
+        mode: '0755'
+
+    # The bystander is an ordinary enabled user service. A manager restart
+    # replaces every service it runs, so its process proves whether the second
+    # converge touched the manager at all.
+    - name: Install the bystander user service
+      ansible.builtin.copy:
+        dest: /home/builder/.config/systemd/user/bystander.service
+        owner: builder
+        group: "{{ admission_mgr_primary_group }}"
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=A fixture service that an unchanged converge must not disturb
+          [Service]
+          ExecStart=/bin/sh -c 'while :; do sleep 60; done'
+          Restart=always
+          RestartSec=1
+          [Install]
+          WantedBy=default.target
+
+    - name: Enable and start the bystander user service
+      ansible.builtin.systemd_service:
+        name: bystander.service
+        daemon_reload: true
+        enabled: true
+        state: started
+        scope: user
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_mgr_uid }}"
+
+    # The drain fixture runs under a stale manager (it needs no device group),
+    # so its stop is deterministic evidence that the role drained an active
+    # unit before the replacement, rather than observing the old manager's own
+    # shutdown of it.
+    - name: Install the drain fixture user service
+      ansible.builtin.copy:
+        dest: /home/builder/.config/systemd/user/drain-fixture.service
+        owner: builder
+        group: "{{ admission_mgr_primary_group }}"
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=A fixture service the drain policy must stop and restore
+          [Service]
+          ExecStart=/usr/bin/sleep infinity
+          Restart=no
+          [Install]
+          WantedBy=default.target
+
+    - name: Enable and start the drain fixture user service
+      ansible.builtin.systemd_service:
+        name: drain-fixture.service
+        daemon_reload: true
+        enabled: true
+        state: started
+        scope: user
+      become: true
+      become_user: builder
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_mgr_uid }}"
+
+    - name: Read the bystander process
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - --machine=builder@
+          - show
+          - bystander.service
+          - --property=MainPID
+          - --value
+      register: admission_mgr_prepare_bystander_pid
+      changed_when: false
+
+    - name: Require the bystander to be running
+      ansible.builtin.assert:
+        that:
+          - admission_mgr_prepare_bystander_pid.stdout | trim | int > 0
+
+    - name: Record the bystander process before any convergence
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_prepare_bystander_pid.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-initial-bystander-pid
+        mode: '0644'
+
+    # converge.yml rewrites this file with the process a manager replacement
+    # produced; verify.yml requires that process to be the one still running
+    # after the idempotence converge.
+    - name: Record the bystander process for the continuity check
+      ansible.builtin.copy:
+        content: "{{ admission_mgr_prepare_bystander_pid.stdout | trim }}\n"
+        dest: /var/tmp/manager-refresh-bystander-pid
+        mode: '0644'

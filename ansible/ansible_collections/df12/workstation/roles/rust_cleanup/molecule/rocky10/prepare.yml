@@ -1,0 +1,87 @@
+---
+- name: Prepare the rust_cleanup role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    # uv fetches a Git requirement with the git client. The role runs as the
+    # owner, here root, and finds uv in the owner's bin directory.
+    - name: Install the fixture's tools
+      ansible.builtin.dnf:
+        name:
+          - python3-pip
+          - git
+        state: present
+
+    - name: Install uv for the owner
+      ansible.builtin.command:
+        argv: [python3, -m, pip, install, --user, uv]
+        creates: /root/.local/bin/uv
+
+    # The earlier role copied the package from the repository to
+    # ~/.local/src/rust-cleanup and ran `uv tool install` on that directory. The
+    # fixture is a stand-in package of the same name and layout, installed the
+    # same way, so uv writes the receipt the earlier role left on a managed
+    # host: a `directory` requirement, not a Git one. Its command exits 99 so
+    # that a run which failed to replace it cannot pass for the pinned tool.
+    - name: Create the copied source tree
+      ansible.builtin.file:
+        path: /root/.local/src/rust-cleanup/src/rust_cleanup
+        state: directory
+        mode: '0755'
+
+    - name: Write the copied source tree
+      ansible.builtin.copy:
+        dest: "/root/.local/src/rust-cleanup/{{ item.path }}"
+        content: "{{ item.content }}"
+        mode: '0644'
+      loop:
+        - path: pyproject.toml
+          content: |
+            [build-system]
+            requires = ["setuptools>=68"]
+            build-backend = "setuptools.build_meta"
+
+            [project]
+            name = "rust-cleanup"
+            version = "0.0.1"
+            requires-python = ">=3.12"
+
+            [project.scripts]
+            rust-cleanup = "rust_cleanup:main"
+
+            [tool.setuptools.packages.find]
+            where = ["src"]
+        - path: README.md
+          content: "Stand-in for the copied-source package.\n"
+        - path: src/rust_cleanup/__init__.py
+          content: |
+            import sys
+
+
+            def main() -> None:
+                print("legacy copied-source rust-cleanup")
+                sys.exit(99)
+
+    - name: Plant the earlier copied-source install
+      ansible.builtin.command:
+        argv:
+          - /root/.local/bin/uv
+          - tool
+          - install
+          - --python
+          - ">=3.12"
+          - /root/.local/src/rust-cleanup
+      environment:
+        PATH: /root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+      changed_when: true
+
+    - name: Bootstrap the owner's systemd user manager
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: user_manager_bootstrap

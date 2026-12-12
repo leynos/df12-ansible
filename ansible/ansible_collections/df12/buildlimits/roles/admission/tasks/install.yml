@@ -1,0 +1,284 @@
+---
+# The package is developed in leynos/buildlimits and installed from there at one
+# pinned commit. uv fetches and builds the commit on the managed host, so there
+# is nothing to stage from the controller and nothing to keep in step with it.
+#
+# The pin is validated before anything runs: a branch, a tag or an abbreviated
+# SHA would move under the host, and an upper-case SHA would never match the
+# receipt that uv writes, so every run would reinstall.
+- name: Require a pinned package source
+  ansible.builtin.assert:
+    that:
+      - admission_package_rev is match('^[0-9a-f]{40}$')
+      - admission_package_repository | length > 0
+      - admission_python is match('^3[.][0-9]+$')
+    fail_msg: >-
+      admission_package_rev must be the full 40-digit lower-case commit of
+      admission_package_repository to install, and admission_python a Python
+      version such as 3.14.
+    quiet: true
+
+- name: Read the uv tool directory
+  ansible.builtin.command:
+    argv: ["{{ admission_uv }}", tool, dir]
+  environment:
+    PATH: "{{ admission_bin_dir }}:{{ ansible_env.PATH }}"
+  register: admission_uv_tool_dir
+  check_mode: false
+  changed_when: false
+
+# The tool directory is a prefix of a path that retirement later removes, so an
+# empty or relative answer must stop the run before it can name the filesystem
+# root.
+- name: Require an absolute uv tool directory
+  ansible.builtin.assert:
+    that:
+      - admission_uv_tool_dir.stdout is match('^/.')
+    fail_msg: "uv tool dir printed {{ admission_uv_tool_dir.stdout | quote }}, not an absolute path."
+    quiet: true
+
+# `stat.lnk_source` resolves link targets, but `uv tool dir` may name a
+# symlinked directory. Resolve it even before the first install creates it.
+- name: Resolve the uv tool directory for link comparison
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ admission_uv_tool_dir.stdout }}"]
+  register: admission_uv_tool_dir_realpath
+  check_mode: false
+  changed_when: false
+
+- name: Create the executables directory
+  ansible.builtin.file:
+    path: "{{ admission_bin_dir }}"
+    state: directory
+    mode: '0755'
+
+# uv records what it installed in the tool environment's receipt: the
+# requirement (`git = "<repository>?rev=<commit>"`) and the interpreter
+# version. The receipt, not a separate marker, therefore says whether the
+# pinned package is the installed one, and it cannot drift from the install.
+- name: Check whether the installed package has a receipt
+  ansible.builtin.stat:
+    path: "{{ admission_uv_tool_dir.stdout }}/buildlimits/uv-receipt.toml"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: admission_package_receipt_state
+  changed_when: false
+
+# A missing receipt calls for an install. A receipt that exists but cannot be
+# read is a host error; replacing the tool would conceal it and restart a live
+# supervisor without evidence that its installation was outdated.
+- name: Read the installed package's receipt
+  ansible.builtin.slurp:
+    src: "{{ admission_uv_tool_dir.stdout }}/buildlimits/uv-receipt.toml"
+  register: admission_package_receipt
+  when: admission_package_receipt_state.stat.exists
+
+# The package's declared entry points decide whether the archive command is
+# expected. Reading the metadata rather than the installed executable keeps a
+# package whose executable has gone missing in the repair path, while a package
+# that predates the command declares none and still converges without it.
+- name: Find the installed package's metadata
+  ansible.builtin.find:
+    paths:
+      - "{{ admission_uv_tool_dir_realpath.stdout }}/buildlimits/lib"
+    patterns: ["entry_points.txt"]
+    recurse: true
+    file_type: file
+  register: admission_entry_points
+  changed_when: false
+
+- name: Read the entry points that declare the archive command
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -q
+      - -F
+      - "build-limits-outcome-archive ="
+      - "{{ item.path }}"
+  loop: "{{ admission_entry_points.files }}"
+  register: admission_archive_entry_point
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record whether the installed package declares the archive command
+  ansible.builtin.set_fact:
+    admission_package_provides_archive: >-
+      {{ admission_archive_entry_point.results
+         | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0)
+         | list | length > 0 }}
+
+# The console scripts uv links into the owner's bin directory. Six are used in
+# every mode; the archive command is required when recording is selected, the
+# only mode that enables its timer, and whenever the package declares it. A
+# deliberate downgrade to a package that predates it therefore still converges
+# instead of reinstalling, while a package that declares it but has lost the
+# executable or its link is repaired. Each script must be a link into the
+# `buildlimits` environment (a link into another tool's environment resolves,
+# yet is not this package), and what it leads to must be an executable regular
+# file (a script that lost its execute bit, or a link that dangles, would make
+# Cargo's wrapper fail while the supervisor stays healthy).
+- name: Name the console scripts the selected mode uses
+  ansible.builtin.set_fact:
+    admission_console_scripts: >-
+      {{ ['build-limits-metrics', 'build-limits-recover', 'build-limits-rustc',
+          'build-limits-rustdoc', 'build-limits-status',
+          'build-limits-supervisor']
+         + (['build-limits-outcome-archive']
+            if (admission_cache_outcomes == 'record'
+                or admission_package_provides_archive | bool) else []) }}
+
+- name: Inspect the console script links
+  ansible.builtin.stat:
+    path: "{{ admission_bin_dir }}/{{ item }}"
+    follow: false
+  loop: "{{ admission_console_scripts }}"
+  register: admission_package_links
+  changed_when: false
+
+- name: Inspect what the console scripts lead to
+  ansible.builtin.stat:
+    path: "{{ admission_bin_dir }}/{{ item }}"
+    follow: true
+  loop: "{{ admission_console_scripts }}"
+  register: admission_package_scripts
+  changed_when: false
+
+# The receipt alone decides whether the adopted pin is the selected one. Link
+# damage on the adopted pin is repairable in recording mode; a different pin or
+# interpreter is not, because the recording rollout requires a staged,
+# recording-off pass first.
+- name: Decide whether the adopted package matches the pin
+  ansible.builtin.set_fact:
+    admission_package_receipt_matches: >-
+      {{
+        (admission_package_receipt.content | default('') | b64decode)
+        is search('git = "' ~ (admission_package_repository | regex_escape)
+                  ~ '[?]rev=' ~ admission_package_rev ~ '"')
+        and (admission_package_receipt.content | default('') | b64decode)
+        is search('(?m)^python = "' ~ (admission_python | regex_escape) ~ '"$')
+      }}
+
+- name: Decide whether the pinned package is already installed
+  ansible.builtin.set_fact:
+    admission_install_is_current: >-
+      {{
+        admission_package_receipt_matches | bool
+        and admission_package_links.results
+        | map(attribute='stat.islnk', default=false) | select | list | length
+        == admission_console_scripts | length
+        and admission_package_links.results
+        | map(attribute='stat.lnk_source', default='') | list
+        == admission_console_scripts
+        | map('regex_replace', '^',
+              admission_uv_tool_dir_realpath.stdout ~ '/buildlimits/bin/')
+        | list
+        and admission_package_scripts.results
+        | map(attribute='stat.isreg', default=false) | select | list | length
+        == admission_console_scripts | length
+        and admission_package_scripts.results
+        | map(attribute='stat.xusr', default=false) | select | list | length
+        == admission_console_scripts | length
+      }}
+
+# W1 recording adds journal events and a local history format. A pin bump must
+# first install and activate the compatible readers while recording stays off;
+# the receipt and restart marker make that staging boundary observable.
+- name: Inspect the pending restart before enabling outcome recording
+  ansible.builtin.stat:
+    path: "{{ admission_restart_marker }}"
+    get_checksum: false
+    get_mime: false
+  register: admission_recording_restart_pending
+  changed_when: false
+  when: admission_cache_outcomes == 'record'
+
+- name: Require a staged recording-capable package before opting in
+  ansible.builtin.assert:
+    that:
+      - admission_package_receipt_matches | bool
+      - not admission_recording_restart_pending.stat.exists
+    fail_msg: >-
+      Install and activate the pinned buildlimits package with
+      admission_cache_outcomes=off first. Verify its reader and supervisor,
+      then enable recording at a quiet point.
+    quiet: true
+  when: admission_cache_outcomes == 'record' and not ansible_check_mode
+
+- name: Report that recording needs a staged rollout in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Recording needs the pinned package installed and its restart complete
+      before a live run; deploy once with admission_cache_outcomes=off first.
+  when: >-
+    admission_cache_outcomes == 'record' and ansible_check_mode
+    and (not admission_package_receipt_matches | bool
+         or admission_recording_restart_pending.stat.exists)
+
+# uv fetches a Git requirement with the git client, so a host without one cannot
+# install the pin. Say so, with the remedy, before uv starts and fails with its
+# own message. A current install needs no client, so the check waits for need.
+- name: Check the Git client
+  ansible.builtin.command:
+    argv: [git, --version]
+  environment:
+    PATH: "{{ admission_bin_dir }}:{{ ansible_env.PATH }}"
+  register: admission_git_check
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: not admission_install_is_current
+
+- name: Require a Git client to install the package
+  ansible.builtin.assert:
+    that:
+      - admission_git_check.rc | default(1) == 0
+    fail_msg: >-
+      The pinned package is installed from its Git repository, and
+      git could not be run. Install git on the managed host
+      (dnf install git), then rerun provisioning.
+    quiet: true
+  when: not admission_install_is_current
+
+# `command` skips check mode without `creates` or `removes`; those guards do
+# not describe this receipt-based identity. Report the install decision without
+# invoking uv or writing a restart marker.
+- name: Report the pinned buildlimits install in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Would install buildlimits from {{ admission_package_repository }}
+      at {{ admission_package_rev }} with Python {{ admission_python }}.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - not admission_install_is_current
+
+# The obligation to restart is recorded before the install replaces anything: a
+# marker written afterwards would be lost to an interruption between the two,
+# leaving a changed host and nothing to say the running supervisor is stale.
+- name: Record that the supervisor must be restarted
+  ansible.builtin.include_tasks: restart_pending.yml
+  when: not admission_install_is_current
+
+# `--force` replaces console scripts that another tool environment owns, which
+# is what the earlier vendored package's links are on a host that has not been
+# migrated. `--reinstall` rebuilds from the pinned commit instead of trusting
+# whatever environment is present.
+- name: Install the pinned buildlimits package
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_uv }}"
+      - tool
+      - install
+      - --python
+      - "{{ admission_python }}"
+      - --reinstall
+      - --force
+      - "buildlimits @ git+{{ admission_package_repository }}@{{ admission_package_rev }}"
+  environment:
+    PATH: "{{ admission_bin_dir }}:{{ ansible_env.PATH }}"
+    UV_TOOL_BIN_DIR: "{{ admission_bin_dir }}"
+  when: not admission_install_is_current
+  changed_when: true
+  notify: Restart the admission supervisor

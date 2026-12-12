@@ -1,0 +1,12 @@
+---
+# Reproduce a stale OOM fixture policy so its recovery is always exercised.
+#
+# A verifier killed during the OOM experiment can leave the runtime fixture
+# drop-in loaded and a pending-restore marker behind. The recovery fragment
+# must then remove the drop-in, restart the engine and prove the managed
+# policy before it clears the marker. Writing that state here covers the
+# recovery on every run instead of waiting for an interrupted one; the
+# fixture ceiling differs from the managed 32G, so the recovery's assertion
+# proves the restart reverted it.
+- name: Apply the stale fixture ceiling for the recovery self-test
+  ansible.builtin.include_tasks: oom_stale_selftest_ceiling.yml

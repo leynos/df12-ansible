@@ -1,0 +1,47 @@
+---
+argument_specs:
+  main:
+    short_description: Install pinned Rust command-line tools
+    description:
+      - Installs the pinned pg-embed-setup-unpriv release from checksummed archives
+        and the Weave command-line tools from the upstream Git tag, into the account's
+        Cargo directory.
+    options:
+      rust_crates_pg_embed_version:
+        type: str
+        default: 0.5.2
+        description: The pinned pg-embed-setup-unpriv release. Move it together
+          with the repositories whose database tests use it, never ahead of them.
+      rust_crates_pg_embed_release_base:
+        type: str
+        default: https://github.com/leynos/pg-embed-setup-unpriv/releases/download
+        description: Where the release archives and their C(.sha256) sidecars are
+          published.
+      rust_crates_pg_embed_targets:
+        type: dict
+        default:
+          x86_64: x86_64-unknown-linux-gnu
+          aarch64: aarch64-unknown-linux-gnu
+        description: The release's Linux targets, keyed by host architecture.
+      rust_crates_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout in seconds, so a stalled download is cut off.
+      rust_crates_download_retries:
+        type: int
+        default: 3
+        description: Attempts before a transient download failure fails the run.
+      rust_crates_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.
+      rust_crates_cargo_bin_dir:
+        type: str
+        description: The directory the crates install into. Defaults to C(.cargo/bin)
+          under the account's home directory.
+      rust_crates_weave_version:
+        type: str
+        default: 0.7.1
+        description: The pinned Weave release. C(weave-cli) and C(weave-driver)
+          install from the upstream tag C(v<version>), and the provenance and version
+          checks derive from this value.

@@ -1,0 +1,27 @@
+---
+# Base directory under which rustup places the cargo binary.  Override this
+# when managing a user whose home differs from ansible_env.HOME (e.g. become).
+rustup_cargo_home: "{{ ansible_env.HOME }}"
+
+# Pinned rustup-init release. Bump deliberately and update the per-architecture
+# checksums below from the matching rustup-init.sha256. Committing the digests
+# pins authenticity, not just integrity; rustup-init then provisions the Rust
+# toolchain itself.
+rustup_init_version: "1.28.2"
+# rustup-init artefacts are named by the Rust target triple.
+rustup_init_target_map:
+  x86_64: x86_64-unknown-linux-gnu
+  aarch64: aarch64-unknown-linux-gnu
+rustup_init_target: "{{ rustup_init_target_map[ansible_architecture] | default('') }}"
+rustup_init_checksums:
+  x86_64-unknown-linux-gnu: "sha256:20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c"
+  aarch64-unknown-linux-gnu: "sha256:e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c"
+rustup_init_checksum: "{{ rustup_init_checksums[rustup_init_target] | default('') }}"
+rustup_init_download_url: >-
+  https://static.rust-lang.org/rustup/archive/{{ rustup_init_version }}/{{ rustup_init_target }}/rustup-init
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+rustup_download_timeout: 30
+rustup_download_retries: 3
+rustup_download_delay: 5

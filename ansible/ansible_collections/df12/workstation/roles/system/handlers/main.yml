@@ -1,0 +1,3 @@
+---
+- name: Restart systemd-journald after a retention change
+  ansible.builtin.include_tasks: journald_restart.yml

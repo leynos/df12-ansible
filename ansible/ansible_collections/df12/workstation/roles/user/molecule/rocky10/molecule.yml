@@ -1,0 +1,96 @@
+---
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  - name: user-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10
+    pre_build_image: true
+    command: /usr/bin/sleep infinity
+    extra_opts:
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        # A managed owner user distinct from root, so the mock group check
+        # cannot pass by way of root's privileges.
+        user_name: molecule-owner
+        user_home: /home/molecule-owner
+        # A second owner account whose only diff.external arrives through a
+        # file included by its global config. The Git role cannot remove that
+        # value, and must not report a change for it on every converge.
+        owner_included_user: molecule-owner-included
+        owner_included_home: /home/molecule-owner-included
+        # The Git role writes these verbatim; the converge applies it to both
+        # owner accounts.
+        git_user_name: Molecule Owner
+        git_user_email: molecule-owner@example.invalid
+        # The role sets only what it is told to; the verify play checks that the
+        # opt-in alias replaces any external diff default.
+        git_settings:
+          - name: alias.difft
+            value: "-c diff.external=difft diff"
+        # The role writes these verbatim; the value only has to be a
+        # well-formed key line, not a usable credential.
+        user_authorized_keys:
+          - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMoleculeFixtureKeyNotUsable molecule@fixture"
+        # Seeded on the user before the role runs, so the converge proves
+        # append preserves prior membership instead of replacing the set.
+        user_molecule_preexisting_group: wheel
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      # Absolute so the converge can import the sibling `git` role by name:
+      # ansible-lint rejects role imports that carry a path.
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/dev-env-rocky-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  ANSIBLE_COLLECTIONS_PATH=../../../..:~/.ansible/collections:/usr/share/ansible/collections \
+  ANSIBLE_ROLES_PATH=../.. \
+    ansible-playbook --syntax-check molecule/rocky10/prepare.yml
+  ANSIBLE_COLLECTIONS_PATH=../../../..:~/.ansible/collections:/usr/share/ansible/collections \
+  ANSIBLE_ROLES_PATH=../.. \
+    ansible-playbook --syntax-check molecule/rocky10/converge.yml
+  ANSIBLE_COLLECTIONS_PATH=../../../..:~/.ansible/collections:/usr/share/ansible/collections \
+  ANSIBLE_ROLES_PATH=../.. \
+    ansible-playbook --syntax-check molecule/rocky10/verify.yml

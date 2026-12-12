@@ -1,0 +1,36 @@
+---
+# Optional global packages. Each flag defaults off so the role stays usable on
+# its own; a site that wants the package sets the flag.
+node_packages_install_droid: false
+node_packages_install_puppeteer: false
+node_packages_install_acp_extension_codex: false
+node_packages_install_lody: false
+# Further global packages to install in the same run as the built-in set. Each
+# entry is a mapping with the package `name` and optionally `version`, `spec`,
+# `trust_postinstall`, `trust_postinstall_reason` and `enabled`, as the
+# `bun_global` module takes them. The role adds none of its own.
+node_packages_extra_bun_packages: []
+# Release installed for the `agent-browser` package.
+node_packages_agent_browser_version: "0.34.0"
+
+# Pinned bun release. Bump deliberately and update the per-architecture
+# checksums below from the release's SHASUMS256.txt. Committing the digests pins
+# authenticity, not just integrity.
+node_packages_bun_version: "1.4.2"
+# bun publishes its Linux assets under x64/aarch64.
+node_packages_bun_arch_map:
+  x86_64: x64
+  aarch64: aarch64
+node_packages_bun_arch: "{{ node_packages_bun_arch_map[ansible_architecture] | default('') }}"
+node_packages_bun_checksums:
+  x64: "sha256:36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913"
+  aarch64: "sha256:54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7"
+node_packages_bun_checksum: "{{ node_packages_bun_checksums[node_packages_bun_arch] | default('') }}"
+node_packages_bun_download_url: >-
+  https://github.com/oven-sh/bun/releases/download/bun-v{{ node_packages_bun_version }}/bun-linux-{{ node_packages_bun_arch }}.zip
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+node_packages_download_timeout: 30
+node_packages_download_retries: 3
+node_packages_download_delay: 5

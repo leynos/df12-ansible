@@ -1,0 +1,384 @@
+---
+- name: Prepare an operator-edited mcp CLI server registry
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    # Refresh metadata and bound retries so a repository fetch does not obscure
+    # the Git configuration regression in this disposable fixture.
+    - name: Install Git for the Weave configuration regression
+      ansible.builtin.dnf:
+        name: git
+        state: present
+        update_cache: true
+      register: mcp_cli_fixture_git
+      until: mcp_cli_fixture_git is succeeded
+      retries: 3
+      delay: 5
+
+    - name: Ensure the legacy Git configuration directory exists
+      ansible.builtin.file:
+        path: /root/.config/git
+        state: directory
+        mode: "0755"
+
+    - name: Seed the legacy global Weave attributes and operator lines
+      # Reproduce both host states: the historical activation appears once
+      # inside intact Ansible markers and twice without them, as it does on a
+      # host whose operator hand-edited the file, dropped the markers and left
+      # a duplicate behind. Removal must not depend on either shape surviving,
+      # and must remove every obsolete duplicate. The near-match line names
+      # another driver on the same *.txt glob as the operator line above it, so
+      # only a complete merge=weave token may count as activation.
+      ansible.builtin.copy:
+        dest: /root/.config/git/attributes
+        mode: "0644"
+        content: |
+          # Operator-owned before
+          *.txt text eol=lf
+          # BEGIN ANSIBLE MANAGED BLOCK - weave merge driver
+          {{ weave_fixture_legacy_lines }}
+          # END ANSIBLE MANAGED BLOCK - weave merge driver
+          # Operator-owned markerless legacy activation follows
+          {{ weave_fixture_legacy_lines }}
+          # A second markerless copy from an interrupted conversion
+          {{ weave_fixture_legacy_lines }}
+          # Operator-owned after
+          *.bin binary
+          # Operator-owned near-match: another driver, not Weave activation
+          *.txt merge=weave-custom
+      vars:
+        # The exact global activation the pre-v0.5.1 role wrote. Kept literal
+        # so the fixture stays an independent oracle for the role's own list.
+        weave_fixture_legacy_lines: |-
+          *.ts merge=weave
+          *.tsx merge=weave
+          *.js merge=weave
+          *.mjs merge=weave
+          *.cjs merge=weave
+          *.jsx merge=weave
+          *.py merge=weave
+          *.go merge=weave
+          *.rs merge=weave
+          *.java merge=weave
+          *.c merge=weave
+          *.h merge=weave
+          *.cpp merge=weave
+          *.cc merge=weave
+          *.cxx merge=weave
+          *.hpp merge=weave
+          *.hh merge=weave
+          *.hxx merge=weave
+          *.rb merge=weave
+          *.cs merge=weave
+          *.php merge=weave
+          *.f90 merge=weave
+          *.f95 merge=weave
+          *.f03 merge=weave
+          *.f08 merge=weave
+          *.json merge=weave
+          *.yaml merge=weave
+          *.yml merge=weave
+          *.toml merge=weave
+          *.md merge=weave
+
+    - name: Initialize ordinary and bypassing repositories
+      ansible.builtin.command:
+        argv:
+          - git
+          - init
+          - "/tmp/weave-{{ item }}"
+        creates: "/tmp/weave-{{ item }}/.git"
+      loop:
+        - ordinary
+        - bypassed-info
+        - bypassed-text
+
+    - name: Ensure the local-attributes bypass directory exists
+      ansible.builtin.file:
+        path: /tmp/weave-bypassed-info/.git/info
+        state: directory
+        mode: "0755"
+
+    - name: Bypass user-wide enrolment through repository attributes
+      # The two documented repository-level bypasses: a local, unshared
+      # ``!merge`` that returns Rust files to ``merge.default`` (unset here, so
+      # Git's text merge), and a
+      # committed ``.gitattributes`` naming the built-in text driver. Both take
+      # precedence over the global attributes file.
+      ansible.builtin.copy:
+        dest: "{{ item.dest }}"
+        content: "{{ item.content }}"
+        mode: "0644"
+      loop:
+        - dest: /tmp/weave-bypassed-info/.git/info/attributes
+          content: "*.rs !merge\n"
+        - dest: /tmp/weave-bypassed-text/.gitattributes
+          content: "*.rs merge=text\n"
+
+    # The stack scenario exercises the real dependent roles without downloading
+    # their large external tool sets. Reuse the node role's package-state-aware
+    # Bun fixture so its installation and trust semantics stay representative.
+    - name: Ensure the fake Bun binary directory exists
+      ansible.builtin.file:
+        path: /root/.bun/bin
+        state: directory
+        mode: "0755"
+
+    - name: Install the shared fake Bun executable
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../node_packages/molecule/rocky10/files/fake-bun.py"
+        dest: /root/.bun/bin/bun
+        mode: "0755"
+
+    - name: Ensure the fake Cargo binary directory exists
+      ansible.builtin.file:
+        path: /root/.cargo/bin
+        state: directory
+        mode: "0755"
+
+    - name: Remove the previous fake Cargo command log
+      ansible.builtin.file:
+        path: /tmp/mcp-cli-fake-cargo.log
+        state: absent
+
+    - name: Seed fake Cargo legacy package state
+      ansible.builtin.copy:
+        dest: /tmp/mcp-cli-fake-cargo-state.json
+        content: >-
+          {
+            "legacy_agent_browser": true,
+            "mcp_installed": false,
+            "weave_cli_source": "https://github.com/example/weave.git?tag=v0.7.1#0000000",
+            "weave_driver_source": "https://github.com/example/weave.git?tag=v0.7.1#0000000"
+          }
+        mode: "0600"
+
+    - name: Create fake Cargo state lock
+      ansible.builtin.file:
+        path: /tmp/mcp-cli-fake-cargo-state.json.lock
+        state: touch
+        mode: "0600"
+        access_time: preserve
+        modification_time: preserve
+
+    - name: Install fake cargo for the mcp CLI integration fixture
+      ansible.builtin.copy:
+        src: fake-cargo.py
+        dest: /root/.cargo/bin/cargo
+        mode: "0755"
+
+    - name: Provide Weave version and capability fixtures
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/fake-weave.py"
+        dest: "/root/.cargo/bin/{{ item }}"
+        mode: "0755"
+      loop:
+        - weave
+        - weave-driver
+
+    - name: Seed the reported CLI and driver version mismatch
+      ansible.builtin.copy:
+        dest: "/root/.cargo/bin/{{ item.binary }}.version"
+        content: "{{ item.version }}\n"
+        mode: "0644"
+      loop:
+        - binary: weave
+          version: "0.2.6"
+        - binary: weave-driver
+          version: "0.3.6"
+
+    - name: Install fake rustup for the mcp CLI integration fixture
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/rustup
+        mode: "0755"
+        content: |
+          #!/usr/bin/env sh
+          if [ "${1:-}" = "install" ]; then
+            printf '%s\n' '#!/usr/bin/env sh' 'exit 0' > "$(dirname "$0")/rustc"
+            chmod 0755 "$(dirname "$0")/rustc"
+          fi
+          exit 0
+
+    - name: Provide a fake cargo-binstall binary for the existing-install guard
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/cargo-binstall
+        mode: "0755"
+        content: |
+          #!/usr/bin/env sh
+          exit 0
+
+    # Simulate a host whose registry the operator has already edited: one
+    # server the role does not own, one unrelated top-level key, and a stale
+    # DeepWiki entry reached over a command rather than a URL. Converging must
+    # keep the first two and replace the third.
+    - name: Create the mcp CLI configuration directory
+      ansible.builtin.file:
+        path: /root/.config/mcp
+        state: directory
+        mode: "0755"
+
+    - name: Write the pre-existing server registry
+      ansible.builtin.copy:
+        dest: /root/.config/mcp/servers.json
+        mode: "0644"
+        content: |
+          {
+            "mcpServers": {
+              "operator": {
+                "url": "https://mcp.example.org/mcp"
+              },
+              "deepwiki": {
+                "args": [],
+                "command": "stale-deepwiki"
+              }
+            },
+            "serverAuth": {
+              "provider": "bearer"
+            }
+          }
+
+    - name: Install controlled concurrent registry-writer fixture
+      ansible.builtin.copy:
+        dest: /tmp/mcp-cli-concurrent-writers
+        mode: "0700"
+        content: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          registry=/root/.config/mcp/servers.json
+          lock="${registry}.lock"
+          writer_a_events=/tmp/mcp-cli-writer-a.events
+          writer_b_events=/tmp/mcp-cli-writer-b.events
+          writer_a=
+          writer_b=
+          lock_held=false
+          rm -f "${writer_a_events}" "${writer_b_events}"
+          cleanup() {
+            if test "${lock_held}" = true; then
+              flock -u 9 || true
+              exec 9>&-
+            fi
+            for writer in "${writer_a}" "${writer_b}"; do
+              if test -n "${writer}"; then
+                kill "${writer}" 2>/dev/null || true
+                wait "${writer}" 2>/dev/null || true
+              fi
+            done
+            rm -f "${writer_a_events}" "${writer_b_events}"
+          }
+          trap cleanup EXIT
+          touch "${writer_a_events}" "${writer_b_events}"
+          chmod 0600 "${writer_a_events}" "${writer_b_events}"
+          exec 9>"${lock}"
+          chmod 0600 "${lock}"
+          flock -n 9
+          lock_held=true
+          writer() {
+            /usr/bin/python3 - "${registry}" "${lock}" "$1" "$2" 9>&- <<'PY'
+          import json
+          import os
+          import sys
+          import time
+          from pathlib import Path
+
+          from ansible_collections.df12.agent_configs.plugins.module_utils import (
+              registry_lock,
+              registry_transaction,
+              registry_types,
+          )
+
+          registry_path, lock_path, writer_name, event_path = sys.argv[1:]
+          original_attempt = registry_lock._try_acquire_exclusive_lock
+          has_signalled = False
+
+          def signal_after_first_attempt(descriptor):
+              global has_signalled
+              acquired = original_attempt(descriptor)
+              if not has_signalled:
+                  with open(event_path, "wb", buffering=0) as events:
+                      events.write(b"attempted-lock\n")
+                  has_signalled = True
+              return acquired
+
+          registry_lock._try_acquire_exclusive_lock = signal_after_first_attempt
+          transaction = registry_types.RegistryTransaction(
+              registry_path=Path(registry_path),
+              lock_path=Path(lock_path),
+              max_bytes=1048576,
+              mode=0o600,
+              lock_timeout_seconds=5,
+              timing=registry_types.LockTimingDependencies(
+                  monotonic_clock=time.monotonic,
+                  sleeper=time.sleep,
+              ),
+          )
+          print(json.dumps(registry_transaction.update_registry(
+              transaction,
+              {writer_name: {"command": writer_name}},
+          ), sort_keys=True))
+          PY
+          }
+          wait_for_attempt() {
+            local events=$1
+            local deadline=$((SECONDS + 15))
+            while test ! -s "${events}"; do
+              if test "${SECONDS}" -ge "${deadline}"; then
+                echo "writer did not attempt the production lock: ${events}" >&2
+                return 1
+              fi
+              sleep 0.1
+            done
+            test "$(cat "${events}")" = attempted-lock
+          }
+          writer writer-a "${writer_a_events}" &
+          writer_a=$!
+          writer writer-b "${writer_b_events}" &
+          writer_b=$!
+          wait_for_attempt "${writer_a_events}"
+          wait_for_attempt "${writer_b_events}"
+          flock -u 9
+          exec 9>&-
+          lock_held=false
+          writer_a_status=0
+          wait "${writer_a}" || writer_a_status=$?
+          writer_b_status=0
+          wait "${writer_b}" || writer_b_status=$?
+          if test "${writer_a_status}" -ne 0 || test "${writer_b_status}" -ne 0; then
+            echo "concurrent registry writer statuses: ${writer_a_status}, ${writer_b_status}" >&2
+          fi
+          test "${writer_a_status}" -eq 0
+          test "${writer_b_status}" -eq 0
+
+    - name: Create the private registry fixture package directories
+      ansible.builtin.file:
+        path: "/tmp/mcp-cli-registry-fixture/{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - ""
+        - ansible_collections
+        - ansible_collections/df12
+        - ansible_collections/df12/agent_configs
+        - ansible_collections/df12/agent_configs/plugins
+        - ansible_collections/df12/agent_configs/plugins/module_utils
+
+    - name: Stage production registry utilities for concurrent-writer verification
+      ansible.builtin.copy:
+        src: >-
+          ../../../../../../df12/agent_configs/plugins/module_utils/{{ item }}
+        dest: >-
+          /tmp/mcp-cli-registry-fixture/ansible_collections/df12/agent_configs/plugins/module_utils/{{ item }}
+        mode: "0600"
+      loop:
+        - registry_types.py
+        - registry_lock.py
+        - registry_document.py
+        - registry_transaction.py
+
+    - name: Provide a local pg-embed-setup-unpriv release with its sidecar
+      ansible.builtin.import_tasks: ../../../rust_crates/molecule/rocky10/prepare-pg-embed-release.yml

@@ -1,0 +1,46 @@
+# Repository-specific identifiers, quotations and deliberate fixtures.
+
+schema = 1
+
+[oxford]
+stems = []
+
+[words]
+# `NO_COLOR` is the standard environment variable (no-color.org) and is spelled
+# -OR by definition. Only the upper-case form is accepted, so "color" in prose
+# is still corrected to "colour".
+accepted = ["COLOR"]
+
+[words.corrections]
+
+[patterns]
+# External environment variable defined by the NO_COLOR convention.
+# `PY_COLORS` is the environment variable the Python colour ecosystem reads;
+# it is spelled -OR by definition, as is `FORCE_COLOR`.
+# AppArmor is the Linux security module's product name.
+# Git calls the tree entries that record submodules "gitlinks".
+# `MOLD_JOBS` is the linker's literal environment variable name.
+# mold is the linker's product name (github.com/rui314/mold); role variables
+# embed the name between underscores.
+# `ld.mold` is the installed linker binary's name.
+# Lody's published catalogue filename and JavaScript helper retain their
+# upstream spelling in ADR 016 so operators can locate the real API.
+# `systemd-analyze` is the installed command name; its upstream spelling
+# cannot be changed without breaking the documented invocation.
+ignore = [
+  '\bNO_COLOR\b',
+  '\bPY_COLORS\b',
+  '\bAppArmor\b',
+  '\bgitlinks?\b',
+  '\bld\.mold\b',
+  '\bmold\b',
+  '\bMOLD_JOBS\b',
+  '_mold_',
+  '\bmold_\w+',
+  '\bworkspace-catalog\.json\b',
+  '\bensureCatalogDir\b',
+  '\bsystemd-analyze\b',
+]
+
+[files]
+exclude = []

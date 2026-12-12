@@ -1,0 +1,29 @@
+---
+# Pinned bash-completion RPM from the leynos/bash-completions-rpm release
+# pipeline. The Rocky 10 repositories ship an outdated bash-completion, so the
+# current upstream release is installed from the project's GitHub release
+# artefacts with checksum verification, via DNF so the package stays visible
+# to RPM tooling.
+bash_completion_version: "2.18.0"
+bash_completion_rpm_release: "1.el10"
+bash_completion_release_tag: "v2.18.0-1"
+
+# Epoch 1 matches the Fedora/EL packaging so upgrade paths behave correctly.
+bash_completion_evr: >-
+  1:{{ bash_completion_version }}-{{ bash_completion_rpm_release }}
+
+bash_completion_rpm_file: >-
+  bash-completion-{{ bash_completion_version }}-{{ bash_completion_rpm_release }}.noarch.rpm
+
+bash_completion_download_url: >-
+  https://github.com/leynos/bash-completions-rpm/releases/download/{{ bash_completion_release_tag }}/{{ bash_completion_rpm_file }}
+
+# SHA256 checksum of the release asset. Update together with
+# bash_completion_release_tag.
+bash_completion_checksum: "sha256:736a0b59faf72768cdf51ededdff45d0b8fbb60d3a8408e5d9df05cc180e03b4"
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+bash_completion_download_timeout: 30
+bash_completion_download_retries: 3
+bash_completion_download_delay: 5
