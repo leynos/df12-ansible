@@ -1,0 +1,160 @@
+#!/bin/sh
+{{ rust_cleanup_cargo_shim_marker }}
+#
+# Runs every Cargo command that can write a managed build tree under
+# rust-cleanup-lease, so the cleaner's exclusive lease cannot be taken while a
+# build is running or queued. The lease is taken here, before Cargo starts and
+# therefore before any rustc wrapper waits for compile admission.
+#
+# This file stands in for rustup's own `cargo` proxy so that PATH order does
+# not matter. The proxy itself is reached through a symlink named `cargo` that
+# points at rustup; rustup chooses the proxy from that name.
+#
+# An unleased run is never silent. Whenever the lease cannot be taken, the shim
+# says so on standard error, appends one line to the unleased-cargo journal
+# and then runs Cargo anyway, because the cleaner's own process checks still
+# cover that build and refusing it would stop work that ran before leasing.
+# DF12_CARGO_LEASE_BYPASS=1 asks for that on purpose and is journalled too.
+
+launcher={{ rust_cleanup_lease_launcher | quote }}
+proxy={{ rust_cleanup_cargo_proxy | quote }}
+rustup={{ rust_cleanup_rustup | quote }}
+
+# A relative or empty XDG_STATE_HOME is ignored, as the cleaner ignores it, so
+# the journal sits beside the registry the launcher uses.
+state_home=${XDG_STATE_HOME:-}
+case $state_home in
+    /*) ;;
+    *) state_home=${HOME:-}/.local/state ;;
+esac
+journal=$state_home/rust-cleanup/unleased-cargo.log
+journal_limit=65536
+
+# One line per unleased run: no command line, no environment, no path. The
+# detail is the launcher's own bounded refusal text.
+record_unleased() {
+    journal_directory=${journal%/*}
+    ( umask 077 && mkdir -p -- "$journal_directory" ) 2>/dev/null || return 0
+    if [ -f "$journal" ]; then
+        journal_size=$(wc -c <"$journal" 2>/dev/null || echo 0)
+        if [ "${journal_size:-0}" -gt "$journal_limit" ]; then
+            mv -f -- "$journal" "$journal.1" 2>/dev/null || true
+        fi
+    fi
+    journal_detail=$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-200)
+    printf '%s kind=%s pid=%s detail=%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$$" "$journal_detail" \
+        >>"$journal" 2>/dev/null || true
+}
+
+# Run Cargo through rustup's proxy. Without the proxy link, ask rustup for the
+# toolchain's own Cargo so a damaged install degrades instead of stopping.
+exec_cargo() {
+    if [ -x "$proxy" ]; then
+        exec "$proxy" "$@"
+    fi
+    printf 'cargo: the rustup proxy %s is missing\n' "$proxy" >&2
+    case ${1:-} in
+        +*)
+            RUSTUP_TOOLCHAIN=${1#+}
+            export RUSTUP_TOOLCHAIN
+            shift
+            ;;
+    esac
+    if [ -x "$rustup" ] && toolchain_cargo=$("$rustup" which cargo 2>/dev/null) \
+        && [ -x "$toolchain_cargo" ]; then
+        exec "$toolchain_cargo" "$@"
+    fi
+    printf 'cargo: no Cargo could be found through %s\n' "$rustup" >&2
+    exit 127
+}
+
+# $1 is the kind recorded for the run, $2 the reason; the rest is Cargo's.
+exec_unleased() {
+    unleased_kind=$1
+    unleased_detail=$2
+    shift 2
+    record_unleased "$unleased_kind" "$unleased_detail"
+    printf 'cargo: running without a build-tree lease (%s): %s\n' \
+        "$unleased_kind" "$unleased_detail" >&2
+    exec_cargo "$@"
+}
+
+# Sets `subcommand` to Cargo's subcommand word, skipping the toolchain, global
+# options and the values of options that take one. An empty value means Cargo
+# was given only options, which never builds.
+find_subcommand() {
+    subcommand=
+    skip_value=0
+    for word in "$@"; do
+        if [ "$skip_value" = 1 ]; then
+            skip_value=0
+            continue
+        fi
+        case $word in
+            --) return 0 ;;
+            +*) ;;
+            -V | --version | -h | --help | --list | --explain)
+                subcommand=--version
+                return 0
+                ;;
+            --color | --config | -Z | -C | --manifest-path | --target-dir | --build-dir)
+                skip_value=1
+                ;;
+            -*) ;;
+            *)
+                subcommand=$word
+                return 0
+                ;;
+        esac
+    done
+}
+
+# Commands that never write a managed target or build directory. They stay off
+# the launcher: it refuses a command with no manifest and no target directory,
+# and editors poll `metadata` constantly.
+writes_no_build_tree() {
+    case $1 in
+        '' | --version | version | help | metadata | locate-project | config \
+            | search | new | init | install | uninstall | binstall | login \
+            | logout | owner | yank | read-manifest | pkgid | verify-project \
+            | add | remove | update | fetch | generate-lockfile | tree \
+            | vendor | fmt)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+if [ "${DF12_CARGO_LEASE_BYPASS:-}" = 1 ]; then
+    exec_unleased bypass 'DF12_CARGO_LEASE_BYPASS=1' "$@"
+fi
+
+find_subcommand "$@"
+if writes_no_build_tree "$subcommand"; then
+    exec_cargo "$@"
+fi
+
+if [ ! -x "$launcher" ]; then
+    exec_unleased launcher-missing "no executable launcher at $launcher" "$@"
+fi
+if [ ! -x "$proxy" ]; then
+    exec_unleased proxy-missing "no rustup proxy at $proxy" "$@"
+fi
+
+# Resolve the lease units first, without taking a lease or starting Cargo. The
+# launcher answers an unsupported command shape (`--config`, an alias, no
+# manifest) with status 2 and a one-line reason. After the launcher has
+# exec'd Cargo that status could equally be the build's own, so this is the
+# only point where a refusal is told apart from a result.
+refusal=$("$launcher" --print-units -- "$proxy" "$@" 2>&1 >/dev/null)
+status=$?
+case $status in
+    0) ;;
+    2) exec_unleased refused "${refusal:-no reason given}" "$@" ;;
+    *) exec_unleased launcher-failed "status $status: $refusal" "$@" ;;
+esac
+
+# Waiting for a cleaner that holds a tree is the launcher's own behaviour and
+# not a refusal: Cargo must not touch a tree while it is being deleted.
+exec "$launcher" -- "$proxy" "$@"
