@@ -1,0 +1,24 @@
+---
+# Emit one `storage_phase` record for the phase named by
+# `agent_tools_storage_phase`, timed from `agent_tools_storage_phase_started`.
+# The record carries only the fixed phase token and the elapsed seconds. It is
+# best-effort: a missing emitter, a disabled sampler or a journal that refuses
+# the datagram never fails or changes the migration.
+
+- name: Record the duration of the migration phase {{ agent_tools_storage_phase }}
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-emit"
+      - --source
+      - provisioning
+      - --event
+      - storage_phase
+      - "storage_phase={{ agent_tools_storage_phase }}"
+      - "elapsed_seconds={{ (now(utc=true).timestamp() - (agent_tools_storage_phase_started | float)) | round(3) }}"
+  changed_when: false
+  failed_when: false
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool

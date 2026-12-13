@@ -1,0 +1,44 @@
+---
+# Install the telemetry emitter: its directory, the `codegraph-telemetry-emit`
+# command and the shared package the command imports. Provisioning tasks use it
+# to announce an engine restart and to time the Lody storage migration, so it
+# is included before either, and again by `codegraph_telemetry.yml`, where it
+# is idempotent. Observation only: nothing here changes what runs.
+
+- name: Ensure the CodeGraph telemetry emitter directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ agent_tools_codegraph_telemetry_dir }}"
+    - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_telemetry"
+  register: agent_tools_codegraph_telemetry_dirs
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Install the CodeGraph telemetry emit command
+  # Root-owned and run with `python3 -I`: provisioning and the sampler both
+  # run it as root, so nothing it loads may be writable by another account.
+  ansible.builtin.copy:
+    src: codegraph-telemetry-emit
+    dest: "{{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-emit"
+    owner: root
+    group: root
+    mode: '0755'
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+
+- name: Install the CodeGraph telemetry emitter package beside the commands
+  ansible.builtin.include_tasks: codegraph_telemetry_package.yml
+  vars:
+    agent_tools_telemetry_package_dest: "{{ agent_tools_codegraph_telemetry_dir }}"
+    agent_tools_telemetry_package_is_pending: "{{ agent_tools_codegraph_telemetry_dirs.changed }}"
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool

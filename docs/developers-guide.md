@@ -2900,17 +2900,30 @@ implement it, all standard-library only and run with `python3 -I`:
   `lifecycle_metrics.py` and `report.py` build the metric families;
   `exposition.py` renders and atomically publishes the text; `state.py` is the
   persistent state; `run.py` orders a run and `cli.py` parses the options.
+  Three readers measure the kernel directly, each taking its root as an
+  argument so tests can build the files: `cgroup_memory.py` (the engine's
+  cgroup, located through systemd's `ControlGroup=`), `inotify_watches.py` (the
+  engine user's watches, a bounded `/proc` scan) and `storage_mount.py` (PID
+  1's mount table). `resources.py` takes the readings and `resource_metrics.py`
+  builds their families; `launcher_records.py` and `launcher_metrics.py` count
+  the launcher's and the storage migration's records.
 - `codegraph_liveness/telemetry.py` maps each liveness `Outcome` onto schema
   fields. The liveness package stays free of the sampler.
+- `codegraph_mcp/telemetry.py` times the launcher's three phases and emits one
+  `launcher_run` record per launch. The launcher's `main` wraps `_launch` so a
+  `LauncherError` is recorded from its `category` attribute and never from its
+  message. A test requires the schema's category vocabulary to equal the
+  `CATEGORY_*` constants.
 
 **One source, several installed copies.** `codegraph_telemetry/` is copied from
-the one source tree into each consumer's own root-owned directory by
-`tasks/codegraph_telemetry_package.yml`: beside the sampler, and beside the
-liveness check. Each entry script already puts its own directory on `sys.path`
-for `python3 -I`, so no consumer needs a path of its own and a missing copy
-degrades emission to a no-op instead of failing the caller. The copy is
-mechanical, so the source and the install lists cannot drift: the role variables
-`agent_tools_codegraph_telemetry_package_files` and
+the one source tree into each consumer's own directory by
+`tasks/codegraph_telemetry_package.yml`: beside the sampler and the liveness
+check (root-owned) and beside the managed launcher (owner-owned, like the rest
+of `~/.local/bin`'s launcher files). Each entry script already puts its own
+directory on `sys.path` for `python3 -I`, so no consumer needs a path of its
+own and a missing copy degrades emission to a no-op instead of failing the
+caller. The copy is mechanical, so the source and the install lists cannot
+drift: the role variables `agent_tools_codegraph_telemetry_package_files` and
 `agent_tools_codegraph_sampler_package_files` must match the directories, and
 `tests/test_agent_tools_codegraph_telemetry_role.py` checks that.
 
@@ -2928,6 +2941,25 @@ outside the schema.
 **Trust.** `lifecycle.apply_entry` believes a record only on journald's own
 sender fields: `_UID` and `_SYSTEMD_UNIT` for telemetry records, `_PID` and
 `UNIT` for systemd's job records. A claimed `CODEGRAPH_SOURCE` is never enough.
+Launcher records are believed from the owner's UID (`--owner-uid`) and no
+further: they are self-reported by a process in the agent's own context, as ADR
+013 documents for its adapters.
+
+**Measuring without a false zero.** Every reading may be `None`. A stopped
+engine has no cgroup, an unreadable `/proc` has no watch count, an unreadable
+mount table says nothing about the mount, and a watch scan that hit a bound or
+an unreadable descriptor is a lower bound. `run._sections` turns each into a
+section flag, and `resource_metrics` omits the gauges of a reading that is
+`None`. Do not add a default of `0` to any of them. The sampler reads other
+accounts' `/proc/<pid>/fd` and PID 1's mount table, which needs
+`CAP_SYS_PTRACE` as well as `CAP_DAC_READ_SEARCH`; it never attaches to or
+signals anything.
+
+**The inotify split.** The sampler counts watches
+(`fs.inotify.max_user_watches`) for the engine user. Inotify instances and
+descriptors (`fs.inotify.max_user_instances`) belong to site issue 290, which
+should add its own reader and families beside these, reusing the state, the
+publication and the section convention.
 
 **Persistence order.** `run.run` saves the state before it publishes the
 textfile. A crash between the two republishes the totals, where the other order
@@ -2947,7 +2979,16 @@ Tests, all runnable without systemd and run by `make test`:
   the bounded journal reader, the persisted state, restart attribution and the
   trust boundary, `systemctl show` parsing, and whole runs against a scripted
   host, including incomplete-data reporting. A Syrupy snapshot pins every
-  metric name, type and label set.
+  metric name, type and label set. `test_codegraph_sampler_resources.py` and
+  `test_codegraph_sampler_run_resources.py` build a fake cgroup, `/proc` and
+  mount table (`tests/codegraph_resources_support.py`);
+  `test_codegraph_launcher_telemetry.py` and
+  `test_codegraph_sampler_launcher_records.py` cover the launcher records and
+  that no refusal text reaches a record or a label.
+- `tests/test_codegraph_alert_rules.py` requires each alert to carry a
+  severity, a summary and a runbook that resolves to a users' guide heading, to
+  have a promtool test, and to read only series the sampler publishes; it also
+  requires ADR 0027 to name every published family.
 - `tests/test_codegraph_engine_liveness_telemetry.py` pins the liveness
   records, including that each restart is announced before `systemctl` runs.
 - `tests/test_agent_tools_codegraph_telemetry_role.py` and

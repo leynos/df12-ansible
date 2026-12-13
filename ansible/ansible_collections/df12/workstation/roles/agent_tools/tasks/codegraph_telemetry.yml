@@ -27,7 +27,10 @@
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
 
-- name: Ensure the CodeGraph telemetry directories exist
+- name: Install the CodeGraph telemetry emitter and its command
+  ansible.builtin.include_tasks: codegraph_telemetry_emitter.yml
+
+- name: Ensure the CodeGraph telemetry sampler directories exist
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -35,43 +38,28 @@
     group: root
     mode: '0755'
   loop:
-    - "{{ agent_tools_codegraph_telemetry_dir }}"
-    - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_telemetry"
     - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_sampler"
     - "{{ agent_tools_codegraph_telemetry_textfile_dir | dirname }}"
     - "{{ agent_tools_codegraph_telemetry_textfile_dir }}"
     - "{{ agent_tools_codegraph_telemetry_rules_dir }}"
-  register: agent_tools_codegraph_telemetry_dirs
+  register: agent_tools_codegraph_sampler_dirs
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
 
-- name: Install the CodeGraph telemetry commands
+- name: Install the CodeGraph telemetry sampler command
   # Root-owned and run with `python3 -I`: the sampler runs as root, so nothing
   # it loads may be writable by another account.
   ansible.builtin.copy:
-    src: "{{ item }}"
-    dest: "{{ agent_tools_codegraph_telemetry_dir }}/{{ item }}"
+    src: codegraph-telemetry-sampler
+    dest: "{{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-sampler"
     owner: root
     group: root
     mode: '0755'
-  loop:
-    - codegraph-telemetry-sampler
-    - codegraph-telemetry-emit
-  register: agent_tools_codegraph_telemetry_install
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
-    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
-
-- name: Install the CodeGraph telemetry emitter package for the sampler
-  ansible.builtin.include_tasks: codegraph_telemetry_package.yml
-  vars:
-    agent_tools_telemetry_package_dest: "{{ agent_tools_codegraph_telemetry_dir }}"
-    agent_tools_telemetry_package_is_pending: "{{ agent_tools_codegraph_telemetry_dirs.changed }}"
-  when:
-    - agent_tools_manage_codegraph_daemon | bool
-    - agent_tools_codegraph_telemetry_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_sampler_dirs.changed)
 
 - name: Install the CodeGraph telemetry sampler package
   ansible.builtin.copy:
@@ -85,7 +73,7 @@
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
-    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+    - not (ansible_check_mode and agent_tools_codegraph_sampler_dirs.changed)
 
 - name: Install the CodeGraph alert rules
   # Shipped for the future Prometheus. Nothing evaluates this file
@@ -99,15 +87,37 @@
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
-    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+    - not (ansible_check_mode and agent_tools_codegraph_sampler_dirs.changed)
+
+- name: Look up the owner's UID for the launcher's records
+  # The launcher runs as the owner in each agent session, and the sampler
+  # believes its records only from this UID as journald attributes it.
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ owner_user }}"
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Name the Lody mount point the sampler observes
+  # Empty when shared storage is off: there is then no mount to lose, and the
+  # sampler leaves the storage section out rather than calling itself incomplete.
+  ansible.builtin.set_fact:
+    agent_tools_codegraph_telemetry_mount_point: >-
+      {{ (owner_home ~ '/.lody') if (agent_tools_lody_shared_storage_enabled | bool) else '' }}
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
 
 - name: Install the CodeGraph telemetry sampler service
-  # Root only because reading the journal's per-user files and, in the second
-  # change, other accounts' `/proc` entries needs it. The bounding set keeps
-  # only the read-search capability, the network is private, and the unit
-  # may write nowhere but its state directory and the textfile directory. It
-  # is bounded in time, memory, tasks and CPU so observation never competes
-  # with the engine it watches.
+  # Root, with only the read-search and ptrace capabilities: the journal's
+  # per-user files and the engine user's `/proc/<pid>/fd` entries and PID 1's
+  # mount table are unreadable to an unprivileged account. `CAP_SYS_PTRACE` is
+  # what the kernel requires to read another UID's `fdinfo`; the sampler never
+  # attaches to or signals a process. The network is private, and the unit may
+  # write nowhere but its state directory and the textfile directory. It is
+  # bounded in time, memory, tasks and CPU so observation never competes with
+  # the engine it watches.
   ansible.builtin.copy:
     dest: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_service }}
     content: |
@@ -123,7 +133,10 @@
         --engine-unit {{ agent_tools_codegraph_engine_unit }} \
         --liveness-unit {{ agent_tools_codegraph_liveness_service }} \
         --state /var/lib/{{ agent_tools_codegraph_telemetry_state_dir }}/state.json \
-        --textfile {{ agent_tools_codegraph_telemetry_textfile }}
+        --textfile {{ agent_tools_codegraph_telemetry_textfile }} \
+        --owner-uid {{ ansible_facts.getent_passwd[owner_user][1] }} \
+        --engine-user {{ agent_tools_codegraph_engine_user }} \
+        --lody-mount-point={{ agent_tools_codegraph_telemetry_mount_point }}
       SyslogIdentifier=codegraph-telemetry-sampler
       StateDirectory={{ agent_tools_codegraph_telemetry_state_dir }}
       StateDirectoryMode=0700
@@ -135,7 +148,7 @@
       CPUQuota=25%
       Nice=10
       IOSchedulingClass=idle
-      CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+      CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
       NoNewPrivileges=yes
       ProtectSystem=strict
       ProtectHome=yes

@@ -19,6 +19,12 @@ import json
 import os
 import pathlib
 import sys
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import socket
+
+    from codegraph_mcp.relay import _RelayContext
 
 _MODULE_PARENT = pathlib.Path(__file__).resolve().parent
 if not (_MODULE_PARENT / "codegraph_mcp" / "__init__.py").is_file():
@@ -55,6 +61,10 @@ from codegraph_mcp.socket_peer import (  # ruff: ignore[module-import-not-at-top
     _peer_pidfd,
     _socket_path,
 )
+from codegraph_mcp.telemetry import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    LaunchRecorder,
+    system_emitter,
+)
 from codegraph_mcp.workspace import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
     _enter_workspace,
     _parse_arguments,
@@ -76,8 +86,49 @@ __all__ = [
 ]
 
 
-def main() -> int:
-    """Enforce worktree policy and connect only to the systemd-owned engine.
+# `_relay` returns this only from `_connection_lost_status`; an orderly end is 0
+# and a signal is 128 plus its number.
+RELAY_LOST_STATUS = 1
+
+
+def _attach(
+    connection: socket.socket,
+    peer_pid: int,
+    workspace: pathlib.Path,
+    relay_context: _RelayContext,
+) -> int | None:
+    """Check catalogue access and send the attach frame.
+
+    Returns
+    -------
+    int | None
+        An exit status when a signal or a lost connection ends the launch
+        before the relay starts, else ``None``.
+    """
+    signum = relay_context.received_signal
+    if signum is not None:
+        return 128 + signum
+    _require_catalogue_access_for_peer(peer_pid)
+    attach = (
+        json.dumps({"cg_attach": {"workspace": str(workspace)}}).encode("utf-8") + b"\n"
+    )
+    try:
+        connection.sendall(attach)
+    except OSError as error:
+        signum = relay_context.received_signal
+        if signum is not None:
+            return 128 + signum
+        print(
+            f"{CATEGORY_CONNECTION_LOST} managed daemon disconnected "
+            f"before workspace attachment: {error}.",
+            file=sys.stderr,
+        )
+        return RELAY_LOST_STATUS
+    return None
+
+
+def _launch(recorder: LaunchRecorder) -> int:
+    """Verify the workspace and engine, attach and relay.
 
     Returns
     -------
@@ -98,39 +149,54 @@ def main() -> int:
             f"{NO_CLIENT_MESSAGE}",
         )
 
-    workspace_arguments = _parse_arguments(sys.argv[1:])
-    workspace = _resolve_workspace(workspace_arguments)
-    _enter_workspace(workspace)
-    _require_engine_version()
-    connection, pidfd, peer_pid = _open_managed_connection()
+    with recorder.phase("workspace"):
+        workspace_arguments = _parse_arguments(sys.argv[1:])
+        workspace = _resolve_workspace(workspace_arguments)
+        _enter_workspace(workspace)
+        _require_engine_version()
+    with recorder.phase("socket"):
+        connection, pidfd, peer_pid = _open_managed_connection()
     try:
         relay_context.active_socket = connection
-        signum = relay_context.received_signal
-        if signum is not None:
-            return 128 + signum
-        _require_catalogue_access_for_peer(peer_pid)
-        attach = (
-            json.dumps({"cg_attach": {"workspace": str(workspace)}}).encode("utf-8")
-            + b"\n"
-        )
-        try:
-            connection.sendall(attach)
-        except OSError as error:
-            signum = relay_context.received_signal
-            if signum is not None:
-                return 128 + signum
-            print(
-                f"{CATEGORY_CONNECTION_LOST} managed daemon disconnected "
-                f"before workspace attachment: {error}.",
-                file=sys.stderr,
-            )
-            return 1
-        return _relay(connection, relay_context)
+        with recorder.phase("attach"):
+            early_status = _attach(connection, peer_pid, workspace, relay_context)
+        if early_status is not None:
+            if early_status == RELAY_LOST_STATUS:
+                recorder.refused(CATEGORY_CONNECTION_LOST)
+            return early_status
+        recorder.attached()
+        status = _relay(connection, relay_context)
+        if status == RELAY_LOST_STATUS:
+            recorder.disconnected()
+        return status
     finally:
         relay_context.active_socket = None
         connection.close()
         if pidfd is not None:
             os.close(pidfd)
+
+
+def main() -> int:
+    """Enforce worktree policy and connect only to the systemd-owned engine.
+
+    Returns
+    -------
+    int
+        MCP relay exit status.
+
+    Raises
+    ------
+    LauncherError
+        If the workspace or managed service cannot be verified before relay.
+    """
+    recorder = LaunchRecorder(system_emitter())
+    try:
+        return _launch(recorder)
+    except LauncherError as error:
+        recorder.refused(error.category)
+        raise
+    finally:
+        recorder.close()
 
 
 if __name__ == "__main__":

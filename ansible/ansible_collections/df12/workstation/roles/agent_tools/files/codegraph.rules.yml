@@ -81,6 +81,68 @@ groups:
             codegraph-engine.service within the last 15 minutes.
           runbook: docs/users-guide.md#codegraphenginefailed
 
+      - alert: CodeGraphEngineRepeatedRestarts
+        # Any cause counts except the role's own: three liveness, automatic or
+        # unattributed (boot, operator) starts in an hour is a pattern worth a
+        # look even when each restart succeeded and no single alert fired.
+        expr: >-
+          sum(increase(codegraph_engine_restarts_total{reason!="provisioning"}[1h])) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: The CodeGraph engine restarted three or more times in an hour.
+          description: >-
+            Restarts by the liveness check, systemd or an operator, or after a
+            host boot, reached three in the last hour.
+          runbook: docs/users-guide.md#codegraphenginerepeatedrestarts
+
+      - alert: CodeGraphEngineOutOfMemory
+        # `oom_kill` is the kernel killing a process in the engine's cgroup;
+        # `oom` is the cgroup reaching its limit and failing an allocation.
+        expr: >-
+          increase(codegraph_engine_memory_events_total{event=~"oom|oom_kill"}[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: The CodeGraph engine's cgroup hit its memory limit.
+          description: >-
+            The kernel recorded a {{ $labels.event }} memory event for the
+            engine's cgroup within the last 15 minutes.
+          runbook: docs/users-guide.md#codegraphengineoutofmemory
+
+      - alert: CodeGraphInotifyWatchesNearLimit
+        # The count is a lower bound unless the scan was complete, so a ratio
+        # over the threshold is real either way. CodeGraph places a watch on
+        # every excluded directory as well (site issue 327), so this fires on the
+        # tree size, not only on indexed files.
+        expr: >-
+          codegraph_inotify_user_watches / codegraph_inotify_user_watches_limit > 0.9
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: The CodeGraph user holds over 90% of its inotify watches.
+          description: >-
+            The codegraph user's inotify watches have stayed above 90% of
+            fs.inotify.max_user_watches for 10 minutes; new watches will fail.
+          runbook: docs/users-guide.md#codegraphinotifywatchesnearlimit
+
+      - alert: CodeGraphLodyStorageUnmounted
+        # The daemon's AssertPathIsMountPoint= refuses to start without this
+        # mount and BindsTo= stops it if the mount goes away, so a missing
+        # mount is the condition behind a refused or stopped Lody daemon.
+        expr: codegraph_lody_storage_mounted == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The owner's Lody directory is not a mount point.
+          description: >-
+            The shared Lody storage is not mounted at the owner's Lody
+            directory, so the Lody daemon is refused or stopped and the engine
+            cannot read the repositories.
+          runbook: docs/users-guide.md#codegraphlodystorageunmounted
+
   - name: codegraph-telemetry
     rules:
       - alert: CodeGraphTelemetryStale
@@ -103,7 +165,9 @@ groups:
       - alert: CodeGraphTelemetryIncomplete
         # The sampler ran but could not measure a section, or is behind on the
         # journal. Gauges for an unmeasured section are absent, not zero.
-        expr: codegraph_telemetry_complete == 0
+        # A stopped engine has no cgroup to measure, so its absence is already
+        # reported by CodeGraphEngineDown and is not repeated here.
+        expr: codegraph_telemetry_complete == 0 unless on() (codegraph_engine_active == 0)
         for: 15m
         labels:
           severity: warning

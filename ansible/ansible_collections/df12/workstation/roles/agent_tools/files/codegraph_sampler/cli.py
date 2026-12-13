@@ -53,14 +53,25 @@ def parse(argv: cabc.Sequence[str]) -> Options:
     parser.add_argument("--liveness-unit", required=True)
     parser.add_argument("--state", required=True, type=pathlib.Path)
     parser.add_argument("--textfile", required=True, type=pathlib.Path)
+    parser.add_argument("--owner-uid", help="UID whose launcher records are counted")
+    parser.add_argument("--engine-user", help="account whose inotify watches to count")
+    parser.add_argument("--lody-mount-point", help="path expected to be a mount point")
     namespace = parser.parse_args(argv)
     if namespace.textfile.suffix != ".prom":
         parser.error("--textfile must end in .prom for the collector to read it")
+    if namespace.owner_uid is not None and not namespace.owner_uid.isdecimal():
+        parser.error("--owner-uid must be a decimal UID")
+    mount_point = namespace.lody_mount_point or None
+    if mount_point is not None and not mount_point.startswith("/"):
+        parser.error("--lody-mount-point must be an absolute path")
     return Options(
         namespace.engine_unit,
         namespace.liveness_unit,
         namespace.state,
         namespace.textfile,
+        namespace.owner_uid,
+        namespace.engine_user,
+        mount_point,
     )
 
 

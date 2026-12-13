@@ -37,18 +37,33 @@ def test_lifecycle_properties_are_parsed() -> None:
     )
 
 
+def test_the_control_group_is_read_when_systemd_reports_one() -> None:
+    """The cgroup path feeds the memory reading; an empty value is absent."""
+    named = "ActiveState=active\nControlGroup=/system.slice/u.service\n"
+    empty = "ActiveState=inactive\nControlGroup=\n"
+
+    assert (
+        unit_properties.read_lifecycle("u.service", _runner(0, named)).control_group
+        == "/system.slice/u.service"
+    ), "the reported control group is kept"
+    assert (
+        unit_properties.read_lifecycle("u.service", _runner(0, empty)).control_group
+        is None
+    ), "an empty control group is unavailable"
+
+
 @pytest.mark.parametrize(
     ("show", "expected"),
     [
         (
             "ActiveState=failed\nNRestarts=[not set]\nActiveEnterTimestampMonotonic=0\n",
-            ("failed", None, None),
+            ("failed", None, None, None),
         ),
         (
             "ActiveState=surprising\nNRestarts=-1\nActiveEnterTimestampMonotonic=x\n",
-            (None, None, None),
+            (None, None, None, None),
         ),
-        ("", (None, None, None)),
+        ("", (None, None, None, None)),
     ],
     ids=["never-active", "unrecognized", "empty"],
 )

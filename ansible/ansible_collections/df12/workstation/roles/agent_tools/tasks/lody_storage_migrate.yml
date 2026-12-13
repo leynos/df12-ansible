@@ -26,6 +26,23 @@
       docs/migration-issue-331-codegraph-dedicated-user.md.
   when: agent_tools_lody_aside.stat.exists
 
+# The migration's phases are timed for the CodeGraph telemetry sampler (ADR
+# 0023): `quiesce` is stopping the writers and proving the tree idle, `copy` is
+# the data copy, `permissions` is every ownership and ACL pass after it. The
+# emitter is installed first so the very first migration is measured. Telemetry
+# is best-effort and never changes what the migration does.
+- name: Make the telemetry emitter available before the migration is timed
+  ansible.builtin.include_tasks: codegraph_telemetry_emitter.yml
+  when: agent_tools_lody_storage_action == 'migrate'
+
+# Timing only: the start of the stop-and-prove-idle phase.
+- name: Note when the migration's quiesce phase began
+  ansible.builtin.set_fact:
+    agent_tools_storage_phase_started: "{{ now(utc=true).timestamp() }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
 # `ansible.builtin.systemd` calls `fail_if_missing` whenever `state` is set,
 # so a stop on a host that never installed the unit ends the run with a raw
 # module error instead of any diagnostic. The stop only matters where Lody
@@ -110,6 +127,14 @@
     - agent_tools_lody_storage_action == 'migrate'
     - not ansible_check_mode
 
+- name: Record how long the migration's quiesce phase took
+  ansible.builtin.include_tasks: codegraph_telemetry_phase.yml
+  vars:
+    agent_tools_storage_phase: quiesce
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
 # The storage root is the durable directory: it holds the data, so it takes
 # the group ownership and the setgid bit that make new entries inherit the
 # engine-readable group.
@@ -161,6 +186,14 @@
       {{ ansible_check_mode
          and not agent_tools_lody_identity.results[1].stat.exists }}
 
+# Timing only: the start of the data copy.
+- name: Note when the migration's copy phase began
+  ansible.builtin.set_fact:
+    agent_tools_storage_phase_started: "{{ now(utc=true).timestamp() }}"
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
 # `--hard-links` preserves the hard-linked object files that Lody's bare
 # repositories and linked worktrees rely on: copying them as separate files
 # multiplies disk use and would silently break the link counts the
@@ -196,6 +229,22 @@
   # reported as changed. The task only runs inside the opt-in migration
   # window, where the copy is expected to run exactly once.
   changed_when: true
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+- name: Record how long the migration's copy phase took
+  ansible.builtin.include_tasks: codegraph_telemetry_phase.yml
+  vars:
+    agent_tools_storage_phase: copy
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+# Timing only: the start of the ownership and ACL passes.
+- name: Note when the migration's permissions phase began
+  ansible.builtin.set_fact:
+    agent_tools_storage_phase_started: "{{ now(utc=true).timestamp() }}"
   when:
     - agent_tools_lody_storage_action == 'migrate'
     - not ansible_check_mode
@@ -437,6 +486,14 @@
     owner: "{{ agent_tools_user }}"
     group: "{{ lody_engine_group }}"
     mode: '0700'
+  when:
+    - agent_tools_lody_storage_action == 'migrate'
+    - not ansible_check_mode
+
+- name: Record how long the migration's permissions phase took
+  ansible.builtin.include_tasks: codegraph_telemetry_phase.yml
+  vars:
+    agent_tools_storage_phase: permissions
   when:
     - agent_tools_lody_storage_action == 'migrate'
     - not ansible_check_mode

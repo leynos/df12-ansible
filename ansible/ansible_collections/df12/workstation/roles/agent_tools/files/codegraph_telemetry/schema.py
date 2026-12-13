@@ -95,6 +95,29 @@ FIELDS: cabc.Mapping[str, FieldSpec] = types.MappingProxyType({
     "ELAPSED_SECONDS": _DURATION,
     "RESTART_REASON": _tokens("liveness_check", "provisioning"),
     "RESTART_ACTION": _tokens("restart", "start"),
+    "LAUNCH_RESULT": _tokens("attached", "refused"),
+    # One token per launcher diagnostic category, the bracketed name with its
+    # ``codegraph-mcp-`` prefix removed and hyphens turned into underscores.
+    # A test keeps this set equal to the ``CATEGORY_*`` constants.
+    "LAUNCHER_CATEGORY": _tokens(
+        "launcher_unavailable",
+        "invalid_workspace",
+        "outside_worktree",
+        "outside_lody_tree",
+        "workspace_unreadable",
+        "forbidden_root",
+        "unsupported_argument",
+        "unsupported_engine",
+        "engine_mode_required",
+        "daemon_unavailable",
+        "socket_unverified",
+        "engine_owner",
+        "connection_lost",
+    ),
+    "WORKSPACE_SECONDS": _DURATION,
+    "SOCKET_SECONDS": _DURATION,
+    "ATTACH_SECONDS": _DURATION,
+    "STORAGE_PHASE": _tokens("quiesce", "copy", "permissions"),
 })
 
 EVENTS: cabc.Mapping[str, EventSpec] = types.MappingProxyType({
@@ -114,6 +137,23 @@ EVENTS: cabc.Mapping[str, EventSpec] = types.MappingProxyType({
     "engine_restart": EventSpec(
         frozenset({"liveness", "provisioning"}),
         frozenset({"RESTART_REASON", "RESTART_ACTION"}),
+    ),
+    # The launcher runs as the owner in each agent session, so these records
+    # are self-reported by a process in the agent's own context.
+    "launcher_run": EventSpec(
+        frozenset({"launcher"}),
+        frozenset({
+            "LAUNCH_RESULT",
+            "LAUNCHER_CATEGORY",
+            "WORKSPACE_SECONDS",
+            "SOCKET_SECONDS",
+            "ATTACH_SECONDS",
+        }),
+    ),
+    "launcher_disconnect": EventSpec(frozenset({"launcher"}), frozenset()),
+    "storage_phase": EventSpec(
+        frozenset({"provisioning"}),
+        frozenset({"STORAGE_PHASE", "ELAPSED_SECONDS"}),
     ),
 })
 

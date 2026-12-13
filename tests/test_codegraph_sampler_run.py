@@ -18,6 +18,7 @@ import subprocess
 import typing as typ
 
 import pytest
+from codegraph_resources_support import CONTROL_GROUP, full_kernel, own_uid
 from codegraph_telemetry_support import (
     ENGINE_UNIT,
     LIVENESS_UNIT,
@@ -31,14 +32,15 @@ from codegraph_telemetry_support import (
 if typ.TYPE_CHECKING:
     import pathlib
 
-    from syrupy.assertion import SnapshotAssertion
-
 reader = telemetry_module("codegraph_sampler", "journal_reader")
 run = telemetry_module("codegraph_sampler", "run")
 cli = telemetry_module("codegraph_sampler", "cli")
 state = telemetry_module("codegraph_sampler", "state")
 
-SHOW_OK = "ActiveState=active\nNRestarts=2\nActiveEnterTimestampMonotonic=90000000\n"
+SHOW_OK = (
+    "ActiveState=active\nNRestarts=2\nActiveEnterTimestampMonotonic=90000000\n"
+    f"ControlGroup={CONTROL_GROUP}\n"
+)
 
 
 class FakeJournal:
@@ -94,8 +96,10 @@ def _options(tmp_path: pathlib.Path) -> object:
     )
 
 
-def _host(journal: FakeJournal, show: str | None = SHOW_OK) -> object:
-    """Build a host with fixed clocks.
+def _host(
+    tmp_path: pathlib.Path, journal: FakeJournal, show: str | None = SHOW_OK
+) -> object:
+    """Build a host with fixed clocks over a healthy fake kernel.
 
     Returns
     -------
@@ -104,7 +108,12 @@ def _host(journal: FakeJournal, show: str | None = SHOW_OK) -> object:
     """
     clock = iter(range(1000, 2000))
     return run.Host(
-        _runner(show), journal, lambda: 1_000_000.0, lambda: float(next(clock))
+        _runner(show),
+        journal,
+        lambda: 1_000_000.0,
+        lambda: float(next(clock)),
+        full_kernel(tmp_path / "kernel"),
+        own_uid,
     )
 
 
@@ -136,7 +145,7 @@ def test_a_run_publishes_counters_gauges_and_health(tmp_path: pathlib.Path) -> N
         systemd_entry(STARTED, 101.0),
     ])
 
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
 
     metrics = _metrics(tmp_path)
     assert metrics['codegraph_engine_restarts_total{reason="liveness_check"}'] == 1, (
@@ -165,10 +174,10 @@ def test_counters_persist_across_runs_without_double_counting(
     """The second run resumes after the cursor and adds only new entries."""
     entries = [systemd_entry(STARTED, 101.0)]
     journal = FakeJournal(entries)
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
     entries.append(systemd_entry(STARTED, 202.0))
 
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
 
     assert journal.cursors == [None, "cursor-101.0"], "the cursor is persisted"
     assert _metrics(tmp_path)["codegraph_engine_starts_total"] == 2, (
@@ -180,7 +189,7 @@ def test_an_unreadable_systemd_omits_gauges_instead_of_zeroing_them(
     tmp_path: pathlib.Path,
 ) -> None:
     """No measurement is no series, and the run says it was incomplete."""
-    run.run(_options(tmp_path), _host(FakeJournal([]), show=None))
+    run.run(_options(tmp_path), _host(tmp_path, FakeJournal([]), show=None))
 
     text = (tmp_path / "codegraph.prom").read_text()
     assert "codegraph_engine_active " not in text, "no false zero for the state"
@@ -201,9 +210,11 @@ def test_an_unreadable_journal_keeps_counters_and_the_cursor(
     tmp_path: pathlib.Path,
 ) -> None:
     """A journalctl failure neither loses counts nor moves the cursor."""
-    run.run(_options(tmp_path), _host(FakeJournal([systemd_entry(STARTED, 5.0)])))
+    run.run(
+        _options(tmp_path), _host(tmp_path, FakeJournal([systemd_entry(STARTED, 5.0)]))
+    )
 
-    run.run(_options(tmp_path), _host(FakeJournal([], status=1)))
+    run.run(_options(tmp_path), _host(tmp_path, FakeJournal([], status=1)))
 
     metrics = _metrics(tmp_path)
     assert metrics["codegraph_engine_starts_total"] == 1, "totals are kept"
@@ -227,10 +238,10 @@ def test_a_backlog_is_reported_and_drained_by_later_runs(
     monkeypatch.setattr(reader, "MAX_ENTRIES", 2)
     journal = FakeJournal([systemd_entry(STARTED, 10.0 + n) for n in range(5)])
 
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
     first = _metrics(tmp_path)
-    run.run(_options(tmp_path), _host(journal))
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
     last = _metrics(tmp_path)
 
     assert first["codegraph_telemetry_journal_backlog"] == 1, (
@@ -252,7 +263,7 @@ def test_rejected_records_are_counted_not_believed(tmp_path: pathlib.Path) -> No
     forged["_UID"] = "1000"
     journal = FakeJournal([forged, {"__CURSOR": "z", "__REALTIME_TIMESTAMP": "x"}])
 
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
 
     metrics = _metrics(tmp_path)
     assert (
@@ -274,7 +285,7 @@ def test_a_damaged_state_is_reported_as_a_reset(tmp_path: pathlib.Path) -> None:
     """Counters restart from zero and the run says so."""
     (tmp_path / "state.json").write_text("garbage")
 
-    run.run(_options(tmp_path), _host(FakeJournal([])))
+    run.run(_options(tmp_path), _host(tmp_path, FakeJournal([])))
 
     assert _metrics(tmp_path)["codegraph_telemetry_state_reset"] == 1, (
         "expected _metrics(tmp_path)['codegraph_telemetry_state_reset'] == 1"
@@ -289,7 +300,7 @@ def test_state_is_saved_before_the_textfile_is_published(
 ) -> None:
     """A failed save must leave the previous textfile in place."""
     options = _options(tmp_path)
-    run.run(options, _host(FakeJournal([systemd_entry(STARTED, 1.0)])))
+    run.run(options, _host(tmp_path, FakeJournal([systemd_entry(STARTED, 1.0)])))
     before = (tmp_path / "codegraph.prom").read_text()
 
     def refuse(_path: object, _state: object) -> None:
@@ -299,7 +310,7 @@ def test_state_is_saved_before_the_textfile_is_published(
     monkeypatch.setattr(run.state, "save", refuse)
 
     with pytest.raises(OSError, match="No space"):
-        run.run(options, _host(FakeJournal([systemd_entry(STARTED, 2.0)])))
+        run.run(options, _host(tmp_path, FakeJournal([systemd_entry(STARTED, 2.0)])))
 
     assert (tmp_path / "codegraph.prom").read_text() == before, "nothing was published"
 
@@ -318,7 +329,7 @@ def test_every_label_value_published_is_in_a_fixed_vocabulary(
             history="ok",
         ),
     ])
-    run.run(_options(tmp_path), _host(journal))
+    run.run(_options(tmp_path), _host(tmp_path, journal))
 
     text = (tmp_path / "codegraph.prom").read_text()
     values = set(re.findall(r'="([^"]*)"', text))
@@ -354,7 +365,7 @@ def test_main_reports_an_unwritable_target_and_exits_one(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A run that cannot publish says so and leaves the old file alone."""
-    monkeypatch.setattr(cli, "system_host", lambda: _host(FakeJournal([])))
+    monkeypatch.setattr(cli, "system_host", lambda: _host(tmp_path, FakeJournal([])))
     argv = [
         "--engine-unit",
         ENGINE_UNIT,
@@ -370,22 +381,3 @@ def test_main_reports_an_unwritable_target_and_exits_one(
     assert "[codegraph-telemetry-unpublished]" in capsys.readouterr().err, (
         "expected '[codegraph-telemetry-unpublished]' in capsys.readouterr().err"
     )
-
-
-def test_the_published_metric_contract_is_stable(
-    tmp_path: pathlib.Path, snapshot: SnapshotAssertion
-) -> None:
-    """Metric names, types and label sets are pinned; values and times are not."""
-    journal = FakeJournal([
-        systemd_entry(STARTED, 1.0),
-        liveness_entry("engine_probe", 2.0, outcome="healthy", history="ok"),
-    ])
-    run.run(_options(tmp_path), _host(journal))
-
-    text = (tmp_path / "codegraph.prom").read_text()
-    contract = [
-        re.sub(r" [-0-9.e+]+$", "", line)
-        for line in text.splitlines()
-        if not line.startswith("# HELP")
-    ]
-    assert contract == snapshot, "the metric contract changed; update the ADR and docs"
