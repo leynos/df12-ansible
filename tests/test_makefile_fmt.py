@@ -48,6 +48,15 @@ class Recorders(typ.NamedTuple):
     mdlint: str
 
 
+class MakeRun(typ.NamedTuple):
+    """The working directory and recorder details for one Makefile run."""
+
+    cwd: Path
+    log_variable: str
+    log_path: Path
+    recorder: str
+
+
 def _write_recorders(tmp_path: Path) -> Recorders:
     """Create the executable recorders that stand in for each formatter."""
     paths = Recorders(
@@ -81,12 +90,48 @@ def _recorded_invocations(log_path: Path) -> list[tuple[str, tuple[str, ...]]]:
     ]
 
 
+def _fresh_log_path(tmp_path: Path, name: str) -> Path:
+    """Return an unused recorder log path so repeated runs never append."""
+    candidate = tmp_path / f"{name}.jsonl"
+    index = 1
+    while candidate.exists():
+        candidate = tmp_path / f"{name}-{index}.jsonl"
+        index += 1
+    return candidate
+
+
+def _prepare_uv_alias(tmp_path: Path, recorder: str) -> None:
+    """Create the ``uv`` alias a relocated Makefile run resolves."""
+    uv_alias = tmp_path / "uv"
+    uv_alias.unlink(missing_ok=True)
+    uv_alias.symlink_to(recorder)
+
+
+def _make_environment(tmp_path: Path, run: MakeRun) -> dict[str, str]:
+    """Return a Make environment for a checkout or relocated run."""
+    environment: dict[str, str] = dict(os.environ)
+    environment[run.log_variable] = str(run.log_path)
+    if run.cwd == REPO_ROOT:
+        return environment
+    # A nested make would otherwise inherit this invocation's flags, and a
+    # Molecule override would apply a caller's run identity to another tree.
+    for name in ("MAKEFLAGS", "MAKELEVEL"):
+        environment.pop(name, None)
+    for name in tuple(environment):
+        if name.startswith("MOLECULE_"):
+            environment.pop(name, None)
+    environment["PATH"] = f"{tmp_path}:{environment.get('PATH', '')}"
+    return environment
+
+
 def _run_target(
-    tmp_path: Path, target: str
+    tmp_path: Path, target: str, *, cwd: Path = REPO_ROOT
 ) -> tuple[Recorders, list[tuple[str, tuple[str, ...]]]]:
     """Run one Makefile target with every formatter command replaced."""
     recorders = _write_recorders(tmp_path)
-    log_path = tmp_path / f"{target}-command-log.jsonl"
+    log_path = _fresh_log_path(tmp_path, f"{target}-command-log")
+    if cwd != REPO_ROOT:
+        _prepare_uv_alias(tmp_path, recorders.ruff)
     result = subprocess.run(
         [
             "make",
@@ -99,8 +144,16 @@ def _run_target(
         ],
         check=False,
         capture_output=True,
-        cwd=REPO_ROOT,
-        env={**os.environ, "MAKE_FMT_COMMAND_LOG": str(log_path)},
+        cwd=cwd,
+        env=_make_environment(
+            tmp_path,
+            MakeRun(
+                cwd=cwd,
+                log_variable="MAKE_FMT_COMMAND_LOG",
+                log_path=log_path,
+                recorder=recorders.ruff,
+            ),
+        ),
         text=True,
     )
     assert result.returncode == 0, result.stderr

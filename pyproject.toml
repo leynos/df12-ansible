@@ -140,6 +140,14 @@ extend-ignore = [
     "PT018",
     "S101",
 ]
+# The CodeGraph fixture gate support modules are pytest support code too: they
+# report a missing gate subject or an unusable exclusion with an assertion, and
+# their private discovery helpers keep the house one-line docstring style.
+# Pydoclint cannot follow the exclusion error through its delegated helper, so
+# the public validator documents the exception itself.
+"tests/codegraph_fixture_gate_contract.py" = ["DOC201", "S101"]
+"tests/codegraph_fixture_gate_exclusions.py" = ["DOC201", "DOC502"]
+"tests/codegraph_fixture_disposable_tree.py" = ["DOC201", "S101"]
 # Pydoclint cannot trace exceptions that are deliberately translated by
 # delegated installer helpers; the public docstrings still describe them.
 "ansible/ansible_collections/df12/workstation/roles/coderabbit_cli/files/coderabbit_install.py" = ["DOC502"]
