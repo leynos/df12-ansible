@@ -37,6 +37,15 @@ admission_cache_recovery: starved
 # Recording is observational and opt-in; the site selects it per host.
 admission_cache_outcomes: 'off'
 
+# Queue-order policy, opt-in. "off" keeps first-in, first-out admission and
+# renders no priority keys, so a pinned package that predates them still reads
+# the file. "gating" lets gating compiles overtake queued work, and requires a
+# package pin that carries leynos/buildlimits#121. The bypass count is how many
+# times one request may be overtaken before it is protected from further
+# overtaking; it is written only while the policy is enabled.
+admission_priority: 'off'
+admission_priority_max_bypass: 4
+
 # Cache-outcome retention policy. These settings describe retained history,
 # not admission: the writer and the archive command read the same keys, and
 # each bound evicts the oldest retained history first.
