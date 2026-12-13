@@ -793,7 +793,7 @@ inotify watches, and site issue 249 remains the watch decision.
 
 ## Addendum: 2026-11-30 — Observe the engine's lifecycle
 
-[ADR 0023](adr-0023-codegraph-telemetry-path.md) selects the monitoring path
+[ADR 0027](adr-0027-codegraph-telemetry-path.md) selects the monitoring path
 that site issue 184 asked for and records the lifecycle metrics, label
 vocabularies and alerts for the resident engine. This addendum records how they
 bear on the decisions above; it changes none of them.

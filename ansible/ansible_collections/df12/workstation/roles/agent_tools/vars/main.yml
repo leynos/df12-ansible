@@ -53,7 +53,7 @@ agent_tools_codegraph_liveness_state_dir: codegraph-liveness
 # them) for a host that runs this role without the exporter's variables. The
 # rule file is installed for the future Prometheus and is not evaluated until
 # that exists. See
-# `docs/adrs/adr-0023-codegraph-telemetry-path.md`.
+# `docs/adrs/adr-0027-codegraph-telemetry-path.md`.
 agent_tools_codegraph_telemetry_service: codegraph-telemetry-sampler.service
 agent_tools_codegraph_telemetry_timer: codegraph-telemetry-sampler.timer
 agent_tools_codegraph_telemetry_dir: /usr/local/libexec/codegraph-telemetry

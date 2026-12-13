@@ -3318,7 +3318,7 @@ Operators upgrading from an earlier release should also follow
 The role publishes bounded metrics about `codegraph-engine.service` so that an
 operator, and later a Prometheus, can see its lifecycle and be alerted to its
 failures. The design is recorded in
-[ADR 0023](adrs/adr-0023-codegraph-telemetry-path.md). It has four parts:
+[ADR 0027](adrs/adr-0027-codegraph-telemetry-path.md). It has four parts:
 
 1. CodeGraph components write fixed-vocabulary records to the journal. The
    liveness check writes one per run and announces each restart it issues; the

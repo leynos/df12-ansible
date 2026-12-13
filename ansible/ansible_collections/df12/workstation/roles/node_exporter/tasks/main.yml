@@ -2,7 +2,7 @@
 # Install a loopback-only node_exporter with the textfile collector enabled.
 #
 # Nothing here opens a non-loopback listener, installs a secret, or changes a
-# firewall. The unit is hardened and bounded; see ADR 0023.
+# firewall. The unit is hardened and bounded; see ADR 0027.
 
 - name: Assert node_exporter supports the host architecture
   ansible.builtin.assert:
@@ -125,7 +125,7 @@
     dest: "/etc/systemd/system/{{ node_exporter_service }}"
     content: |
       # Managed by the node_exporter role. See
-      # docs/adrs/adr-0023-codegraph-telemetry-path.md.
+      # docs/adrs/adr-0027-codegraph-telemetry-path.md.
       [Unit]
       Description=Prometheus node exporter (loopback only)
       After=network.target

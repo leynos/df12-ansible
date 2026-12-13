@@ -1,6 +1,6 @@
 ---
 # Loopback-only node_exporter, installed from a pinned upstream release. See
-# docs/adrs/adr-0023-codegraph-telemetry-path.md for why this is a pinned
+# docs/adrs/adr-0027-codegraph-telemetry-path.md for why this is a pinned
 # archive rather than the EPEL package and what reads the textfile directory.
 node_exporter_enabled: true
 

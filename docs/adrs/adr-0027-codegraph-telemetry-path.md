@@ -1,4 +1,4 @@
-# ADR 0023: Observe CodeGraph through journal records and node_exporter
+# ADR 0027: Observe CodeGraph through journal records and node_exporter
 
 ## Status
 

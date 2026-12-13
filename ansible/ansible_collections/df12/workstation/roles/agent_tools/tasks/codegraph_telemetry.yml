@@ -4,8 +4,8 @@
 # A root `oneshot` sampler, run by a timer, reads systemd, the journal and
 # `/proc` and writes `codegraph.prom` atomically. It only observes: nothing it
 # does restarts, stops or reconfigures CodeGraph, Lody or compile admission.
-# `files/codegraph_sampler/` documents the metrics, and ADR 0023
-# (docs/adrs/adr-0023-codegraph-telemetry-path.md) records why this path was
+# `files/codegraph_sampler/` documents the metrics, and ADR 0027
+# (docs/adrs/adr-0027-codegraph-telemetry-path.md) records why this path was
 # chosen. The shared emitter package is copied beside the sampler and beside
 # the liveness check from one source tree, `files/codegraph_telemetry/`.
 #
@@ -112,7 +112,7 @@
     dest: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_service }}
     content: |
       # Managed by the agent_tools role. See
-      # docs/adrs/adr-0023-codegraph-telemetry-path.md.
+      # docs/adrs/adr-0027-codegraph-telemetry-path.md.
       [Unit]
       Description=CodeGraph telemetry sampler
       After={{ agent_tools_codegraph_engine_unit }}
@@ -164,7 +164,7 @@
     dest: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_timer }}
     content: |
       # Managed by the agent_tools role. See
-      # docs/adrs/adr-0023-codegraph-telemetry-path.md.
+      # docs/adrs/adr-0027-codegraph-telemetry-path.md.
       [Unit]
       Description=Periodic CodeGraph telemetry sampling
 

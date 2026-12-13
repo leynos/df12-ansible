@@ -220,7 +220,7 @@ agent_tools_codegraph_liveness_restart_window_seconds: 3600
 
 # CodeGraph telemetry sampler. A root timer reads systemd, the journal and
 # `/proc` and publishes Prometheus metrics into node_exporter's textfile
-# directory (ADR 0023). It only observes: it never restarts, stops or
+# directory (ADR 0027). It only observes: it never restarts, stops or
 # reconfigures anything. The interval uses systemd's `s`, `min` or `h` suffix.
 # Setting `enabled` to false stops and disables the timer and keeps the state.
 agent_tools_codegraph_telemetry_enabled: true

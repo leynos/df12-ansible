@@ -12,7 +12,7 @@ fixed vocabulary, a bounded counter or a bounded duration. They never carry a
 path, a process identifier, a credential, a payload or free-form error text.
 Operator diagnostics that may name a path stay in each component's own
 messages and are not part of this schema. See
-``docs/adrs/adr-0023-codegraph-telemetry-path.md``.
+``docs/adrs/adr-0027-codegraph-telemetry-path.md``.
 """
 
 from __future__ import annotations

@@ -2877,7 +2877,7 @@ converted into ordinary Ansible validation failures.
 
 #### CodeGraph telemetry
 
-[ADR 0023](adrs/adr-0023-codegraph-telemetry-path.md) records the path:
+[ADR 0027](adrs/adr-0027-codegraph-telemetry-path.md) records the path:
 components emit schema-checked native journal records, a root sampler turns
 them and systemd's own records into Prometheus textfile metrics, and a
 loopback-only `node_exporter` serves them. The users' guide documents the
@@ -2917,7 +2917,7 @@ mechanical, so the source and the install lists cannot drift: the role variables
 **Adding a signal.** Change the schema first. Add the event or field to
 `schema.py` with its vocabulary, emit it through `Emitter.emit`, count it in
 `lifecycle.py` (or a new module beside it) and build its family in
-`lifecycle_metrics.py`. Then update ADR 0023, the users' guide tables, the
+`lifecycle_metrics.py`. Then update ADR 0027, the users' guide tables, the
 snapshot in `tests/__snapshots__/test_codegraph_sampler_run.ambr` (run
 `pytest --snapshot-update` and review the diff) and the alert rules. Never
 widen a label's vocabulary with text taken from a path, error message or

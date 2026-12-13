@@ -1,7 +1,7 @@
 # Prometheus alerting rules for the CodeGraph engine. Managed by the agent_tools
 # role and installed for the future Prometheus; nothing evaluates this
 # file until that Prometheus exists. Series come from the CodeGraph telemetry
-# sampler through node_exporter's textfile collector (ADR 0023); the operator
+# sampler through node_exporter's textfile collector (ADR 0027); the operator
 # response for each alert is in docs/users-guide.md under "CodeGraph engine
 # telemetry". The textfile collector attaches no sample timestamps, so the
 # staleness alerts read the sampler's own timestamp.
