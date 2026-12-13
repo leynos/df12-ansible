@@ -9029,6 +9029,14 @@ addition, removal, a zero-change second converge, check mode, the marker, and
 that absent or unparsable sources are never created or rewritten. Neither
 proves that a real boot enables PSI; the users' guide owns that check.
 
+Real grubby 8.40-83.el10 (Rocky 10 container, scratch BLS directory with
+`--bls-directory`, two entries, one carrying `psi=0 foo=1`) confirmed the
+semantics the fake mimics: `--update-kernel=ALL --args=psi=1` adds the argument
+and replaces `psi=0`; repeating it leaves every entry file byte-identical;
+`--remove-args=psi=1` removes only that argument and leaves `foo=1` and a
+`psi=0` alone; and `--info=ALL` prints one quoted `args="..."` line per entry,
+which is what `psi.yml` parses.
+
 PSI costs little: the kernel accounts stalls only on scheduling and reclaim
 paths, and the major distributions enable it by default.
 
