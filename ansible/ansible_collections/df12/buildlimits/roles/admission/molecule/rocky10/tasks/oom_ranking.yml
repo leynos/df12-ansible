@@ -1,0 +1,92 @@
+---
+# A memory hog inside a compile scope is killed by the scope's own cap, while
+# the supervisor and the managed sccache server stay up with the PIDs they had.
+# They also rank below the hog: the role scores them at the user manager's
+# floor, and the hog raises its own score the way the package must for real
+# compile groups (a slice or scope cannot carry OOMScoreAdjust). The hog is
+# bounded twice, by a 64M scope cap and by a 256 MiB ceiling in its own loop.
+- name: Read the control plane's processes before the hog runs
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=MainPID, --value, "{{ item }}"]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  loop: &admission_verify_oom_services
+    - buildlimits-supervisor.service
+    - buildlimits-sccache.service
+  register: admission_verify_oom_before
+  changed_when: false
+
+- name: Read the control plane's OOM scores
+  ansible.builtin.slurp:
+    src: "/proc/{{ item.stdout | trim }}/oom_score_adj"
+  loop: "{{ admission_verify_oom_before.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: admission_verify_oom_scores
+
+- name: Run a memory hog in a compile scope under a small cap
+  ansible.builtin.command:
+    argv:
+      - systemd-run
+      - --user
+      - --scope
+      - --quiet
+      - --collect
+      - --unit=oom-ranking-probe.scope
+      - --slice=buildlimits-compilers.slice
+      - --property=MemoryMax=64M
+      - --property=MemorySwapMax=0
+      - python3
+      - -c
+      - |
+        import pathlib
+        score = pathlib.Path("/proc/self/oom_score_adj")
+        score.write_text("800")
+        print("adj=" + score.read_text().strip(), flush=True)
+        held = []
+        for _ in range(32):
+            held.append(bytearray(8 * 1024 * 1024))
+            held[-1][::4096] = b"x" * len(held[-1][::4096])
+        print("SURVIVED", flush=True)
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_oom_hog
+  changed_when: true
+  failed_when: false
+
+- name: Read the control plane's processes after the hog
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - --property=MainPID,ActiveState
+      - "{{ item }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  loop: *admission_verify_oom_services
+  register: admission_verify_oom_after
+  changed_when: false
+
+- name: Require the hog killed and the control plane untouched
+  ansible.builtin.assert:
+    that:
+      - "'adj=800' in admission_verify_oom_hog.stdout"
+      - "'SURVIVED' not in admission_verify_oom_hog.stdout"
+      - admission_verify_oom_hog.rc != 0
+      - item.0.stdout | trim | int > 0
+      - "'ActiveState=active' in item.1.stdout"
+      - "('MainPID=' ~ (item.0.stdout | trim)) in item.1.stdout"
+      - (item.2.content | b64decode | trim | int) == 100
+      - (item.2.content | b64decode | trim | int) < 800
+    fail_msg: >-
+      {{ item.1.item }} before {{ item.0.stdout }}, after
+      {{ item.1.stdout }}; hog rc={{ admission_verify_oom_hog.rc }}
+      stdout={{ admission_verify_oom_hog.stdout }}
+      stderr={{ admission_verify_oom_hog.stderr }}
+  loop: >-
+    {{ admission_verify_oom_before.results
+       | zip(admission_verify_oom_after.results, admission_verify_oom_scores.results)
+       | list }}
+  loop_control:
+    label: "{{ item.1.item }}"

@@ -139,6 +139,9 @@
     - name: Exercise per-request labels and the upgrade and downgrade around them
       ansible.builtin.include_tasks: tasks/request_labels.yml
 
+    - name: Rank the control plane below a memory hog in a compile scope
+      ansible.builtin.include_tasks: tasks/oom_ranking.yml
+
     - name: Require a healthy, caching supervisor with the configured capacity
       ansible.builtin.assert:
         that:
