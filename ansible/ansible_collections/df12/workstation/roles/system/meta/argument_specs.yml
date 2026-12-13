@@ -5,8 +5,9 @@ argument_specs:
     description:
       - Persists the journald disk-usage limits, the host inotify instance
         allowance, the transparent huge page defrag policy and the
-        vm.swappiness policy, sets the hostname, and restores package-owned
-        directories that provisioning depends on.
+        vm.swappiness policy and the Pressure Stall Information kernel
+        argument, sets the hostname, and restores package-owned directories
+        that provisioning depends on.
     options:
       system_journald_max_use:
         type: str
@@ -127,3 +128,25 @@ argument_specs:
           - When false, provisioning writes only the drop-in; the running
             kernel keeps its value until systemd-sysctl loads the drop-in at
             the next boot.
+      system_psi_enabled:
+        type: bool
+        default: true
+        description:
+          - Add the C(psi=1) kernel argument to every boot entry with
+            C(grubby --update-kernel=ALL), so the next boot enables Pressure
+            Stall Information. The EL10 kernel builds PSI in but disables it by
+            default, so C(/proc/pressure) and the cgroup C(*.pressure) files
+            are absent until the argument is active.
+          - The role never reboots. It reports a pending reboot through a
+            warning, a C(system_psi_reboot_required) fact and a marker file,
+            C(/run/psi-reboot-required), which a reboot clears. The operator
+            chooses the window.
+          - The argument is also written to C(/etc/kernel/cmdline) and to the
+            C(GRUB_CMDLINE_LINUX) assignment in C(/etc/default/grub) when
+            those files already exist, so kernels installed later keep it. The
+            role does not create either file.
+          - When false, the role removes C(psi=1) the same way and the next
+            boot reverts to the kernel default. Removal leaves an operator-set
+            C(psi=0) alone; enabling replaces it with C(psi=1).
+          - Check mode reads the real boot entries and reports the change
+            without writing anything.
