@@ -3636,6 +3636,23 @@ table to tool shells; see site issue 328. For the migration on the next enabled
 run, see the Codex compile-admission
 [migration note](migration-issue-332-codex-shell-environment-policy.md).
 
+### Priority admission
+
+Admission is first-in, first-out unless a host opts in. The admission role's
+`admission_priority` setting is `off` by default; `gating` lets gating compiles
+overtake queued work. `admission_priority_max_bypass` (default `4`, from 1 to
+1000) bounds how many times one request may be overtaken before it is
+protected, so ordinary work cannot wait indefinitely. While the switch is `off`
+the role renders neither key and the supervisor configuration is unchanged, so
+a package pin that predates the keys is unaffected. The role refuses an unknown
+switch value or a bound outside the range before it writes the file. Both
+settings are described in leynos/buildlimits#109 and leynos/buildlimits#121.
+
+Enable in this order. First merge the package change in leynos/buildlimits.
+Then bump `admission_package_rev` and run the role with the switch still `off`.
+Only then, at a quiet point, set `admission_priority: gating` on one host and
+run the role again.
+
 ### Retention and archiving
 
 A host with `build_limits_cache_outcomes_max_age_days: 30` and

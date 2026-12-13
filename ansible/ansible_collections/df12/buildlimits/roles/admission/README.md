@@ -285,6 +285,31 @@ leaves the source recoverable. The first backlog pass is slower than steady
 state; the package's benchmark measures roughly 3 MB/s of logical input at
 preset 6, so the default `TimeoutStartSec=2h` covers a large backlog.
 
+## Priority admission
+
+By default the supervisor admits queued compiler groups in arrival order. Two
+opt-in settings let gating compiles overtake queued work (see
+leynos/buildlimits#109 and leynos/buildlimits#121):
+
+| Setting                         | Default | Meaning                                                                   |
+| ------------------------------- | ------- | ------------------------------------------------------------------------- |
+| `admission_priority`            | `off`   | `off` keeps first-in, first-out; `gating` prefers gating compiles         |
+| `admission_priority_max_bypass` | `4`     | Times one request may be overtaken before it is protected, from 1 to 1000 |
+
+While `admission_priority` is `off`, the role renders neither key, so the
+configuration is byte-identical to the one an earlier release wrote and a pin
+that predates the keys keeps reading it. The bound is written only when the
+switch is on. The role refuses any other switch value and a bound outside 1 to
+1000 before it writes the file.
+
+Roll out in this order, because a package that predates the keys cannot read
+them:
+
+1. Merge the package change in leynos/buildlimits.
+2. Bump `admission_package_rev` and run the role with the switch still `off`.
+3. Set `admission_priority: gating` on one host at a quiet point, then run the
+   role again and confirm the supervisor restarts and reports ready.
+
 ## Pinning and bumping the package
 
 `admission_package_rev` in `defaults/main.yml` is the only place the role names
@@ -370,6 +395,8 @@ the server. The repository's users' guide documents the operator procedure.
 | `admission_cache_mode`                               | `sccache`                       | `sccache` or `direct`                                                      |
 | `admission_cache_recovery`                           | `starved`                       | `starved` or `manual` recovery of a retained cache                         |
 | `admission_cache_outcomes`                           | `off`                           | `record` collects observational sccache outcomes                           |
+| `admission_priority`                                 | `off`                           | `gating` lets gating compiles overtake queued work                         |
+| `admission_priority_max_bypass`                      | `4`                             | Overtakes allowed per request before protection; 1 to 1000                 |
 | `admission_cache_outcomes_max_age_days`              | `30`                            | Oldest retained outcome age in days; `0` disables age eviction             |
 | `admission_cache_outcomes_max_bytes`                 | `12582912`                      | Logical uncompressed bytes retained across history; `0` disables the bound |
 | `admission_cache_outcomes_max_records`               | `0`                             | Record cap; `0` means no cap in segmented mode                             |
