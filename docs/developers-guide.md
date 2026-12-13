@@ -4129,6 +4129,38 @@ One invocation replaces fourteen `copy` iterations and fourteen `command`
 iterations, so the fixture's remote module dispatch falls from 28 to 1 while
 still running fourteen real parser subprocesses.
 
+#### Fixture directory and support-file staging
+
+`prepare.yml` stages the CodeGraph fixture through two scenario-owned modules
+in the same `library/` directory, so the remote operations it needs no longer
+grow with the number of directories or support files.
+
+`codegraph_fixture_directories` takes `directories`, an ordered vector of
+`{path, mode, owner, group}` entries (`owner` and `group` optional). It
+validates the whole vector, observes the target read-only, and refuses a
+relative or unnormalised path, a repeat, an existing non-directory or symbolic
+link, and a missing parent that is not listed earlier, all before it changes
+anything. It then creates or corrects each directory in order and reports one
+`{path, changed, actions}` entry per path. Correct state is a no-op and check
+mode reports the plan only. A filesystem failure part-way returns the completed
+results with the failure.
+
+`codegraph_fixture_bundle` runs on the controller (`delegate_to: localhost`),
+where the checkout is. It takes `src_root`, an absolute `archive` path and an
+explicit manifest of `{src, dest, mode}` entries, and writes one uncompressed,
+reproducible tar of root-owned regular files with a fixed modification time. It
+discovers nothing, so no cache or unrelated file can enter the bundle, and it
+refuses symbolic links and any source that escapes `src_root`. The play then
+extracts it with one `ansible.builtin.unarchive`. Adding a support module means
+adding one manifest line in `prepare.yml`. The verifier keeps its installed name
+`verify-codegraph-failure-sequence` through the manifest's `dest`.
+
+`tests/test_codegraph_fixture_directories.py` and
+`tests/test_codegraph_fixture_bundle.py` load each module by path and read the
+result back with `os` and `tarfile`, not through the module's own report. The
+directory tests script the account database and `chown`, since an unprivileged
+test cannot change ownership.
+
 `tests/test_systemd_verifier_isolation.py` statically scans known process-call
 forms and their literal arguments in the ordinary Python test roots. The
 repository pytest session also installs
