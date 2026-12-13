@@ -303,6 +303,11 @@
       - report.actions | selectattr('action', 'equalto', 'archived') | list | length == 2
     fail_msg: "large-history report: {{ report }}"
 
+# The default store has been inspected and decoded above, so the real unit may
+# now archive it under its rendered properties.
+- name: Run the managed archive service under its rendered properties
+  ansible.builtin.include_tasks: archive_service.yml
+
 - name: Read the supervisor main process before reapplying the policy
   ansible.builtin.command:
     argv:

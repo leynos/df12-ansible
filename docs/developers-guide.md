@@ -4494,6 +4494,27 @@ checks validate the repository change; only a post-provisioning host inspection
 establishes that a host has applied the new unit, and successful reruns of
 previously affected gates establish their own results.
 
+#### Sandboxing options in user units
+
+Every unit the admission role installs runs in the owner's *user* manager.
+systemd.exec(5) documents that file-system namespacing is not available to user
+services on its own, and that options such as `PrivateTmp=`, `PrivateDevices=`,
+`ProtectHome=`, `ReadOnlyPaths=`, `ReadWritePaths=`, `InaccessiblePaths=`,
+`TemporaryFileSystem=`, `PrivateIPC=`, `PrivateMounts=`, `ProtectHostname=`,
+`ProtectClock=` and `ProtectKernel*=` implicitly enable `PrivateUsers=` there.
+That namespace maps only the owner's uid, so root-owned `/` and `/home` appear
+as uid 65534 and any path-trust check that requires the user or root as owner
+refuses them. `PrivateTmp=yes` broke the outcome archive this way.
+`ProtectSystem=`, `BindPaths=` and similar mount options are inert without the
+namespace. Do not add any of them to a user unit; keep `NoNewPrivileges=`,
+`UMask=` and the cgroup limits. `RestrictNamespaces=` filters system calls and
+needs no namespace, so it is allowed. Use a system unit when a service needs
+real sandboxing. `tests/test_buildlimits_user_unit_sandboxing.py` pins the
+forbidden set against every rendered template, and the admission Molecule
+scenario starts the archive service through the user manager
+(`tasks/archive_service.yml`) so its rendered properties are exercised, not
+only the command.
+
 #### Bumping the buildlimits pin
 
 `admission_package_rev` in
