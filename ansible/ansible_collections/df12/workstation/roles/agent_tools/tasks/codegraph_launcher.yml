@@ -43,3 +43,26 @@
     - socket_peer.py
     - workspace.py
     - lody_tree.py
+    - telemetry.py
+
+# The launcher's journal records are best-effort and optional: without the
+# package the launcher imports nothing and behaves exactly as before. The
+# records are self-reported by the owner's own process, so the copy belongs to
+# the owner like the rest of this directory. See ADR 0027.
+- name: Ensure the managed CodeGraph launcher telemetry directory exists
+  ansible.builtin.file:
+    path: "{{ agent_tools_codegraph_launcher_path | dirname }}/codegraph_telemetry"
+    state: directory
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: '0755'
+  register: agent_tools_codegraph_launcher_telemetry_dir
+  when: agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Install the telemetry emitter package for the managed CodeGraph launcher
+  ansible.builtin.include_tasks: codegraph_telemetry_package.yml
+  vars:
+    agent_tools_telemetry_package_dest: "{{ agent_tools_codegraph_launcher_path | dirname }}"
+    agent_tools_telemetry_package_owner: "{{ agent_tools_user }}"
+    agent_tools_telemetry_package_is_pending: "{{ agent_tools_codegraph_launcher_telemetry_dir.changed }}"
+  when: agent_tools_codegraph_telemetry_enabled | bool

@@ -90,9 +90,12 @@ cannot set. The sampler counts a `liveness` record only from root in
 and a systemd job record about the engine only when `_PID=1` and `UNIT` names
 the engine unit. Anything else is counted as `untrusted` in
 `codegraph_telemetry_records_rejected_total` and never moves a metric. Records
-from the owner's launcher (second change) are self-reported by a process in the
-agent's own context and are documented as such, as ADR 013 documents its
-adapters.
+from the owner's launcher are self-reported by a process in the agent's own
+context and are documented as such, as ADR 013 documents its adapters: the
+sampler counts a `launcher` record only from the owner's UID, which the role
+passes with `--owner-uid`, and the owner's session can write any record the
+schema allows. Launcher metrics are therefore diagnostics, not proof about the
+engine.
 
 ### Sampler
 
@@ -101,9 +104,12 @@ adapters.
   `codegraph-engine-liveness.service`: `NoNewPrivileges`,
   `ProtectSystem=strict` with only the state and textfile directories writable,
   `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateNetwork`, `AF_UNIX`
-  only, and a bounding set limited to `CAP_DAC_READ_SEARCH`. It is bounded in
-  memory (`MemoryMax=`), tasks, run time and CPU, and reads at most 2000
-  journal entries or 8 MiB per run.
+  only, and a bounding set limited to `CAP_DAC_READ_SEARCH` and
+  `CAP_SYS_PTRACE`. The second is what the kernel requires to read another UID's
+  `/proc/<pid>/fdinfo` (the watch count) and PID 1's mount table; the sampler
+  never attaches to, signals or modifies a process. It is bounded in memory
+  (`MemoryMax=`), tasks, run time and CPU, and reads at most 2000 journal
+  entries or 8 MiB per run.
 - **Persistence.** Counters, the journal cursor and the latest timestamps live
   in `/var/lib/codegraph-telemetry/state.json`, written atomically, so counters
   are monotonic across runs and reboots. The state is saved before the textfile
@@ -133,8 +139,8 @@ clock, the second proves the file was written.
 A measurement that could not be made is absent, never zero:
 
 - `codegraph_telemetry_section_available{section}` is 1 when the section
-  (`systemd`, `journal`, and later `cgroup`, `inotify` and `storage`) was
-  measured in this run.
+  (`systemd`, `journal`, `cgroup`, `inotify` and, when shared Lody storage is
+  enabled, `storage`) was measured in this run.
 - `codegraph_telemetry_complete` is 1 only when every section was measured and
   the journal was read to its end.
 - A gauge whose source was unreadable is omitted from the file. Counters come
@@ -219,10 +225,79 @@ action. Each start has exactly one reason, so the reasons sum to
 The sampler's own health series are `codegraph_telemetry_schema_version`,
 `codegraph_telemetry_last_run_timestamp_seconds`,
 `codegraph_telemetry_run_duration_seconds`, `codegraph_telemetry_complete`,
-`codegraph_telemetry_section_available{section}`,
+`codegraph_telemetry_section_available` (label `section`),
 `codegraph_telemetry_journal_backlog`, `codegraph_telemetry_state_reset` and
 `codegraph_telemetry_records_rejected_total{reason}` with `reason` of `invalid`
 or `untrusted`.
+
+## Engine resource, launcher and storage signals (site issue 354)
+
+The second change adds the signals that site issue 354 asks for. Resource
+series are measured by the sampler from the kernel on every run; launcher and
+migration series come from journal records.
+
+| Metric                                       | Type    | Labels                                                                     | Source                                                |
+| -------------------------------------------- | ------- | -------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `codegraph_engine_memory_current_bytes`      | gauge   | none                                                                       | cgroup `memory.current`                               |
+| `codegraph_engine_memory_swap_current_bytes` | gauge   | none                                                                       | cgroup `memory.swap.current`                          |
+| `codegraph_engine_memory_limit_set`          | gauge   | `limit`: `high`, `max`, `swap_max`                                         | cgroup `memory.high`, `memory.max`, `memory.swap.max` |
+| `codegraph_engine_memory_limit_bytes`        | gauge   | `limit`: as above, only for a limit that is set                            | the same files                                        |
+| `codegraph_engine_memory_events_total`       | counter | `event`: `low`, `high`, `max`, `oom`, `oom_kill`                           | cgroup `memory.events`                                |
+| `codegraph_inotify_user_watches`             | gauge   | none                                                                       | `inotify wd:` lines in `/proc/<pid>/fdinfo`           |
+| `codegraph_inotify_user_watches_limit`       | gauge   | none                                                                       | `fs.inotify.max_user_watches`                         |
+| `codegraph_inotify_scan_complete`            | gauge   | none                                                                       | the scan's own completeness                           |
+| `codegraph_lody_storage_mounted`             | gauge   | none                                                                       | `/proc/1/mountinfo`                                   |
+| `codegraph_launcher_launches_total`          | counter | `result`: `attached`, `refused`                                            | `launcher_run` records                                |
+| `codegraph_launcher_refusals_total`          | counter | `category`: the thirteen launcher diagnostic categories                    | `launcher_run` records                                |
+| `codegraph_launcher_disconnects_total`       | counter | none                                                                       | `launcher_disconnect` records                         |
+| `codegraph_phase_runs_total`                 | counter | `phase`: `workspace`, `socket`, `attach`, `quiesce`, `copy`, `permissions` | `launcher_run`, `storage_phase` records               |
+| `codegraph_phase_seconds_total`              | counter | `phase`: as above                                                          | the same records                                      |
+| `codegraph_phase_last_seconds`               | gauge   | `phase`: as above, once observed                                           | the same records                                      |
+
+_Table 2: Resource, launcher and migration metrics._
+
+- **Observation only.** Site issue 426 owns the engine's `MemoryHigh=`,
+  `MemoryMax=` and swap limits. The sampler reports what the cgroup carries. A
+  limit the cgroup reports as `max` is `limit_set 0` with no byte series, never
+  zero. `memory.events` is the kernel's own counter and restarts when systemd
+  recreates the cgroup, which Prometheus reads as a counter reset. A stopped
+  engine has no cgroup, so its memory series are absent and the `cgroup`
+  section is 0.
+- **Inotify watches, not instances.** The kernel charges watches to the real UID
+  that created the instance, so the sampler counts the engine user's. Site
+  issue 290 owns instances and descriptors (`fs.inotify.max_user_instances`);
+  it should add its reader and families beside these and reuse the state, the
+  publication and the section convention. The scan is bounded by time (10
+  seconds) and descriptors (262144) and reports `inotify_scan_complete` 0 when
+  a bound is hit or a descriptor is unreadable, because the count is then a
+  lower bound. CodeGraph 0.21.0 and 0.20.1 both place a watch on every excluded
+  directory (site issue 327), so the figure follows the tree, not only the
+  index.
+- **Storage.** `lody-daemon.service` is a user unit with
+  `AssertPathIsMountPoint=` and `BindsTo=` on the mount unit, so the root
+  sampler cannot reach its manager without more privilege than it should hold.
+  The signal is therefore the mount the guard depends on, read from PID 1's
+  mount table because the sampler's own namespace hides `/home`. The guard's
+  own refusal is a unit diagnostic, which no metric is derived from. An
+  unreadable table omits the gauge: it is never reported as a lost mount.
+- **Launcher.** The launcher emits one `launcher_run` record per launch, with
+  the result, the refusal category and the duration of each phase it reached
+  (`workspace`, `socket`, `attach`), and one `launcher_disconnect` record if an
+  attached session later loses the engine. The category is the diagnostic's
+  bracketed name with its `codegraph-mcp-` prefix removed; the diagnostic's own
+  text, which may name a path, never reaches a record. `launcher_unavailable`
+  cannot be recorded, because it means the launcher's modules, including the
+  emitter, are missing. A phase that ends in a refusal is timed too.
+- **Migration phases.** The role times the Lody storage migration as `quiesce`,
+  `copy` and `permissions` with one `storage_phase` record each, sent as root
+  by the installed emit command. They exist for the run that migrates and a
+  migration that fails part-way records only the phases it finished.
+- **Alerts.** `CodeGraphInotifyWatchesNearLimit` (over 90% of the limit for 10
+  minutes), `CodeGraphLodyStorageUnmounted` (5 minutes),
+  `CodeGraphEngineRepeatedRestarts` (three non-provisioning restarts in an
+  hour) and `CodeGraphEngineOutOfMemory` (an `oom` or `oom_kill` event in 15
+  minutes). Each runbook in the users' guide gives the detection query and the
+  recovery steps.
 
 ## Alternatives considered
 
@@ -247,9 +322,9 @@ or `untrusted`.
   value requires updating the schema, this ADR, the users' guide and the tests
   together.
 - The emitter and decoder are one source tree, `files/codegraph_telemetry/`,
-  which the role copies into each consumer's root-owned install directory (the
-  liveness check, the sampler and, in the second change, the owner's launcher).
-  The copies are made by one shared task file, and a role test requires the
+  which the role copies into each consumer's install directory: root-owned for
+  the liveness check and the sampler, owner-owned beside the launcher. The
+  copies are made by one shared task file, and a role test requires the
   installed file lists to match the source directories.
 - The repository gains a loopback listener on port 9100 and one pinned binary.
 - Alerts do nothing until Prometheus exists. Until then an operator reads the

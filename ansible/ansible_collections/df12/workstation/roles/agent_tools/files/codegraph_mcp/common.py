@@ -79,11 +79,13 @@ class LauncherError(Exception):
         Parameters
         ----------
         category : str
-            Stable bracketed launcher diagnostic category.
+            Stable bracketed launcher diagnostic category, kept as
+            ``category`` so telemetry can count it without parsing the text.
         message : str
             Actionable explanation for the rejected launch.
         """
         super().__init__(f"{category} {message}")
+        self.category = category
 
 
 def _fail_before_connection(category: str, message: str) -> LauncherError:

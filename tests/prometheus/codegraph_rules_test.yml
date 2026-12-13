@@ -193,3 +193,135 @@ tests:
                 The sampler could not measure every section for 15 minutes. See
                 codegraph_telemetry_section_available for the missing one.
               runbook: docs/users-guide.md#codegraphtelemetryincomplete
+
+  - name: a stopped engine does not also report incomplete telemetry
+    interval: 1m
+    input_series:
+      - series: codegraph_telemetry_complete
+        values: "0x30"
+      - series: codegraph_engine_active
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CodeGraphTelemetryIncomplete
+        exp_alerts: []
+
+  - name: three restarts in an hour from any cause but provisioning are reported
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_restarts_total{reason="liveness_check"}
+        values: "0 0 0 1 1 1 2 2 2 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3"
+      - series: codegraph_engine_restarts_total{reason="provisioning"}
+        values: "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 5 5"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: CodeGraphEngineRepeatedRestarts
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The CodeGraph engine restarted three or more times in an hour.
+              description: >-
+                Restarts by the liveness check, systemd or an operator, or after a
+                host boot, reached three in the last hour.
+              runbook: docs/users-guide.md#codegraphenginerepeatedrestarts
+
+  - name: the role's own restarts alone are not repeated restarts
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_restarts_total{reason="provisioning"}
+        values: "0 2 4 6 8 8 8 8 8 8"
+      - series: codegraph_engine_restarts_total{reason="liveness_check"}
+        values: "0 0 0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: CodeGraphEngineRepeatedRestarts
+        exp_alerts: []
+
+  - name: a memory cgroup OOM kill is reported with its event
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_memory_events_total{event="oom_kill"}
+        values: "0 0 1 1 1"
+      - series: codegraph_engine_memory_events_total{event="high"}
+        values: "0 5 10 15 20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CodeGraphEngineOutOfMemory
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              event: oom_kill
+            exp_annotations:
+              summary: The CodeGraph engine's cgroup hit its memory limit.
+              description: >-
+                The kernel recorded a oom_kill memory event for the
+                engine's cgroup within the last 15 minutes.
+              runbook: docs/users-guide.md#codegraphengineoutofmemory
+
+  - name: sustained watch exhaustion pages and a brief spike does not
+    interval: 1m
+    input_series:
+      - series: codegraph_inotify_user_watches
+        values: "100 9500 9500 9500 9500 9500 9500 9500 9500 9500 9500 9500 9500 9500 9500"
+      - series: codegraph_inotify_user_watches_limit
+        values: "10000x14"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CodeGraphInotifyWatchesNearLimit
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: CodeGraphInotifyWatchesNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The CodeGraph user holds over 90% of its inotify watches.
+              description: >-
+                The codegraph user's inotify watches have stayed above 90% of
+                fs.inotify.max_user_watches for 10 minutes; new watches will fail.
+              runbook: docs/users-guide.md#codegraphinotifywatchesnearlimit
+
+  - name: a watch count under the limit does not alert
+    interval: 1m
+    input_series:
+      - series: codegraph_inotify_user_watches
+        values: "8000x20"
+      - series: codegraph_inotify_user_watches_limit
+        values: "10000x20"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: CodeGraphInotifyWatchesNearLimit
+        exp_alerts: []
+
+  - name: a lost Lody mount pages after five minutes and a missing series does not
+    interval: 1m
+    input_series:
+      - series: codegraph_lody_storage_mounted
+        values: "1 1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CodeGraphLodyStorageUnmounted
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: CodeGraphLodyStorageUnmounted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The owner's Lody directory is not a mount point.
+              description: >-
+                The shared Lody storage is not mounted at the owner's Lody
+                directory, so the Lody daemon is refused or stopped and the engine
+                cannot read the repositories.
+              runbook: docs/users-guide.md#codegraphlodystorageunmounted
+
+  - name: an unreadable mount table raises no mount alert
+    interval: 1m
+    input_series:
+      - series: codegraph_telemetry_section_available{section="storage"}
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CodeGraphLodyStorageUnmounted
+        exp_alerts: []

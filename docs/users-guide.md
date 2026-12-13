@@ -3322,12 +3322,15 @@ failures. The design is recorded in
 
 1. CodeGraph components write fixed-vocabulary records to the journal. The
    liveness check writes one per run and announces each restart it issues; the
-   role announces each restart or start it makes.
+   role announces each restart or start it makes and times the Lody storage
+   migration's phases; the managed launcher writes one per launch.
 2. `codegraph-telemetry-sampler.timer` runs
    `codegraph-telemetry-sampler.service` every minute. It reads systemd's
    properties and the journal and writes
    `/var/lib/node_exporter/textfile_collector/codegraph.prom` atomically. It
-   only observes: it never restarts, stops or reconfigures anything.
+   also reads the engine's cgroup, the `codegraph` user's inotify watches and
+   the Lody mount table. It only observes: it never restarts, stops or
+   reconfigures anything.
 3. `node_exporter.service`, installed by the `node_exporter` role from a
    pinned, checksum-verified upstream release, serves that file and the host's
    own metrics on `127.0.0.1:9100`. Nothing listens on another address.
@@ -3402,13 +3405,19 @@ The sampler reports how far to trust each run:
 | ---------------------------------------------------- | -------------------------------------------------------------------------- |
 | `codegraph_telemetry_last_run_timestamp_seconds`     | Unix time the run measured; the textfile collector adds no sample time     |
 | `codegraph_telemetry_complete`                       | 1 only when every section was measured and the journal was read to the end |
-| `codegraph_telemetry_section_available{section}`     | 1 when `systemd` or `journal` was measured in this run                     |
+| `codegraph_telemetry_section_available{section}`     | 1 when the named section was measured in full (see the section list below) |
 | `codegraph_telemetry_journal_backlog`                | 1 when the run stopped at its bound with entries unread                    |
 | `codegraph_telemetry_state_reset`                    | 1 when the counters restarted because the state was damaged                |
 | `codegraph_telemetry_records_rejected_total{reason}` | Entries not counted: `invalid` (off-schema) or `untrusted` (wrong sender)  |
 | `codegraph_telemetry_run_duration_seconds`           | How long the run took                                                      |
 
 *Table: Sampler health metrics.*
+
+The `section` values are `systemd`, `journal`, `cgroup` (the engine's memory),
+`inotify` (the watch count, which also needs a complete scan) and `storage`
+(the Lody mount table). `storage` is listed only when
+`agent_tools_lody_shared_storage_enabled` is true; a section that is not
+configured cannot make a run incomplete.
 
 A gauge that could not be measured is absent from the file, never zero: if
 `systemctl show` fails, `codegraph_engine_active` and its siblings disappear and
@@ -3417,6 +3426,86 @@ stays present with its last total. `node_exporter` also publishes
 `node_textfile_mtime_seconds` (whose `file` label is the textfile's full path)
 and `node_textfile_scrape_error`, which show whether the file was written and
 parsed.
+
+##### Engine memory, inotify watches and Lody storage
+
+These series come from the kernel, not the journal, and observe only: the
+engine's memory limits are set by the engine unit (site issue 426), and the
+sampler reports whatever the cgroup currently carries.
+
+| Metric                                       | Type    | Label values                                                                              |
+| -------------------------------------------- | ------- | ----------------------------------------------------------------------------------------- |
+| `codegraph_engine_memory_current_bytes`      | gauge   | none; the engine's cgroup `memory.current`                                                |
+| `codegraph_engine_memory_swap_current_bytes` | gauge   | none; `memory.swap.current`, absent when swap accounting is off                           |
+| `codegraph_engine_memory_limit_set`          | gauge   | `limit`: `high`, `max`, `swap_max`; 1 when the cgroup carries the limit, 0 when unlimited |
+| `codegraph_engine_memory_limit_bytes`        | gauge   | `limit` as above; present only for a limit that is set                                    |
+| `codegraph_engine_memory_events_total`       | counter | `event`: `low`, `high`, `max`, `oom`, `oom_kill`; the kernel's `memory.events`            |
+| `codegraph_inotify_user_watches`             | gauge   | none; watches held by the `codegraph` user                                                |
+| `codegraph_inotify_user_watches_limit`       | gauge   | none; `fs.inotify.max_user_watches`                                                       |
+| `codegraph_inotify_scan_complete`            | gauge   | none; 1 when every descriptor of the user's processes was read                            |
+| `codegraph_lody_storage_mounted`             | gauge   | none; 1 when the owner's `~/.lody` is a mount point, 0 when it is not                     |
+
+*Table: Memory, watch and storage metrics.*
+
+An unlimited limit is `limit_set 0` and has no byte value, so it is never
+mistaken for a limit of zero. `memory.events` counts restart whenever systemd
+recreates the cgroup, which Prometheus reads as a counter reset. When the
+engine is stopped it has no cgroup, so the memory series are absent and the
+`cgroup` section is 0.
+
+`codegraph_inotify_user_watches` counts the `inotify wd:` lines in
+`/proc/<pid>/fdinfo` for every inotify descriptor of the `codegraph` user's
+processes, against the per-user limit. CodeGraph 0.21.0 and 0.20.1 both place a
+watch on every excluded directory (site issue 327), so the count follows the
+size of the tree, not only the indexed files. The count is a lower bound unless
+`codegraph_inotify_scan_complete` is 1; the scan stops at 10 seconds or 262144
+descriptors, and any descriptor it may not read makes it incomplete. A
+descriptor shared between two processes is counted by each, so a shared
+instance can overstate the figure. Inotify *instances* and descriptor usage are
+a separate limit that site issue 290 owns; this series does not report them.
+
+`codegraph_lody_storage_mounted` reads PID 1's mount table, so it reports the
+host's real mount even though the sampler's own mount namespace hides homes. It
+is the condition the Lody daemon's `AssertPathIsMountPoint=` and `BindsTo=`
+guard on. The guard's own refusal is a unit diagnostic and no metric is derived
+from it, so a mount that is missing is the signal.
+
+##### Launcher and migration signals
+
+The managed launcher (`~/.local/bin/codegraph-mcp`) keeps printing its
+diagnostics and, beside them, writes one `launcher_run` journal record per
+launch. The role writes one `storage_phase` record per phase of a Lody storage
+migration. Both carry only fixed tokens and durations.
+
+| Metric                                 | Type    | Label values                                                                                                                                                                                                                                                                                   |
+| -------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `codegraph_launcher_launches_total`    | counter | `result`: `attached`, `refused`                                                                                                                                                                                                                                                                |
+| `codegraph_launcher_refusals_total`    | counter | `category`: `launcher_unavailable`, `invalid_workspace`, `outside_worktree`, `outside_lody_tree`, `workspace_unreadable`, `forbidden_root`, `unsupported_argument`, `unsupported_engine`, `engine_mode_required`, `daemon_unavailable`, `socket_unverified`, `engine_owner`, `connection_lost` |
+| `codegraph_launcher_disconnects_total` | counter | none; attached sessions that later lost the engine                                                                                                                                                                                                                                             |
+| `codegraph_phase_runs_total`           | counter | `phase`: `workspace`, `socket`, `attach` (launcher), `quiesce`, `copy`, `permissions` (migration)                                                                                                                                                                                              |
+| `codegraph_phase_seconds_total`        | counter | `phase` as above; the sum of the observed durations                                                                                                                                                                                                                                            |
+| `codegraph_phase_last_seconds`         | gauge   | `phase` as above; absent until the phase has been observed                                                                                                                                                                                                                                     |
+
+*Table: Launcher and migration metrics.*
+
+The launcher's phases are `workspace` (argument and worktree verification and
+the engine version check), `socket` (finding and verifying the engine's socket
+peer) and `attach` (catalogue access and the attach frame). A phase that ended
+in a refusal is timed too, so a slow `socket` phase before a refusal shows how
+long the launcher waited. Mean phase time is
+`rate(codegraph_phase_seconds_total[1h]) / rate(codegraph_phase_runs_total[1h])`.
+The migration's phases are `quiesce` (stopping the writers and proving the
+tree idle), `copy` and `permissions` (every ownership and ACL pass after the
+copy); they are recorded once, by the run that migrates, and a migration that
+fails part-way records only the phases it finished.
+
+Launcher records are self-reported by a process in the agent's own session, the
+same trust as ADR 013's adapters: the sampler accepts them only from the
+owner's UID as journald attributes it, but the owner's session can write any
+record the schema allows. Treat them as diagnostics, not as proof about the
+engine. The `launcher_unavailable` category exists in the vocabulary but can
+never be recorded, because that refusal means the launcher's own modules,
+including the emitter, are missing.
 
 ##### Journal records
 
@@ -3440,14 +3529,19 @@ job records. Anything else is counted as `untrusted` and ignored.
 Run these in Prometheus once one is deployed, or compute them from the `curl`
 output above.
 
-| Question                                     | Query                                                                     |
-| -------------------------------------------- | ------------------------------------------------------------------------- |
-| Is the engine up?                            | `codegraph_engine_active`                                                 |
-| How many restarts, and why, in the last day? | `sum by (reason) (increase(codegraph_engine_restarts_total[1d]))`         |
-| Has the liveness check had to step in?       | `increase(codegraph_engine_liveness_runs_total{outcome="restarted"}[1d])` |
-| Which probe failure is most common?          | `sum by (category) (increase(codegraph_engine_probe_failures_total[7d]))` |
-| How long since the last healthy probe?       | `time() - codegraph_engine_liveness_last_healthy_timestamp_seconds`       |
-| Is the telemetry itself current?             | `time() - codegraph_telemetry_last_run_timestamp_seconds`                 |
+| Question                                        | Query                                                                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Is the engine up?                               | `codegraph_engine_active`                                                                                        |
+| How many restarts, and why, in the last day?    | `sum by (reason) (increase(codegraph_engine_restarts_total[1d]))`                                                |
+| Has the liveness check had to step in?          | `increase(codegraph_engine_liveness_runs_total{outcome="restarted"}[1d])`                                        |
+| Which probe failure is most common?             | `sum by (category) (increase(codegraph_engine_probe_failures_total[7d]))`                                        |
+| How long since the last healthy probe?          | `time() - codegraph_engine_liveness_last_healthy_timestamp_seconds`                                              |
+| Is the telemetry itself current?                | `time() - codegraph_telemetry_last_run_timestamp_seconds`                                                        |
+| How close is the engine user to its watches?    | `codegraph_inotify_user_watches / codegraph_inotify_user_watches_limit`                                          |
+| Is the engine near its memory limit?            | `codegraph_engine_memory_current_bytes / codegraph_engine_memory_limit_bytes{limit="max"}`                       |
+| Is Lody's storage mounted?                      | `codegraph_lody_storage_mounted`                                                                                 |
+| Which launcher refusals happened?               | `sum by (category) (increase(codegraph_launcher_refusals_total[1d]))`                                            |
+| How long does the launcher's socket phase take? | `rate(codegraph_phase_seconds_total{phase="socket"}[1h]) / rate(codegraph_phase_runs_total{phase="socket"}[1h])` |
 
 *Table: Lifecycle detection queries.*
 
@@ -3465,10 +3559,14 @@ checked by `make rules-check`, which runs `promtool check rules` and
 | `CodeGraphEngineUnresponsive`         | warning  | The liveness check recorded a failed probe in the last 30 minutes                |
 | `CodeGraphEngineRestartLoop`          | warning  | Three or more automatic restarts in 15 minutes                                   |
 | `CodeGraphEngineFailed`               | warning  | systemd recorded a failure result in the last 15 minutes                         |
+| `CodeGraphEngineRepeatedRestarts`     | warning  | Three or more restarts in an hour, not counting the role's own                   |
+| `CodeGraphEngineOutOfMemory`          | warning  | The engine's cgroup recorded an `oom` or `oom_kill` event in 15 minutes          |
+| `CodeGraphInotifyWatchesNearLimit`    | critical | The `codegraph` user's watches stay above 90% of the limit for 10 minutes        |
+| `CodeGraphLodyStorageUnmounted`       | critical | The owner's Lody directory is not a mount point for 5 minutes                    |
 | `CodeGraphTelemetryStale`             | warning  | The sampler has not published for 10 minutes, or never did                       |
 | `CodeGraphTelemetryIncomplete`        | warning  | A section could not be measured, or the journal backlog persists, for 15 minutes |
 
-*Table: Lifecycle alerts.*
+*Table: Engine alerts.*
 
 ###### CodeGraphEngineDown
 
@@ -3523,6 +3621,71 @@ was killed or crashed; `exit_code` means it exited non-zero; `start_limit_hit`
 means it was refused further starts. Treat `oom_kill` as a sizing problem and
 the others as a defect to report with the journal excerpt.
 
+###### CodeGraphEngineRepeatedRestarts
+
+Three restarts in an hour, whatever the cause, is a pattern even when each one
+succeeded. `sum by (reason) (increase(codegraph_engine_restarts_total[1h]))`
+says which: `liveness_check` means the engine keeps going silent (see
+`CodeGraphEngineUnresponsive`), `automatic` means it keeps exiting (see
+`CodeGraphEngineRestartLoop`), and `other` is boot or an operator, so check
+`uptime` and whether someone is restarting it by hand. Provisioning runs are
+not counted. Fix the cause before restarting again: the liveness check's budget
+(`agent_tools_codegraph_liveness_max_restarts` per window) is finite.
+
+###### CodeGraphEngineOutOfMemory
+
+The engine's cgroup reached its memory limit. `oom` means an allocation failed
+at the limit; `oom_kill` means the kernel killed a process in the cgroup.
+Compare `codegraph_engine_memory_current_bytes` with
+`codegraph_engine_memory_limit_bytes{limit="max"}` and see whether
+`codegraph_engine_memory_limit_set{limit="high"}` is 1. If the engine's working
+set has genuinely outgrown its limit, raise the limit through the role's engine
+memory settings (site issue 426 owns them); do not add swap to hide it. A very
+large tree also grows the engine, so check the watch count below.
+
+###### CodeGraphInotifyWatchesNearLimit
+
+The `codegraph` user holds over 90% of `fs.inotify.max_user_watches`. Once it
+is exhausted the engine cannot watch new directories, and other tools running
+as that user fail with `ENOSPC`. Recovery, in order:
+
+1. Confirm the figure and that it is complete:
+   `curl -s http://127.0.0.1:9100/metrics | grep inotify`. A
+   `codegraph_inotify_scan_complete` of 0 means the real count is higher.
+2. Find which repositories it watches: the engine places a watch on every
+   directory, including excluded ones (site issue 327). Add the directories you
+   do not need indexed, such as `node_modules` and `target`, to
+   `agent_tools_codegraph_daemon_exclude_dirs`; that bounds the index but not
+   the watches until the upstream watch bound lands.
+3. Raise the limit if the tree is legitimately large: set
+   `fs.inotify.max_user_watches` with a sysctl drop-in and
+   `sudo sysctl --system`. Each watch costs about 1 KiB of kernel memory.
+4. `sudo systemctl restart codegraph-engine.service` releases the engine's
+   watches if they leaked.
+
+Inotify instance and descriptor limits are a different failure, tracked by site
+issue 290.
+
+###### CodeGraphLodyStorageUnmounted
+
+The owner's `~/.lody` is no longer a mount point. The Lody daemon's
+`AssertPathIsMountPoint=` refuses to start without it and `BindsTo=` stops a
+running daemon, which is the point: it keeps Lody from writing a second,
+divergent data directory beneath the empty mount point. Recovery:
+
+1. `findmnt ~/.lody` and
+   `systemctl status "$(systemd-escape --path --suffix=mount ~/.lody)"` show
+   whether the mount unit failed.
+2. Check the storage parent is mounted and healthy:
+   `findmnt` on the directory that holds `agent_tools_lody_shared_storage_root`
+   (`/data` by default) and `df -h`.
+3. Remount with `sudo mount ~/.lody`, which uses the `/etc/fstab` entry the
+   role wrote, or re-run the role's Lody storage entry point.
+4. Start the daemon again with `systemctl --user start lody-daemon.service` as
+   the owner. Do not start it before the mount returns.
+5. If `~/.lody` contains files while unmounted, they are a stray copy Lody
+   wrote; compare them with the storage root before deleting anything.
+
 ###### CodeGraphTelemetryStale
 
 The sampler stopped publishing, so every CodeGraph alert is blind.
@@ -3540,11 +3703,14 @@ file back. Re-running the role reinstalls the units.
 
 Read `codegraph_telemetry_section_available` to find the section that was not
 measured. `systemd` unavailable means `systemctl show` failed; `journal`
-unavailable means `journalctl` failed or timed out; a persistent
-`codegraph_telemetry_journal_backlog` means more journal entries arrive than
-the sampler's per-run bound, which a flood of forged records can cause.
-`codegraph_telemetry_records_rejected_total` shows whether records are being
-rejected.
+unavailable means `journalctl` failed or timed out; `cgroup` unavailable means
+the engine has no cgroup (it is stopped) or `memory.current` could not be read;
+`inotify` unavailable means the watch scan was partial or `/proc` could not be
+read; `storage` unavailable means PID 1's mount table could not be read; a
+persistent `codegraph_telemetry_journal_backlog` means more journal entries
+arrive than the sampler's per-run bound, which a flood of forged records can
+cause. `codegraph_telemetry_records_rejected_total` shows whether records are
+being rejected.
 
 ## The mcp CLI
 

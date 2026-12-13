@@ -20,6 +20,7 @@ import typing as typ
 
 from codegraph_telemetry import decode, schema
 
+from . import launcher_records
 from .state import Pending
 
 if typ.TYPE_CHECKING:
@@ -70,6 +71,7 @@ class Trust(typ.NamedTuple):
 
     engine_unit: str
     liveness_unit: str
+    owner_uid: str | None = None
 
 
 def _timestamp(entry: cabc.Mapping[str, object]) -> float | None:
@@ -127,14 +129,18 @@ def _is_trusted(
 ) -> bool:
     """Decide whether journald attests the record's claimed source.
 
-    ``liveness`` records must come from the liveness unit and ``provisioning``
-    records from root; both attributions use fields only journald can set.
+    ``liveness`` records must come from the liveness unit, ``provisioning``
+    records from root and ``launcher`` records from the owner's UID; each
+    attribution uses fields only journald can set. A launcher record is still
+    self-reported: the owner's own session may emit anything the schema allows.
 
     Returns
     -------
     bool
         Whether the sender is who the record says it is.
     """
+    if record.source == "launcher":
+        return trust.owner_uid is not None and entry.get("_UID") == trust.owner_uid
     if entry.get("_UID") != "0":
         return False
     if record.source == "liveness":
@@ -183,6 +189,13 @@ def _apply_record(state: State, record: decode.Record, at: float) -> bool:
             if isinstance(reason, str):
                 state.pending = Pending(reason, at)
                 return True
+        case "launcher_run":
+            return launcher_records.apply_run(state, record.fields)
+        case "launcher_disconnect":
+            state.increment("disconnects")
+            return True
+        case "storage_phase":
+            return launcher_records.apply_storage_phase(state, record.fields)
     return False
 
 

@@ -27,6 +27,8 @@ from test_yaml_task_utils import find_yaml_task, load_yaml_mapping, load_yaml_ta
 
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/agent_tools"
 TELEMETRY_TASKS = load_yaml_tasks(ROLE_DIR / "tasks/codegraph_telemetry.yml")
+EMITTER_TASKS = load_yaml_tasks(ROLE_DIR / "tasks/codegraph_telemetry_emitter.yml")
+LAUNCHER_TASKS = load_yaml_tasks(ROLE_DIR / "tasks/codegraph_launcher.yml")
 PACKAGE_TASKS = load_yaml_tasks(ROLE_DIR / "tasks/codegraph_telemetry_package.yml")
 LIVENESS_TASKS = load_yaml_tasks(ROLE_DIR / "tasks/codegraph_liveness.yml")
 DEFAULTS = load_yaml_mapping(ROLE_DIR / "defaults/main.yml")
@@ -50,7 +52,16 @@ def _variables(**overrides: object) -> dict[str, object]:
     dict[str, object]
         The variables the telemetry tasks read.
     """
-    variables = {**DEFAULTS, **CONSTANTS, **overrides}
+    facts = {"getent_passwd": {"owner": ["x", "1500", "1500", "", "/home/owner", "sh"]}}
+    variables = {
+        **DEFAULTS,
+        **CONSTANTS,
+        "agent_tools_user": "owner",
+        "agent_tools_home": "/home/owner",
+        "ansible_facts": facts,
+        "agent_tools_codegraph_telemetry_mount_point": "/home/owner/.lody",
+        **overrides,
+    }
     # The telemetry constants reference one another, and the textfile directory
     # in turn references the exporter's variable; render only those, because
     # other defaults read facts a unit test does not have. Each pass resolves
@@ -125,9 +136,14 @@ def test_the_emitter_package_is_installed_for_every_consumer() -> None:
     ), "each consumer's copy sits in a package directory beside its entry script"
     for tasks, name, destination in (
         (
-            TELEMETRY_TASKS,
-            "Install the CodeGraph telemetry emitter package for the sampler",
+            EMITTER_TASKS,
+            "Install the CodeGraph telemetry emitter package beside the commands",
             "agent_tools_codegraph_telemetry_dir",
+        ),
+        (
+            LAUNCHER_TASKS,
+            "Install the telemetry emitter package for the managed CodeGraph launcher",
+            "agent_tools_codegraph_launcher_path",
         ),
         (
             LIVENESS_TASKS,
@@ -211,6 +227,9 @@ def test_the_rendered_service_command_line_parses() -> None:
     assert options.engine_unit == "codegraph-engine.service", (
         "expected options.engine_unit == 'codegraph-engine.service'"
     )
+    assert options.owner_uid == "1500", "the owner's UID is passed for launcher records"
+    assert options.engine_user == "codegraph", "the engine user's watches are counted"
+    assert options.lody_mount_point == "/home/owner/.lody", "the mount is observed"
     assert options.liveness_unit == "codegraph-engine-liveness.service", (
         "expected options.liveness_unit == 'codegraph-engine-liveness.service'"
     )
@@ -233,7 +252,7 @@ def test_the_rendered_service_command_line_parses() -> None:
         ("PrivateDevices", "yes"),
         ("PrivateNetwork", "yes"),
         ("RestrictAddressFamilies", "AF_UNIX"),
-        ("CapabilityBoundingSet", "CAP_DAC_READ_SEARCH"),
+        ("CapabilityBoundingSet", "CAP_DAC_READ_SEARCH CAP_SYS_PTRACE"),
         ("StateDirectory", "codegraph-telemetry"),
         ("ReadWritePaths", "/var/lib/node_exporter/textfile_collector"),
         ("MemoryMax", "128M"),
@@ -273,24 +292,26 @@ def test_the_timer_interval_follows_the_setting() -> None:
 
 
 @pytest.mark.parametrize(
-    "task_name",
+    ("tasks", "task_name"),
     [
-        "Verify CodeGraph telemetry settings",
-        "Ensure the CodeGraph telemetry directories exist",
-        "Install the CodeGraph telemetry commands",
-        "Install the CodeGraph telemetry sampler package",
-        "Install the CodeGraph alert rules",
-        "Install the CodeGraph telemetry sampler service",
-        "Install the CodeGraph telemetry sampler timer",
-        "Reload system units for the CodeGraph telemetry sampler",
-        "Enable and start the CodeGraph telemetry sampler timer",
+        (TELEMETRY_TASKS, "Verify CodeGraph telemetry settings"),
+        (EMITTER_TASKS, "Ensure the CodeGraph telemetry emitter directories exist"),
+        (EMITTER_TASKS, "Install the CodeGraph telemetry emit command"),
+        (TELEMETRY_TASKS, "Ensure the CodeGraph telemetry sampler directories exist"),
+        (TELEMETRY_TASKS, "Install the CodeGraph telemetry sampler command"),
+        (TELEMETRY_TASKS, "Install the CodeGraph telemetry sampler package"),
+        (TELEMETRY_TASKS, "Install the CodeGraph alert rules"),
+        (TELEMETRY_TASKS, "Install the CodeGraph telemetry sampler service"),
+        (TELEMETRY_TASKS, "Install the CodeGraph telemetry sampler timer"),
+        (TELEMETRY_TASKS, "Reload system units for the CodeGraph telemetry sampler"),
+        (TELEMETRY_TASKS, "Enable and start the CodeGraph telemetry sampler timer"),
     ],
 )
-def test_installation_runs_only_for_a_managed_enabled_engine(task_name: str) -> None:
+def test_installation_runs_only_for_a_managed_enabled_engine(
+    tasks: list[dict[str, object]], task_name: str
+) -> None:
     """Each install step is gated on both the engine and the sampler."""
-    conditions = typ.cast(
-        "list[str]", find_yaml_task(TELEMETRY_TASKS, task_name)["when"]
-    )
+    conditions = typ.cast("list[str]", find_yaml_task(tasks, task_name)["when"])
     assert conditions[:2] == ENABLED, f"{task_name} must be gated on both settings"
 
 

@@ -76,14 +76,21 @@ agent_tools_codegraph_telemetry_package_files:
   - schema.py
 agent_tools_codegraph_sampler_package_files:
   - __init__.py
+  - cgroup_memory.py
   - cli.py
   - exposition.py
+  - inotify_watches.py
   - journal_reader.py
+  - launcher_metrics.py
+  - launcher_records.py
   - lifecycle.py
   - lifecycle_metrics.py
   - report.py
+  - resource_metrics.py
+  - resources.py
   - run.py
   - state.py
+  - storage_mount.py
   - unit_properties.py
 
 # Directory holding the staged, root-owned engine executable and its

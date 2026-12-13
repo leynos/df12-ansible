@@ -20,6 +20,9 @@ if typ.TYPE_CHECKING:
 
 SECTION_SYSTEMD = "systemd"
 SECTION_JOURNAL = "journal"
+SECTION_CGROUP = "cgroup"
+SECTION_INOTIFY = "inotify"
+SECTION_STORAGE = "storage"
 
 
 class RunFacts(typ.NamedTuple):

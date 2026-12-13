@@ -821,3 +821,19 @@ the same way.
 
 Alerts, their thresholds and the operator response are in the users' guide.
 They are not evaluated until a Prometheus exists.
+
+### Addendum (2026-12-03): resource, launcher and storage telemetry
+
+[ADR 0027](adr-0027-codegraph-telemetry-path.md) extends the same path with the
+signals of site issue 354. The sampler now also reports the engine's memory
+accounting (current usage, which of `MemoryHigh=`, `MemoryMax=` and the swap
+limit are set, and the kernel's `memory.events`) and the `codegraph` user's
+inotify watch count against `fs.inotify.max_user_watches`. It observes the
+limits the engine unit carries and sets none; site issue 426 owns them. The
+managed launcher emits one bounded record per launch carrying its result, the
+fixed category of any refusal and the time each phase took, and the role times
+the Lody storage migration's phases. None of this changes what the launcher
+accepts, refuses or prints: the operator diagnostics are as before and no
+metric is derived from their text. The sampler also reports whether the owner's
+Lody directory is a mount point, the condition the Lody daemon's mount guard
+depends on.

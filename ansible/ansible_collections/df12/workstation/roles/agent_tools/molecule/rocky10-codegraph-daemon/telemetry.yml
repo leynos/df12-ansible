@@ -126,7 +126,28 @@
 - name: Require every CodeGraph label name and value to be in its fixed vocabulary
   vars:
     agent_tools_fixture_allowed_labels:
-      category: [disconnected, initialize_timeout, invalid_response, other, socket_unavailable]
+      category:
+        - connection_lost
+        - daemon_unavailable
+        - disconnected
+        - engine_mode_required
+        - engine_owner
+        - forbidden_root
+        - initialize_timeout
+        - invalid_response
+        - invalid_workspace
+        - launcher_unavailable
+        - other
+        - outside_lody_tree
+        - outside_worktree
+        - socket_unavailable
+        - socket_unverified
+        - unsupported_argument
+        - unsupported_engine
+        - workspace_unreadable
+      event: [high, low, max, oom, oom_kill]
+      limit: [high, max, swap_max]
+      phase: [attach, copy, permissions, quiesce, socket, workspace]
       outcome: [healthy, restart_failed, restart_suppressed, restarted, skipped]
       reason:
         - automatic
@@ -140,17 +161,19 @@
         - state_unavailable
         - untrusted
       result:
+        - attached
         - core_dump
         - exit_code
         - oom_kill
         - other
         - protocol
+        - refused
         - resources
         - signal
         - start_limit_hit
         - timeout
         - watchdog
-      section: [journal, systemd]
+      section: [cgroup, inotify, journal, storage, systemd]
       state:
         - activating
         - active
@@ -172,3 +195,127 @@
   loop: "{{ agent_tools_fixture_label_pairs }}"
   loop_control:
     label: "{{ item.0 }}={{ item.1 }}"
+
+# The kernel-read sections. The engine is running here, so its cgroup, the
+# `codegraph` user's watches and the Lody mount are all measured and the run
+# is complete. Every value is read, not assumed: a missing series would mean
+# the section was unavailable.
+- name: Require the engine's memory, watches and Lody mount to be measured
+  vars:
+    agent_tools_fixture_text: "{{ agent_tools_fixture_metrics.content }}"
+  ansible.builtin.assert:
+    that:
+      - "'codegraph_engine_memory_current_bytes ' in agent_tools_fixture_text"
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_memory_current_bytes ([0-9]+)', '\\1')
+         | first | int) > 0
+      - "'codegraph_engine_memory_events_total{event=\"oom_kill\"} ' in agent_tools_fixture_text"
+      - "'codegraph_engine_memory_limit_set{limit=\"max\"} ' in agent_tools_fixture_text"
+      - "'codegraph_inotify_user_watches ' in agent_tools_fixture_text"
+      - "'codegraph_inotify_user_watches_limit ' in agent_tools_fixture_text"
+      - "'codegraph_inotify_scan_complete 1' in agent_tools_fixture_text"
+      - "'codegraph_lody_storage_mounted 1' in agent_tools_fixture_text"
+      - >-
+        'codegraph_telemetry_section_available{section="%s"} 1' % item
+        in agent_tools_fixture_text
+    fail_msg: "The kernel-read sections were not all measured: {{ agent_tools_fixture_text }}"
+  loop: [cgroup, inotify, storage]
+
+# The launcher ran as the owner in `launcher_refusals.yml`: one accepted launch
+# and several refusals, each from a real worktree. The sampler counts them
+# from the owner's UID, with each refusal under its fixed category, and times
+# the launcher's phases.
+- name: Require the launcher's launches, refusals and phases to be counted
+  vars:
+    agent_tools_fixture_text: "{{ agent_tools_fixture_metrics.content }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_launcher_launches_total\{result="attached"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_launcher_launches_total\{result="refused"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_findall('codegraph_launcher_refusals_total\{category="[a-z_]+"\} ([0-9]+)')
+         | map('int') | sum)
+        == (agent_tools_fixture_text
+            | regex_search('codegraph_launcher_launches_total\{result="refused"\} ([0-9]+)', '\\1')
+            | first | int)
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_phase_runs_total\{phase="workspace"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_phase_runs_total\{phase="socket"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - "'codegraph_phase_last_seconds{phase=\"workspace\"} ' in agent_tools_fixture_text"
+    fail_msg: "The launcher's records were not counted: {{ agent_tools_fixture_text }}"
+
+# The migration ran earlier in this converge, with the emitter installed first.
+- name: Require each Lody storage migration phase to have been timed once
+  vars:
+    agent_tools_fixture_text: "{{ agent_tools_fixture_metrics.content }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_phase_runs_total\{phase="%s"\} ([0-9]+)' % item, '\\1')
+         | first | int) >= 1
+    fail_msg: "The {{ item }} migration phase was not recorded: {{ agent_tools_fixture_text }}"
+  loop: [quiesce, copy, permissions]
+
+# A forged launcher record from another account must change nothing: only the
+# owner's UID is believed, and root is not the owner. The pattern uses
+# character classes, not backslashes: a `{{ }}` value renders `regex_search`
+# backslashes differently from a conditional and fails on its group argument.
+- name: Count the launcher launches before a record from the wrong UID
+  ansible.builtin.set_fact:
+    agent_tools_fixture_launches_before: >-
+      {{ agent_tools_fixture_metrics.content
+         | regex_findall('codegraph_launcher_launches_total[{]result="attached"[}] ([0-9]+)')
+         | first | int }}
+
+- name: Emit a launcher record as root
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - "{{ agent_tools_codegraph_telemetry_dir | default('/usr/local/libexec/codegraph-telemetry') }}/codegraph-telemetry-emit"
+      - --source
+      - launcher
+      - --event
+      - launcher_run
+      - launch_result=attached
+  changed_when: true
+
+- name: Run the telemetry sampler again
+  ansible.builtin.command:
+    argv: [systemctl, --system, start, codegraph-telemetry-sampler.service]
+  changed_when: true
+
+- name: Fetch the metrics again
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9100/metrics
+    return_content: true
+  register: agent_tools_fixture_metrics_after
+  until: >-
+    (agent_tools_fixture_metrics_after.content
+     | regex_search('codegraph_telemetry_records_rejected_total\{reason="untrusted"\} ([0-9]+)', '\\1')
+     | first | int) >= 1
+  retries: 10
+  delay: 1
+
+- name: Require the wrong-UID launcher record to be rejected, not counted
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_fixture_metrics_after.content
+         | regex_search('codegraph_launcher_launches_total\{result="attached"\} ([0-9]+)', '\\1')
+         | first | int) == (agent_tools_fixture_launches_before | int)
+    fail_msg: "A launcher record from root was counted: {{ agent_tools_fixture_metrics_after.content }}"

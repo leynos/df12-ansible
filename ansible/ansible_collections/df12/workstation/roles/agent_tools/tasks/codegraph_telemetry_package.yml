@@ -1,19 +1,21 @@
 ---
 # Copy the shared telemetry emitter package into one consumer's install
 # directory. The package has one source tree, `files/codegraph_telemetry/`; each
-# consumer (the sampler, the liveness check and, in the second change, the
-# owner's launcher) imports its own copy through its entry script's directory
-# so `python3 -I` needs no path of its own. Callers set
+# consumer (the sampler, the liveness check and the owner's launcher) imports
+# its own copy through its entry script's directory so `python3 -I` needs no
+# path of its own. Callers set
 # `agent_tools_telemetry_package_dest` to the directory that holds the
 # consumer's entry script and `agent_tools_telemetry_package_is_pending` to
-# whether that directory is only reported as created by a dry run.
+# whether that directory is only reported as created by a dry run. The files are
+# root-owned unless a caller sets `agent_tools_telemetry_package_owner` (the
+# launcher's copy belongs to the owner, like the rest of that directory).
 
 - name: Install the telemetry emitter package under {{ agent_tools_telemetry_package_dest }}
   ansible.builtin.copy:
     src: "codegraph_telemetry/{{ item }}"
     dest: "{{ agent_tools_telemetry_package_dest }}/codegraph_telemetry/{{ item }}"
-    owner: root
-    group: root
+    owner: "{{ agent_tools_telemetry_package_owner | default('root') }}"
+    group: "{{ agent_tools_telemetry_package_owner | default('root') }}"
     mode: '0644'
   loop: "{{ agent_tools_codegraph_telemetry_package_files }}"
   when: not (ansible_check_mode and agent_tools_telemetry_package_is_pending | bool)

@@ -11,7 +11,17 @@ import typing as typ
 
 from codegraph_telemetry import schema
 
-from . import exposition, journal_reader, lifecycle, lifecycle_metrics, report, state
+from . import (
+    exposition,
+    journal_reader,
+    launcher_metrics,
+    lifecycle,
+    lifecycle_metrics,
+    report,
+    resource_metrics,
+    resources,
+    state,
+)
 from .unit_properties import Runner, read_lifecycle
 
 if typ.TYPE_CHECKING:
@@ -26,6 +36,9 @@ class Options(typ.NamedTuple):
     liveness_unit: str
     state_path: pathlib.Path
     textfile: pathlib.Path
+    owner_uid: str | None = None
+    engine_user: str | None = None
+    lody_mount_point: str | None = None
 
 
 class Host(typ.NamedTuple):
@@ -35,6 +48,8 @@ class Host(typ.NamedTuple):
     opener: journal_reader.Opener
     wall: cabc.Callable[[], float]
     monotonic: cabc.Callable[[], float]
+    paths: resources.Paths = resources.Paths()
+    uid_lookup: cabc.Callable[[str], int | None] = resources.lookup_uid
 
 
 def ingest(
@@ -49,6 +64,26 @@ def ingest(
         current.increment("rejected", lifecycle.REJECTED_INVALID, batch.malformed)
     if batch.cursor is not None:
         current.cursor = batch.cursor
+
+
+def _sections(options: Options, readings: resources.Readings) -> dict[str, bool]:
+    """Say which configured measurements were made in full.
+
+    Returns
+    -------
+    dict[str, bool]
+        Section name to whether it was measured; a section that is not
+        configured is not listed, so it cannot make a run incomplete.
+    """
+    sections = {report.SECTION_CGROUP: readings.memory is not None}
+    if options.engine_user is not None:
+        # A partial scan is a lower bound, which is not a full measurement.
+        sections[report.SECTION_INOTIFY] = (
+            readings.inotify is not None and readings.inotify.is_complete
+        )
+    if options.lody_mount_point is not None:
+        sections[report.SECTION_STORAGE] = readings.is_lody_mounted is not None
+    return sections
 
 
 def collect(options: Options, host: Host) -> tuple[state.State, str]:
@@ -70,22 +105,36 @@ def collect(options: Options, host: Host) -> tuple[state.State, str]:
     )
     if batch.is_available:
         ingest(
-            current, batch, lifecycle.Trust(options.engine_unit, options.liveness_unit)
+            current,
+            batch,
+            lifecycle.Trust(
+                options.engine_unit, options.liveness_unit, options.owner_uid
+            ),
         )
     unit = read_lifecycle(options.engine_unit, host.runner)
+    readings = resources.measure(
+        resources.Targets(options.engine_user, options.lody_mount_point),
+        unit,
+        host.paths,
+        (host.monotonic, host.uid_lookup),
+    )
     facts = report.RunFacts(
         now=host.wall(),
         duration_seconds=host.monotonic() - started,
         sections={
             report.SECTION_SYSTEMD: unit is not None,
             report.SECTION_JOURNAL: batch.is_available,
+            **_sections(options, readings),
         },
         has_backlog=batch.has_backlog,
         is_state_reset=loaded.is_reset,
     )
     document = exposition.render([
         *lifecycle_metrics.counters(current),
+        *launcher_metrics.counters(current),
         *lifecycle_metrics.gauges(current, unit, (facts.now, host.monotonic())),
+        *launcher_metrics.gauges(current),
+        *resource_metrics.families(readings),
         *report.families(current, facts, schema.SCHEMA_VERSION),
     ])
     return current, document

@@ -104,6 +104,7 @@ class Lifecycle(typ.NamedTuple):
     active_state: str | None
     restarts: int | None
     active_enter_monotonic_seconds: float | None
+    control_group: str | None = None
 
 
 def read_lifecycle(unit: str, runner: Runner) -> Lifecycle | None:
@@ -116,7 +117,9 @@ def read_lifecycle(unit: str, runner: Runner) -> Lifecycle | None:
         An unrecognized ``ActiveState`` is ``None``, not a guess.
     """
     properties = read_properties(
-        unit, ("ActiveState", "NRestarts", "ActiveEnterTimestampMonotonic"), runner
+        unit,
+        ("ActiveState", "NRestarts", "ActiveEnterTimestampMonotonic", "ControlGroup"),
+        runner,
     )
     if properties is None:
         return None
@@ -127,4 +130,5 @@ def read_lifecycle(unit: str, runner: Runner) -> Lifecycle | None:
         state if state in ACTIVE_STATES else None,
         whole_number(properties, "NRestarts"),
         None if entered is None else entered / USEC_PER_SECOND,
+        properties.get("ControlGroup") or None,
     )
