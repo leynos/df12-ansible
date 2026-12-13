@@ -109,6 +109,83 @@ only to `OnCalendar` timers. A user-manager restart removes the service's
 monotonic activation base, so the old timer could remain elapsed without a
 future deadline.
 
+### Run Cargo under the build-tree lease
+
+A build that waits behind compile admission leaves its target directory idle,
+and the cleaner's inactivity cutoff cannot tell that tree from an abandoned
+one. The pinned package therefore ships `rust-cleanup-lease`, which holds a
+shared lease on a build's output trees for as long as the build runs; the
+cleaner takes the matching exclusive lease before it deletes and skips a leased
+tree. Set `rust_cleanup_lease_cargo: true` to run every managed Cargo build
+under it. It is off by default: the tool guide asks for one rehearsed workload
+before coverage widens.
+
+| Variable                       | Default                                      | Meaning                                                     |
+| ------------------------------ | -------------------------------------------- | ----------------------------------------------------------- |
+| `rust_cleanup_lease_cargo`     | `false`                                      | Replace rustup's `cargo` proxy with the lease shim.         |
+| `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.                   |
+| `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link points at.         |
+| `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                              |
+| `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo` to rustup. |
+
+The shim is `~/.cargo/bin/cargo` itself, so `PATH` order cannot bypass it:
+agent sessions often put `~/.cargo/bin` ahead of `~/.local/bin`. It runs
+rustup's proxy through a private symlink named `cargo` that points at rustup;
+rustup picks the proxy from that name, so toolchain selection
+(`cargo +nightly`) and the other proxies behave as before. The role writes the
+shim by renaming it into place, so a `cargo` that is a hard link of rustup is
+replaced by name and rustup itself is never rewritten. It checks, before
+changing anything, that the launcher and rustup exist and that the current
+`cargo` is rustup's proxy or its own shim, and it refuses to touch any other
+file there. Setting the variable back to `false` restores rustup's proxy, again
+only over the shim it wrote.
+
+How a command is run:
+
+- Commands that cannot write a managed tree (`--version`, `metadata`,
+  `install`, `binstall`, `new`, `tree`, `fmt` and similar) go straight to
+  rustup's proxy, so editors and provisioning never pay for the launcher.
+- Every other command, including third-party subcommands such as `nextest`,
+  takes the shared lease before Cargo starts, so before any compiler wrapper
+  queues for admission, and holds it through compilation and supervised tests.
+  Waiting for a cleaner that holds the tree is the launcher's own behaviour,
+  not a refusal.
+- The launcher refuses command shapes whose output directory it cannot
+  resolve: `--config`, a Cargo `[alias]`, an unsupported wrapper, or no
+  manifest and no target directory. The shim then runs Cargo **without** a
+  lease, so a shape that ran before still runs. The cleaner's existing process
+  and Cargo-lock checks still apply to that build, and the shim never does this
+  silently: it prints
+  `cargo: running without a build-tree lease (<kind>): <reason>` on standard
+  error and appends one line to
+  `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
+  `~/.local/state/rust-cleanup/unleased-cargo.log`). A missing launcher or
+  proxy is handled the same way.
+- `DF12_CARGO_LEASE_BYPASS=1` skips the lease on purpose, with the same warning
+  and journal line.
+
+The journal holds one line per unleased run
+(`<time> kind=<kind> pid=<pid> detail=<reason>`), no command line, environment
+or path, and is rotated once at 64 KiB. The kinds are `refused`,
+`launcher-failed`, `launcher-missing`, `proxy-missing` and `bypass`. Count the
+runs that fell back to no lease with
+`cat unleased-cargo.log* | grep -c ' kind=refused '`, and every unleased run
+with `cat unleased-cargo.log* | wc -l`; compare either with the number of
+leased builds in the cleaner's receipts when rehearsing.
+
+Limits to know about:
+
+- A build that names Cargo by another path (`rustup run`, a toolchain's own
+  `cargo` binary) bypasses the shim, as does a child that Cargo started through
+  `$CARGO`; the latter is already inside a leased build.
+- `rustup self update` re-creates rustup's proxies and silently removes the
+  shim. Rerunning the role restores it, and check mode reports the drift as a
+  change. A scheduled drift check is a follow-up.
+- The lease descriptors are inherited by everything the build starts. A process
+  that outlives the build while still holding them, such as a compiler cache
+  server started by the build itself, would pin the lease. Rehearse with the
+  cache server that production uses before enabling the variable on a host.
+
 When either unit changes, provisioning reloads the user manager and restarts a
 running timer to rearm it; it starts the timer if it is stopped. Provisioning
 with unchanged units preserves the existing schedule, and check mode makes no

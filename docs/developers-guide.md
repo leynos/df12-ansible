@@ -3909,6 +3909,14 @@ retired `rust_cleanup_source_dir` variable has no alias.
   install command, task ordering, the receipt decision, the retired variable
   and the absence of any `df12.*` collection name in the files deployed to the
   host.
+- `tests/test_rust_cleanup_cargo_shim.py` renders the Cargo lease shim and runs
+  it against stand-in launcher and proxy scripts
+  (`tests/rust_cleanup_cargo_shim_support.py`): which commands are leased, that
+  the lease resolution precedes Cargo, the unleased fallbacks and their
+  journal, and the bypass.
+- `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
+  opt-in default, the precondition assertion, replacement by rename, and the
+  restore.
 - `tests/test_vendored_rust_cleanup_removed.py` fails if the vendored package
   directory returns or any file outside the historical records names it.
 - `tests/test_rust_cleanup_molecule.py` checks the scenario's structure and that
@@ -3933,7 +3941,12 @@ Molecule's idempotence stage is the second run. Verify then:
   does not hold (fails at the install, the previous command still runs), in
   check mode with no installation (reports the install, installs nothing), and
   twice for a fresh install (the first installs the pin, the second changes
-  nothing).
+  nothing);
+- plants a stand-in rustup (hard-linked as `cargo`), switches
+  `rust_cleanup_lease_cargo` on and checks that rustup is untouched, that a
+  build holds lease descriptors, that `--version` does not, that a `--config`
+  build runs unleased with a warning and one journal line, that a rerun changes
+  nothing, and that switching it off restores the proxy link.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not
