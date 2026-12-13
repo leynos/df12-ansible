@@ -1,0 +1,234 @@
+---
+# Publish bounded CodeGraph metrics for node_exporter's textfile collector.
+#
+# A root `oneshot` sampler, run by a timer, reads systemd, the journal and
+# `/proc` and writes `codegraph.prom` atomically. It only observes: nothing it
+# does restarts, stops or reconfigures CodeGraph, Lody or compile admission.
+# `files/codegraph_sampler/` documents the metrics, and ADR 0023
+# (docs/adrs/adr-0023-codegraph-telemetry-path.md) records why this path was
+# chosen. The shared emitter package is copied beside the sampler and beside
+# the liveness check from one source tree, `files/codegraph_telemetry/`.
+#
+# Included from `codegraph_engine.yml` before the engine is restarted, so the
+# provisioning restart can be announced to the journal by the installed
+# `codegraph-telemetry-emit` command.
+
+- name: Verify CodeGraph telemetry settings
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_codegraph_telemetry_interval | string)
+        is regex('[1-9][0-9]{0,5}(s|min|h)', match_type='fullmatch')
+    fail_msg: >-
+      [codegraph-telemetry-invalid-settings] The telemetry interval must be a
+      whole number of s, min or h (got
+      {{ agent_tools_codegraph_telemetry_interval }}).
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Ensure the CodeGraph telemetry directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ agent_tools_codegraph_telemetry_dir }}"
+    - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_telemetry"
+    - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_sampler"
+    - "{{ agent_tools_codegraph_telemetry_textfile_dir | dirname }}"
+    - "{{ agent_tools_codegraph_telemetry_textfile_dir }}"
+    - "{{ agent_tools_codegraph_telemetry_rules_dir }}"
+  register: agent_tools_codegraph_telemetry_dirs
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Install the CodeGraph telemetry commands
+  # Root-owned and run with `python3 -I`: the sampler runs as root, so nothing
+  # it loads may be writable by another account.
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ agent_tools_codegraph_telemetry_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - codegraph-telemetry-sampler
+    - codegraph-telemetry-emit
+  register: agent_tools_codegraph_telemetry_install
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+
+- name: Install the CodeGraph telemetry emitter package for the sampler
+  ansible.builtin.include_tasks: codegraph_telemetry_package.yml
+  vars:
+    agent_tools_telemetry_package_dest: "{{ agent_tools_codegraph_telemetry_dir }}"
+    agent_tools_telemetry_package_is_pending: "{{ agent_tools_codegraph_telemetry_dirs.changed }}"
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Install the CodeGraph telemetry sampler package
+  ansible.builtin.copy:
+    src: "codegraph_sampler/{{ item }}"
+    dest: "{{ agent_tools_codegraph_telemetry_dir }}/codegraph_sampler/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ agent_tools_codegraph_sampler_package_files }}"
+  register: agent_tools_codegraph_sampler_install
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+
+- name: Install the CodeGraph alert rules
+  # Shipped for the future Prometheus. Nothing evaluates this file
+  # until that Prometheus exists; it is validated by `make rules-check`.
+  ansible.builtin.copy:
+    src: "{{ agent_tools_codegraph_telemetry_rules_file }}"
+    dest: "{{ agent_tools_codegraph_telemetry_rules_dir }}/{{ agent_tools_codegraph_telemetry_rules_file }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not (ansible_check_mode and agent_tools_codegraph_telemetry_dirs.changed)
+
+- name: Install the CodeGraph telemetry sampler service
+  # Root only because reading the journal's per-user files and, in the second
+  # change, other accounts' `/proc` entries needs it. The bounding set keeps
+  # only the read-search capability, the network is private, and the unit
+  # may write nowhere but its state directory and the textfile directory. It
+  # is bounded in time, memory, tasks and CPU so observation never competes
+  # with the engine it watches.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_service }}
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0023-codegraph-telemetry-path.md.
+      [Unit]
+      Description=CodeGraph telemetry sampler
+      After={{ agent_tools_codegraph_engine_unit }}
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/python3 -I {{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-sampler \
+        --engine-unit {{ agent_tools_codegraph_engine_unit }} \
+        --liveness-unit {{ agent_tools_codegraph_liveness_service }} \
+        --state /var/lib/{{ agent_tools_codegraph_telemetry_state_dir }}/state.json \
+        --textfile {{ agent_tools_codegraph_telemetry_textfile }}
+      SyslogIdentifier=codegraph-telemetry-sampler
+      StateDirectory={{ agent_tools_codegraph_telemetry_state_dir }}
+      StateDirectoryMode=0700
+      ReadWritePaths={{ agent_tools_codegraph_telemetry_textfile_dir }}
+      TimeoutStartSec=90
+      RuntimeMaxSec=90
+      MemoryMax=128M
+      TasksMax=32
+      CPUQuota=25%
+      Nice=10
+      IOSchedulingClass=idle
+      CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      PrivateNetwork=yes
+      ProtectControlGroups=yes
+      ProtectKernelModules=yes
+      LockPersonality=yes
+      RestrictNamespaces=yes
+      RestrictRealtime=yes
+      SystemCallArchitectures=native
+      RestrictAddressFamilies=AF_UNIX
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_telemetry_service_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Install the CodeGraph telemetry sampler timer
+  # `OnUnitActiveSec=` counts from each run's start, so a failed run, which
+  # exits non-zero, still schedules the next one.
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_timer }}
+    content: |
+      # Managed by the agent_tools role. See
+      # docs/adrs/adr-0023-codegraph-telemetry-path.md.
+      [Unit]
+      Description=Periodic CodeGraph telemetry sampling
+
+      [Timer]
+      OnBootSec=1min
+      OnUnitActiveSec={{ agent_tools_codegraph_telemetry_interval }}
+      AccuracySec=10s
+      Unit={{ agent_tools_codegraph_telemetry_service }}
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: '0644'
+  register: agent_tools_codegraph_telemetry_timer_write
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+
+- name: Reload system units for the CodeGraph telemetry sampler
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not ansible_check_mode
+    - >-
+      agent_tools_codegraph_telemetry_service_write.changed | default(false) or
+      agent_tools_codegraph_telemetry_timer_write.changed | default(false)
+
+- name: Enable and start the CodeGraph telemetry sampler timer
+  # A changed timer is restarted so its new interval takes effect; a changed
+  # service needs only the reload, because each run starts it afresh.
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_telemetry_timer }}"
+    enabled: true
+    state: >-
+      {{ 'restarted'
+         if agent_tools_codegraph_telemetry_timer_write.changed | default(false)
+         else 'started' }}
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not ansible_check_mode
+
+- name: Check the CodeGraph telemetry sampler timer unit file
+  ansible.builtin.stat:
+    path: /etc/systemd/system/{{ agent_tools_codegraph_telemetry_timer }}
+  register: agent_tools_codegraph_telemetry_timer_file
+  when: >-
+    not (agent_tools_manage_codegraph_daemon | bool
+         and agent_tools_codegraph_telemetry_enabled | bool)
+
+- name: Stop and disable the CodeGraph telemetry sampler timer
+  # The units, the state and the published textfile are kept, so re-enabling
+  # resumes the same counters. The last textfile then goes stale, which the
+  # staleness alert reports; remove it by hand to retire the series.
+  ansible.builtin.systemd:
+    name: "{{ agent_tools_codegraph_telemetry_timer }}"
+    enabled: false
+    state: stopped
+  when:
+    - >-
+      not (agent_tools_manage_codegraph_daemon | bool
+           and agent_tools_codegraph_telemetry_enabled | bool)
+    - agent_tools_codegraph_telemetry_timer_file.stat.exists
+    - not ansible_check_mode

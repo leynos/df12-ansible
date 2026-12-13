@@ -1,0 +1,174 @@
+---
+# Proves the whole telemetry path on real systemd: the exporter listens on
+# loopback only, the sampler publishes CodeGraph metrics that the exporter
+# serves, the earlier liveness restart and the role's own start are attributed
+# to their fixed reasons, and no label value carries a path or an identifier.
+- name: Read the node_exporter unit
+  ansible.builtin.command:
+    argv: [systemctl, --system, show, node_exporter.service, "--property=ActiveState,User"]
+  register: agent_tools_fixture_exporter_show
+  changed_when: false
+
+- name: Require an unprivileged, running exporter
+  vars:
+    agent_tools_fixture_exporter: >-
+      {{ dict(agent_tools_fixture_exporter_show.stdout_lines | map('split', '=', 1) | list) }}
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_exporter.ActiveState == 'active'
+      - agent_tools_fixture_exporter.User == 'node_exporter'
+    fail_msg: "node_exporter is not running as its own user: {{ agent_tools_fixture_exporter }}"
+
+# `ss` is not in the image, so read the kernel's own listener table: state 0A is
+# LISTEN, and 0100007F is 127.0.0.1 in the table's byte order. Port 9100 is
+# 0x238C.
+- name: List the addresses listening on the exporter's port
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      awk 'NR > 1 && $4 == "0A" && toupper(substr($2, length($2) - 3)) == "238C" { print $2 }' \
+        /proc/net/tcp /proc/net/tcp6
+    executable: /bin/bash
+  register: agent_tools_fixture_exporter_listeners
+  changed_when: false
+
+- name: Require the exporter to listen on loopback only
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_exporter_listeners.stdout_lines | length == 1
+      - agent_tools_fixture_exporter_listeners.stdout_lines[0] == '0100007F:238C'
+    fail_msg: >-
+      The exporter must listen on 127.0.0.1:9100 alone; the listener table
+      shows {{ agent_tools_fixture_exporter_listeners.stdout_lines }}.
+
+- name: Run the telemetry sampler
+  ansible.builtin.command:
+    argv: [systemctl, --system, start, codegraph-telemetry-sampler.service]
+  changed_when: true
+
+- name: Fetch the metrics the exporter serves on loopback
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9100/metrics
+    return_content: true
+  register: agent_tools_fixture_metrics
+  until: "'codegraph_telemetry_last_run_timestamp_seconds' in agent_tools_fixture_metrics.content"
+  retries: 10
+  delay: 1
+
+- name: Require the engine's lifecycle and the sampler's health to be served
+  vars:
+    agent_tools_fixture_text: "{{ agent_tools_fixture_metrics.content }}"
+  ansible.builtin.assert:
+    that:
+      - "'codegraph_engine_active 1' in agent_tools_fixture_text"
+      - "'codegraph_telemetry_complete 1' in agent_tools_fixture_text"
+      - >-
+        'codegraph_telemetry_section_available{section="journal"} 1'
+        in agent_tools_fixture_text
+      - "'node_textfile_scrape_error 0' in agent_tools_fixture_text"
+      - >-
+        'node_textfile_mtime_seconds{file="/var/lib/node_exporter/textfile_collector/codegraph.prom"}'
+        in agent_tools_fixture_text
+    fail_msg: "The exporter did not serve healthy CodeGraph telemetry: {{ agent_tools_fixture_text }}"
+
+# The liveness phase restarted the silent stand-in once, and the role started
+# the engine once before that. Neither count may be zero, and the
+# attributed reasons must add up to the starts the journal recorded.
+- name: Require each engine start to be attributed to its fixed reason
+  vars:
+    agent_tools_fixture_text: "{{ agent_tools_fixture_metrics.content }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_restarts_total\{reason="liveness_check"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_restarts_total\{reason="provisioning"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_probe_failures_total\{category="initialize_timeout"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_liveness_runs_total\{outcome="restarted"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_search('codegraph_engine_liveness_runs_total\{outcome="healthy"\} ([0-9]+)', '\\1')
+         | first | int) >= 1
+      - >-
+        (agent_tools_fixture_text
+         | regex_findall('codegraph_engine_restarts_total\{reason="[a-z_]+"\} ([0-9]+)')
+         | map('int') | sum)
+        == (agent_tools_fixture_text
+            | regex_search('codegraph_engine_starts_total ([0-9]+)', '\\1') | first | int)
+    fail_msg: "Restart attribution is wrong: {{ agent_tools_fixture_text }}"
+
+# Only the CodeGraph series are checked: the exporter's own host metrics name
+# mounts and users, which is exactly what this contract keeps out of ours. Each
+# label name carries its own explicit vocabulary, so a new label, or a new value
+# such as a user or a worktree name, fails here until the vocabulary is
+# deliberately extended.
+- name: Collect every label pair the CodeGraph series carry
+  vars:
+    agent_tools_fixture_series: >-
+      {{ agent_tools_fixture_metrics.content
+         | regex_findall('^codegraph_[^\n]*$', multiline=True) }}
+  ansible.builtin.set_fact:
+    agent_tools_fixture_series_text: "{{ agent_tools_fixture_series | join('\n') }}"
+    agent_tools_fixture_label_pairs: >-
+      {{ agent_tools_fixture_series | join('\n')
+         | regex_findall('([a-z_]+)="([^"]*)"') | unique }}
+
+- name: Require every CodeGraph label name and value to be in its fixed vocabulary
+  vars:
+    agent_tools_fixture_allowed_labels:
+      category: [disconnected, initialize_timeout, invalid_response, other, socket_unavailable]
+      outcome: [healthy, restart_failed, restart_suppressed, restarted, skipped]
+      reason:
+        - automatic
+        - engine_inactive
+        - engine_restarted
+        - invalid
+        - liveness_check
+        - other
+        - provisioning
+        - startup_grace
+        - state_unavailable
+        - untrusted
+      result:
+        - core_dump
+        - exit_code
+        - oom_kill
+        - other
+        - protocol
+        - resources
+        - signal
+        - start_limit_hit
+        - timeout
+        - watchdog
+      section: [journal, systemd]
+      state:
+        - activating
+        - active
+        - deactivating
+        - failed
+        - inactive
+        - maintenance
+        - refreshing
+        - reloading
+      transition: [failed, restart_scheduled, started, stopped]
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_label_pairs | length > 0
+      - item.0 in agent_tools_fixture_allowed_labels
+      - item.1 in agent_tools_fixture_allowed_labels[item.0] | default([])
+      - "'cgowner' not in agent_tools_fixture_series_text"
+      - "'/home/' not in agent_tools_fixture_series_text"
+    fail_msg: "Label {{ item.0 }}={{ item.1 }} is outside its fixed vocabulary."
+  loop: "{{ agent_tools_fixture_label_pairs }}"
+  loop_control:
+    label: "{{ item.0 }}={{ item.1 }}"

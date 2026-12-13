@@ -3313,6 +3313,239 @@ follow the [migration guide](migration-issue-331-codegraph-dedicated-user.md).
 Operators upgrading from an earlier release should also follow
 `docs/migration-0.2.0-codegraph-resident-daemon.md`.
 
+#### CodeGraph engine telemetry
+
+The role publishes bounded metrics about `codegraph-engine.service` so that an
+operator, and later a Prometheus, can see its lifecycle and be alerted to its
+failures. The design is recorded in
+[ADR 0023](adrs/adr-0023-codegraph-telemetry-path.md). It has four parts:
+
+1. CodeGraph components write fixed-vocabulary records to the journal. The
+   liveness check writes one per run and announces each restart it issues; the
+   role announces each restart or start it makes.
+2. `codegraph-telemetry-sampler.timer` runs
+   `codegraph-telemetry-sampler.service` every minute. It reads systemd's
+   properties and the journal and writes
+   `/var/lib/node_exporter/textfile_collector/codegraph.prom` atomically. It
+   only observes: it never restarts, stops or reconfigures anything.
+3. `node_exporter.service`, installed by the `node_exporter` role from a
+   pinned, checksum-verified upstream release, serves that file and the host's
+   own metrics on `127.0.0.1:9100`. Nothing listens on another address.
+4. `/etc/prometheus/rules.d/codegraph.rules.yml` holds the alert rules. No
+   Prometheus evaluates them until one is deployed, so today no alert fires on
+   its own. Read the same series by hand:
+
+```bash
+curl -s http://127.0.0.1:9100/metrics | grep '^codegraph_'
+```
+
+| Variable                                   | Default                                     | Effect                                                     |
+| ------------------------------------------ | ------------------------------------------- | ---------------------------------------------------------- |
+| `agent_tools_codegraph_telemetry_enabled`  | `true`                                      | Installs the sampler and rules; `false` stops the timer    |
+| `agent_tools_codegraph_telemetry_interval` | `1min`                                      | Time between samples, in whole `s`, `min` or `h`           |
+| `node_exporter_enabled`                    | `true`                                      | Installs and runs the loopback exporter                    |
+| `node_exporter_version`                    | `1.13.1`                                    | Pinned release; change it with its checksums               |
+| `node_exporter_listen_port`                | `9100`                                      | Loopback port, 1 to 65535; the address is not configurable |
+| `node_exporter_textfile_dir`               | `/var/lib/node_exporter/textfile_collector` | Directory the exporter reads; the sampler follows it       |
+
+Disabling the sampler keeps its units, state and last textfile, so the series
+go stale and `CodeGraphTelemetryStale` reports it. Remove
+`/var/lib/node_exporter/textfile_collector/codegraph.prom` to retire them.
+
+##### Metrics and label values
+
+Every label value comes from the closed sets below. No metric carries a path, a
+process ID, a user name or free-form text.
+
+| Metric                                                     | Type    | Label values                                                                                                                         |
+| ---------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `codegraph_engine_active`                                  | gauge   | none; 1 when `ActiveState` is `active`                                                                                               |
+| `codegraph_engine_state`                                   | gauge   | `state`: `active`, `inactive`, `failed`, `activating`, `deactivating`, `reloading`, `maintenance`, `refreshing`                      |
+| `codegraph_engine_systemd_restarts`                        | gauge   | none; systemd's `NRestarts`, which a manual restart resets                                                                           |
+| `codegraph_engine_active_enter_timestamp_seconds`          | gauge   | none; Unix time the unit last became active                                                                                          |
+| `codegraph_engine_state_transitions_total`                 | counter | `transition`: `started`, `stopped`, `failed`, `restart_scheduled`                                                                    |
+| `codegraph_engine_starts_total`                            | counter | none                                                                                                                                 |
+| `codegraph_engine_restarts_total`                          | counter | `reason`: `liveness_check`, `automatic`, `provisioning`, `other`                                                                     |
+| `codegraph_engine_failures_total`                          | counter | `result`: `exit_code`, `signal`, `core_dump`, `timeout`, `watchdog`, `oom_kill`, `resources`, `start_limit_hit`, `protocol`, `other` |
+| `codegraph_engine_liveness_runs_total`                     | counter | `outcome`: `healthy`, `skipped`, `restarted`, `restart_suppressed`, `restart_failed`                                                 |
+| `codegraph_engine_probe_failures_total`                    | counter | `category`: `socket_unavailable`, `initialize_timeout`, `disconnected`, `invalid_response`, `other`                                  |
+| `codegraph_engine_liveness_skips_total`                    | counter | `reason`: `state_unavailable`, `engine_inactive`, `engine_restarted`, `startup_grace`                                                |
+| `codegraph_engine_liveness_last_run_timestamp_seconds`     | gauge   | none; journal time of the latest probe record                                                                                        |
+| `codegraph_engine_liveness_last_healthy_timestamp_seconds` | gauge   | none; absent until the first healthy probe                                                                                           |
+
+*Table: Engine lifecycle metrics.*
+
+The restart reasons say why each start happened:
+
+- `liveness_check`: the liveness check found the engine silent and restarted it.
+- `provisioning`: a role run restarted or started the engine.
+- `automatic`: systemd scheduled the restart itself under `Restart=always`,
+  after the engine exited or crashed. The engine's idle exit counts here too.
+- `other`: no cause was announced in the preceding 120 seconds. This includes
+  host boot and an operator's `systemctl restart`.
+
+Each start has exactly one reason, so the four counters sum to
+`codegraph_engine_starts_total`. Intentional restarts are `liveness_check` plus
+`provisioning`.
+
+##### Counters, gaps and staleness
+
+Counters live in `/var/lib/codegraph-telemetry/state.json`, so they keep rising
+across sampler runs and reboots. If that file is damaged the counters restart
+from zero, which Prometheus treats as a counter reset, and the run reports
+`codegraph_telemetry_state_reset 1`. Records that journald vacuumed before the
+sampler read them are not counted.
+
+The sampler reports how far to trust each run:
+
+| Metric                                               | Meaning                                                                    |
+| ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| `codegraph_telemetry_last_run_timestamp_seconds`     | Unix time the run measured; the textfile collector adds no sample time     |
+| `codegraph_telemetry_complete`                       | 1 only when every section was measured and the journal was read to the end |
+| `codegraph_telemetry_section_available{section}`     | 1 when `systemd` or `journal` was measured in this run                     |
+| `codegraph_telemetry_journal_backlog`                | 1 when the run stopped at its bound with entries unread                    |
+| `codegraph_telemetry_state_reset`                    | 1 when the counters restarted because the state was damaged                |
+| `codegraph_telemetry_records_rejected_total{reason}` | Entries not counted: `invalid` (off-schema) or `untrusted` (wrong sender)  |
+| `codegraph_telemetry_run_duration_seconds`           | How long the run took                                                      |
+
+*Table: Sampler health metrics.*
+
+A gauge that could not be measured is absent from the file, never zero: if
+`systemctl show` fails, `codegraph_engine_active` and its siblings disappear and
+`codegraph_telemetry_section_available{section="systemd"}` is 0. A counter
+stays present with its last total. `node_exporter` also publishes
+`node_textfile_mtime_seconds` (whose `file` label is the textfile's full path)
+and `node_textfile_scrape_error`, which show whether the file was written and
+parsed.
+
+##### Journal records
+
+The sampler's inputs are ordinary journal entries, so you can read them without
+it:
+
+```bash
+journalctl CODEGRAPH_SCHEMA=1 --since today -o verbose
+```
+
+Telemetry fields all start with `CODEGRAPH_` and hold only the fixed tokens,
+counters and durations above. The diagnostic text that may name a path, such as
+the liveness check's `outcome=...` line or an Ansible task's output, is a
+separate message and no metric is derived from it. A record is believed only
+when journald says it came from the right sender: the liveness unit as root for
+liveness records, root for provisioning records, and PID 1 for systemd's own
+job records. Anything else is counted as `untrusted` and ignored.
+
+##### Detection queries
+
+Run these in Prometheus once one is deployed, or compute them from the `curl`
+output above.
+
+| Question                                     | Query                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------- |
+| Is the engine up?                            | `codegraph_engine_active`                                                 |
+| How many restarts, and why, in the last day? | `sum by (reason) (increase(codegraph_engine_restarts_total[1d]))`         |
+| Has the liveness check had to step in?       | `increase(codegraph_engine_liveness_runs_total{outcome="restarted"}[1d])` |
+| Which probe failure is most common?          | `sum by (category) (increase(codegraph_engine_probe_failures_total[7d]))` |
+| How long since the last healthy probe?       | `time() - codegraph_engine_liveness_last_healthy_timestamp_seconds`       |
+| Is the telemetry itself current?             | `time() - codegraph_telemetry_last_run_timestamp_seconds`                 |
+
+*Table: Lifecycle detection queries.*
+
+##### Alerts
+
+`codegraph.rules.yml` defines these alerts. Each has a `severity` label and a
+`runbook` annotation that points at the matching heading below. The rules are
+checked by `make rules-check`, which runs `promtool check rules` and
+`promtool test rules` from a pinned release.
+
+| Alert                                 | Severity | Fires when                                                                       |
+| ------------------------------------- | -------- | -------------------------------------------------------------------------------- |
+| `CodeGraphEngineDown`                 | critical | The unit has not been active for 10 minutes                                      |
+| `CodeGraphEngineRestartNeedsOperator` | critical | The engine was unresponsive and the liveness check did not restart it            |
+| `CodeGraphEngineUnresponsive`         | warning  | The liveness check recorded a failed probe in the last 30 minutes                |
+| `CodeGraphEngineRestartLoop`          | warning  | Three or more automatic restarts in 15 minutes                                   |
+| `CodeGraphEngineFailed`               | warning  | systemd recorded a failure result in the last 15 minutes                         |
+| `CodeGraphTelemetryStale`             | warning  | The sampler has not published for 10 minutes, or never did                       |
+| `CodeGraphTelemetryIncomplete`        | warning  | A section could not be measured, or the journal backlog persists, for 15 minutes |
+
+*Table: Lifecycle alerts.*
+
+###### CodeGraphEngineDown
+
+1. `systemctl status codegraph-engine.service` and
+   `journalctl -u codegraph-engine.service -n 100` show whether an operator
+   stopped it, it failed, or it is looping.
+2. If it was stopped on purpose, start it with
+   `sudo systemctl start codegraph-engine.service`, or silence the alert.
+3. If it failed, read the failure result in
+   `curl -s http://127.0.0.1:9100/metrics | grep failures_total`. `oom_kill`
+   means the cgroup limit killed it; see
+   [CodeGraph daemon memory limits](#codegraph-resident-engine).
+   `start_limit_hit` means five starts in 300 seconds; clear it with
+   `sudo systemctl reset-failed codegraph-engine.service` after fixing the
+   cause, then start it.
+
+###### CodeGraphEngineRestartNeedsOperator
+
+The engine did not answer, and the liveness check could not or may not restart
+it. `journalctl -u codegraph-engine-liveness.service --since today` shows
+`outcome=restart-suppressed` (the hour's restart budget is spent),
+`outcome=restart-failed` or `history=unwritable`. Find out why it keeps
+stalling before restarting by hand, because the budget is spent for a reason:
+check memory with `systemctl status codegraph-engine.service` and the cgroup's
+`memory.events`. Then `sudo systemctl restart codegraph-engine.service`.
+
+###### CodeGraphEngineUnresponsive
+
+The engine was alive but silent and the liveness check acted. The `category`
+label says how: `initialize_timeout` (connected, never answered) points at a
+throttled or overloaded engine; `socket_unavailable` and `disconnected` at a
+crash or restart in progress. One occurrence needs no action. For repeats,
+start from the `category` label and the engine's own journal
+(`journalctl -u codegraph-engine.service --since today`): a socket that is
+missing or closing points at a crash or a restart, not at throttling. Only when
+the engine is up but slow to answer, as with `initialize_timeout`, suspect
+memory throttling and compare the engine's memory against `MemoryHigh`.
+
+###### CodeGraphEngineRestartLoop
+
+systemd restarted the engine three or more times in 15 minutes. The engine
+exits successfully after its idle timeout and `Restart=always` brings it back,
+which is not a loop; a loop means it exits or crashes within seconds of
+starting. Read `journalctl -u codegraph-engine.service -n 200` for the exit
+status. A binary or configuration the role just changed is the usual cause:
+re-run the role, or restore the previous engine version.
+
+###### CodeGraphEngineFailed
+
+Read the `result` label. `oom_kill`, `signal` and `core_dump` mean the process
+was killed or crashed; `exit_code` means it exited non-zero; `start_limit_hit`
+means it was refused further starts. Treat `oom_kill` as a sizing problem and
+the others as a defect to report with the journal excerpt.
+
+###### CodeGraphTelemetryStale
+
+The sampler stopped publishing, so every CodeGraph alert is blind.
+`systemctl status codegraph-telemetry-sampler.timer
+codegraph-telemetry-sampler.service`
+and `journalctl -u codegraph-telemetry-sampler.service -n 50` show why. A
+`[codegraph-telemetry-unpublished]` line means the state or textfile directory
+could not be written: check free space and ownership of
+`/var/lib/codegraph-telemetry` and the textfile directory. A
+`[codegraph-telemetry-unconfirmed]` line is different: the new textfile is in
+place, but syncing its directory failed, so a crash could still bring the old
+file back. Re-running the role reinstalls the units.
+
+###### CodeGraphTelemetryIncomplete
+
+Read `codegraph_telemetry_section_available` to find the section that was not
+measured. `systemd` unavailable means `systemctl show` failed; `journal`
+unavailable means `journalctl` failed or timed out; a persistent
+`codegraph_telemetry_journal_backlog` means more journal entries arrive than
+the sampler's per-run bound, which a flood of forged records can cause.
+`codegraph_telemetry_records_rejected_total` shows whether records are being
+rejected.
+
 ## The mcp CLI
 
 The `mcp` CLI turns MCP servers into terminal commands. It reads its server

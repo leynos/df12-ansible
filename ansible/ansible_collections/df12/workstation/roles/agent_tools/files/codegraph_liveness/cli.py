@@ -40,9 +40,12 @@ from .check import (
 )
 from .exchange import probe_once
 from .systemd import SystemdEngine, journal, outcome_line, run_command
+from .telemetry import announce_restart, record_outcome, system_emitter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from codegraph_telemetry.journal import Emitter
 
 
 class Options(typ.NamedTuple):
@@ -113,8 +116,15 @@ def parse(argv: cabc.Sequence[str]) -> Options:
     )
 
 
-def system_boundaries(options: Options) -> Boundaries:
+def system_boundaries(options: Options, emitter: Emitter | None = None) -> Boundaries:
     """Wire the decision to the host's systemd, socket, clocks and state file.
+
+    Parameters
+    ----------
+    options : Options
+        The parsed command line.
+    emitter : Emitter | None
+        Where the pre-restart telemetry record goes, if anywhere.
 
     Returns
     -------
@@ -122,7 +132,12 @@ def system_boundaries(options: Options) -> Boundaries:
         The production adapters for ``options``.
     """
     return Boundaries(
-        engine=SystemdEngine(options.unit, run_command, time.monotonic),
+        engine=SystemdEngine(
+            options.unit,
+            run_command,
+            time.monotonic,
+            functools.partial(announce_restart, emitter),
+        ),
         clocks=Clocks(time.monotonic, time.time, time.sleep),
         probe=functools.partial(probe_once, options.socket_path, options.workspace),
         history=FileHistory(options.state_path),
@@ -164,6 +179,10 @@ def main(argv: cabc.Sequence[str]) -> int:
         The exit status documented for this module.
     """
     options = parse(argv)
-    outcome = run(options.settings, system_boundaries(options))
+    emitter = system_emitter()
+    outcome = run(options.settings, system_boundaries(options, emitter))
     journal(outcome_line(outcome))
+    record_outcome(emitter, outcome)
+    if emitter is not None:
+        emitter.close()
     return exit_status(outcome)

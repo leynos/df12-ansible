@@ -893,6 +893,11 @@
     - agent_tools_manage_codegraph_daemon | bool
     - not ansible_check_mode
 
+- name: Manage the CodeGraph telemetry sampler
+  # Before the restart below, so the provisioning restart can be announced to
+  # the journal with the installed emit command. Observation only.
+  ansible.builtin.include_tasks: codegraph_telemetry.yml
+
 - name: Check CodeGraph engine runtime state
   # `is-active` exits 0 for an active unit, 3 for a loaded but inactive or failed
   # unit, and 4 when the unit is unknown. Every other status is a probe error --
@@ -910,6 +915,33 @@
     - agent_tools_manage_codegraph_daemon | bool
     - not ansible_check_mode
 
+- name: Record the provisioning-driven CodeGraph engine restart
+  # Announced before the restart, so the sampler attributes the start that
+  # follows to the role rather than to boot or an operator. Best-effort: a
+  # missing emitter or journal never fails provisioning.
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-emit"
+      - --source
+      - provisioning
+      - --event
+      - engine_restart
+      - restart_reason=provisioning
+      - restart_action=restart
+  changed_when: false
+  failed_when: false
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not ansible_check_mode
+    - agent_tools_codegraph_engine_runtime_state.rc == 0
+    - >-
+      agent_tools_codegraph_engine_staged.changed | default(false) or
+      agent_tools_codegraph_engine_unit_write.changed | default(false) or
+      agent_tools_codegraph_engine_resources.changed | default(false)
+
 - name: Restart changed CodeGraph engine service
   ansible.builtin.systemd:
     name: "{{ agent_tools_codegraph_engine_unit }}"
@@ -923,6 +955,26 @@
       agent_tools_codegraph_engine_staged.changed | default(false) or
       agent_tools_codegraph_engine_unit_write.changed | default(false) or
       agent_tools_codegraph_engine_resources.changed | default(false)
+
+- name: Record the provisioning-driven CodeGraph engine start
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - "{{ agent_tools_codegraph_telemetry_dir }}/codegraph-telemetry-emit"
+      - --source
+      - provisioning
+      - --event
+      - engine_restart
+      - restart_reason=provisioning
+      - restart_action=start
+  changed_when: false
+  failed_when: false
+  when:
+    - agent_tools_manage_codegraph_daemon | bool
+    - agent_tools_codegraph_telemetry_enabled | bool
+    - not ansible_check_mode
+    - agent_tools_codegraph_engine_runtime_state.rc in [3, 4]
 
 - name: Start stopped CodeGraph engine service
   ansible.builtin.systemd:

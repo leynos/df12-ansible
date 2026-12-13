@@ -67,11 +67,14 @@ def _assert_parser_runs_last(play: dict[str, object]) -> None:
     assert tasks[-1]["ansible.builtin.import_tasks"] == "quota_parser.yml", (
         "The destructive parser must run after live-unit checks"
     )
-    assert tasks[-5]["ansible.builtin.import_tasks"] == "verify_failure_sequence.yml", (
+    assert tasks[-6]["ansible.builtin.import_tasks"] == "verify_failure_sequence.yml", (
         "Recovery and process ownership must be verified before the parser probe"
     )
-    assert tasks[-4]["ansible.builtin.import_tasks"] == "liveness.yml", (
+    assert tasks[-5]["ansible.builtin.import_tasks"] == "liveness.yml", (
         "The liveness restart follows the failure sequence and precedes hand-off"
+    )
+    assert tasks[-4]["ansible.builtin.import_tasks"] == "telemetry.yml", (
+        "The telemetry check reads the liveness restart and precedes hand-off"
     )
     assert tasks[-3]["ansible.builtin.import_tasks"] == "oom_recovery.yml", (
         "The OOM restart follows every live-engine check and precedes hand-off"

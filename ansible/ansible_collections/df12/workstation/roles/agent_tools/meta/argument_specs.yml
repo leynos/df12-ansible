@@ -485,6 +485,17 @@ argument_specs:
         type: raw
         default: 3600
         description: Length of the restart budget window, in seconds.
+      agent_tools_codegraph_telemetry_enabled:
+        type: bool
+        default: true
+        description:
+          - Installs and starts the CodeGraph telemetry sampler timer and its
+            alert rules. When false the timer is stopped and disabled. The
+            hand-off branch disables it too.
+      agent_tools_codegraph_telemetry_interval:
+        type: str
+        default: 1min
+        description: Sampler timer interval in whole `s`, `min` or `h`.
       agent_tools_codegraph_daemon_exclude_dirs:
         # Typed `raw` so the entry point's own gate reports a malformed value
         # with `[codegraph-daemon-invalid-exclude-dirs]` instead of a generic

@@ -112,12 +112,21 @@ class SystemdEngine:
     """The engine's system unit, read and restarted through ``systemctl``."""
 
     def __init__(
-        self, unit: str, runner: Runner, monotonic: cabc.Callable[[], float]
+        self,
+        unit: str,
+        runner: Runner,
+        monotonic: cabc.Callable[[], float],
+        announce_restart: cabc.Callable[[], None] = lambda: None,
     ) -> None:
-        """Watch ``unit``, measuring uptime on the ``CLOCK_MONOTONIC`` reader."""
+        """Watch ``unit``, measuring uptime on the ``CLOCK_MONOTONIC`` reader.
+
+        ``announce_restart`` runs just before a restart is issued, so the
+        journal holds the cause before systemd's own record of the restart.
+        """
         self.unit = unit
         self._runner = runner
         self._monotonic = monotonic
+        self._announce_restart = announce_restart
 
     def state(self) -> EngineState | None:
         """Return the unit's state, or ``None`` if systemd cannot say.
@@ -158,6 +167,7 @@ class SystemdEngine:
         bool
             Whether ``systemctl try-restart`` completed successfully.
         """
+        self._announce_restart()
         completed = self._run([
             "timeout",
             str(RESTART_TIMEOUT_SECONDS),

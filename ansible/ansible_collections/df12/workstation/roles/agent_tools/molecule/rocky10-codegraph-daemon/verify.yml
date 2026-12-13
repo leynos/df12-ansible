@@ -127,6 +127,11 @@
     - name: Verify the liveness check restarts only an unresponsive engine
       ansible.builtin.import_tasks: liveness.yml
 
+    # Reads the restart and probe records the liveness phase just produced, so
+    # it follows that phase and precedes the hand-off that retires the timers.
+    - name: Verify the CodeGraph telemetry reaches node_exporter on loopback
+      ansible.builtin.import_tasks: telemetry.yml
+
     # The OOM proof restarts the engine under its own fixture ceiling, so it
     # follows every other live-engine check and restores the managed policy
     # before the hand-off below.
