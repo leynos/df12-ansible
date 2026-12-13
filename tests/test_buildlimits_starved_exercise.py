@@ -34,8 +34,13 @@ RESTORE_TASK = "Converge with the default starvation recovery policy"
 EXERCISE_TASK = "Detach cached work and let the starvation trigger recover admission"
 RELEASE_TASK = "Require the automatic recovery to have released the retained work"
 CAPACITY_TASK = "Require the pool to be at capacity after the automatic recovery"
-# The fixture drivers the automatic exercise installs and imports.
-DRIVERS = ("cached_starved.py", "cached_wait.py")
+# The attributed release runs under the same policy, after the stop path.
+ATTRIBUTED_TASK = "Kill waiting cached builds and let attribution return their tokens"
+ATTRIBUTED_RELEASE_TASK = (
+    "Require attribution to have returned the killed builds' tokens"
+)
+# The fixture drivers the automatic exercises install and import.
+DRIVERS = ("cached_starved.py", "cached_attributed.py", "cached_wait.py")
 SIBLING_IMPORT = re.compile(r"^from (\w+) import")
 
 
@@ -131,3 +136,29 @@ def test_the_automatic_exercise_requires_independent_stop_evidence() -> None:
     rendered = " ".join(str(condition) for condition in conditions)
     assert ".barrier_seen" in rendered, "the barrier proves the stop was requested"
     assert ".cache_restarted" in rendered, "a new cache process proves the restart"
+
+
+def test_the_attributed_release_follows_the_settled_stop_path() -> None:
+    """Attribution is measured under ``starved``, after the stop path settles.
+
+    Work killed before its compiler spawned leaves nothing visible, so the
+    pinned package returns its tokens by attribution, without a transaction.
+    The exercise must start from the settled pool the stop path leaves, or its
+    release could be the tail of that recovery, and it must not run the
+    operator's command that would release the tokens some other way.
+    """
+    tasks = play_tasks(SCENARIO / "verify.yml")
+    names = [task["name"] for task in tasks]
+    assert (
+        names.index(RESTORE_TASK)
+        < names.index(CAPACITY_TASK)
+        < names.index(ATTRIBUTED_TASK)
+        < names.index(ATTRIBUTED_RELEASE_TASK)
+    ), "the attributed release runs after the stop path has settled"
+    exercise = find_yaml_task(tasks, ATTRIBUTED_TASK)
+    command = task_module(exercise, "ansible.builtin.command")
+    argv = " ".join(str(part) for part in typ.cast("list[object]", command["argv"]))
+    assert "cached_attributed.py" in argv, "the attributed release has its own driver"
+    assert "build-limits-recover" not in argv, (
+        "the attributed release must not run the operator's command"
+    )

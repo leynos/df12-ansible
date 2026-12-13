@@ -1,0 +1,5 @@
+---
+# The shared verify asserts one package from gh-cli with the GitHub signature,
+# so it fails if the local-RPM gh was left in place.
+- name: Verify the local-RPM gh was reinstalled from the upstream repository
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/verify.yml

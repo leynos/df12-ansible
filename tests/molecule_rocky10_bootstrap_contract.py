@@ -354,19 +354,47 @@ def module_args(task: dict[str, object], module: str) -> dict[str, object]:
     return typ.cast("dict[str, object]", args)
 
 
+REWRITE_MODULE = "df12.agent_configs.molecule_rocky_repo_rewrite"
+
+
+def rewrite_task() -> dict[str, object]:
+    """Return the shared bootstrap's single repository-rewrite task.
+
+    Returns
+    -------
+    dict[str, object]
+        The task that calls the batched rewrite module.
+
+    Raises
+    ------
+    ValueError
+        Raised when the shared task file does not hold exactly one such task.
+    """
+    tasks = [task for task in load_shared_tasks() if REWRITE_MODULE in task]
+    if len(tasks) != 1:
+        message = f"{SHARED_TASKS_FILE} must call {REWRITE_MODULE} exactly once"
+        raise ValueError(message)
+    return tasks[0]
+
+
 def bootstrap_replacements() -> list[tuple[str, str]]:
     """Return the shared bootstrap's ``(regexp, replace)`` pairs.
 
     Returns
     -------
     list[tuple[str, str]]
-        Every replacement the shared task file applies.
+        Every substitution the shared task file applies, in order.
+
+    Raises
+    ------
+    TypeError
+        Raised when the task does not pass a list of substitutions.
     """
+    substitutions = module_args(rewrite_task(), REWRITE_MODULE).get("substitutions")
+    if not isinstance(substitutions, list):
+        message = f"{SHARED_TASKS_FILE} must pass a list of substitutions"
+        raise TypeError(message)
     return [
-        (
-            str(module_args(task, "ansible.builtin.replace").get("regexp")),
-            str(module_args(task, "ansible.builtin.replace").get("replace")),
-        )
-        for task in load_shared_tasks()
-        if "ansible.builtin.replace" in task
+        (str(item["regexp"]), str(item["replace"]))
+        for item in typ.cast("list[dict[str, object]]", substitutions)
     ]

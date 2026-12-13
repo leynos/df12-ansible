@@ -1,0 +1,41 @@
+---
+# After verify, put the host in the state the final `check` must cope with: the
+# key and repository are staged and converged, but gh is back at EPEL's older
+# build. That dry run predicts an install while the read-only rpm queries still
+# see the old package, so the role's post-install assertions must stand aside
+# instead of failing it. `check` runs converge.yml with --check, which is what
+# sets ansible_check_mode.
+- name: Return gh to EPEL's build with the upstream repository staged
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Downgrade gh to the build in the other enabled repositories
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - --assumeyes
+          - --disablerepo=gh-cli
+          - distro-sync
+          - gh
+      register: packages_gh_downgrade
+      changed_when: "'Nothing to do' not in packages_gh_downgrade.stdout"
+
+    - name: Report the installed gh version before the dry run
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{VERSION}"
+          - gh
+      register: packages_gh_staged_version
+      changed_when: false
+
+    - name: Assert the staged package is below the role's minimum
+      ansible.builtin.assert:
+        that:
+          - packages_gh_staged_version.stdout is version('2.105.0', '<')
+        fail_msg: >-
+          gh {{ packages_gh_staged_version.stdout }} meets the minimum, so the
+          dry run below would not predict an install.

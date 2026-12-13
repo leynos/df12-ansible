@@ -1,0 +1,7 @@
+---
+# EPEL stays enabled and nothing seeds its gh, so the opt-out install has a
+# repository to draw from and nothing already installed.
+- name: Prepare a host without gh
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/prepare.yml
+  vars:
+    packages_gh_seed_epel_package: false

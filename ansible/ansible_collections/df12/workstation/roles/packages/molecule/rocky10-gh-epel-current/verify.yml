@@ -1,0 +1,3 @@
+---
+- name: Verify gh was replaced although EPEL's build met the minimum
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/verify.yml

@@ -1,22 +1,18 @@
 ---
 # This support role is exclusively for Molecule fixtures. Production roles
 # must leave repository sources unchanged.
-- name: Find Rocky Linux repository files
-  ansible.builtin.find:
-    paths: /etc/yum.repos.d
-    patterns: rocky*.repo
-  register: molecule_support_rocky_repo_files
-
-- name: Disable Rocky Linux mirrorlists
-  ansible.builtin.replace:
-    path: "{{ item.path }}"
-    regexp: '^mirrorlist='
-    replace: '#mirrorlist='
-  loop: "{{ molecule_support_rocky_repo_files.files }}"
-
-- name: Enable Rocky Linux direct baseurls
-  ansible.builtin.replace:
-    path: "{{ item.path }}"
-    regexp: '^#baseurl='
-    replace: 'baseurl='
-  loop: "{{ molecule_support_rocky_repo_files.files }}"
+#
+# One module run matches the Rocky repository files and applies both
+# substitutions to each, where a find followed by two replace loops cost a
+# remote dispatch per file and substitution in every scenario that runs DNF.
+# The module refuses to run outside a container.
+- name: Use direct Rocky Linux baseurls instead of mirrorlists
+  df12.agent_configs.molecule_rocky_repo_rewrite:
+    directory: /etc/yum.repos.d
+    patterns:
+      - rocky*.repo
+    substitutions:
+      - regexp: '^mirrorlist='
+        replace: '#mirrorlist='
+      - regexp: '^#baseurl='
+        replace: 'baseurl='

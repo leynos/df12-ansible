@@ -1,0 +1,14 @@
+---
+# Applies only the GitHub CLI tasks: the migration under test does not depend
+# on the rest of the package list, which the rocky10 scenario already covers.
+- name: Converge the GitHub CLI migration
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Run the packages role's GitHub CLI tasks
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: github_cli

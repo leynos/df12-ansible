@@ -6,51 +6,52 @@ and goose.
 
 The collection has 41 module entry points:
 
-| Module                      | Purpose                                                  |
-| --------------------------- | -------------------------------------------------------- |
-| `bun_global`                | Manage Bun global packages.                              |
-| `cargo_binstall`            | Install Cargo packages with `cargo-binstall`.            |
-| `claude_code_command`       | Manage Claude Code slash commands.                       |
-| `claude_code_hook`          | Manage Claude Code command hooks.                        |
-| `claude_code_mcp`           | Manage Claude Code MCP server definitions.               |
-| `claude_code_skill`         | Manage individual Claude Code skills from content.       |
-| `claude_code_skill_repos`   | Install Claude Code skill packs from Git repositories.   |
-| `claude_code_subagent`      | Manage Claude Code custom subagents.                     |
-| `coderabbit_cli`            | Install the CodeRabbit CLI.                              |
-| `codex_cli_hook`            | Manage Codex CLI command hooks.                          |
-| `codex_cli_mcp`             | Manage Codex CLI MCP server definitions.                 |
-| `codex_cli_skill`           | Manage individual Codex CLI skills from content.         |
-| `codex_cli_skill_repos`     | Install Codex CLI skill packs from Git repositories.     |
-| `codex_cli_subagent`        | Manage Codex CLI custom subagents.                       |
-| `cursor_cli_mcp`            | Manage Cursor CLI MCP server definitions.                |
-| `cursor_cli_skill`          | Manage individual Cursor CLI skills from content.        |
-| `cursor_cli_skill_repos`    | Install Cursor CLI skill packs from Git repositories.    |
-| `deepseek_tui_hook`         | Manage DeepSeek-TUI lifecycle hooks.                     |
-| `deepseek_tui_mcp`          | Manage DeepSeek-TUI MCP server definitions.              |
-| `deepseek_tui_skill`        | Manage individual DeepSeek-TUI skills from content.      |
-| `deepseek_tui_skill_repos`  | Install DeepSeek-TUI skill packs from Git repositories.  |
-| `factory_droid_droid`       | Manage Factory Droid custom droids.                      |
-| `factory_droid_hook`        | Manage Factory Droid command hooks.                      |
-| `factory_droid_mcp`         | Manage Factory Droid MCP server definitions.             |
-| `factory_droid_model`       | Manage Factory Droid custom models.                      |
-| `factory_droid_skill`       | Manage individual Factory Droid skills from content.     |
-| `factory_droid_skill_repos` | Install Factory Droid skill packs from Git repositories. |
-| `git_attribute_info`        | Report Git attributes for many paths in one call.        |
-| `goose_custom_provider`     | Manage goose custom provider definitions.                |
-| `goose_extension`           | Manage goose extension (MCP server) definitions.         |
-| `goose_hints`               | Manage goose hints files.                                |
-| `goose_plugin`              | Manage goose Open-Plugins plugin directories.            |
-| `goose_recipe`              | Manage goose recipe files.                               |
-| `goose_secret`              | Manage goose secrets in `secrets.yaml`.                  |
-| `goose_skill`               | Manage individual goose skills from content.             |
-| `goose_skill_repos`         | Install goose skill packs from Git repositories.         |
-| `json_file`                 | Manage a value inside a JSON object file.                |
-| `log_operation`             | Emit structured agent-configuration operation logs.      |
-| `mcp_cli_registry`          | Merge managed MCP server entries into a registry.        |
-| `path_stat_info`            | Observe many paths with stat field names, read-only.     |
-| `skill_layout_info`         | Observe skill directories and markers without changes.   |
-| `toml_file`                 | Manage nested values in TOML configuration files.        |
-| `uv_tool`                   | Manage Python command-line tools installed with uv.      |
+| Module                        | Purpose                                                  |
+| ----------------------------- | -------------------------------------------------------- |
+| `bun_global`                  | Manage Bun global packages.                              |
+| `cargo_binstall`              | Install Cargo packages with `cargo-binstall`.            |
+| `claude_code_command`         | Manage Claude Code slash commands.                       |
+| `claude_code_hook`            | Manage Claude Code command hooks.                        |
+| `claude_code_mcp`             | Manage Claude Code MCP server definitions.               |
+| `claude_code_skill`           | Manage individual Claude Code skills from content.       |
+| `claude_code_skill_repos`     | Install Claude Code skill packs from Git repositories.   |
+| `claude_code_subagent`        | Manage Claude Code custom subagents.                     |
+| `coderabbit_cli`              | Install the CodeRabbit CLI.                              |
+| `codex_cli_hook`              | Manage Codex CLI command hooks.                          |
+| `codex_cli_mcp`               | Manage Codex CLI MCP server definitions.                 |
+| `codex_cli_skill`             | Manage individual Codex CLI skills from content.         |
+| `codex_cli_skill_repos`       | Install Codex CLI skill packs from Git repositories.     |
+| `codex_cli_subagent`          | Manage Codex CLI custom subagents.                       |
+| `cursor_cli_mcp`              | Manage Cursor CLI MCP server definitions.                |
+| `cursor_cli_skill`            | Manage individual Cursor CLI skills from content.        |
+| `cursor_cli_skill_repos`      | Install Cursor CLI skill packs from Git repositories.    |
+| `deepseek_tui_hook`           | Manage DeepSeek-TUI lifecycle hooks.                     |
+| `deepseek_tui_mcp`            | Manage DeepSeek-TUI MCP server definitions.              |
+| `deepseek_tui_skill`          | Manage individual DeepSeek-TUI skills from content.      |
+| `deepseek_tui_skill_repos`    | Install DeepSeek-TUI skill packs from Git repositories.  |
+| `factory_droid_droid`         | Manage Factory Droid custom droids.                      |
+| `factory_droid_hook`          | Manage Factory Droid command hooks.                      |
+| `factory_droid_mcp`           | Manage Factory Droid MCP server definitions.             |
+| `factory_droid_model`         | Manage Factory Droid custom models.                      |
+| `factory_droid_skill`         | Manage individual Factory Droid skills from content.     |
+| `factory_droid_skill_repos`   | Install Factory Droid skill packs from Git repositories. |
+| `git_attribute_info`          | Report Git attributes for many paths in one call.        |
+| `goose_custom_provider`       | Manage goose custom provider definitions.                |
+| `goose_extension`             | Manage goose extension (MCP server) definitions.         |
+| `goose_hints`                 | Manage goose hints files.                                |
+| `goose_plugin`                | Manage goose Open-Plugins plugin directories.            |
+| `goose_recipe`                | Manage goose recipe files.                               |
+| `goose_secret`                | Manage goose secrets in `secrets.yaml`.                  |
+| `goose_skill`                 | Manage individual goose skills from content.             |
+| `goose_skill_repos`           | Install goose skill packs from Git repositories.         |
+| `json_file`                   | Manage a value inside a JSON object file.                |
+| `log_operation`               | Emit structured agent-configuration operation logs.      |
+| `mcp_cli_registry`            | Merge managed MCP server entries into a registry.        |
+| `molecule_rocky_repo_rewrite` | Rewrite Rocky repository files in a Molecule container.  |
+| `path_stat_info`              | Observe many paths with stat field names, read-only.     |
+| `skill_layout_info`           | Observe skill directories and markers without changes.   |
+| `toml_file`                   | Manage nested values in TOML configuration files.        |
+| `uv_tool`                     | Manage Python command-line tools installed with uv.      |
 
 The `coderabbit_cli` module installs the CodeRabbit CLI from its release
 archive. It resolves `home_dir` and `install_dir` shorthand, supports an exact

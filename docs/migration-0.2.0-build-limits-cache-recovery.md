@@ -1,28 +1,40 @@
 # Migrating to 0.2.0: build-limits cache recovery
 
+> **Superseded in part.** Attributed drain release changes when the `starved`
+> policy acts: the supervisor now returns a cancelled cached group's token
+> without stopping the cache, and `starved` now also opens a transaction for a
+> retained drain that has held a token for 300 seconds without a break while a
+> request waits. The zero-root trigger described below still applies when no
+> cached group is moving. Statements below that every retained drain needs
+> recovery describe the release before attribution. Attribution may now return
+> a token without a transaction, under either policy. See the
+> [attributed release decision](rfc-concurrent-build-limits.md#2026-12-02-return-cached-group-drain-tokens-by-attribution).
+
 ## What changed
 
 An interrupted cached compilation can leave accepted work inside the managed
-sccache server after its compiler scope has emptied. Admission holds the token
-until the drain probe verifies the service stopped and empty, so that server
-starves every other build until something releases it. This release adds the
-intervention that does so, and the configuration that decides when it runs
-unattended.
+sccache server after its compiler scope has emptied. Before attribution,
+admission held the token until the drain probe verified the service stopped and
+empty, so that server starved every other build until something released it.
+This release adds the intervention that does so, and the configuration that
+decides when it runs unattended.
 
 `build-limits-recover` asks the running supervisor to stop the managed cache
 under a restart barrier, wait for the accounting, and then clear the barrier
 and start the cache again. It never releases a token itself: the existing drain
-probe remains the only authority that does, and it still demands the verified
-stopped-and-empty snapshot. Elapsed time, idle CPU and a missing compiler
-process are not proof of completion.
+probe remains the only authority that does. It releases by attribution against
+the live server's work, or, after a transaction, on the verified
+stopped-and-empty snapshot the transaction asked for. Elapsed time, idle CPU
+and a missing compiler process are not proof of completion.
 
 Two supervisor configuration keys are added to
 `~/.config/buildlimits/supervisor.toml`:
 
 - `cache_recovery` chooses the policy. `starved` (the default) also opens a
   transaction without an operator, and only when a waiting request is blocked
-  by live cache work whose diagnostic recorded zero visible compiler roots;
-  `manual` opens one only on `build-limits-recover`.
+  by live cache work whose diagnostic recorded zero visible compiler roots (or,
+  since attribution, by a stale drain: see the notice above); `manual` opens
+  one only on `build-limits-recover`.
 - `recovery_marker` sets the restart barrier path. It defaults to
   `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`.
 
@@ -68,10 +80,11 @@ in the unit file: an un-updated unit would start the cache during a recovery.
 ### Choose the recovery policy
 
 The role default is `starved`. Set `admission_cache_recovery: manual` to keep
-the previous fail-closed behaviour and require an operator to run
-`build-limits-recover` for every retained drain. The two policies differ only
-in who opens a transaction; both stop, account and restart the cache the same
-way, and neither releases a token on its own.
+the previous fail-closed behaviour for recovery transactions: only an operator
+running `build-limits-recover` opens one. Attribution still applies under
+`manual` and can return a token without any command. The two policies differ
+only in who opens a transaction; both stop, account and restart the cache the
+same way, and a transaction never releases a token itself.
 
 If `recovery_marker` is overridden in `supervisor.toml`, the unit's
 `ConditionPathExists=!` path must be changed to match. The unit names the
@@ -119,20 +132,21 @@ build-limits-status --json | jq '{held, drain_fault, drain_fault_kind, caching}'
 
 Success is `drain_fault: null` with `drain_fault_kind: null`. If
 `drain_fault_kind` is still `live_work`, the cache did not reach the
-stopped-and-empty snapshot and the tokens remain held. A waiting request can
-take a released token immediately, so `held` may settle above zero after a
-successful recovery; that is the queue moving again.
+stopped-and-empty snapshot and the tokens remain held; attribution may still
+return them later. A waiting request can take a released token immediately, so
+`held` may settle above zero after a successful recovery; that is the queue
+moving again.
 
 ### Know what recovery does not bound
 
 The transaction bounds its individual calls and delays its retries; it is not a
 deadline. A stop the manager keeps refusing is retried for as long as the fault
 persists, and the accounting phase waits as long as the drain probe needs,
-because only that probe's verified stopped-and-empty state may release a token.
-What does end is the restart: after eight consecutive failed attempts, the
-transaction goes idle with its tokens already released and reports the last
-fault, so a `--wait` exits 1. Which of two states it leaves depends on where
-the failure fell, and the difference matters to the operator:
+because after a transaction only that probe's verified stopped-and-empty state
+may release a token. What does end is the restart: after eight consecutive
+failed attempts, the transaction goes idle with its tokens already released and
+reports the last fault, so a `--wait` exits 1. Which of two states it leaves
+depends on where the failure fell, and the difference matters to the operator:
 
 - If the barrier could not be **removed**, it is still in place. The unit's own
   `ConditionPathExists=!` keeps the cache down, and the operator's task is to

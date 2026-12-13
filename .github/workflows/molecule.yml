@@ -29,8 +29,72 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides which scenarios the gate runs. A pull request is compared with the
+  # merge base it shares with its base branch, never with its previous push, so
+  # a documentation push after a role change still selects that role's
+  # scenarios and cancelling the older run loses nothing. Every other event
+  # runs the whole suite. This job always runs and always succeeds, so the pull
+  # request shows why a gate was or was not needed. See docs/developers-guide.md,
+  # "Molecule scenario selection".
+  select:
+    name: Molecule scenario selection
+    # Placed like the other public lanes, so a repository that sets
+    # `CI_RUNNER_LABEL` runs every job on its own runner.
+    runs-on: >-
+      ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER_LABEL)
+      || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      scenarios: ${{ steps.select.outputs.scenarios }}
+      count: ${{ steps.select.outputs.count }}
+      mode: ${{ steps.select.outputs.mode }}
+      reason: ${{ steps.select.outputs.reason }}
+      makeflags: ${{ steps.select.outputs.makeflags }}
+    steps:
+      - name: Check out repository with its history
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+
+      - name: Select the scenarios this change can affect
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          uv run --no-project --python 3.12 --with "pyyaml==6.0.3"
+          python scripts/molecule_scenario_selector.py
+          --event "${EVENT_NAME}"
+          --base-sha "${BASE_SHA}"
+          --head-sha "${HEAD_SHA}"
+          --github-output "${GITHUB_OUTPUT}"
+
+      - name: Report the selection
+        env:
+          MODE: ${{ steps.select.outputs.mode }}
+          COUNT: ${{ steps.select.outputs.count }}
+          REASON: ${{ steps.select.outputs.reason }}
+          SCENARIOS: ${{ steps.select.outputs.scenarios }}
+        run: |
+          {
+            printf '### Molecule scenario selection\n\n'
+            printf -- '- mode: %s\n- scenarios: %s\n- reason: %s\n' \
+              "${MODE}" "${COUNT}" "${REASON}"
+            if [ "${MODE}" = subset ]; then
+              printf '\n'
+              printf -- '- `%s`\n' ${SCENARIOS}
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   rocky10-podman:
     name: Rocky 10 Podman scenarios
+    needs: select
+    if: needs.select.outputs.mode == 'all' || needs.select.outputs.count != '0'
     # The placement is the same as `lint-test`: the repository variable
     # `CI_RUNNER_LABEL` when set and not a fork's pull request, else the hosted
     # label. The step that records the runner class mirrors this choice, so the
@@ -296,6 +360,10 @@ jobs:
           # policy rather than deriving the bound from the processor count.
           # A sizing dispatch can override it for another measurement.
           MOLECULE_JOBS: ${{ inputs.molecule_jobs || '4' }}
+          # A subset narrows the scenario list as a command-line assignment
+          # Make reads from MAKEFLAGS; empty leaves the Makefile's full list,
+          # so the gate command itself is the same `make test-podman` either way.
+          MAKEFLAGS: ${{ needs.select.outputs.makeflags }}
         run: make test-podman
 
       # The closing stamp, in a step of its own for the same reason as the

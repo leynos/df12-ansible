@@ -36,13 +36,15 @@ with its own runtime AST; pinning that runtime prevents phantom findings on
 newer Python syntax. The `scripts` test lane and the duplication gate and its
 test lane also run under CPython 3.14 because the gate uses APIs added in
 Python 3.13. [ADR 0018](adrs/adr-0018-python-linting-architecture.md) records
-the lint architecture. `DF12_PYTHON_LINTS_REF` pins the v0.3.0 commit
-`4cf41736cce2f7ba2778882a5c629c044568a0e5` immutably: a commit hash cannot move
-under the gate the way the release tag could. The variable is overridable
-(`?=`), so a reviewed bump does not require editing the `Makefile` in place.
-That immutable `df12-python-lints` revision also provides `ambrleaks`, which
-scans every tracked Syrupy `.ambr` snapshot for unredacted identifiers, URLs,
-addresses, and paths.
+the lint architecture. `DF12_PYTHON_LINTS_REF` pins the commit
+`390ab091270cc3f70ac013deee8ed16f5180d802` immutably: a commit hash cannot move
+under the gate the way a release tag could. That commit stops `--jobs` from
+repeating each message once per worker, and no release tag carries it yet, so
+both Pylint passes run with `-j 0`. The variable is overridable (`?=`), so a
+reviewed bump does not require editing the `Makefile` in place. That immutable
+`df12-python-lints` revision also provides `ambrleaks`, which scans every
+tracked Syrupy `.ambr` snapshot for unredacted identifiers, URLs, addresses,
+and paths.
 
 Ruff preview rules are enabled repository-wide. Its `D` rules use NumPy
 docstrings, while `DOC` checks multi-line API contracts and `ASYNC` checks
@@ -301,6 +303,10 @@ test that expects `make` to stop at a failure then sees it continue.
 `tests/site/test_export_rehearsal_recipe.py` holds the recipe to these three
 properties.
 
+Setting `EXPORT_REHEARSAL_GATES` to an empty value runs the export, the commit
+and the scan without any gate. The private workflow does this, because the
+public repository runs the gates. The default gate list is unchanged.
+
 The tool refuses, and writes nothing, when any tracked path is unclassified or
 claimed by two lists, when `site/split-pending.txt` is not empty
 (`INV-PENDING-EMPTY`), when the target is not empty or lies inside this
@@ -313,8 +319,9 @@ which says the target holds the manifest's paths and nothing else.
 No gap remains between the private tree and the export: the bundled sysdoctor
 files that once made the rehearsal's dead-code gate and tests fail are gone
 (ExecPlan EP-M6b), and `tests/test_public_makefile_standalone.py` holds every
-configured scan root to exist in the exported tree. The `site-lint` workflow
-runs the rehearsal on a hosted runner.
+configured scan root to exist in the exported tree. The private `site-lint`
+workflow runs the export and its scan on a hosted runner, with the gate list
+empty; the full rehearsal stays a local command.
 
 ## The df12.workstation collection
 
@@ -634,10 +641,13 @@ The Weave source-aware install guard is a high-value decision boundary: a
 verbosity-gated debug task reports, per crate, whether the role will keep the
 matching tagged Git source or install it. It deliberately does not print the
 complete `cargo install --list` result. By contrast, the Rocky 10 repository
-bootstrap is a test-only fixture whose find, mirrorlist disablement, and direct
-baseurl enablement tasks already expose their per-item outcomes. It therefore
-needs no additional debug output; the registered file list, task results, and
-play recap are sufficient.
+bootstrap is a test-only fixture, one call to
+`df12.agent_configs.molecule_rocky_repo_rewrite`, which matches the Rocky
+repository files and applies the mirrorlist and baseurl substitutions to each.
+Its result lists every file with its per-substitution match counts, so it needs
+no additional debug output. The module edits system repository sources, so it
+fails outside a container, and a scenario calls it only through the
+`molecule_support` role.
 
 ## External Artefact Downloads
 
@@ -3526,6 +3536,19 @@ The role makes one remote module call where it used to loop, because each loop
 item costs a remote dispatch on every converge. The interfaces, in the order
 the role uses them:
 
+- `df12.agent_configs.molecule_rocky_repo_rewrite` is for Molecule
+  fixtures only and fails unless one of `container_markers` exists. It takes
+  `directory`, `patterns` (file-name globs, `rocky*.repo` by default),
+  `substitutions` (entries with `regexp` and `replace`, applied in order, with
+  `ansible.builtin.replace` group references) and `container_markers`. Every
+  regexp compiles before any file is read, so a bad one changes nothing. A file
+  is written atomically, keeping its mode and owner, only when its text
+  changes, and check mode writes nothing. Files are read and written without
+  newline translation, so a `\r` before a line end reaches the regexp. The
+  result lists `files` in name order, each with `path`, `changed` and
+  `replacements`, the match count of each substitution across the whole file
+  (every section counts). A read, decode or write error fails the run with the
+  files already completed in `files`.
 - `df12.packaging.uv_tool` accepts `tools` (entries with the per-tool options)
   or `names` (bare names) instead of `name`. It decides from one `uv tool list`
   snapshot taken before the first tool (each tool owns its own inventory entry,
@@ -3735,11 +3758,13 @@ a small script that creates a temporary file under `umask 077` with shell
 noclobber (`set -C`), prints the mode it was given and the chosen path, then
 deletes the file. Numbered names let a stale probe left by an interrupted run
 be skipped rather than reopened, and keep concurrent role runs off each other's
-probe. A failed create is treated as a collision only when the candidate name
-then exists; any other failure is reported as what it is, and an exhausted
-range names the files to remove. A mode it cannot read (for example when `stat`
-fails) is refused rather than reported as empty, because Jinja would convert an
-empty value to zero and the gate would accept it.
+probe. A failed create on a name that exists advances to the next numbered
+name. A failed create on a name that no longer exists, because a peer's probe
+vanished between the create and the check, is retried on the same name up to
+100 times before it counts as a failure. Any other failure is reported as what
+it is, and an exhausted range names the files to remove. A mode it cannot read
+(for example when `stat` fails) is refused rather than reported as empty,
+because Jinja would convert an empty value to zero and the gate would accept it.
 
 The clear step runs `setfacl --remove-default` only when the first probe
 reported a permissive mode, and reports changed only when `setfacl` actually
@@ -3966,8 +3991,16 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`795c0aba4762976dbe08a997a41fb8b0200817f2` from upstream `main`, the revision
-that exposes the retention keys and `build-limits-outcome-archive`.
+`91ee6c99d0769aef1dd38c237bd007c1e9c2f676` from upstream `main`. It still
+exposes the retention keys and `build-limits-outcome-archive`, and it also
+classifies Cargo's target-information probe as a toolchain query when it
+carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
+`-C linker`, `-Z threads`, `--cfg`, `--verbose` and `--diagnostic-width`). Such
+probes no longer queue behind compiles; any other argument still needs
+admission. Its only runtime dependency is `opentelemetry-sdk`, which uv
+resolves when the role installs the tool. The `filelock` 4.3.3 advisory bump in
+the package's lockfile reaches only its development tooling, through
+`pip-audit`.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
@@ -4437,6 +4470,23 @@ protocol it drives. `_child_script(release, nice)` and
 `_has_full_queue(queued)` stay local to `nofile_smoke.py`; they are not shared
 fixture or production APIs.
 
+Three fixtures exercise cached work that outlives its build, in the shapes the
+supervisor treats differently since buildlimits ADR 012. Under the
+operator-driven `manual` policy, `cached_wait.py` kills builds whose blocking
+compilers the fake cache has already spawned; their visible compiler roots keep
+every token retained, a later build queues, and only `build-limits-recover`
+releases the pool. Under the default `starved` policy, `cached_starved.py`
+holds visible roots past the package's visible-root grace and requires the
+automatic stop path. `cached_attributed.py` then kills builds whose work still
+waits on a jobserver FIFO before any compiler spawns; with nothing visible,
+attribution must return the tokens with no recovery phase, no new recovery
+attempt and the same cache `MainPID`, and the next build must be admitted at
+once. All three share `cached_build.py` and read the supervisor through
+`cached_wait_status.py`. `await_detached` accepts only a reading that already
+shows visible roots and returns that reading, because both visible-root
+exercises assert on it. `tests/test_buildlimits_starved_exercise.py` pins the
+install list and the order and policy the automatic exercises run under.
+
 The existing launcher preserves the caller's soft limit and caps its hard limit
 at the supervisor's hard limit; a caller soft limit above that ceiling is
 refused. Choose an override that accommodates the compilers' needs. These
@@ -4717,6 +4767,98 @@ or focus on it by running `molecule test -s rocky10` in
 `ansible/ansible_collections/df12/workstation/roles/rust_crates`. Export a
 unique `MOLECULE_INSTANCE_SUFFIX` for direct runs so concurrent scenarios do
 not collide on container names.
+
+## packages Role: GitHub CLI
+
+`ansible/ansible_collections/df12/workstation/roles/packages/tasks/github_cli.yml`
+installs `gh` from GitHub's `gh-cli` RPM repository, and `tasks/main.yml`
+imports it after the general package list, which no longer names `gh`. The
+variables are role-prefixed (`packages_*`), declared in `defaults/main.yml`,
+and described by `meta/argument_specs.yml` for both the `main` and `github_cli`
+entry points. The role reads no `owner_user` or `dev_env_*` variable and names
+no host, so it can move between repositories unchanged. Operators migrating
+existing hosts follow the
+[migration guide](migration-issue-502-github-cli-upstream.md).
+
+Design decisions:
+
+- **Key verification.** The key file holds two key blocks, but `rpm_key` parses
+  only the first. The role therefore downloads the file with `get_url`, pinning
+  its published SHA-256 (which covers both blocks), imports it with `rpm_key`
+  checking the first fingerprint, imports with `rpm --import` any published key
+  still missing from the RPM keyring (so a partial keyring converges), and
+  asserts that both documented fingerprints appear in the RPM keyring. The
+  repository's `gpgkey` is the verified local file, so a later change at the
+  vendor URL cannot alter what dnf trusts. A regular expression in a `that`
+  expression needs different backslash escaping from one in a template, so the
+  key ids and key versions are derived once in a `set_fact`.
+- **Source selection.** The `gh >= minimum` transaction runs with
+  `disablerepo: epel*` and `enablerepo: gh-cli`. This avoids a persistent
+  `excludepkgs=gh` in `epel.repo`, which belongs to `epel-release` and would
+  silently change later `dnf` runs on the host. `enablerepo` enables `gh-cli`
+  without disabling other repositories, so BaseOS stays available for
+  dependencies.
+- **Provenance.** `present` with a version comparison upgrades an older
+  installed `gh` but leaves one that already meets the minimum, wherever it
+  came from. The role therefore reads the installed package's RSA header
+  signature, which names the signing key. A package not signed by a pinned
+  GitHub key is replaced by one `dnf distro-sync gh` with `epel*` disabled and
+  `gh-cli` enabled, which also downgrades when the other source is newer. The
+  signature alone cannot see a GitHub-signed build installed from a local RPM
+  or another repository, so the role also reads the recorded origin with
+  `dnf repoquery --installed --queryformat '%{from_repo}' gh` (as root, from
+  the dnf history database). A GitHub-signed `gh` whose origin is not `gh-cli`
+  (a local file records `@commandline`) is reinstalled with `dnf reinstall gh`,
+  because distro-sync does nothing for an identical build; the run fails if
+  `gh-cli` lacks that exact build. The final assertion requires one package,
+  the minimum version, a pinned signing key and the `gh-cli` origin.
+- **Opt-out.** `packages_gh_manage_upstream: false` skips the key, repository,
+  provenance and version tasks and installs `gh` from the enabled repositories.
+  As for the general list, the dry run waits when `packages_crb_repository` or
+  `packages_epel_release` only predicts a change.
+- **Check mode.** When a dry run would still create the key or repository, the
+  later install and observation tasks are skipped
+  (`packages_gh_is_observable`), because they cannot see the state the real run
+  will create. The post-install assertions (version, provenance and keyring)
+  also wait when a dry run predicts a key import, a missing key, a package
+  change or a replacement, because the read-only `rpm` queries still see the
+  unchanged host; a dry run on a converged host and every real run still
+  validate. The migration scenario's final `side_effect` then `check` steps
+  stage such a host (key and repository in place, gh back at EPEL's build) and
+  dry-run it.
+
+Six scenarios exercise only these tasks with `tasks_from: github_cli`, so they
+stay fast: `rocky10-gh-clean` (EPEL enabled, no `gh`), `rocky10-gh-migration`
+(EPEL's 2.104.0 `gh` installed first, below the minimum) and
+`rocky10-gh-epel-current` (the same host with the role's minimum lowered to
+2.100.0, so EPEL's `gh` already satisfies the version constraint and only the
+provenance check can replace it). `prepare` also plants a sentinel
+`~/.config/gh/hosts.yml` that must survive and saves a checksum baseline of
+EPEL's repository files. Each runs a dry run before and after convergence, an
+idempotence pass, and one shared verify play asserting one package, `from_repo`
+of `gh-cli`, packager `GitHub`, signature by the second documented key,
+`gh --version` and `gh event listen --help` without credentials, EPEL's files
+matching the baseline, and the sentinel file. After verify, `rocky10-gh-clean`
+also runs a `side_effect` play that requests
+`packages_gh_minimum_version: "99.0.0"`, asserts the role fails with the "EPEL
+is deliberately not used as a fallback" message, and checks the installed `gh`
+is byte-for-byte the package it was before. Three more cover single behaviours:
+`rocky10-gh-local-origin` stages the same GitHub-signed build from a local RPM
+(origin `@commandline`) and requires the shared verify to see `gh-cli`;
+`rocky10-gh-partial-keyring` imports only the first published key, and its
+`side_effect` removes the second key from a converged host before a repeat
+converge that no dnf transaction can help; `rocky10-gh-opt-out` converges with
+`packages_gh_manage_upstream: false` and checks that `gh` comes from EPEL with
+no `gh-cli` repository file, key file or imported key. Run them with
+`make molecule-scenario-packages-rocky10-gh-local-origin`,
+`make molecule-scenario-packages-rocky10-gh-partial-keyring`,
+`make molecule-scenario-packages-rocky10-gh-opt-out`,
+`make molecule-scenario-packages-rocky10-gh-clean`,
+`make molecule-scenario-packages-rocky10-gh-migration` and
+`make molecule-scenario-packages-rocky10-gh-epel-current`. The default instance
+suffix can exceed the container hostname limit for these platform names; set a
+short `MOLECULE_INSTANCE_SUFFIX` if `crun` reports
+`sethostname: Invalid argument`.
 
 ## go_packages Role
 
@@ -6332,8 +6474,8 @@ Before its lint recipe, `make lint` runs the `uv`, `lint-uv`, `skylos`, and
 `duplication` prerequisites in that order. The recipe then runs:
 
 1. `ruff check` over `PYTHON_PATHS`;
-2. Pylint on PyPy over `PYLINT_TARGETS`;
-3. `$(DF12_PYLINT) --rcfile=pylintrc-df12.toml` over `PYLINT_TARGETS`;
+2. Pylint on PyPy with `-j 0` over `PYLINT_TARGETS`;
+3. `$(DF12_PYLINT) -j 0 --rcfile=pylintrc-df12.toml` over `PYLINT_TARGETS`;
 4. `$(AMBRLEAKS) .` to scan tracked snapshots for unredacted identifiers;
 5. `$(MAKE) interrogate` to enforce docstring coverage over `INTERROGATE_PATHS`;
 6. `$(MAKE) spelling` to enforce en-GB-oxendict spelling in tracked Markdown.
@@ -6532,11 +6674,11 @@ the named assertion must fail.
 
 Every lane the exported tree carries runs on a GitHub-hosted runner, because a
 public repository has no paid-runner account and its workflows must need no
-secret (ADR 0025 decision D4). The private repository keeps its Ubicloud lane
-for the site's own gate. Ubicloud bills per minute of runner lifetime at a rate
-proportional to the vCPU count, so the smallest shape that carries the work is
-also the cheapest, and a partly serial job costs more on a larger shape rather
-than less.
+secret (ADR 0025 decision D4). The private repository keeps its Ubicloud lanes
+for the site's own gates. Ubicloud bills per minute of runner lifetime at a
+rate proportional to the vCPU count, so the smallest shape that carries the
+work is also the cheapest, and a partly serial job costs more on a larger shape
+rather than less.
 
 | Workflow                 | Job                 | Label                                   | Exported |
 | ------------------------ | ------------------- | --------------------------------------- | -------- |
@@ -6545,6 +6687,7 @@ than less.
 | `delayed-pr-comment.yml` | `delayed-comment`   | callee-owned, `ubuntu-latest`           | yes      |
 | `site-lint.yml`          | `ansible-lint-site` | `ubicloud-standard-2`, forks fall back  | no       |
 | `site-lint.yml`          | `export-rehearsal`  | `ubuntu-latest`                         | no       |
+| `site-lint.yml`          | `site-tests`        | `ubicloud-standard-2`, forks fall back  | no       |
 
 *Table 2: Runner placement by workflow and job.*
 
@@ -6567,17 +6710,17 @@ The rules that follow from the expression are these.
   is set. Those events have no pull-request head repository, so the fork field
   is empty and the guard passes.
 
-The private repository sets `CI_RUNNER_LABEL` in its repository settings under
-Actions variables, to the label of its own runner. The value is deliberately
-not written in this guide or in any other public-bound file: an exported tree
-has no such variable and so runs on the default. The molecule lane's "Verify
-rootless Podman" step records the runner class it took in `CI_RUNNER_CLASS`,
-using the same guard, so a hosted placement is recorded as `github-hosted` and
-the variable's value is recorded only when that runner was taken.
-`scripts/podman_mount_detection.py` keeps the mount-detection decision for the
-measured runner alone, so the record must name that runner for the decision to
-apply; a run that names no runner class is recorded as `unstated` and keeps the
-plugin's default.
+A repository that runs its public lanes on a runner of its own sets
+`CI_RUNNER_LABEL` in its Actions variables, to that runner's label. The value
+is deliberately not written in this guide or in any other public-bound file: an
+exported tree has no such variable and so runs on the default. The molecule
+lane's "Verify rootless Podman" step records the runner class it took in
+`CI_RUNNER_CLASS`, using the same guard, so a hosted placement is recorded as
+`github-hosted` and the variable's value is recorded only when that runner was
+taken. `scripts/podman_mount_detection.py` keeps the mount-detection decision
+for the measured runner alone, so the record must name that runner for the
+decision to apply; a run that names no runner class is recorded as `unstated`
+and keeps the plugin's default.
 
 Workflows named `site-*.yml` are private (`site/private-paths.txt`), and
 `tests/ci_workflow_reader.py` reads them through `site_documents()` while
@@ -6595,9 +6738,9 @@ per job, refuses any `ubicloud`, `self-hosted`, Windows or macOS text anywhere
 in a public workflow (comments included), and pins the recorded runner class to
 the same guard.
 
-The private lint lane is a pull request's one paid job. A pull request from a
-fork cannot obtain a Ubicloud runner, so it names the runner conditionally and
-falls back to a GitHub-hosted one for forks alone:
+The private paid lanes are the playbook lint and the site tests. A pull request
+from a fork cannot obtain a Ubicloud runner, so each names the runner
+conditionally and falls back to a GitHub-hosted one for forks alone:
 
 ```yaml
 runs-on: >-
@@ -6610,6 +6753,23 @@ Every other event reads the fork field as empty and takes the Ubicloud arm.
 it pins the guard, which names that field and no sibling of it, and both arms
 in expression order, because a pair read unordered would accept the labels
 swapped.
+
+The private workflow runs only the gates that need the private half. The public
+repository runs the public lanes (lint, typecheck, unit tests and Molecule) on
+its own runners, so the private workflow does not repeat them. Its jobs are
+these.
+
+- `ansible-lint-site` lints the site playbook and the site roles. Both need the
+  inventory, which the export does not carry.
+- `export-rehearsal` exports the public paths, commits them, and scans the
+  export with the private deny-list. It runs no public gate, because
+  `EXPORT_REHEARSAL_GATES` is empty there.
+- `site-tests` runs `make public-boundary` over the tracked tree and
+  `make test-site`, which runs the private `tests/site` tree alone.
+
+The trade-off is that Python lint and type checks of the site's own tools and
+of the private Molecule scenario no longer run in CI. Run them locally with
+`make lint`, `make typecheck` and `make test-podman` before a change lands.
 
 The public lanes moved from Ubicloud to the hosted runner when the split
 landed, and no timing exists yet for either on it. The ceilings carry over from
@@ -7029,6 +7189,91 @@ compares the step's executed lines to the complete expected command sequence,
 not to one line of it, so wrapping the `printf` in `if false`, placing it after
 `exit 0`, or defining it in an uncalled function fails the contract. Changing
 the summary therefore means updating the expected sequence in that helper.
+
+### Molecule scenario selection
+
+A pull request runs only the scenarios its change can affect; the decision is
+recorded in [ADR 0026](adrs/adr-0026-molecule-scenario-selection.md). The
+`select` job in `.github/workflows/molecule.yml` runs
+`scripts/molecule_scenario_selector.py` first, always succeeds, and writes the
+reason to the job summary. The gate job runs
+`make test-podman MOLECULE_SCENARIO_TARGETS="..."` with the selected targets.
+It is skipped only when `mode` is not `all` and `count` is `0`; a fallback to
+the whole suite reports `mode=all` with a count of `0` and must still run.
+
+**What the comparison is against.** The selector diffs the pull request's head
+with the merge base it shares with its base branch, never with the previous
+push. A documentation commit on top of a role commit therefore still selects
+that role's scenarios, so cancelling the older run when the new push arrives
+cannot leave a role change untested.
+
+**Where the graph comes from.** Nothing is listed by hand.
+`scripts/molecule_selection_graph.py` reads the `MOLECULE_SCENARIO_TARGETS`
+list and each target's recipe (role directory, scenario name, pytest files),
+then follows what the scenario's files name: roles through `include_role`,
+`import_role`, `roles:`, `role:` and `meta` dependencies, transitively; the
+repository's own modules and filter plugins by name, with the `module_utils`
+their imports reach; repository paths a file mentions; sibling scenarios a
+scenario file points at; and the tests a recipe runs with their local imports,
+`tests/conftest.py` and the pytest configuration. `make` is not asked to
+resolve templated role names, so a role named by a template adds nothing
+(`MOLECULE_PROJECT_DIRECTORY` is the role under test and is already owned).
+`scripts/molecule_scenario_selector.py --graph` prints the table of each role
+and the scenarios that reach it. A file the graph cannot read, decode or parse
+(for example invalid YAML in a scenario's tree) is an error that names the
+file; the selector then runs the whole suite and the job summary gives the
+reason.
+
+**The layered Makefile.** The selector reads the public `Makefile` only, which
+is the file a public checkout has. The `$(SITE_MOLECULE_SCENARIO_TARGETS)` hook
+inside the list names the private layer's scenarios, which `Makefile` does not
+define, so the graph skips any entry that begins with `$(`. A change to a
+private scenario is therefore never selected by this job; the private
+repository runs its own scenarios in the full suite (`mode=all`).
+
+**Running the selector.** The selector imports PyYAML and needs Python 3.12. The
+`select` job in `.github/workflows/molecule.yml` runs it under
+`uv run --no-project --python 3.12 --with "pyyaml==6.0.3"`. Run the same
+command locally from the repository root:
+
+```bash
+uv run --no-project --python 3.12 --with "pyyaml==6.0.3" \
+  python scripts/molecule_scenario_selector.py --graph
+```
+
+Drop `--graph` and pass `--event`, `--base-sha` and `--head-sha` to select
+scenarios for a change set.
+
+**What runs.** `scripts/molecule_selection_policy.py` classifies every changed
+path, deletions included:
+
+1. Shared infrastructure runs everything: the `Makefile`, the Molecule
+   workflow, composite actions, `scripts/` (not `scripts/tests/`), `tools/`,
+   `ansible.cfg`, `requirements.yml` and the interpreter pins. A `Makefile`
+   change counts only if the dry run (`make -n`, with the instance suffix
+   pinned) of `test-podman` and every scenario and cleanup target differs
+   between the merge base and the head, so editing a lint list selects nothing.
+2. A path the graph claims selects the scenarios that own it.
+3. Documentation, `tests/` not run by a recipe, other workflows, spelling
+   configuration, production-only playbooks and inventory, `python/`, and roles
+   or plugins no scenario reaches select nothing.
+4. Anything else is unrecognized and selects every scenario, as does an
+   unreadable graph or diff. So does a path in a role under test that no
+   scenario claims, such as the last file of a deleted directory.
+
+Pushes to `main` and manual dispatches always run the full suite, which is what
+catches a graph miss. (A weekly schedule is deliberately absent: the profiling
+contract forbids a scheduled Molecule trigger, and every merge already runs the
+suite.) The contract test `test_every_real_scenario_target_is_in_the_graph` in
+`scripts/tests/test_molecule_selection_graph.py` fails if a
+`molecule-scenario-*` target exists that the graph does not cover, or if its
+scenario directory is missing.
+
+**Known limits.** The image pull step still pulls every scenario's images, and
+the profile and fingerprint steps read whatever logs exist, so a subset run
+reports fewer scenarios than the suite. A module reached only through a
+templated name is invisible to the graph; add a literal use or a recipe test if
+a scenario depends on one.
 
 ### Profiling Molecule scenarios
 
@@ -8110,8 +8355,10 @@ still run the fast suite locally:
   harness. It runs real Ansible on every transition, so it is not part of
   `make test`; `tests/conftest.py` excludes its test functions from directory
   collection because `--doctest-modules` would otherwise execute them. The
-  `lint-test` lane runs the target as its own unconditional step. See
-  [Admission transition suite](#admission-transition-suite).
+  target runs under pytest-xdist by default (`-n 2`; see
+  `PYTEST_ADMISSION_XDIST` in the
+  [Admission transition suite](#admission-transition-suite)). The `lint-test`
+  lane runs the target as its own unconditional step.
 - `make ansible-lint-site` runs site-playbook **and Molecule** linting with the
   repository Ansible paths, omitting the configured vault password file only
   when the checkout has no inventory `vault.yml`. It lints `ansible/site.yml`
@@ -8581,9 +8828,26 @@ proves the isolation boundary before any converge.
 `tests/admission_transition_evidence.py` is loaded only by the Make target. It
 fails the session unless every node named by `REQUIRED_NODE_IDS` reaches a
 passing call phase, no designated setup or teardown fails, and the trace
-records at least one completed generated example. The trace is
-`.uv-cache/admission-transitions-trace-<pid>.json`, and the plugin prints the
-node count, completed generated examples, transition count and elapsed time.
+records at least one completed generated example. The plugin prints the node
+count, completed generated examples, transition count and elapsed time.
+
+The trace is `.uv-cache/admission-transitions-trace-<pid>.json`. Under
+pytest-xdist each worker writes its own file, `<trace>.gwN`, because the trace
+is a read-modify-write JSON document that two workers would corrupt. Only the
+controller acts on the whole run: at session start it removes the previous
+run's controller trace and every stale worker file, and at session finish it
+merges them through `load_aggregate_trace` in
+`tests/admission_transition_trace.py` and delivers the verdict. A worker never
+judges, because it holds only its share of the evidence. A serial run has no
+workers and writes only the controller trace.
+
+`PYTEST_ADMISSION_XDIST` sets the worker option of the Make target. It defaults
+to `-n 2`: the suite's twelve real-role tests spend part of their time waiting,
+so two workers took 198 s against 372 s serial on a two-core runner. An empty
+value (`PYTEST_ADMISSION_XDIST= make test-admission-transitions`) runs the
+suite serially, and a value such as `-n 4` chooses another count. The variable
+is separate from `PYTEST_XDIST`, which governs `make test` and defaults to
+serial because that session is CPU bound.
 
 The harness also enables `tests/fixtures/admission_transition_callback`, a
 notification callback that records restart-marker presence when the

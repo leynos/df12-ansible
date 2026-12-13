@@ -14,6 +14,12 @@ from coderabbit_cli_test_utils import MAKEFILE, REPO_ROOT
 
 PUBLIC_MOLECULE_SCENARIO_TARGETS = (
     "molecule-scenario-packages-rocky10",
+    "molecule-scenario-packages-rocky10-gh-clean",
+    "molecule-scenario-packages-rocky10-gh-epel-current",
+    "molecule-scenario-packages-rocky10-gh-migration",
+    "molecule-scenario-packages-rocky10-gh-local-origin",
+    "molecule-scenario-packages-rocky10-gh-opt-out",
+    "molecule-scenario-packages-rocky10-gh-partial-keyring",
     "molecule-scenario-system-rocky10",
     "molecule-scenario-shellcheck-rocky10",
     "molecule-scenario-shellcheck-rocky10-link",

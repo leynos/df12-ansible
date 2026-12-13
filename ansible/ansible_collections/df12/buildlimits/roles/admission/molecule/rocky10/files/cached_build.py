@@ -26,9 +26,17 @@ import shlex
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - drives the adapter under test.
 import time
+import typing as typ
 from pathlib import Path
 
-from cached_wait_status import RecoveryError, draining, retained, status, wait_for
+from cached_wait_status import (
+    RecoveryError,
+    draining,
+    retained,
+    roots_visible,
+    status,
+    wait_for,
+)
 
 # This fixture's own soft open-file limit. The scenario pins the supervisor at
 # 65536, so anything at or below its hard limit is admitted; 1024 matches the
@@ -179,6 +187,48 @@ def _release_slot(jobserver: str) -> None:
         os.close(descriptor)
 
 
+def _start_waiting(
+    adapter: str, work: Path, index: int, block_seconds: float
+) -> tuple[subprocess.Popen[bytes], str]:
+    """Start one build and wait for it to reach its pre-spawn wait.
+
+    Returns
+    -------
+    tuple[subprocess.Popen[bytes], str]
+        The build and the path of its jobserver FIFO.
+
+    Raises
+    ------
+    RecoveryError
+        If the build never reaches its pre-spawn wait, which would make every
+        later observation meaningless.
+    """
+    jobserver = str(work / f"jobserver-{index}")
+    os.mkfifo(jobserver, 0o600)
+    os.open(jobserver, os.O_RDWR)
+    process = start(adapter, work, jobserver, block_seconds=block_seconds)
+    if not wait_for(Path(f"{jobserver}.waiting").exists):
+        msg = f"build {index} never reached its pre-spawn wait: {refusal(process)}"
+        raise RecoveryError(msg)
+    return process, jobserver
+
+
+def _await_compiler(
+    process: subprocess.Popen[bytes], jobserver: str, index: int
+) -> None:
+    """Give a build its slot and wait for its visible compiler to start.
+
+    Raises
+    ------
+    RecoveryError
+        If the compiler never starts.
+    """
+    _release_slot(jobserver)
+    if not wait_for(Path(f"{jobserver}.compiler").exists):
+        msg = f"build {index} never started its visible compiler: {refusal(process)}"
+        raise RecoveryError(msg)
+
+
 def detach(
     adapter: str,
     work: Path,
@@ -186,13 +236,22 @@ def detach(
     *,
     block_seconds: float = _DEFAULT_BLOCK_SECONDS,
 ) -> None:
-    """Kill every waited build after its blocking compiler has spawned.
+    """Kill every waited build once every blocking compiler has spawned.
 
-    Each jobserver FIFO is created and opened read-write here. The caller
-    waits before the server spawns, so the fixture gives the slot back and
-    waits for the compiler's PID marker before killing the caller; the orphan
-    remains as one visible root for attribution to retain. The descriptors are
-    deliberately never closed, so the FIFO keeps its bytes for the exercise.
+    Each jobserver FIFO is created and opened read-write here. Every build
+    reaches its pre-spawn wait first, then each gets its slot back and the
+    fixture waits for every compiler's PID marker, and only then is any caller
+    killed; the orphans remain as one visible root per retained group. The
+    descriptors are deliberately never closed, so the FIFO keeps its bytes for
+    the exercise.
+
+    The order is the point. The pinned package cannot say which group owns a
+    visible root: it counts a running cached group as a possible owner of one
+    root and releases a draining group's token when the visible roots do not
+    outnumber those owners. Killing build one before build two's compiler
+    exists therefore leaves one root and one running owner, and the supervisor
+    may release build one's token at any tick in that window. Killing only
+    after every root is visible leaves no window for that release.
 
     Parameters
     ----------
@@ -208,27 +267,58 @@ def detach(
     Raises
     ------
     RecoveryError
+        If ``builds`` exceeds the pool's capacity.
+    """
+    capacity = int(typ.cast("int", status()["capacity"]))
+    if builds > capacity:
+        msg = (
+            f"{builds} builds exceed the pool's capacity of {capacity}: the "
+            "extra build would wait for a token and never reach its pre-spawn "
+            "wait, so the pool could not be retained by killed builds"
+        )
+        raise RecoveryError(msg)
+    started = [_start_waiting(adapter, work, i, block_seconds) for i in range(builds)]
+    for index, (process, jobserver) in enumerate(started):
+        _await_compiler(process, jobserver, index)
+    for process, _ in started:
+        stop(process)
+
+
+def detach_waiting(adapter: str, work: Path, builds: int) -> None:
+    """Kill every waited build, leaving its pre-spawn wait in the cache.
+
+    Unlike ``detach``, no slot is given back, so no compiler ever spawns and
+    nothing stays visible in the server: this is the incident attribution
+    releases without a recovery. Each jobserver FIFO is created and opened
+    read-write here, and those descriptors are deliberately never closed: a
+    FIFO keeps its bytes only while some process holds it open, and a closing
+    holder would release the very wait this fixture needs retained.
+
+    Parameters
+    ----------
+    adapter : str
+        The admission adapter to run.
+    work : Path
+        The working directory every build runs in.
+    builds : int
+        The number of builds to start and kill.
+
+    Raises
+    ------
+    RecoveryError
         If a build never reaches its pre-spawn wait, which would make every
         later observation meaningless.
     """
     for index in range(builds):
-        jobserver = str(work / f"jobserver-{index}")
+        jobserver = str(work / f"waiting-jobserver-{index}")
         os.mkfifo(jobserver, 0o600)
         os.open(jobserver, os.O_RDWR)
-        process = start(adapter, work, jobserver, block_seconds=block_seconds)
+        process = start(adapter, work, jobserver)
         marker = Path(f"{jobserver}.waiting")
         if not wait_for(marker.exists):
             msg = f"build {index} never reached its pre-spawn wait: {refusal(process)}"
             raise RecoveryError(msg)
-        _release_slot(jobserver)
-        compiler = Path(f"{jobserver}.compiler")
-        if not wait_for(compiler.exists):
-            msg = (
-                f"build {index} never started its visible compiler: {refusal(process)}"
-            )
-            raise RecoveryError(msg)
         stop(process)
-
 
 def await_detached(builds: int) -> dict[str, object]:
     """Wait for the killed builds to hold every token without visible work.
@@ -253,29 +343,42 @@ def await_detached(builds: int) -> dict[str, object]:
         cause live cache work — so a partial reading is waited out rather than
         reported.
     """
-    if not wait_for(lambda: _fully_detached(builds)):
-        msg = f"the whole pool was never retained by killed builds: {status()}"
+    # The evidence is the document the wait accepted. A fresh read after the
+    # wait could already show a different root reading from the one checked.
+    latest: dict[str, object] = {}
+
+    def whole_pool_retained() -> bool:
+        """Read the status once and keep that reading for the caller."""
+        latest.clear()
+        latest.update(status())
+        return _fully_detached(latest, builds)
+
+    if not wait_for(whole_pool_retained):
+        msg = f"the whole pool was never retained by killed builds: {latest}"
         raise RecoveryError(msg)
-    return status()
+    return latest
 
 
-def _fully_detached(builds: int) -> bool:
+def _fully_detached(document: dict[str, object], builds: int) -> bool:
     """Answer whether one document shows the whole pool retained.
 
     Returns
     -------
     bool
         Whether the drain fault names live cache work, every token is held,
-        and every one of them waits on the server's accounting. All three are
-        read from a single document, so the answer describes one instant; a
-        supervisor that has not finished reaping the killed builds yet answers
-        False rather than showing a half-retained pool.
+        every one of them waits on the server's accounting, and the server
+        reports visible compiler roots. All four come from one document, so
+        the answer describes one instant; a supervisor that has not finished
+        reaping the killed builds, or has not yet sampled their orphans,
+        answers False rather than showing a half-retained pool. Both
+        exercises assert the root reading on the document this wait returns,
+        so the wait must cover it too.
     """
-    document = status()
     return (
         retained(document)
         and document["held"] == builds
         and len(draining(document)) == builds
+        and roots_visible(document)
     )
 
 

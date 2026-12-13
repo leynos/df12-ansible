@@ -8,7 +8,7 @@ admission_home: "{{ ansible_env.HOME }}"
 # a newer release, change this line (see the developers' guide) and run the
 # role; the install reinstalls and the supervisor restarts gracefully.
 admission_package_repository: https://github.com/leynos/buildlimits
-admission_package_rev: 795c0aba4762976dbe08a997a41fb8b0200817f2
+admission_package_rev: 91ee6c99d0769aef1dd38c237bd007c1e9c2f676
 # The interpreter of the tool environment; the package needs 3.14 or newer.
 admission_python: "3.14"
 # Present while the supervisor still has to be restarted onto a change; see

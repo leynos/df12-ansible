@@ -1,0 +1,71 @@
+---
+- name: Verify the opt-out installed gh from the enabled repositories only
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Read the role defaults for the upstream repository
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+
+    - name: Query the installed gh origin
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - repoquery
+          - --installed
+          - --queryformat
+          - "%{from_repo}\\n"
+          - gh
+      changed_when: false
+      register: packages_gh_opt_out_origin
+
+    - name: Count the installed gh packages
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - gh
+      changed_when: false
+      register: packages_gh_opt_out_packages
+
+    - name: Run gh --version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gh
+          - --version
+      changed_when: false
+
+    - name: Look for the upstream repository file and key
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "/etc/yum.repos.d/{{ packages_gh_repository_id }}.repo"
+        - "{{ packages_gh_key_path }}"
+      register: packages_gh_opt_out_files
+
+    - name: Query the imported signing keys
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --all
+          - --queryformat
+          - "%{VERSION}\\n"
+          - gpg-pubkey
+      changed_when: false
+      register: packages_gh_opt_out_keyring
+
+    - name: Assert gh came from EPEL and nothing upstream was configured
+      ansible.builtin.assert:
+        that:
+          - (packages_gh_opt_out_packages.stdout_lines | length) == 1
+          - packages_gh_opt_out_origin.stdout_lines == ['epel']
+          - (packages_gh_opt_out_files.results | map(attribute='stat.exists') | select | list | length) == 0
+          - "'75716059' not in (packages_gh_opt_out_keyring.stdout_lines | map('lower') | list)"
+          - "'62313325' not in (packages_gh_opt_out_keyring.stdout_lines | map('lower') | list)"
+        fail_msg: >-
+          The opt-out did not leave an EPEL gh with no upstream setup: origin
+          {{ packages_gh_opt_out_origin.stdout_lines | to_json }}, files
+          {{ packages_gh_opt_out_files.results | map(attribute='stat.exists') | list | to_json }},
+          keyring {{ packages_gh_opt_out_keyring.stdout_lines | to_json }}.

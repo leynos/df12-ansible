@@ -175,6 +175,21 @@ observer, or if the module grew into a general process-runner surface. In
 either case a Git or process collection would own the shared behaviour and this
 collection would keep only the role-specific expectations.
 
+## Addendum: Molecule repository rewrite module (2026-12-08)
+
+`df12.agent_configs.molecule_rocky_repo_rewrite` rewrites the Rocky repository
+files inside a Molecule container in one module call, where the
+`molecule_support` role used one remote task per file and substitution. It
+lives in the agent-configuration collection because a role-local `library/`
+directory did not resolve for the scenarios that need the rewrite, while a
+collection module does. It is restricted to containers: it fails unless a
+container marker exists, so a production role cannot rewrite a host's
+repositories through it. The marker list is a parameter, and the expectation
+about which files change stays in the calling play.
+
+This decision would change if a Molecule support collection were created, in
+which case the module would move there with its tests.
+
 ## Consequences
 
 - Later roadmap tasks must not move a local role wholesale just because it

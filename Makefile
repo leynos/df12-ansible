@@ -62,6 +62,12 @@ MOLECULE_SCHEDULER_PYTHON ?= $(UV) run --no-project --python $(PYTHON_VERSION)
 MOLECULE_MAKE ?= $(MAKE)
 MOLECULE_SCENARIO_TARGETS = \
 	molecule-scenario-packages-rocky10 \
+	molecule-scenario-packages-rocky10-gh-clean \
+	molecule-scenario-packages-rocky10-gh-epel-current \
+	molecule-scenario-packages-rocky10-gh-migration \
+	molecule-scenario-packages-rocky10-gh-local-origin \
+	molecule-scenario-packages-rocky10-gh-opt-out \
+	molecule-scenario-packages-rocky10-gh-partial-keyring \
 	molecule-scenario-system-rocky10 \
 	molecule-scenario-shellcheck-rocky10 \
 	molecule-scenario-shellcheck-rocky10-link \
@@ -281,6 +287,12 @@ MOLECULE_SCHEDULER_PY = scripts/molecule_scenario_adapters.py \
 	scripts/molecule_scenario_reporting.py \
 	scripts/molecule_scenario_runner.py \
 	scripts/molecule_scenario_scheduler.py \
+	scripts/molecule_scenario_selector.py \
+	scripts/molecule_selection_graph.py \
+	scripts/molecule_selection_index.py \
+	scripts/molecule_selection_policy.py \
+	scripts/molecule_selection_python.py \
+	scripts/molecule_selection_walk.py \
 	scripts/molecule_scenario_signals.py \
 	scripts/molecule_scenario_telemetry.py \
 	scripts/molecule_scenario_telemetry_retention.py \
@@ -304,6 +316,13 @@ MOLECULE_SCHEDULER_PY = scripts/molecule_scenario_adapters.py \
 	scripts/tests/test_molecule_scenario_reporting.py \
 	scripts/tests/test_molecule_scenario_runner.py \
 	scripts/tests/test_molecule_scenario_scheduler.py \
+	scripts/tests/molecule_selection_repo.py \
+	scripts/tests/test_molecule_scenario_selector.py \
+	scripts/tests/test_molecule_selection_failures.py \
+	scripts/tests/test_molecule_selection_graph.py \
+	scripts/tests/test_molecule_selection_index.py \
+	scripts/tests/test_molecule_selection_policy.py \
+	scripts/tests/test_molecule_selection_properties.py \
 	scripts/tests/test_molecule_scenario_scheduler_properties.py \
 	scripts/tests/test_molecule_scenario_scheduler_signals.py \
 	scripts/tests/test_molecule_scenario_subjects.py \
@@ -486,8 +505,9 @@ PYLINT_PYTHON ?= pypy@3.12
 PYLINT_VERSION ?= 4.0.9
 PYLINT = $(UV_ENV) $(UV) tool run --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' pylint
 DF12_PYTHON ?= 3.14
-# The v0.3.0 commit, pinned immutably rather than by its movable tag.
-DF12_PYTHON_LINTS_REF ?= 4cf41736cce2f7ba2778882a5c629c044568a0e5
+# The commit that stops `--jobs` repeating each message once per worker (no
+# release tag carries it yet), pinned immutably.
+DF12_PYTHON_LINTS_REF ?= 390ab091270cc3f70ac013deee8ed16f5180d802
 DF12_PYTHON_LINTS = git+https://github.com/leynos/df12-python-lints.git@$(DF12_PYTHON_LINTS_REF)
 DF12_PYLINT = $(UV_ENV) UV_PYTHON_PREFERENCE=only-managed $(UV_RUN_NO_PROJECT) --isolated --python $(DF12_PYTHON) --with '$(DF12_PYTHON_LINTS)' pylint
 AMBRLEAKS = $(UV_ENV) UV_PYTHON_PREFERENCE=only-managed $(UV_RUN_NO_PROJECT) --isolated --python $(DF12_PYTHON) --with '$(DF12_PYTHON_LINTS)' ambrleaks
@@ -663,8 +683,8 @@ lint-uv: ## Verify resolved uv executable for lint
 
 lint: uv lint-uv skylos duplication ## Run Python linters
 	$(RUFF) check $(PYTHON_PATHS)
-	$(PYLINT) --rcfile=pylintrc.toml $(PYLINT_TARGETS)
-	$(DF12_PYLINT) --rcfile=pylintrc-df12.toml $(PYLINT_TARGETS)
+	$(PYLINT) -j 0 --rcfile=pylintrc.toml $(PYLINT_TARGETS)
+	$(DF12_PYLINT) -j 0 --rcfile=pylintrc-df12.toml $(PYLINT_TARGETS)
 	$(AMBRLEAKS) .
 	+$(MAKE) public-boundary
 	+$(MAKE) interrogate
@@ -817,6 +837,48 @@ molecule-scenario-packages-rocky10:
 	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
 	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
 	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-clean:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-clean -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-epel-current:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-epel-current -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-migration:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-migration -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-local-origin:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-local-origin -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-opt-out:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-opt-out -d $(MOLECULE_DRIVER)
+
+molecule-scenario-packages-rocky10-gh-partial-keyring:
+	cd ansible/ansible_collections/df12/workstation/roles/packages && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-gh-partial-keyring -d $(MOLECULE_DRIVER)
 
 molecule-scenario-system-rocky10:
 	cd ansible/ansible_collections/df12/workstation/roles/system && \
@@ -1128,6 +1190,12 @@ molecule-scenario-admission-rocky10-manager-refresh:
 	  $(MOLECULE) test -s rocky10-manager-refresh -d $(MOLECULE_DRIVER)
 
 molecule-cleanup-packages-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-clean: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-epel-current: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-migration: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-local-origin: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-opt-out: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
+molecule-cleanup-packages-rocky10-gh-partial-keyring: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
 molecule-cleanup-system-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/system
 molecule-cleanup-shellcheck-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/shellcheck
 molecule-cleanup-shellcheck-rocky10-link: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/shellcheck
@@ -1157,6 +1225,12 @@ molecule-cleanup-admission-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible
 molecule-cleanup-admission-rocky10-manager-refresh: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/buildlimits/roles/admission
 molecule-cleanup-admission-rocky10-manager-refresh: MOLECULE_CLEANUP_SCENARIO = rocky10-manager-refresh
 molecule-cleanup-dafny-rocky10-update: MOLECULE_CLEANUP_SCENARIO = rocky10-update
+molecule-cleanup-packages-rocky10-gh-clean: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-clean
+molecule-cleanup-packages-rocky10-gh-epel-current: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-epel-current
+molecule-cleanup-packages-rocky10-gh-migration: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-migration
+molecule-cleanup-packages-rocky10-gh-local-origin: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-local-origin
+molecule-cleanup-packages-rocky10-gh-opt-out: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-opt-out
+molecule-cleanup-packages-rocky10-gh-partial-keyring: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-partial-keyring
 molecule-cleanup-shellcheck-rocky10-link: MOLECULE_CLEANUP_SCENARIO = rocky10-link
 molecule-cleanup-infra-tools-rocky10-update: MOLECULE_CLEANUP_SCENARIO = rocky10-update
 molecule-cleanup-agent-tools-rocky10-codegraph-daemon: MOLECULE_CLEANUP_SCENARIO = rocky10-codegraph-daemon
@@ -1231,9 +1305,13 @@ molecule-profile: ## Summarize the retained scenario timings from the last gate 
 	  --log-directory "$(MOLECULE_LOG_DIRECTORY)" \
 	  --run-suffix "$(MOLECULE_INSTANCE_SUFFIX)"
 
+# Twelve real-role tests: on two cores `-n 2` took 198 s against 372 s serial,
+# unlike the main session, because these tests spend part of their time waiting.
+PYTEST_ADMISSION_XDIST ?= -n 2
+
 test-admission-transitions: lint-uv ## Exercise admission restart-intent and retirement transitions
 	ADMISSION_TRANSITION_TRACE="$(CURDIR)/.uv-cache/admission-transitions-trace-$$$$.json" \
-	  $(ADMISSION_TRANSITION_PYTEST) -v -p admission_transition_evidence \
+	  $(ADMISSION_TRANSITION_PYTEST) -v $(PYTEST_ADMISSION_XDIST) -p admission_transition_evidence \
 	  tests/admission_transition_suite.py
 
 test-molecule-profiling: ANSIBLE_GALAXY = $(ANSIBLE_GALAXY_PODMAN_RUN)

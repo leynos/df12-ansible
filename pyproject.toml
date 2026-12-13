@@ -679,6 +679,9 @@ reason = "Both files import the same collection module_utils (QueryError, the sy
 [[tool.duplication_gate.allow]]
 members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/claude_dom.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/codex_subagent_definition.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/file_mode.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_sources.py", "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/systemd_show.py", "scripts/ci_run_inventory.py", "scripts/ci_run_records.py", "scripts/podman_trace_records.py"]
 reason = "The shared lines are the two-line guard that returns None for a missing value before stripping a string: an idiom, not logic. The eight members are unrelated parsers of systemd output, DOM text, subagent definitions, file modes, repository sources, CI inventory, run records and podman trace records; extracting a helper for a null guard would add indirection with no shared concept."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/molecule_rocky_repo_rewrite.py", "ansible/ansible_collections/df12/packaging/plugins/modules/uv_tool_links.py"]
+reason = "Both single-file Ansible modules open with the same standard-library imports and the fixed DOCUMENTATION skeleton, and list matching regular files with the same two-line directory guard. The modules live in different collections, so a shared helper would add a cross-collection dependency for boilerplate that Ansible requires inside each module file."
 [tool.interrogate]
 fail-under = 100
 # `make interrogate` fails on any MISSED row in the detailed report, which only

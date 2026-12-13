@@ -7,9 +7,10 @@ transaction. Fixtures are discovered by
 escape the contract, and synthetic fixture trees under ``tmp_path`` prove the
 validator still rejects a non-compliant fixture.
 
-The shared task file's own behaviour -- locating ``rocky*.repo`` and rewriting
-``mirrorlist=`` to ``baseurl=`` -- is proven once against the implementation
-instead of being restated per fixture. The Podman-backed Molecule suite
+The shared task file's own behaviour -- one call to the batched rewrite module
+over ``rocky*.repo`` that turns ``mirrorlist=`` into ``baseurl=`` -- is proven
+once against the implementation instead of being restated per fixture; the
+module's own tests cover the rewriting. The Podman-backed Molecule suite
 (``make test-podman``) provides end-to-end coverage against live Rocky hosts.
 """
 
@@ -24,6 +25,7 @@ import yaml
 from molecule_rocky10_bootstrap_contract import (
     PREPARE_GLOB,
     REPO_ROOT,
+    REWRITE_MODULE,
     SHARED_TASKS_FILE,
     bootstrap_contract_violations,
     bootstrap_replacements,
@@ -34,6 +36,7 @@ from molecule_rocky10_bootstrap_contract import (
     load_shared_tasks,
     module_args,
     play_tasks,
+    rewrite_task,
 )
 
 DNF_FIXTURES = discover_dnf_using_fixtures(REPO_ROOT)
@@ -114,24 +117,21 @@ gpgcheck=1
 """
 
 
-def test_shared_bootstrap_finds_and_rewrites_rocky_repos() -> None:
-    """The shared task file must find rocky*.repo and swap its repo sources."""
+def test_shared_bootstrap_rewrites_rocky_repos_in_one_call() -> None:
+    """The shared task file rewrites every Rocky repository file in one call."""
     tasks = load_shared_tasks()
-    find_tasks = [task for task in tasks if "ansible.builtin.find" in task]
-    assert len(find_tasks) == 1, (
-        f"{SHARED_TASKS_FILE} must contain exactly one find task, "
-        f"found {len(find_tasks)}"
+    assert len(tasks) == 1, (
+        f"{SHARED_TASKS_FILE} must be one batched call, not a find and per-file "
+        f"loops; found {len(tasks)} tasks"
     )
-    find_args = module_args(find_tasks[0], "ansible.builtin.find")
+    assert "loop" not in tasks[0], "the rewrite must not loop per repository file"
+    args = module_args(rewrite_task(), REWRITE_MODULE)
 
-    assert find_args.get("paths") == "/etc/yum.repos.d", (
+    assert args.get("directory") == "/etc/yum.repos.d", (
         "the bootstrap must search the DNF repository directory"
     )
-    assert find_args.get("patterns") == "rocky*.repo", (
+    assert args.get("patterns") == ["rocky*.repo"], (
         "the bootstrap must select the Rocky repository definitions"
-    )
-    assert find_tasks[0].get("register") == "molecule_support_rocky_repo_files", (
-        "the bootstrap must register the discovered repository files"
     )
     assert set(bootstrap_replacements()) == {
         ("^mirrorlist=", "#mirrorlist="),

@@ -55,6 +55,14 @@ LINT_TEST_GATES: typ.Final = (
     "git diff --check",
 )
 MOLECULE_GATES: typ.Final = ("make test-podman",)
+# The Molecule gate waits on exactly one job, the selection job, and skips only
+# when that job reports that no scenario can be affected. A fallback to the
+# whole suite (mode "all", no targets) must still run; see
+# test_molecule_gate_condition.py. Both are pinned verbatim.
+MOLECULE_SELECTION_JOB: typ.Final = "select"
+MOLECULE_GATE_CONDITION: typ.Final = (
+    "needs.select.outputs.mode == 'all' || needs.select.outputs.count != '0'"
+)
 # Reviewed non-gate commands. These publish the scenario run's evidence and
 # decide nothing: they carry `if: always()`, so a failure here reports itself
 # without masking the gate's own verdict. They are named here rather than left
@@ -155,8 +163,14 @@ def test_gate_job_is_unconditional(coordinate: tuple[str, str]) -> None:
     one failure a green check rollup cannot show.
     """
     job = job_by_coordinate(*coordinate, repository_documents())
-    assert not job.has_condition, (
-        f"{job.workflow}:{job.job_id} must carry no job-level condition"
+    jobs = typ.cast(
+        "dict[str, dict[str, object]]", repository_documents()[coordinate[0]]["jobs"]
+    )
+    allowed = MOLECULE_GATE_CONDITION if coordinate == MOLECULE_COORDINATE else None
+    declared = jobs[coordinate[1]].get("if")
+    assert declared == allowed, (
+        f"{job.workflow}:{job.job_id} must carry the job-level condition "
+        f"{allowed!r}; got {declared!r}"
     )
     assert not job.has_continue_on_error, (
         f"{job.workflow}:{job.job_id} must not set continue-on-error"
@@ -173,8 +187,23 @@ def test_gate_job_has_no_prerequisite_jobs(coordinate: tuple[str, str]) -> None:
     """
     workflow = repository_documents()[coordinate[0]]
     jobs = typ.cast("dict[str, dict[str, object]]", workflow["jobs"])
-    assert "needs" not in jobs[coordinate[1]], (
-        f"{coordinate[0]}:{coordinate[1]} must declare no needs"
+    expected = MOLECULE_SELECTION_JOB if coordinate == MOLECULE_COORDINATE else None
+    assert jobs[coordinate[1]].get("needs") == expected, (
+        f"{coordinate[0]}:{coordinate[1]} must declare needs {expected!r}"
+    )
+
+
+def test_the_selection_job_always_runs_and_never_discards_a_failure() -> None:
+    """The selection job has no condition, no ``needs`` and no ``continue-on-error``.
+
+    A skipped selection job would skip the gate with no reason recorded, and
+    a discarded failure would let the gate run an empty selection as success.
+    """
+    workflow = repository_documents()["molecule.yml"]
+    jobs = typ.cast("dict[str, dict[str, object]]", workflow["jobs"])
+    selection = jobs[MOLECULE_SELECTION_JOB]
+    assert not {"if", "needs", "continue-on-error"} & set(selection), (
+        "the selection job must run on every event and propagate its failure"
     )
 
 

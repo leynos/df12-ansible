@@ -172,7 +172,10 @@ def test_the_evidence_comes_from_the_lane_that_runs_the_scenarios() -> None:
     """The reporting must add no job of its own.
 
     A separate job would add a runner to every pull request to measure work
-    another job already did, which is the recurring cost the issue forbids.
+    another job already did, which is the recurring cost the issue forbids. The
+    one other job is the scenario-selection job, which measures nothing: it
+    decides which scenarios the lane runs and is pinned in
+    tests/test_ci_gate_step_contract.py.
     """
     jobs = {record.coordinate for record in job_records(repository_documents())}
     lane_jobs = sorted(
@@ -180,8 +183,10 @@ def test_the_evidence_comes_from_the_lane_that_runs_the_scenarios() -> None:
     )
 
     assert MOLECULE_COORDINATE in jobs, "the scenario lane must still exist"
-    assert lane_jobs == [MOLECULE_COORDINATE], (
-        f"{MOLECULE_COORDINATE[0]} must keep exactly one job; it declares {lane_jobs}"
+    selection = (MOLECULE_COORDINATE[0], "select")
+    assert lane_jobs == sorted([MOLECULE_COORDINATE, selection]), (
+        f"{MOLECULE_COORDINATE[0]} must keep the scenario job and the selection "
+        f"job only; it declares {lane_jobs}"
     )
 
 

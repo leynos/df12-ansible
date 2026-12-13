@@ -10,11 +10,17 @@ fails, and so does a generated property that never ran.
 
 from __future__ import annotations
 
+import os
 import time
 import typing as typ
 
 import pytest
-from admission_transition_trace import load_trace, trace_path
+from admission_transition_nodes import missing_node_evidence, node_problems
+from admission_transition_trace import (
+    load_aggregate_trace,
+    trace_path,
+    worker_trace_paths,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -37,7 +43,24 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     del session
     _CLOCK["started"] = time.monotonic()
     _OUTCOMES.clear()
+    if _is_worker():
+        trace_path().unlink(missing_ok=True)
+        return
     trace_path().unlink(missing_ok=True)
+    for stale in worker_trace_paths(trace_path()):
+        stale.unlink(missing_ok=True)
+
+
+def _is_worker() -> bool:
+    """Return whether this process is an xdist worker, not the controller.
+
+    Returns
+    -------
+    bool
+        ``True`` inside a worker. Workers record their own trace file and leave
+        judging to the controller, which sees every worker's reports and files.
+    """
+    return bool(os.environ.get("PYTEST_XDIST_WORKER"))
 
 
 def pytest_runtest_logreport(report: TestReport) -> None:
@@ -55,6 +78,30 @@ def pytest_runtest_logreport(report: TestReport) -> None:
     _OUTCOMES.setdefault(nodeid, {})[when] = report.outcome
 
 
+def _judge(required: cabc.Sequence[str]) -> tuple[list[str], int, int]:
+    """Weigh this run's outcomes and the merged trace against ``required``.
+
+    Parameters
+    ----------
+    required
+        Node ids the suite must run.
+
+    Returns
+    -------
+    tuple[list[str], int, int]
+        The problems found, the generated examples completed, and the
+        transitions recorded across every worker.
+    """
+    problems = node_problems(required, _OUTCOMES)
+    trace = load_aggregate_trace(trace_path())
+    problems.extend(missing_node_evidence(trace, required))
+    completed = int(typ.cast("int", trace.get("completed_generated", 0)))
+    transitions = int(typ.cast("int", trace.get("transition_count", 0)))
+    if completed < 1:
+        problems.append("the generated property completed no examples")
+    return problems, completed, transitions
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Fail the session unless every designated obligation ran and passed.
 
@@ -66,17 +113,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         The exit status pytest would otherwise report.
     """
     del exitstatus
+    if _is_worker():
+        return
     # Imported here so `-p` loads only this plugin before collection; the
     # suite's modules register their own pytest plugins.
     from admission_transition_suite import REQUIRED_NODE_IDS
 
-    problems = _node_problems(REQUIRED_NODE_IDS)
-    trace = load_trace(trace_path())
-    problems.extend(missing_node_evidence(trace, REQUIRED_NODE_IDS))
-    completed = int(typ.cast("int", trace.get("completed_generated", 0)))
-    transitions = int(typ.cast("int", trace.get("transition_count", 0)))
-    if completed < 1:
-        problems.append("the generated property completed no examples")
+    problems, completed, transitions = _judge(REQUIRED_NODE_IDS)
     elapsed = time.monotonic() - _CLOCK["started"]
     reporter = typ.cast(
         "TerminalReporter | None",
@@ -96,69 +139,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         f"transitions={transitions} "
         f"elapsed={elapsed:.1f}s",
     )
-
-
-def missing_node_evidence(
-    trace: cabc.Mapping[str, object], required: cabc.Sequence[str]
-) -> list[str]:
-    """Return required nodes with no completion record.
-
-    Parameters
-    ----------
-    trace
-        Parsed trace.
-    required
-        Node ids the suite must run.
-
-    Returns
-    -------
-    list[str]
-        Problems naming each missing node. Only a record whose ``kind`` is
-        ``node`` and whose ``completed`` is exactly ``True`` counts.
-    """
-    recorded: set[str] = set()
-    examples = trace.get("examples", [])
-    if isinstance(examples, list):
-        for example in examples:
-            if not isinstance(example, dict):
-                continue
-            if example.get("kind") != "node" or example.get("completed") is not True:
-                continue
-            node = example.get("node")
-            if isinstance(node, str):
-                recorded.add(node)
-    return [
-        f"{node}: no execution evidence" for node in required if node not in recorded
-    ]
-
-
-def _node_problems(required: cabc.Sequence[str]) -> list[str]:
-    """Describe every designated node that did not run and pass.
-
-    Parameters
-    ----------
-    required
-        Node ids the suite must run.
-
-    Returns
-    -------
-    list[str]
-        Named problems, empty when every designation passed.
-    """
-    problems: list[str] = []
-    for node in required:
-        phases = _OUTCOMES.get(node, {})
-        if not phases:
-            problems.append(f"{node}: never collected")
-            continue
-        if phases.get("call") != "passed":
-            problems.append(f"{node}: call was {phases.get('call', 'missing')}")
-        problems.extend(
-            f"{node}: {phase} failed"
-            for phase in ("setup", "teardown")
-            if phases.get(phase) == "failed"
-        )
-    return problems
 
 
 def _write(reporter: TerminalReporter | None, line: str) -> None:

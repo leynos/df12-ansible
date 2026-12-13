@@ -43,6 +43,7 @@ REVIEWED_PLACEMENT: typ.Final = (
 # without adding it here fails `test_every_job_is_pinned_by_coordinate`.
 EXPECTED_PLACEMENT: typ.Final = {
     ("lint-test.yml", "lint-test"): REVIEWED_PLACEMENT,
+    ("molecule.yml", "select"): REVIEWED_PLACEMENT,
     ("molecule.yml", "rocky10-podman"): REVIEWED_PLACEMENT,
 }
 
@@ -51,6 +52,7 @@ EXPECTED_PLACEMENT: typ.Final = {
 # a number nobody chose while every comparison still passes.
 EXPECTED_CEILING_MINUTES: typ.Final = {
     ("lint-test.yml", "lint-test"): 60,
+    ("molecule.yml", "select"): 10,
     ("molecule.yml", "rocky10-podman"): 120,
 }
 

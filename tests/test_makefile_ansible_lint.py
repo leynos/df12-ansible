@@ -112,8 +112,8 @@ def test_make_lint_executes_with_controlled_commands(tmp_path: Path) -> None:
     arguments = [arguments for _, arguments in invocations]
     expected_commands = (
         ("Ruff", ("check", *PYTHON_PATHS)),
-        ("PyPy Pylint", ("--rcfile=pylintrc.toml", *PYTHON_PATHS)),
-        ("DF12 Pylint", ("--rcfile=pylintrc-df12.toml", *PYTHON_PATHS)),
+        ("PyPy Pylint", ("-j", "0", "--rcfile=pylintrc.toml", *PYTHON_PATHS)),
+        ("DF12 Pylint", ("-j", "0", "--rcfile=pylintrc-df12.toml", *PYTHON_PATHS)),
         ("ambrleaks", (".",)),
         ("public-boundary", ("--mode", "block")),
         ("interrogate", INTERROGATE_ARGUMENTS),

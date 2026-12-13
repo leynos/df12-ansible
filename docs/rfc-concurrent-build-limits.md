@@ -343,11 +343,29 @@ a separate root that copied the same environment.
 A cached request can leave accepted work in sccache after its client
 disconnects or is cancelled. sccache 0.14.0 can detach a task that is waiting
 for a Cargo jobserver token before it spawns a compiler. Therefore a live
-server with zero visible compiler children is not proof that its work has
-ended. Return a `SERVER_DRAIN` token only after the manager verifies
-`MainPID=0`, the unit is `inactive` or `failed`, and its service cgroup is
-empty. Missing, malformed or unreadable state is unknown and keeps the token
-held.
+server with zero visible compiler children is not proof that its work has ended.
+
+Return a killed or cancelled cached build's `SERVER_DRAIN` token by
+attribution. Each cached group that is still running or draining may own one
+visible compiler tree in the live server. Once the server shows no compiler
+work beyond what the remaining cached groups can own, the supervisor returns
+the excess tokens, oldest first, on the next poll. The cache is not stopped, so
+other cached builds keep their server and their results. A token stays held
+while the server shows work that no cached group can own, and while that work
+cannot be counted; a failed manager or cgroup query gives no count to
+attribute. Attribution is a capacity decision, not proof that no accepted
+request remains. A running cached group that has not yet spawned a compiler can
+cover an orphan's visible root, so a token can return while that orphan still
+runs. Attribution is therefore never the proof that the cache is empty.
+
+Keep the stricter rule wherever that proof is needed: the restart barrier, the
+start-up accounting and the recovery transaction. They return a token, or open
+the pool, only after the manager verifies `MainPID=0`, the unit is `inactive` or
+`failed`, and its service cgroup is empty. Missing, malformed or unreadable
+state is unknown and keeps the token held. The `starved` policy opens a
+recovery transaction for a live-work drain fault while a request waits, once
+the probe finds no visible compiler root with no cached group moving, or once
+the drain has held a token for 300 seconds without a break.
 
 Before opening the token pool or requester listener, the supervisor must pass
 the old-cache accounting check. A live or unverified cache raises a sticky
@@ -983,3 +1001,26 @@ still need a new process.
     [`v0.1-20251202git463382b-1` release](https://github.com/leynos/guildmaster-rpm/releases/tag/v0.1-20251202git463382b-1),
     including its users' guide, ADR 001 and the CUSE accounting test,
     published 2026-09-25.
+
+### 2026-12-02: Return cached-group drain tokens by attribution
+
+A cached group that ended by cancellation or signal could leave a compile
+running in the managed sccache server, and admission held its token until the
+whole server was stopped, verified empty and restarted. On the reference host
+that restart ran 48 times in two days, with a median stall of about two minutes
+and up to 175 queued requests. The pinned package, buildlimits `v0.1.0`
+(`795c0aba`), instead returns the token once the live server shows no compiler
+work beyond what the other running or draining cached groups can own. The
+behaviour first shipped at `597111df`.
+
+Attribution does not weaken the restart rule. The restart barrier, the start-up
+accounting and the recovery transaction still require `MainPID=0`, an
+`inactive` or `failed` unit and an empty cgroup before they release a token or
+open the pool. The `starved` policy keeps its zero-root proof and now also acts
+on a retained drain's age, 300 seconds without a break, because a busy queue
+refills every free slot with a cached compile, so a moment with no visible root
+and no cached group moving may never come. The accepted residual is a
+misattribution window, recorded in the package's own decision record, in which
+a token can return while an orphaned compile still runs. The pin changes the
+supervisor's journal output as well; see the addendum to
+[ADR 013](adrs/adr-0013-compile-admission-metrics.md).

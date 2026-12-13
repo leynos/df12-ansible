@@ -22,7 +22,6 @@
       - python3-httpx
       - unzip
       - difftastic
-      - gh
       - graphviz
       - ncdu
       - valgrind

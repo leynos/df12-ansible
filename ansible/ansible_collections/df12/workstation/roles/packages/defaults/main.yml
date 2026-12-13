@@ -3,3 +3,41 @@
 # role has no opinion about a host's tool profile, so the list is empty until the
 # caller supplies one.
 packages_dnf_packages: []
+
+# GitHub CLI (`gh`) comes from GitHub's own RPM repository, not EPEL. EPEL's
+# build lags the releases that the agents' tooling needs, such as the Event
+# Streams commands in 2.105.0. See tasks/github_cli.yml.
+
+# Set to false to stop managing the upstream repository and key. The role then
+# installs `gh` from whatever repositories the host already enables (EPEL on
+# Rocky 10); it never removes an existing upstream repository, key or package.
+packages_gh_manage_upstream: true
+
+# Lowest acceptable installed version. dnf upgrades an older package to satisfy
+# it, and the role fails if the installed version is still below it.
+packages_gh_minimum_version: "2.105.0"
+
+packages_gh_repository_id: gh-cli
+packages_gh_repository_baseurl: https://cli.github.com/packages/rpm
+packages_gh_key_url: https://cli.github.com/packages/githubcli-archive-keyring.asc
+packages_gh_key_path: /etc/pki/rpm-gpg/RPM-GPG-KEY-gh-cli
+
+# SHA-256 of the whole armoured key file, as published in
+# https://github.com/cli/cli/blob/trunk/docs/install_linux.md. The file holds
+# two key blocks, so the checksum is what pins both; a changed file fails the
+# download before anything is imported. Update it together with the
+# fingerprints when GitHub rotates the keyring.
+packages_gh_key_sha256: cec6e9ed82d3949ca5f4428cc968b41ef5e7416cb3653cdfc2a421977663bbfd
+
+# Fingerprints published in the same document. rpm_key can only read the first
+# key block, so it verifies the first entry before import, and the role checks
+# every entry against the RPM keyring after import.
+packages_gh_key_fingerprints:
+  - "2C6106201985B60E6C7AC87323F3D4EA75716059"
+  - "7F38BBB59D064DBCB3D84D725612B36462313325"
+
+# Bound the key download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+packages_download_timeout: 30
+packages_download_retries: 3
+packages_download_delay: 5

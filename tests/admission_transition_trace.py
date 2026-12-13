@@ -35,11 +35,57 @@ def trace_path() -> pathlib.Path:
         Absolute trace path.
     """
     configured = os.environ.get("ADMISSION_TRANSITION_TRACE")
-    if configured:
-        return pathlib.Path(configured)
-    return pathlib.Path(tempfile.gettempdir()) / (
-        f"admission-transition-trace-{os.getpid()}.json"
+    base = (
+        pathlib.Path(configured)
+        if configured
+        else pathlib.Path(tempfile.gettempdir())
+        / f"admission-transition-trace-{os.getpid()}.json"
     )
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if worker:
+        # Each xdist worker owns one file: the trace is a read-modify-write
+        # JSON document, so two workers sharing it would lose entries.
+        return base.with_name(f"{base.name}.{worker}")
+    return base
+
+
+def worker_trace_paths(path: pathlib.Path) -> list[pathlib.Path]:
+    """Return the per-worker trace files that sit beside the controller's.
+
+    Parameters
+    ----------
+    path
+        The controller's trace path.
+
+    Returns
+    -------
+    list[pathlib.Path]
+        The existing ``<name>.<worker>`` files, in name order.
+    """
+    return sorted(path.parent.glob(f"{path.name}.*"))
+
+
+def load_aggregate_trace(path: pathlib.Path) -> dict[str, object]:
+    """Read the controller's trace merged with every worker's.
+
+    Parameters
+    ----------
+    path
+        The controller's trace path.
+
+    Returns
+    -------
+    dict[str, object]
+        One trace holding every example and recomputed counts. A serial run has
+        no worker files and yields its own trace unchanged.
+    """
+    merged = load_trace(path)
+    examples = list(_examples(merged))
+    for worker_path in worker_trace_paths(path):
+        examples.extend(_examples(load_trace(worker_path)))
+    merged["examples"] = examples
+    merged.update(_counts(examples))
+    return merged
 
 
 def load_trace(path: pathlib.Path) -> dict[str, object]:
@@ -210,16 +256,34 @@ def _store_trace(entry: dict[str, object]) -> None:
     examples = _examples(data)
     examples.append(entry)
     data["examples"] = examples
-    data["completed_generated"] = sum(
-        example.get("kind") == "generated" and example.get("completed") is True
-        for example in examples
-    )
-    data["transition_count"] = sum(
-        len(typ.cast("list[object]", example.get("transitions", [])))
-        for example in examples
-    )
+    data.update(_counts(examples))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _counts(examples: list[dict[str, object]]) -> dict[str, int]:
+    """Return the counts a trace records alongside its examples.
+
+    Parameters
+    ----------
+    examples
+        Example records.
+
+    Returns
+    -------
+    dict[str, int]
+        ``completed_generated`` and ``transition_count``.
+    """
+    return {
+        "completed_generated": sum(
+            example.get("kind") == "generated" and example.get("completed") is True
+            for example in examples
+        ),
+        "transition_count": sum(
+            len(typ.cast("list[object]", example.get("transitions", [])))
+            for example in examples
+        ),
+    }
 
 
 def _examples(data: dict[str, object]) -> list[dict[str, object]]:
