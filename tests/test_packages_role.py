@@ -143,7 +143,7 @@ class TestPackagesRoleContract:
         assert task.get("become") is True, (
             "system package task must escalate privileges"
         )
-        assert defaults == {"packages_dnf_packages": []}, (
+        assert defaults["packages_dnf_packages"] == [], (
             f"the role must install no packages by default; got {defaults!r}"
         )
 

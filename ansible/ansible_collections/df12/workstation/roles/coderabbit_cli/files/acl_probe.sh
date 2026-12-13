@@ -12,11 +12,17 @@
 # on standard output. A failed create advances to the next name only when that
 # name then exists; any other failure, and an exhausted range, print a
 # `[coderabbit-cli-auth-acl]` diagnostic and exit non-zero.
+#
+# A peer can create a probe, make this create fail, and delete it again before
+# the existence check below. The name is then free but this run had been told it
+# was taken, so a failed create whose name no longer exists is retried on the
+# same name, a bounded number of times, before it counts as a real failure.
 set -u
 umask 077
 set -C
 base=$1
 n=0
+vanished=0
 while [ "$n" -lt 10 ]; do
     probe="$base.$n"
     if (printf "" > "$probe") 2>/dev/null; then
@@ -41,6 +47,10 @@ while [ "$n" -lt 10 ]; do
     fi
     if [ -e "$probe" ]; then
         n=$((n + 1))
+        continue
+    fi
+    if [ "$vanished" -lt 100 ]; then
+        vanished=$((vanished + 1))
         continue
     fi
     printf '[coderabbit-cli-auth-acl] could not create the ACL probe %s; ' \

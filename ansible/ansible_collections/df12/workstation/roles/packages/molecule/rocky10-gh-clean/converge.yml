@@ -1,0 +1,3 @@
+---
+- name: Converge the GitHub CLI tasks on a host without gh
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/converge.yml

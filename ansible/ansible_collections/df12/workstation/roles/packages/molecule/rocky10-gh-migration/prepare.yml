@@ -1,0 +1,93 @@
+---
+- name: Prepare a host that already has EPEL's gh
+  hosts: all
+  gather_facts: false
+
+  vars:
+    packages_gh_config_sentinel: /root/.config/gh/hosts.yml
+    packages_gh_config_content: "github.com:\n    user: sentinel\n"
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install sudo, for privilege escalation, and EPEL
+      ansible.builtin.dnf:
+        name:
+          - sudo
+          - epel-release
+        state: present
+
+    # EPEL's repository files belong to epel-release and must come out of the
+    # role unchanged; checksum them now so verify can prove it for every
+    # setting, not only the ones a test thought to look for.
+    - name: Find the EPEL repository files
+      ansible.builtin.find:
+        paths: /etc/yum.repos.d
+        patterns: epel*.repo
+      register: packages_gh_epel_files
+
+    - name: Checksum the EPEL repository files
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['sha256sum']
+            + (packages_gh_epel_files.files | map(attribute='path') | sort | list)
+          }}
+      changed_when: false
+      register: packages_gh_epel_checksums
+
+    - name: Save the EPEL repository baseline
+      ansible.builtin.copy:
+        dest: /root/.packages-gh-epel-baseline.sha256
+        content: "{{ packages_gh_epel_checksums.stdout }}\n"
+        mode: "0600"
+
+    # The rocky10-gh-clean scenario imports this play with the seed turned off
+    # so it starts from the same host minus the package under migration.
+    - name: Install gh from EPEL
+      ansible.builtin.dnf:
+        name: gh
+        enablerepo: epel
+        state: present
+      when: packages_gh_seed_epel_package | default(true) | bool
+
+    # The migration must leave user configuration alone, so plant a file the
+    # verify play can compare.
+    - name: Create the user gh configuration directory
+      ansible.builtin.file:
+        path: /root/.config/gh
+        state: directory
+        mode: "0700"
+
+    - name: Create user gh configuration
+      ansible.builtin.copy:
+        dest: "{{ packages_gh_config_sentinel }}"
+        content: "{{ packages_gh_config_content }}"
+        mode: "0600"
+
+    - name: Query the EPEL gh version
+      when: packages_gh_seed_epel_package | default(true) | bool
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{VERSION}"
+          - gh
+      changed_when: false
+      register: packages_gh_epel_version
+
+    # A migration scenario is vacuous once EPEL meets the minimum, so say so
+    # instead of passing without exercising the upgrade.
+    - name: Assert EPEL's gh is older than the role's minimum
+      when: packages_gh_seed_epel_package | default(true) | bool
+      ansible.builtin.assert:
+        that:
+          - packages_gh_epel_version.stdout is version('2.105.0', '<')
+        fail_msg: >-
+          EPEL now ships gh {{ packages_gh_epel_version.stdout }}, which meets
+          the minimum, so this scenario no longer starts from a package that
+          needs migrating. Revisit the migration design.

@@ -607,6 +607,44 @@
       retries: 15
       delay: 1
 
+    # The release a starved host relies on for the common incident, a build
+    # killed before its cached compiler spawned: that work leaves nothing
+    # visible in the cache, so attribution returns its tokens on the next poll.
+    # No operator command is run, no file the supervisor reads is written, and
+    # the cache is neither stopped nor restarted (leynos/buildlimits#84,
+    # buildlimits ADR 012).
+    - name: Kill waiting cached builds and let attribution return their tokens
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - /usr/local/lib/buildlimits-fixture/cached_attributed.py
+          - "{{ admission_verify_bin }}/build-limits-rustc"
+          - "{{ admission_verify_bin }}"
+          - "2"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+        PATH: "{{ admission_verify_bin }}:{{ ansible_env.PATH }}"
+      register: admission_verify_attributed
+      changed_when: false
+
+    - name: Require attribution to have returned the killed builds' tokens
+      ansible.builtin.assert:
+        that:
+          - (admission_verify_attributed.stdout | from_json).killed_builds == 2
+          - (admission_verify_attributed.stdout | from_json).phases_seen | length == 0
+          - >-
+            (admission_verify_attributed.stdout | from_json).attempts_after
+            == (admission_verify_attributed.stdout | from_json).attempts_before
+          - not (admission_verify_attributed.stdout | from_json).cache_restarted
+          - (admission_verify_attributed.stdout | from_json).held_after == 0
+          - (admission_verify_attributed.stdout | from_json).fault_after is none
+          - (admission_verify_attributed.stdout | from_json).caching_after
+          - (admission_verify_attributed.stdout | from_json).later_build_code == 0
+        fail_msg: >-
+          The attribution exercise printed
+          {{ admission_verify_attributed.stdout }}
+          {{ admission_verify_attributed.stderr }}
+
     - name: Install the disposable pressure-journal acceptance helper
       ansible.builtin.copy:
         src: pressure_journal.py

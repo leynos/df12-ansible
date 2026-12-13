@@ -1,0 +1,15 @@
+---
+# Opt out of the upstream repository: gh must come from whatever is enabled.
+- name: Converge the GitHub CLI tasks with the upstream repository disabled
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Run the packages role's GitHub CLI tasks
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: github_cli
+      vars:
+        packages_gh_manage_upstream: false

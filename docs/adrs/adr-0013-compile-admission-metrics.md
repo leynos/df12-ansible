@@ -310,3 +310,36 @@ section that counts `link_serialized` by mode and `lock_probe_failed` by fault,
 so an operator can see whether serialization is actually in force.
 Lock-contention and link-wait measurements stay with the cross-process tracing
 design in issue #304.
+
+## Addendum: Gauge snapshots replace routine journal lines (2026-12-02)
+
+**Status:** Accepted design. Upstream released it at `597111df`, and this
+repository deployed it when #473 moved the package pin from `30915580` to
+buildlimits `v0.1.0` (`795c0aba`). Schema 1 and the identifier-free field
+vocabularies are unchanged.
+
+The supervisor changes what it emits by default. It no longer writes a plain
+journal line for each admission and each clean finish, because the metric
+records already hold the wait, runtime, outcome and cache path. Failed,
+signalled and unstartable compiles are still always written.
+`BUILD_LIMITS_ROUTINE_LINES=1` in a supervisor drop-in restores the routine
+lines at debug priority. The drop-in takes effect only after a user-manager
+reload and a supervisor restart at a quiet point.
+
+Supervisor-wide counters move to a periodic `gauges` record. It carries the
+queue depth, the held, running, draining and server-drain token counts, the
+capacity and the descriptor budget. The supervisor writes it at most every 30
+seconds, earlier when a count moves by four or more, and once immediately
+before it stops. `request_admitted` and `request_finished` keep their
+request-level fields and no longer repeat the counts, and the supervisor no
+longer writes `request_queued`.
+
+The trust rule is unchanged: a supervisor record is trusted only when journald
+supplies `_SYSTEMD_USER_UNIT=buildlimits-supervisor.service`, and adapter
+records remain self-reported. The reader rule changes in one way. A reader that
+predates `gauges` drops it as an unknown event, so every reader of
+`BUILD_LIMITS_*` fields must be updated before the supervisor that emits it.
+`build-limits-metrics` and the supervisor install from one package, so the role
+updates them together, and the reader still accepts `request_queued` so that
+earlier history remains readable. The pressure observations above read the
+descriptor budget from the final `gauges` snapshot before `supervisor_stopped`.

@@ -80,6 +80,7 @@ INVENTORIED_ROLES = (
     "bash_completion",
     "infra_tools",
     "node_packages",
+    "packages",
     "rust_crates",
     "rustup",
     "shellcheck",
@@ -96,6 +97,7 @@ EXPECTED_DOWNLOADS = frozenset({
     ("infra_tools", "Download and verify the pinned TFLint archive"),
     ("infra_tools", "Download and verify the pinned Conftest archive"),
     ("node_packages", "Download and verify the pinned bun archive"),
+    ("packages", "Download the GitHub CLI signing key"),
     (
         "rust_crates",
         "Download the pg-embed-setup-unpriv archive, checked against its sidecar",

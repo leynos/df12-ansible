@@ -1,0 +1,69 @@
+---
+# After verify, ask for a gh no repository can supply and prove the role fails
+# with its no-fallback diagnostic while leaving the installed gh alone. No
+# gh-cli build reaches 99.0.0, and EPEL is disabled for the request, so the
+# dnf install fails and the rescue reports it. The play deliberately recovers
+# from that failure so the later actions still run.
+- name: Prove an unavailable upstream gh fails without a fallback
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Record the installed gh package before the impossible request
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{NEVRA}|%{RSAHEADER:pgpsig}"
+          - gh
+      register: packages_gh_before
+      changed_when: false
+
+    - name: Request a gh version nothing provides
+      block:
+        - name: Run the packages role's GitHub CLI tasks with an impossible minimum
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: github_cli
+          vars:
+            packages_gh_minimum_version: "99.0.0"
+
+        - name: Fail because the impossible request was satisfied
+          ansible.builtin.fail:
+            msg: The role accepted gh 99.0.0, which no repository provides.
+      rescue:
+        - name: Assert the role reported the missing upstream without a fallback
+          ansible.builtin.assert:
+            that:
+              - >-
+                'EPEL is deliberately not used as a fallback'
+                in (ansible_failed_result.msg | default(''))
+              - >-
+                'gh 99.0.0 or newer'
+                in (ansible_failed_result.msg | default(''))
+            fail_msg: >-
+              The failure did not come from the role's rescue path:
+              {{ ansible_failed_result | default({}) }}
+
+    - name: Record the installed gh package after the failed request
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{NEVRA}|%{RSAHEADER:pgpsig}"
+          - gh
+      register: packages_gh_after
+      changed_when: false
+
+    - name: Assert the installed gh was left exactly as it was
+      ansible.builtin.assert:
+        that:
+          - packages_gh_after.stdout_lines | length == 1
+          - packages_gh_after.stdout == packages_gh_before.stdout
+        fail_msg: >-
+          The failed request changed gh from {{ packages_gh_before.stdout }}
+          to {{ packages_gh_after.stdout }}.

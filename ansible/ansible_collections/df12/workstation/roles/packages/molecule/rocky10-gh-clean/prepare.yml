@@ -1,0 +1,6 @@
+---
+# EPEL stays enabled, as on a provisioned host, but nothing seeds its gh.
+- name: Prepare a host without gh
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/prepare.yml
+  vars:
+    packages_gh_seed_epel_package: false

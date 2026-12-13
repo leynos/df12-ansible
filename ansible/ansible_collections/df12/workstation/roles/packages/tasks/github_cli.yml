@@ -1,0 +1,406 @@
+---
+# Installs the GitHub CLI from GitHub's official RPM repository.
+#
+# Source selection is scoped to the gh package task, not written into EPEL's
+# repository file: that file belongs to epel-release, and a persistent
+# `excludepkgs=gh` there would silently change what every later `dnf` run on
+# the host selects. The package task instead disables the epel* repositories
+# for its own transaction and enables only gh-cli, so it cannot resolve gh to
+# EPEL, and a missing upstream package is a failure rather than a fallback.
+# gh-cli is enabled explicitly, but no other repository is disabled, so the
+# transaction can still draw dependencies from the base repositories.
+#
+# A gh that is already installed from another source is replaced, whatever its
+# version. Provenance has two parts. The package signature names the key that
+# signed it, and a package not signed by a pinned GitHub key is distro-synced
+# to the gh-cli build. The origin dnf recorded names the repository it came
+# from, and a GitHub-signed gh that did not come from gh-cli (a local RPM
+# shows as @commandline) is reinstalled from gh-cli, because distro-sync does
+# nothing for an identical build. The final assertion requires both.
+#
+# User configuration under ~/.config/gh is never read or written here.
+
+# The key is downloaded once, checked against the published checksum, and kept
+# on disk. The repository and rpm then read that verified copy, so a later
+# change at the URL cannot alter what dnf trusts.
+- name: Download the GitHub CLI signing key
+  ansible.builtin.get_url:
+    url: "{{ packages_gh_key_url }}"
+    dest: "{{ packages_gh_key_path }}"
+    checksum: "sha256:{{ packages_gh_key_sha256 }}"
+    timeout: "{{ packages_download_timeout }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: packages_gh_key_file
+  until: packages_gh_key_file is succeeded
+  retries: "{{ packages_download_retries }}"
+  delay: "{{ packages_download_delay }}"
+  when: packages_gh_manage_upstream | bool
+
+- name: Import GitHub CLI signing key
+  ansible.builtin.rpm_key:
+    key: "{{ packages_gh_key_path }}"
+    fingerprint: "{{ packages_gh_key_fingerprints[:1] }}"
+    state: present
+  become: true
+  register: packages_gh_key_import
+  when: >
+    packages_gh_manage_upstream | bool
+    and (
+      (not ansible_check_mode)
+      or not packages_gh_key_file.changed
+    )
+
+- name: Add GitHub CLI repository
+  ansible.builtin.yum_repository:
+    name: "{{ packages_gh_repository_id }}"
+    description: packages for the GitHub CLI
+    baseurl: "{{ packages_gh_repository_baseurl }}"
+    enabled: true
+    gpgcheck: true
+    gpgkey: "file://{{ packages_gh_key_path }}"
+    sslverify: true
+    sslcacert: /etc/pki/tls/certs/ca-bundle.crt
+    state: present
+  become: true
+  register: packages_gh_repository
+  when: packages_gh_manage_upstream | bool
+
+# A dry run on a host that still lacks the key or repository cannot see what
+# the real run will install, so later steps only observe a host whose
+# repository state is already in place. The signing key ids are the last
+# sixteen hexadecimal digits of each fingerprint, as rpm prints them in a
+# package signature, and the key versions the last eight, as rpm names the
+# gpg-pubkey packages. They are derived once here: a regular expression
+# written in a `that` expression needs different escaping from one in a
+# template, so none appears in an assertion.
+- name: Decide whether the GitHub CLI state can be observed
+  ansible.builtin.set_fact:
+    packages_gh_is_observable: >-
+      {{
+        packages_gh_manage_upstream | bool
+        and (
+          (not ansible_check_mode)
+          or not (
+            packages_gh_key_file.changed or packages_gh_repository.changed
+          )
+        )
+      }}
+    packages_gh_signing_key_ids: >-
+      {{
+        packages_gh_key_fingerprints
+        | map('regex_replace', '^.*(.{16})$', '\1')
+        | map('lower')
+        | list
+      }}
+    packages_gh_signing_key_versions: >-
+      {{
+        packages_gh_key_fingerprints
+        | map('regex_replace', '^.*(.{8})$', '\1')
+        | map('lower')
+        | list
+      }}
+
+# rpm_key only reads the first key block, so it can leave the second published
+# key out of the keyring. Any key still missing is imported from the same
+# checksummed file.
+- name: Query the imported signing keys
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --query
+      - --all
+      - --queryformat
+      - "%{VERSION}\\n"
+      - gpg-pubkey
+  register: packages_gh_keyring
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+- name: Record the published signing keys missing from the keyring
+  ansible.builtin.set_fact:
+    packages_gh_missing_keys: >-
+      {{
+        packages_gh_signing_key_versions
+        | reject('in', packages_gh_keyring.stdout_lines | map('lower') | list)
+        | list
+      }}
+  when: packages_gh_is_observable | bool
+
+- name: Import the remaining GitHub CLI signing keys
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --import
+      - "{{ packages_gh_key_path }}"
+  become: true
+  changed_when: true
+  when:
+    - packages_gh_is_observable | bool
+    - packages_gh_missing_keys | length > 0
+
+# `present` with a version comparison upgrades an older installed gh, such as
+# EPEL's, to the gh-cli build.
+- name: Install GitHub CLI from the upstream repository
+  when: packages_gh_is_observable | bool
+  block:
+    - name: Install gh at or above the minimum version
+      ansible.builtin.dnf:
+        name: "gh >= {{ packages_gh_minimum_version }}"
+        disablerepo: "epel*"
+        enablerepo: "{{ packages_gh_repository_id }}"
+        state: present
+      become: true
+      register: packages_gh_install
+  rescue:
+    - name: Fail because upstream gh is unavailable
+      ansible.builtin.fail:
+        msg: >-
+          Cannot install gh {{ packages_gh_minimum_version }} or newer from the
+          {{ packages_gh_repository_id }} repository
+          ({{ packages_gh_repository_baseurl }}); EPEL is deliberately not
+          used as a fallback. dnf reported:
+          {{ ansible_failed_result.failures | default([ansible_failed_result.msg | default('no message')]) | join('; ') }}
+
+# An installed gh can already meet the minimum and so be left alone by the
+# install above while coming from another repository. Its signature names the
+# signing key, so a gh not signed by a pinned GitHub key is replaced.
+- name: Query the installed gh signature
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --query
+      - --queryformat
+      - "%{RSAHEADER:pgpsig}\\n"
+      - gh
+  register: packages_gh_signature
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+# The origin is the repository dnf recorded for the install: gh-cli, epel or
+# @commandline for a local RPM. It is read as root because it comes from the
+# dnf history database.
+- name: Query the installed gh origin
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - repoquery
+      - --installed
+      - --queryformat
+      - "%{from_repo}\\n"
+      - gh
+  register: packages_gh_origin
+  become: true
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+- name: Record whether the installed gh is signed by another source
+  ansible.builtin.set_fact:
+    packages_gh_has_foreign_signature: >-
+      {{
+        packages_gh_signature.rc == 0
+        and (
+          (
+            packages_gh_signing_key_ids
+            | select('in', packages_gh_signature.stdout)
+            | list
+            | length
+          ) == 0
+        )
+      }}
+  when: packages_gh_is_observable | bool
+
+- name: Record whether the installed gh came from another repository
+  ansible.builtin.set_fact:
+    packages_gh_has_foreign_origin: >-
+      {{
+        packages_gh_signature.rc == 0
+        and packages_gh_origin.rc == 0
+        and packages_gh_origin.stdout_lines != [packages_gh_repository_id]
+      }}
+  when: packages_gh_is_observable | bool
+
+- name: Record whether the installed gh needs replacing
+  ansible.builtin.set_fact:
+    packages_gh_is_foreign: >-
+      {{
+        packages_gh_has_foreign_signature | bool
+        or packages_gh_has_foreign_origin | bool
+      }}
+  when: packages_gh_is_observable | bool
+
+- name: Replace a gh installed from another source with the gh-cli build
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - --assumeyes
+      - --disablerepo=epel*
+      - "--enablerepo={{ packages_gh_repository_id }}"
+      - distro-sync
+      - gh
+  become: true
+  changed_when: true
+  when:
+    - packages_gh_is_observable | bool
+    - packages_gh_has_foreign_signature | bool
+
+# A GitHub-signed gh from another origin is the same build gh-cli offers, so
+# distro-sync has nothing to do; reinstalling fetches it again from gh-cli and
+# makes dnf record that origin. It fails if gh-cli does not carry that exact
+# build, which is a clear stop rather than a silent mix of sources.
+- name: Reinstall a gh from another origin from the gh-cli repository
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - --assumeyes
+      - --disablerepo=epel*
+      - "--enablerepo={{ packages_gh_repository_id }}"
+      - reinstall
+      - gh
+  become: true
+  changed_when: true
+  when:
+    - packages_gh_is_observable | bool
+    - packages_gh_has_foreign_origin | bool
+    - not (packages_gh_has_foreign_signature | bool)
+
+- name: Query the imported signing keys after any import
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --query
+      - --all
+      - --queryformat
+      - "%{VERSION}\\n"
+      - gpg-pubkey
+  register: packages_gh_keyring_final
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+# gpg-pubkey packages are versioned by the last eight hexadecimal digits of the
+# key fingerprint, so this proves each published key, including the second
+# block rpm_key cannot read, is in the RPM keyring. A dry run that predicts a
+# key import or a package change leaves the read-only query looking at the
+# unchanged host, so the assertion waits for the real run in that case.
+- name: Assert every published signing key is in the RPM keyring
+  ansible.builtin.assert:
+    that:
+      - packages_gh_keyring_final.rc == 0
+      - >-
+        (
+          packages_gh_signing_key_versions
+          | reject('in', packages_gh_keyring_final.stdout_lines | map('lower') | list)
+          | list
+          | length
+        ) == 0
+    fail_msg: >-
+      The RPM keyring lacks a published GitHub CLI signing key. Expected the
+      last eight digits of {{ packages_gh_key_fingerprints | to_json }} among
+      {{ packages_gh_keyring_final.stdout_lines | default([]) | to_json }}.
+  when:
+    - packages_gh_is_observable | bool
+    - >-
+      not (
+        ansible_check_mode
+        and (
+          (packages_gh_key_import.changed | default(false))
+          or (packages_gh_install.changed | default(false))
+          or (packages_gh_missing_keys | length > 0)
+        )
+      )
+
+# The opt-out installs from whatever is enabled. As for the general package
+# list, a dry run waits when EPEL or CRB was only just predicted, because the
+# repositories that would supply gh do not exist yet.
+- name: Install gh from the enabled repositories
+  ansible.builtin.dnf:
+    name: gh
+    state: present
+  become: true
+  when:
+    - not (packages_gh_manage_upstream | bool)
+    - >-
+      (not ansible_check_mode)
+      or (
+        not (packages_crb_repository.changed | default(false))
+        and not (packages_epel_release.changed | default(false))
+      )
+
+- name: Query the installed gh packages
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - --query
+      - --queryformat
+      - "%{VERSION}|%{RSAHEADER:pgpsig}\\n"
+      - gh
+  register: packages_gh_installed
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+- name: Query the installed gh origin after any replacement
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - repoquery
+      - --installed
+      - --queryformat
+      - "%{from_repo}\\n"
+      - gh
+  register: packages_gh_installed_origin
+  become: true
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: packages_gh_is_observable | bool
+
+# As above: a dry run that predicts the install or a replacement cannot see its
+# result.
+- name: Assert a single gh package at or above the minimum version
+  ansible.builtin.assert:
+    that:
+      - packages_gh_installed.rc == 0
+      - packages_gh_installed.stdout_lines | length == 1
+      - packages_gh_installed.stdout_lines[0].split('|')[0] is version(packages_gh_minimum_version, '>=')
+      - >-
+        (
+          packages_gh_signing_key_ids
+          | select('in', packages_gh_installed.stdout_lines[0])
+          | list
+          | length
+        ) > 0
+      - packages_gh_installed_origin.rc == 0
+      - packages_gh_installed_origin.stdout_lines == [packages_gh_repository_id]
+    fail_msg: >-
+      Installed gh must be exactly one package at version
+      {{ packages_gh_minimum_version }} or newer, signed by a pinned GitHub
+      key and installed from the {{ packages_gh_repository_id }} repository,
+      but rpm reported rc={{ packages_gh_installed.rc }} and
+      {{ packages_gh_installed.stdout_lines | to_json }}, and dnf reported the
+      origin {{ packages_gh_installed_origin.stdout_lines | default([]) | to_json }}.
+      The role does not
+      fall back to EPEL; fix the {{ packages_gh_repository_id }} repository
+      or lower packages_gh_minimum_version deliberately. Setting
+      packages_gh_manage_upstream to false skips this check.
+  when:
+    - packages_gh_is_observable | bool
+    - >-
+      not (
+        ansible_check_mode
+        and (
+          (packages_gh_install.changed | default(false))
+          or (packages_gh_is_foreign | bool)
+        )
+      )

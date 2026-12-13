@@ -19,7 +19,7 @@ import typing as typ
 from pathlib import Path
 
 from coderabbit_cli_test_utils import MAKEFILE, REPO_ROOT
-from makefile_python_paths import PYTHON_PATHS
+from makefile_python_paths import PYTHON_PATHS, REQUIRED_PYTHON_PATHS
 from makefile_report import PUBLIC_VIEW
 
 RUFF_RECORDER = "fake-ruff-formatter.py"
@@ -120,6 +120,12 @@ def test_fmt_python_formats_then_fixes_import_order(tmp_path: Path) -> None:
     assert commands[1] == ("check", "--select", "I", "--fix", *PYTHON_PATHS), (
         "the import sorter must fix every Python path"
     )
+
+
+def test_the_python_scope_keeps_its_required_paths() -> None:
+    """The expanded scope still holds every path that must stay formatted."""
+    missing = [path for path in REQUIRED_PYTHON_PATHS if path not in PYTHON_PATHS]
+    assert not missing, f"PYTHON_PATHS dropped required paths: {missing}"
 
 
 def test_ruff_formatter_and_import_sorter_share_the_pinned_release() -> None:

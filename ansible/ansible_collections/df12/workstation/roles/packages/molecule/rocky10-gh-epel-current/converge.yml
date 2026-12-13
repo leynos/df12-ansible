@@ -1,0 +1,17 @@
+---
+# EPEL's gh is 2.104.0 here, so a minimum of 2.100.0 is already met and the
+# version constraint alone would leave it installed. The role must still
+# replace it with the gh-cli build.
+- name: Converge with a minimum that EPEL's gh already meets
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - min
+
+  tasks:
+    - name: Run the packages role's GitHub CLI tasks
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: github_cli
+      vars:
+        packages_gh_minimum_version: "2.100.0"

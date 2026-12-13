@@ -1,0 +1,68 @@
+---
+# gh is installed from gh-cli by now, so a later converge needs no dnf
+# transaction, and dnf cannot be what imports a missing key. Removing the second
+# published key leaves exactly the state in which only the role's own import can
+# repair the keyring.
+- name: Remove the second published signing key from a converged host
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Find the second key's package name
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --all
+          - --queryformat
+          - "%{VERSION}|%{NAME}-%{VERSION}-%{RELEASE}\\n"
+          - gpg-pubkey
+      changed_when: false
+      register: packages_gh_keyring_packages
+
+    - name: Select the second key
+      ansible.builtin.set_fact:
+        packages_gh_second_key_packages: >-
+          {{
+            packages_gh_keyring_packages.stdout_lines
+            | map('lower')
+            | select('match', '^62313325[|]')
+            | map('split', '|')
+            | map('last')
+            | list
+          }}
+
+    - name: Assert exactly one package holds the second key
+      ansible.builtin.assert:
+        that:
+          - (packages_gh_second_key_packages | length) == 1
+        fail_msg: >-
+          Expected one gpg-pubkey package for 62313325, found
+          {{ packages_gh_second_key_packages | to_json }}.
+
+    - name: Remove the second key from the RPM keyring
+      ansible.builtin.command:
+        argv: >-
+          {{ ['rpm', '--erase', '--allmatches'] + packages_gh_second_key_packages }}
+      changed_when: true
+
+    - name: Query the keyring again
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --all
+          - --queryformat
+          - "%{VERSION}\\n"
+          - gpg-pubkey
+      changed_when: false
+      register: packages_gh_keyring_after_removal
+
+    - name: Assert only the second key is gone
+      ansible.builtin.assert:
+        that:
+          - "'75716059' in (packages_gh_keyring_after_removal.stdout_lines | map('lower') | list)"
+          - "'62313325' not in (packages_gh_keyring_after_removal.stdout_lines | map('lower') | list)"
+        fail_msg: >-
+          The keyring was not left partial:
+          {{ packages_gh_keyring_after_removal.stdout_lines | to_json }}.

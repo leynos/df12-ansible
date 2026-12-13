@@ -1,0 +1,3 @@
+---
+- name: Prepare a host with an EPEL gh the role's minimum accepts
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/prepare.yml

@@ -1,0 +1,29 @@
+---
+- name: Verify the migration outcome
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/verify.yml
+
+- name: Verify the second signing key was imported
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Query the imported signing keys
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --all
+          - --queryformat
+          - "%{VERSION}\\n"
+          - gpg-pubkey
+      changed_when: false
+      register: packages_gh_final_keyring
+
+    - name: Assert both published keys are in the keyring
+      ansible.builtin.assert:
+        that:
+          - "'75716059' in (packages_gh_final_keyring.stdout_lines | map('lower') | list)"
+          - "'62313325' in (packages_gh_final_keyring.stdout_lines | map('lower') | list)"
+        fail_msg: >-
+          The role left the keyring partial:
+          {{ packages_gh_final_keyring.stdout_lines | to_json }}.

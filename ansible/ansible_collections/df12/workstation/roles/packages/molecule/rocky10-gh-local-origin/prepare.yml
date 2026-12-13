@@ -1,0 +1,120 @@
+---
+# Starts from a host whose gh is the GitHub-signed build of the very version
+# gh-cli offers, installed from a local file. Its signature is right and its
+# version meets the minimum, so only the recorded origin (@commandline) says
+# it did not come from gh-cli, and distro-sync would find nothing to do.
+- name: Prepare a host without gh
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/prepare.yml
+  vars:
+    packages_gh_seed_epel_package: false
+
+- name: Install the upstream gh build from a local RPM file
+  hosts: all
+  gather_facts: false
+
+  vars:
+    packages_gh_local_directory: /root/gh-local
+    packages_gh_scratch_repository: gh-scratch
+
+  tasks:
+    - name: Read the role defaults for the upstream repository
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+
+    - name: Install the dnf download command
+      ansible.builtin.dnf:
+        name: dnf-plugins-core
+        state: present
+
+    # A different repository id, so nothing the role later relies on exists
+    # yet. Signature checking is off here only to fetch the file; the package
+    # is installed locally and keeps its own signature.
+    - name: Add a scratch repository to fetch the RPM from
+      ansible.builtin.yum_repository:
+        name: "{{ packages_gh_scratch_repository }}"
+        description: scratch copy of the GitHub CLI repository
+        baseurl: "{{ packages_gh_repository_baseurl }}"
+        gpgcheck: false
+        enabled: true
+        state: present
+
+    - name: Create the download directory
+      ansible.builtin.file:
+        path: "{{ packages_gh_local_directory }}"
+        state: directory
+        mode: "0700"
+
+    - name: Download the gh RPM from the scratch repository only
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - --assumeyes
+          - --disablerepo=*
+          - "--enablerepo={{ packages_gh_scratch_repository }}"
+          - download
+          - "--destdir={{ packages_gh_local_directory }}"
+          - gh
+      changed_when: true
+
+    - name: Find the downloaded RPM
+      ansible.builtin.find:
+        paths: "{{ packages_gh_local_directory }}"
+        patterns: "gh_*_linux_amd64.rpm"
+      register: packages_gh_local_rpm
+
+    - name: Assert exactly one RPM was downloaded
+      ansible.builtin.assert:
+        that:
+          - packages_gh_local_rpm.files | length == 1
+        fail_msg: >-
+          Expected one gh RPM in {{ packages_gh_local_directory }}, found
+          {{ packages_gh_local_rpm.files | map(attribute='path') | list | to_json }}.
+
+    - name: Install gh from the local file
+      ansible.builtin.dnf:
+        name: "{{ packages_gh_local_rpm.files[0].path }}"
+        disable_gpg_check: true
+        state: present
+
+    - name: Remove the scratch repository
+      ansible.builtin.yum_repository:
+        name: "{{ packages_gh_scratch_repository }}"
+        state: absent
+
+    - name: Query the installed gh signature
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{VERSION}|%{PACKAGER}|%{RSAHEADER:pgpsig}\\n"
+          - gh
+      changed_when: false
+      register: packages_gh_local_signature
+
+    - name: Query the installed gh origin
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - repoquery
+          - --installed
+          - --queryformat
+          - "%{from_repo}\\n"
+          - gh
+      changed_when: false
+      register: packages_gh_local_origin
+
+    # Without this the scenario could pass against a gh that was already
+    # recorded as coming from gh-cli.
+    - name: Assert the staged gh is GitHub-signed, current and from elsewhere
+      ansible.builtin.assert:
+        that:
+          - packages_gh_local_signature.stdout_lines | length == 1
+          - packages_gh_local_signature.stdout_lines[0].split('|')[0] is version(packages_gh_minimum_version, '>=')
+          - packages_gh_local_signature.stdout_lines[0].split('|')[1] == 'GitHub'
+          - packages_gh_local_signature.stdout_lines[0].split('|')[2] is search('Key ID 5612b36462313325')
+          - packages_gh_local_origin.stdout_lines != [packages_gh_repository_id]
+        fail_msg: >-
+          The staged gh is not a GitHub-signed build from another origin:
+          {{ packages_gh_local_signature.stdout_lines | to_json }} from
+          {{ packages_gh_local_origin.stdout_lines | to_json }}.

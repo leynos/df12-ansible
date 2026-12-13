@@ -1,0 +1,71 @@
+---
+# Starts from a keyring that holds only the first of the two published
+# signing keys, which is what rpm_key leaves when it imports the key file.
+- name: Prepare a host without gh
+  ansible.builtin.import_playbook: ../rocky10-gh-migration/prepare.yml
+  vars:
+    packages_gh_seed_epel_package: false
+
+- name: Import only the first published signing key
+  hosts: all
+  gather_facts: false
+
+  vars:
+    packages_gh_first_key_file: /root/gh-first-key.pub
+    packages_gh_key_end_marker: "-----END PGP PUBLIC KEY BLOCK-----"
+
+  tasks:
+    - name: Read the role defaults for the signing key
+      ansible.builtin.include_vars:
+        file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+
+    - name: Download the published signing key file
+      ansible.builtin.get_url:
+        url: "{{ packages_gh_key_url }}"
+        dest: /root/gh-published-keys.pub
+        checksum: "sha256:{{ packages_gh_key_sha256 }}"
+        mode: "0600"
+
+    - name: Read the published signing key file
+      ansible.builtin.slurp:
+        src: /root/gh-published-keys.pub
+      register: packages_gh_published_keys
+
+    - name: Keep only the first key block
+      ansible.builtin.copy:
+        dest: "{{ packages_gh_first_key_file }}"
+        content: >-
+          {{
+            (packages_gh_published_keys.content | b64decode).split(packages_gh_key_end_marker)[0]
+            ~ packages_gh_key_end_marker ~ "\n"
+          }}
+        mode: "0600"
+
+    - name: Import the first key alone
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --import
+          - "{{ packages_gh_first_key_file }}"
+      changed_when: true
+
+    - name: Query the imported signing keys
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --all
+          - --queryformat
+          - "%{VERSION}\\n"
+          - gpg-pubkey
+      changed_when: false
+      register: packages_gh_prepared_keyring
+
+    - name: Assert the keyring holds the first key and lacks the second
+      ansible.builtin.assert:
+        that:
+          - "'75716059' in (packages_gh_prepared_keyring.stdout_lines | map('lower') | list)"
+          - "'62313325' not in (packages_gh_prepared_keyring.stdout_lines | map('lower') | list)"
+        fail_msg: >-
+          The staged keyring is not partial:
+          {{ packages_gh_prepared_keyring.stdout_lines | to_json }}.

@@ -33,3 +33,8 @@
         not packages_crb_repository.changed
         and not packages_epel_release.changed
       )
+
+# gh is not in the list above: it has its own tasks so that its source can be
+# pinned to GitHub's repository without changing EPEL for other packages.
+- name: Install GitHub CLI
+  ansible.builtin.import_tasks: github_cli.yml

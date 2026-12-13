@@ -1,0 +1,120 @@
+---
+- name: Verify the GitHub CLI migration
+  hosts: all
+  gather_facts: false
+
+  vars:
+    packages_gh_minimum_version: "2.105.0"
+    packages_gh_config_sentinel: /root/.config/gh/hosts.yml
+    packages_gh_config_content: "github.com:\n    user: sentinel\n"
+
+  tasks:
+    - name: List installed gh packages
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - --query
+          - --queryformat
+          - "%{VERSION}|%{PACKAGER}|%{RSAHEADER:pgpsig}\\n"
+          - gh
+      changed_when: false
+      register: packages_gh_rpm
+
+    - name: Report the repository gh was installed from
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - repoquery
+          - --installed
+          - --queryformat
+          - "%{from_repo}"
+          - gh
+      changed_when: false
+      register: packages_gh_from_repo
+
+    - name: Run gh --version
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gh
+          - --version
+      changed_when: false
+      register: packages_gh_version
+
+    # Event Streams needs preview access to run, but the command itself ships
+    # with the CLI, so help must work without any credentials.
+    - name: Run gh event listen --help without credentials
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/gh
+          - event
+          - listen
+          - --help
+      environment:
+        GH_TOKEN: ""
+        GITHUB_TOKEN: ""
+        HOME: /nonexistent
+      changed_when: false
+      register: packages_gh_event_help
+
+    - name: Read the EPEL repository definition
+      ansible.builtin.slurp:
+        src: /etc/yum.repos.d/epel.repo
+      register: packages_gh_epel_repo
+
+    - name: Find the EPEL repository files
+      ansible.builtin.find:
+        paths: /etc/yum.repos.d
+        patterns: epel*.repo
+      register: packages_gh_epel_files
+
+    - name: Checksum the EPEL repository files
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['sha256sum']
+            + (packages_gh_epel_files.files | map(attribute='path') | sort | list)
+          }}
+      changed_when: false
+      register: packages_gh_epel_checksums
+
+    - name: Read the EPEL repository baseline saved by prepare
+      ansible.builtin.slurp:
+        src: /root/.packages-gh-epel-baseline.sha256
+      register: packages_gh_epel_baseline
+
+    - name: Read the user gh configuration
+      ansible.builtin.slurp:
+        src: "{{ packages_gh_config_sentinel }}"
+      register: packages_gh_config
+
+    - name: Assert one upstream gh at or above the minimum
+      ansible.builtin.assert:
+        that:
+          - packages_gh_rpm.stdout_lines | length == 1
+          - packages_gh_rpm.stdout_lines[0].split('|')[0] is version(packages_gh_minimum_version, '>=')
+          - packages_gh_from_repo.stdout_lines == ['gh-cli']
+          - packages_gh_rpm.stdout_lines[0].split('|')[1] == 'GitHub'
+          - packages_gh_rpm.stdout_lines[0].split('|')[2] is search('Key ID 5612b36462313325')
+          - packages_gh_version.stdout is search('gh version ' ~ packages_gh_rpm.stdout_lines[0].split('|')[0])
+          - packages_gh_event_help.rc == 0
+          - (packages_gh_event_help.stdout ~ packages_gh_event_help.stderr) is search('(?i)listen')
+        fail_msg: >-
+          Migration did not leave one upstream gh: rpm
+          {{ packages_gh_rpm.stdout_lines | to_json }}, from_repo
+          {{ packages_gh_from_repo.stdout_lines | to_json }}, version
+          {{ packages_gh_version.stdout }}, event help rc
+          {{ packages_gh_event_help.rc }}.
+
+    - name: Assert EPEL selection and user configuration are untouched
+      ansible.builtin.assert:
+        that:
+          - (packages_gh_epel_baseline.content | b64decode | trim) | length > 0
+          - (packages_gh_epel_baseline.content | b64decode | trim) == (packages_gh_epel_checksums.stdout | trim)
+          - (packages_gh_epel_repo.content | b64decode) is not search('excludepkgs')
+          - (packages_gh_epel_repo.content | b64decode) is search('(?m)^enabled=1')
+          - (packages_gh_config.content | b64decode) == packages_gh_config_content
+        fail_msg: >-
+          The role changed EPEL's repository files or the user's gh
+          configuration; baseline
+          {{ packages_gh_epel_baseline.content | b64decode | trim | to_json }},
+          now {{ packages_gh_epel_checksums.stdout | trim | to_json }}.

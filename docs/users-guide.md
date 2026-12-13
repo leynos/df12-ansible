@@ -1884,6 +1884,104 @@ The following packages are currently provisioned:
 `tmt+provision-container`, `gtest-devel`, `gmock-devel`, and `ffmpeg-free` come
 from EPEL, which the role enables before the install task runs.
 
+## GitHub CLI
+
+The `packages` role installs `gh` from GitHub's official `gh-cli` RPM
+repository instead of EPEL. EPEL's build lags the releases that the agents'
+CI-watching guidance needs: `gh event listen` (Event Streams) first ships in
+2.105.0. The general package list therefore no longer contains `gh`; the role's
+`tasks/github_cli.yml` owns it.
+
+The role:
+
+- downloads GitHub's signing key to `/etc/pki/rpm-gpg/RPM-GPG-KEY-gh-cli` and
+  refuses any file whose SHA-256 differs from the one GitHub publishes. The
+  file holds two keys, fingerprints `2C6106201985B60E6C7AC87323F3D4EA75716059`
+  and `7F38BBB59D064DBCB3D84D725612B36462313325`; the checksum pins both, the
+  role verifies the first before import, imports any published key still
+  missing from the RPM keyring, and then confirms both are present. Packages
+  are currently signed by the second key;
+- writes `/etc/yum.repos.d/gh-cli.repo` with `gpgcheck=1` and the verified key
+  file as its `gpgkey`. GitHub's own repository file does not set
+  `repo_gpgcheck`, and neither does the role;
+- installs `gh >= 2.105.0` with the `epel*` repositories disabled and `gh-cli`
+  explicitly enabled for that one transaction. Other repositories, such as
+  BaseOS, stay enabled so dependencies still resolve. EPEL's repository file is
+  left alone, so every other package still resolves as before, and a missing
+  upstream package fails the run instead of falling back to EPEL;
+- replaces a `gh` installed from another source. An EPEL `gh` that already
+  meets the minimum would satisfy the version constraint and be left alone, so
+  the role also reads the installed package's signature and the repository dnf
+  recorded as its origin. When it was not signed by one of the pinned GitHub
+  keys, the role runs `dnf distro-sync gh` with `epel*` disabled and `gh-cli`
+  enabled, which moves the host to the `gh-cli` build even if that is a
+  downgrade. When it is GitHub-signed but came from somewhere else, such as a
+  local RPM file (recorded as `@commandline`), distro-sync would have nothing
+  to do for an identical build, so the role runs `dnf reinstall gh` from
+  `gh-cli` instead. If `gh-cli` does not carry that exact build, the run fails;
+- asserts that exactly one `gh` is installed, that its version meets the
+  minimum, that it is signed by a pinned GitHub key, and that dnf records
+  `gh-cli` as its origin.
+
+A host that already has EPEL's `gh` therefore ends with the single upstream
+package, whatever EPEL's version, and a second run changes nothing. The role
+never reads or writes `~/.config/gh` or any GitHub credentials. See the
+[migration guide](migration-issue-502-github-cli-upstream.md) for the operator
+steps on an existing host.
+
+| Variable                      | Default                  | Effect                                                                                                                          |
+| ----------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `packages_gh_manage_upstream` | `true`                   | Manage the repository and key. When `false`, `gh` is installed from the repositories already enabled and no version check runs. |
+| `packages_gh_minimum_version` | `2.105.0`                | Lowest acceptable version; the run fails if the repository cannot supply it.                                                    |
+| `packages_gh_key_sha256`      | GitHub's published value | Checksum the key file must match. Update it with the fingerprints if GitHub rotates the key.                                    |
+
+To check provenance on a host:
+
+```bash
+rpm -qi gh | grep -E '^(Version|Packager|Source RPM)'
+dnf repoquery --installed --qf '%{from_repo}' gh   # gh-cli
+gh --version
+```
+
+### Rolling back to EPEL
+
+Set `packages_gh_manage_upstream: false` for the host so that later runs stop
+managing the repository, then on the host:
+
+```bash
+sudo rm /etc/yum.repos.d/gh-cli.repo /etc/pki/rpm-gpg/RPM-GPG-KEY-gh-cli
+rpm -qa gpg-pubkey --qf '%{NAME}-%{VERSION}-%{RELEASE} %{SUMMARY}\n' | grep 'GitHub CLI'
+sudo rpm -e <each gpg-pubkey name listed above>
+sudo dnf clean metadata
+sudo dnf distro-sync gh
+```
+
+`dnf distro-sync gh` replaces the upstream package with the version in the
+remaining enabled repositories (EPEL), downgrading if necessary. The result has
+`from_repo` `epel`, and `gh event listen` is then absent until EPEL catches up.
+User configuration is untouched throughout.
+
+### Missing command or missing Event Streams access
+
+The two failures look different:
+
+- A CLI that is too old lacks the command. `gh event listen --help` prints
+  `unknown command "event" for "gh"`, and `gh --version` reports below 2.105.0.
+  Fix the package, not the account.
+- A current CLI always answers `gh event listen --help` with usage, even with no
+  credentials and no preview access. Without a token,
+  `gh event listen --resource <pull request URL> --event <type>` asks you to run
+  `gh auth login`; with a rejected token it reports
+  `HTTP 401: Bad credentials` from `api.github.com/event-subscriptions`. An
+  account without the Event Streams preview is refused by that endpoint after
+  authentication, so the failure is an HTTP error from `event-subscriptions`
+  rather than an unknown command.
+
+The Molecule scenarios therefore assert only that `gh event listen --help`
+succeeds without credentials; they never need preview access. GitHub states the
+exact refusal an unenrolled account receives; this guide does not record it,
+because it was not observed.
+
 ## .NET Global Tools
 
 `make check` reports Dafny installation and update decisions without asserting
@@ -3952,18 +4050,36 @@ completing the stop within its timeout, proving the stopped-and-empty state, or
 querying the manager or cgroup fails before the status socket opens.
 `RestartPreventExitStatus=2` leaves that failure down for operator action.
 Follow the recovery steps below. The `retained detached work` fault means the
-manager successfully found a live cache that may still hold accepted work;
-visible compiler-root counts are only diagnostic. Both that condition and a
-failed manager or cgroup query retain the token until the service is verified
-stopped and empty.
+manager found a live cache holding compiler work beyond what the running or
+draining cached groups can own; that token returns by attribution once the
+excess work ends. A failed manager or cgroup query gives no count to attribute,
+so its token stays held until a later probe can count the work, or until
+recovery verifies the service stopped and empty.
 
 Cancellation or signal termination can also leave a `SERVER_DRAIN` token while
-the supervisor remains healthy. The slot stays held until the manager verifies
-that the owned cache service is stopped and empty. Enough retained slots can
-use all available capacity and pause new admission. At a quiet point, after
-accepted work is accounted for and status shows a healthy supervisor with no
-`SERVER_DRAIN` tokens, an operator can resume caching by starting
-`buildlimits-sccache.service` explicitly:
+the supervisor remains healthy. The supervisor returns that token by
+attribution, without stopping the cache: once the live server shows no compiler
+work beyond what the other running or draining cached groups can own, the token
+goes back on the next poll. Release is a capacity decision, not proof that the
+orphaned compiler has finished. A running cached group that has not yet spawned
+a compiler can own the orphan's visible root, so the token can return while
+that compiler still runs. A token stays held while the server shows work that
+no cached group can own, or while that work cannot be counted. If attribution
+still cannot release the token, only a recovery transaction, which stops the
+cache and verifies it stopped and empty, then returns it. Under the default
+`starved` policy (`admission_cache_recovery`), the supervisor opens that
+transaction itself when the drain fault is live work and a request is waiting,
+outside the cool-down after an earlier transaction, and either the probe finds
+no visible compiler root while no cached group is moving or the drain has held
+its token for 300 seconds without a break. Under `manual`, attribution still
+returns the token once the orphaned work finishes and a later probe accounts
+for the server's work; a recovery transaction starts only when an operator runs
+`build-limits-recover`; see
+[Recover a retained managed cache](#recover-a-retained-managed-cache). Enough
+retained slots can use all available capacity and pause new admission. At a
+quiet point, after accepted work is accounted for and status shows a healthy
+supervisor with no `SERVER_DRAIN` tokens, an operator can resume caching by
+starting `buildlimits-sccache.service` explicitly:
 `systemctl --user start buildlimits-sccache.service`. Do not start it while a
 drain is unknown or retained, or while the supervisor is unhealthy.
 
@@ -4059,14 +4175,16 @@ freedom or bound queued descriptor retention.
 
 An interrupted cached build can leave accepted work inside the managed sccache
 server after its compiler scope has emptied. The pinned package attributes the
-server's visible compiler roots to the cached groups that can still own them. A
-compiler left orphaned by its requester keeps the token held until the server
-is verified stopped and empty, so it can starve every other build: the queue
-grows, held tokens never fall, and a subsequent provisioning run stalls behind
-the same acceptance. Work accepted with no visible compiler root is released by
-attribution instead. That release restores capacity but is not proof that no
-accepted request remains, so the stop-and-verify recovery below still applies
-whenever a compiler root is visible. `build-limits-status` reports it:
+server's visible compiler roots to the cached groups that can still own them.
+Attribution returns a token once the visible work is within what those groups
+can own, so many orphans clear without an operator. A token stays held while
+the server shows work that no cached group can own, or while that work cannot
+be counted. Held tokens then never fall, the queue grows, and a subsequent
+provisioning run stalls behind the same acceptance. Attribution restores
+capacity but is not proof that no accepted request remains. The restart
+barrier, the start-up accounting and the recovery transaction still demand a
+verified stopped-and-empty cache, so the stop-and-verify recovery below applies
+when attribution cannot release the token. `build-limits-status` reports it:
 
 ```text
 capacity 2, held 2, UNHEALTHY, caching through sccache
@@ -4083,20 +4201,24 @@ g1 server-drain (cached): cargo check in /home/owner/project, 42.0s
 ```
 
 Each prefix is one rendered line; the fault and guidance lines are wrapped here
-to fit the page. The guidance line appears after eight consecutive failed drain
-checks, which is when the supervisor decides the fault needs an operator rather
-than another retry.
+to fit the page. The guidance line describes the recovery transaction;
+attribution can return the tokens earlier, without proving the cache empty. The
+guidance line appears after eight consecutive failed drain checks, which is
+when the supervisor decides the fault needs an operator rather than another
+retry.
 
 Elapsed time, idle CPU and a missing compiler process are never proof of
 completion: the server may hold work that has not yet spawned a compiler. Only
-the supervisor's own accounting releases a token, and it demands a verified
-stopped-and-empty service. `build-limits-recover` performs that accounting as a
-transaction whose calls are bounded and whose retries are delayed, not as a
-deadline. It writes the restart barrier
-(`$XDG_RUNTIME_DIR/buildlimits/cache-recovery`), which the managed cache unit's
-`ConditionPathExists=!` honours, so the cache cannot come back before its work
-is accounted. It then stops the cache, waits until no token still depends on
-the server's accounting, removes the barrier, and starts the cache again.
+the supervisor's own accounting releases a token. Attribution releases it
+against the live server's visible work and proves nothing about an empty cache;
+a recovery transaction releases it only after a verified stopped-and-empty
+service. `build-limits-recover` performs that accounting as a transaction whose
+calls are bounded and whose retries are delayed, not as a deadline. It writes
+the restart barrier (`$XDG_RUNTIME_DIR/buildlimits/cache-recovery`), which the
+managed cache unit's `ConditionPathExists=!` honours, so the cache cannot come
+back before its work is accounted. It then stops the cache, waits until no
+token still depends on the server's accounting, removes the barrier, and starts
+the cache again.
 
 Prerequisites: the supervisor must be running and reachable in `sccache` cache
 mode, no compiler group may be running, and the systemd user manager transport
@@ -4123,17 +4245,17 @@ probe itself is what releases the tokens.
 
 None of those numbers is a transaction deadline. A stop the manager keeps
 refusing is retried for as long as the fault persists, and the accounting phase
-waits for as long as the drain probe needs; only the drain probe's verified
-stopped-and-empty state releases a token. What does end is the restart: after
-eight consecutive failed attempts, the transaction goes idle while the tokens
-stay released and reports the last fault, so `--wait` exits 1 rather than
-waiting further. Whether it leaves the restart barrier behind depends on which
-step failed: a barrier that could not be removed is still in place and keeps
-the cache down until the runtime directory is restored, while a barrier that
-was removed and a start that was then refused leaves no barrier at all. Either
-way the fault is reported and the exit status is 1. A `--wait` that times out
-reports the phase it reached and exits 1; it never reports a recovery nobody
-observed.
+waits for as long as the drain probe needs; after a transaction, only the drain
+probe's verified stopped-and-empty state releases a token. What does end is the
+restart: after eight consecutive failed attempts, the transaction goes idle
+while the tokens stay released and reports the last fault, so `--wait` exits 1
+rather than waiting further. Whether it leaves the restart barrier behind
+depends on which step failed: a barrier that could not be removed is still in
+place and keeps the cache down until the runtime directory is restored, while a
+barrier that was removed and a start that was then refused leaves no barrier at
+all. Either way the fault is reported and the exit status is 1. A `--wait` that
+times out reports the phase it reached and exits 1; it never reports a recovery
+nobody observed.
 
 Exit status is fixed for scripting: `0` the transaction finished and no live
 cache work retains a token, `1` the transaction is still running, was blocked,
@@ -4151,8 +4273,8 @@ build-limits-status --json | jq '{held, drain_fault, drain_fault_kind, caching}'
 
 Success is `drain_fault: null` and `drain_fault_kind: null`: the accounting
 completed and no token is still retained. The tokens are back when `held` falls
-to zero; a token only returns after the drain probe verified the
-stopped-and-empty snapshot. If `drain_fault_kind` is still `live_work`, the
+to zero; after a transaction a token returns only once the drain probe verified
+the stopped-and-empty snapshot. If `drain_fault_kind` is still `live_work`, the
 service did not reach that snapshot and the tokens remain held. A waiting
 request can take a released token as soon as accounting returns it, so `held`
 may settle above zero by the time it is read; that is the queue moving again,
@@ -4181,7 +4303,8 @@ command clears the barrier and starts the cache itself. If that start is
 refused, admission has already released the tokens and compiles directly until
 the cache returns; start it when convenient, and do not treat the refusal as an
 unaccounted cache. Stopping sccache by hand does not release a token, and
-neither does restarting the supervisor: only the accounting does.
+neither does restarting the supervisor: only the supervisor's accounting does,
+by attribution or through a recovery transaction.
 
 A barrier that cannot be removed is a different fault, and a louder one. The
 start would be accepted and then skipped by the unit's own condition, so
@@ -4266,6 +4389,27 @@ journald does not keep a separate journal for each user.
 
 For installation and upgrade guidance, see the
 [0.2.0 build-limits metrics migration note](migration-0.2.0-build-limits-metrics.md).
+
+#### Journal output
+
+The supervisor no longer writes a journal line for each routine admission or
+clean finish. The metric records already hold the wait, runtime, outcome and
+cache path. Failed, signalled and unstartable compiles are still written.
+
+To restore the routine lines, set `BUILD_LIMITS_ROUTINE_LINES=1` in a drop-in
+for `buildlimits-supervisor.service`. A running supervisor keeps its old
+environment, so run `systemctl --user daemon-reload` and then restart
+`buildlimits-supervisor.service` at a quiet point, as for
+[a capacity change](#change-the-capacity-or-disable). The lines then return at
+debug priority.
+
+Supervisor-wide counts are in a periodic `gauges` record. It carries the queue
+depth, the token counts, the capacity and the descriptor budget. The supervisor
+writes it at most every 30 seconds, sooner when a count moves by four or more,
+and once just before it stops. The supervisor no longer writes `request_queued`.
+
+For the design rationale, see the
+[ADR 013 addendum](adrs/adr-0013-compile-admission-metrics.md#addendum-gauge-snapshots-replace-routine-journal-lines-2026-12-02).
 
 ### Change the capacity or disable
 

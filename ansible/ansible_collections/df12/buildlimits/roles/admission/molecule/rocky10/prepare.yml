@@ -75,6 +75,7 @@
         - {src: cached_build.py, dest: cached_build.py, mode: '0644'}
         - {src: cached_wait.py, dest: cached_wait.py, mode: '0644'}
         - {src: cached_wait_status.py, dest: cached_wait_status.py, mode: '0644'}
+        - {src: cached_attributed.py, dest: cached_attributed.py, mode: '0644'}
         - {src: cached_starved.py, dest: cached_starved.py, mode: '0644'}
         - {src: graceful_upgrade.py, dest: graceful_upgrade.py, mode: '0644'}
         - src: outcome_retention_fixtures.py

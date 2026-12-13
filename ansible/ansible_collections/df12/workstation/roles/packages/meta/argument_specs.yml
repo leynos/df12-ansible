@@ -1,11 +1,14 @@
 ---
 argument_specs:
   main:
-    short_description: Install the baseline system packages through DNF
+    short_description: Install system RPM packages and the upstream GitHub CLI
     description:
       - Enables the CRB and EPEL repositories and installs the listed RPM
         packages.
-      - The role installs no packages unless the caller supplies the list.
+      - The role installs no packages from the list unless the caller supplies
+        it.
+      - Then installs gh from GitHub's RPM repository with a pinned signing
+        key.
     options:
       packages_dnf_packages:
         type: list
@@ -14,3 +17,115 @@ argument_specs:
         description:
           - RPM package names to install with state C(present), after the CRB
             and EPEL repositories are enabled.
+      packages_gh_manage_upstream:
+        type: bool
+        default: true
+        description:
+          - Manage GitHub's gh-cli repository and key and install gh from it.
+          - When false, gh is installed from the repositories already enabled.
+      packages_gh_minimum_version:
+        type: str
+        default: "2.105.0"
+        description: Lowest acceptable installed gh version.
+      packages_gh_repository_id:
+        type: str
+        default: gh-cli
+        description: Repository id written to /etc/yum.repos.d.
+      packages_gh_repository_baseurl:
+        type: str
+        default: https://cli.github.com/packages/rpm
+        description: Base URL of the upstream RPM repository.
+      packages_gh_key_url:
+        type: str
+        default: https://cli.github.com/packages/githubcli-archive-keyring.asc
+        description: URL of the armoured signing key.
+      packages_gh_key_path:
+        type: path
+        default: /etc/pki/rpm-gpg/RPM-GPG-KEY-gh-cli
+        description: Where the verified key file is kept; the repository reads it.
+      packages_gh_key_sha256:
+        type: str
+        default: cec6e9ed82d3949ca5f4428cc968b41ef5e7416cb3653cdfc2a421977663bbfd
+        description: SHA-256 the downloaded key file must match.
+      packages_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout, in seconds, for the key download.
+      packages_download_retries:
+        type: int
+        default: 3
+        description: Attempts after a failed key download.
+      packages_download_delay:
+        type: int
+        default: 5
+        description: Seconds between key download attempts.
+      packages_gh_key_fingerprints:
+        type: list
+        elements: str
+        default:
+          - "2C6106201985B60E6C7AC87323F3D4EA75716059"
+          - "7F38BBB59D064DBCB3D84D725612B36462313325"
+        description: >-
+          Fingerprints of the signing keys, as GitHub publishes them. The first
+          is verified before import and all are verified in the RPM keyring
+          after it.
+  github_cli:
+    short_description: Install the upstream GitHub CLI only
+    description:
+      - Entry point for tasks_from github_cli, with the same variables as main.
+    options:
+      packages_dnf_packages:
+        type: list
+        elements: str
+        default: []
+        description: Unused by this entry point; declared so both entry points share the defaults.
+      packages_gh_manage_upstream:
+        type: bool
+        default: true
+        description: Manage GitHub's gh-cli repository and key.
+      packages_gh_minimum_version:
+        type: str
+        default: "2.105.0"
+        description: Lowest acceptable installed gh version.
+      packages_gh_repository_id:
+        type: str
+        default: gh-cli
+        description: Repository id written to /etc/yum.repos.d.
+      packages_gh_repository_baseurl:
+        type: str
+        default: https://cli.github.com/packages/rpm
+        description: Base URL of the upstream RPM repository.
+      packages_gh_key_url:
+        type: str
+        default: https://cli.github.com/packages/githubcli-archive-keyring.asc
+        description: URL of the armoured signing key.
+      packages_gh_key_path:
+        type: path
+        default: /etc/pki/rpm-gpg/RPM-GPG-KEY-gh-cli
+        description: Where the verified key file is kept; the repository reads it.
+      packages_gh_key_sha256:
+        type: str
+        default: cec6e9ed82d3949ca5f4428cc968b41ef5e7416cb3653cdfc2a421977663bbfd
+        description: SHA-256 the downloaded key file must match.
+      packages_download_timeout:
+        type: int
+        default: 30
+        description: Request timeout, in seconds, for the key download.
+      packages_download_retries:
+        type: int
+        default: 3
+        description: Attempts after a failed key download.
+      packages_download_delay:
+        type: int
+        default: 5
+        description: Seconds between key download attempts.
+      packages_gh_key_fingerprints:
+        type: list
+        elements: str
+        default:
+          - "2C6106201985B60E6C7AC87323F3D4EA75716059"
+          - "7F38BBB59D064DBCB3D84D725612B36462313325"
+        description: >-
+          Fingerprints of the signing keys, as GitHub publishes them. The first
+          is verified before import and all are verified in the RPM keyring
+          after it.
