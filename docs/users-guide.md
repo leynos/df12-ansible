@@ -4121,7 +4121,7 @@ done
 ```
 
 `MemoryMax` and `OOMPolicy` for the sccache server are not set by this change;
-they belong to the bound on the server's memory (issue 449).
+they belong to the bound on the server's memory (issue 80).
 
 ### Serialize mold links
 
