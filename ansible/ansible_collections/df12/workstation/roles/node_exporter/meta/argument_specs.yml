@@ -1,0 +1,89 @@
+---
+argument_specs:
+  main:
+    short_description: Install a pinned, checksummed, loopback-only node_exporter
+    description:
+      - Installs the pinned node_exporter release under its own system account,
+        bound to 127.0.0.1, and serves the textfile collector directory that
+        CodeGraph telemetry publishes into. Disabling the role stops and
+        disables the exporter but keeps its files.
+    options:
+      node_exporter_enabled:
+        type: bool
+        default: true
+        description: Installs and runs the exporter. When false it is stopped and
+          disabled.
+      node_exporter_version:
+        type: str
+        default: "1.13.1"
+        description: The pinned release. Change it together with its checksums.
+      node_exporter_arch_map:
+        type: dict
+        default:
+          x86_64: amd64
+          aarch64: arm64
+        description: Maps the host architecture to the release's architecture name.
+      node_exporter_arch:
+        type: str
+        description: The release architecture for this host, derived from
+          node_exporter_arch_map.
+      node_exporter_checksums:
+        type: dict
+        default:
+          amd64: "sha256:5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+          arm64: "sha256:96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48"
+        description: The release archive checksums, keyed by architecture.
+      node_exporter_checksum:
+        type: str
+        description: The checksum of this host's archive, derived from
+          node_exporter_checksums.
+      node_exporter_archive_name:
+        type: str
+        description: The archive's base name, derived from the version and
+          architecture.
+      node_exporter_download_url:
+        type: str
+        description: The URL of the release archive, derived from the version and
+          archive name.
+      node_exporter_download_timeout:
+        type: int
+        default: 30
+        description: Seconds before one download attempt is abandoned.
+      node_exporter_download_retries:
+        type: int
+        default: 3
+        description: Download attempts before the role fails.
+      node_exporter_download_delay:
+        type: int
+        default: 5
+        description: Seconds to wait between download attempts.
+      node_exporter_install_root:
+        type: path
+        default: /opt/node_exporter
+        description: Directory the pinned release is unpacked into.
+      node_exporter_user:
+        type: str
+        default: node_exporter
+        description: The login-less system account the exporter runs as. It must
+          not be a shared account such as one used by Prometheus.
+      node_exporter_group:
+        type: str
+        default: node_exporter
+        description: The group of the exporter's system account.
+      node_exporter_listen_port:
+        type: int
+        default: 9100
+        description: The loopback port the exporter listens on, from 1 to 65535.
+      node_exporter_textfile_dir:
+        type: path
+        default: /var/lib/node_exporter/textfile_collector
+        description: The textfile collector directory the exporter reads.
+      node_exporter_service:
+        type: str
+        default: node_exporter.service
+        description: The systemd unit name of the exporter.
+      node_exporter_pending_marker:
+        type: path
+        default: /run/node_exporter-update-pending
+        description: Marker file recording an interrupted release update, so a
+          later run completes it.
