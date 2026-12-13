@@ -53,7 +53,7 @@ def test_the_launcher_copy_of_the_package_belongs_to_the_owner() -> None:
         "Install the telemetry emitter package for the managed CodeGraph launcher",
     )
     variables = typ.cast("dict[str, str]", include["vars"])
-    assert variables["agent_tools_telemetry_package_owner"] == "{{ owner_user }}", (
+    assert variables["agent_tools_telemetry_package_owner"] == "{{ agent_tools_user }}", (
         "the launcher's package copy is owned by the owner"
     )
     assert "agent_tools_codegraph_telemetry_enabled | bool" in str(include["when"]), (

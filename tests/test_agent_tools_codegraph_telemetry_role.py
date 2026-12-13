@@ -56,8 +56,8 @@ def _variables(**overrides: object) -> dict[str, object]:
     variables = {
         **DEFAULTS,
         **CONSTANTS,
-        "owner_user": "owner",
-        "owner_home": "/home/owner",
+        "agent_tools_user": "owner",
+        "agent_tools_home": "/home/owner",
         "ansible_facts": facts,
         "agent_tools_codegraph_telemetry_mount_point": "/home/owner/.lody",
         **overrides,

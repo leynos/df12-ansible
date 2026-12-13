@@ -94,7 +94,7 @@
   # believes its records only from this UID as journald attributes it.
   ansible.builtin.getent:
     database: passwd
-    key: "{{ owner_user }}"
+    key: "{{ agent_tools_user }}"
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
@@ -104,7 +104,7 @@
   # sampler leaves the storage section out rather than calling itself incomplete.
   ansible.builtin.set_fact:
     agent_tools_codegraph_telemetry_mount_point: >-
-      {{ (owner_home ~ '/.lody') if (agent_tools_lody_shared_storage_enabled | bool) else '' }}
+      {{ (agent_tools_home ~ '/.lody') if (agent_tools_lody_shared_storage_enabled | bool) else '' }}
   when:
     - agent_tools_manage_codegraph_daemon | bool
     - agent_tools_codegraph_telemetry_enabled | bool
@@ -134,7 +134,7 @@
         --liveness-unit {{ agent_tools_codegraph_liveness_service }} \
         --state /var/lib/{{ agent_tools_codegraph_telemetry_state_dir }}/state.json \
         --textfile {{ agent_tools_codegraph_telemetry_textfile }} \
-        --owner-uid {{ ansible_facts.getent_passwd[owner_user][1] }} \
+        --owner-uid {{ ansible_facts.getent_passwd[agent_tools_user][1] }} \
         --engine-user {{ agent_tools_codegraph_engine_user }} \
         --lody-mount-point={{ agent_tools_codegraph_telemetry_mount_point }}
       SyslogIdentifier=codegraph-telemetry-sampler

@@ -53,8 +53,8 @@
   ansible.builtin.file:
     path: "{{ agent_tools_codegraph_launcher_path | dirname }}/codegraph_telemetry"
     state: directory
-    owner: "{{ owner_user }}"
-    group: "{{ owner_user }}"
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
     mode: '0755'
   register: agent_tools_codegraph_launcher_telemetry_dir
   when: agent_tools_codegraph_telemetry_enabled | bool
@@ -63,6 +63,6 @@
   ansible.builtin.include_tasks: codegraph_telemetry_package.yml
   vars:
     agent_tools_telemetry_package_dest: "{{ agent_tools_codegraph_launcher_path | dirname }}"
-    agent_tools_telemetry_package_owner: "{{ owner_user }}"
+    agent_tools_telemetry_package_owner: "{{ agent_tools_user }}"
     agent_tools_telemetry_package_is_pending: "{{ agent_tools_codegraph_launcher_telemetry_dir.changed }}"
   when: agent_tools_codegraph_telemetry_enabled | bool
