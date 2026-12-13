@@ -1600,6 +1600,66 @@ setting out of the role's hands on one host, delete
 `echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/defrag`, and keep
 the host out of later `system` role runs.
 
+### Pressure Stall Information
+
+The EL10 6.12 kernel builds Pressure Stall Information (PSI) in but disables it
+by default (`CONFIG_PSI=y`, `CONFIG_PSI_DEFAULT_DISABLED=y`), so on a stock host
+`/proc/pressure` does not exist and no cgroup has `*.pressure` files. Tools
+that read pressure, such as the sysdoctor "Pressure metrics" row, systemd-oomd
+with `ManagedOOMMemoryPressure=` and PSI triggers, then have nothing to read.
+The role adds the kernel argument `psi=1` to every boot entry, so the next boot
+enables PSI.
+
+| Variable             | Default | Meaning                                             |
+| -------------------- | ------- | --------------------------------------------------- |
+| `system_psi_enabled` | `true`  | Add `psi=1` to the boot entries; `false` removes it |
+
+*Table: Pressure Stall Information setting for the `system` role.*
+
+**The role never reboots.** It edits boot configuration only, so a changed run
+leaves the running kernel as it was and you choose the reboot window. While the
+running kernel disagrees with the boot configuration, every run:
+
+- prints a "Reboot required" warning;
+- sets the `system_psi_reboot_required` fact; and
+- keeps the marker file `/run/psi-reboot-required`. `/run` is a tmpfs, so the
+  reboot removes the marker and the role never leaves a stale one.
+
+The role updates the boot entries with
+`grubby --update-kernel=ALL --args=psi=1`, but only when an entry lacks the
+argument, so a second run changes nothing. Kernels installed later keep the
+argument through `/etc/kernel/cmdline`, which `kernel-install` reads, and the
+`GRUB_CMDLINE_LINUX` assignment in `/etc/default/grub`. The role edits those
+two files only when they already exist and, for GRUB, only when the assignment
+is a double-quoted value; it never creates them. If `/etc/kernel/cmdline` is
+absent, `kernel-install` derives new entries from the running command line, so
+they gain `psi=1` only after the first reboot. Check mode (`--check`) reads the
+real boot entries, reports the pending change and writes nothing, including the
+marker.
+
+To verify after the reboot:
+
+```bash
+grep -o 'psi=1' /proc/cmdline
+ls /proc/pressure
+# cpu  io  memory
+cat /sys/fs/cgroup/user.slice/memory.pressure
+```
+
+All three `/proc/pressure` files and the cgroup `memory.pressure` file must
+exist. PSI is cheap, and the major distributions that enable it by default
+accept that cost.
+
+To switch it off, set `system_psi_enabled: false` and rerun the playbook. The
+role removes `psi=1` from the same places and reports a pending reboot while
+the running kernel still has it. An operator-set `psi=0` is left alone when
+disabling; enabling replaces it with `psi=1`. To check what the next boot will
+use without rebooting:
+
+```bash
+sudo grubby --info=ALL | grep '^args='
+```
+
 ### Journal retention
 
 The role writes `/etc/systemd/journald.conf.d/60-dev-env-retention.conf` to

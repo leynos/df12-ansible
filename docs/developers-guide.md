@@ -9000,6 +9000,38 @@ float and string values. The persistence cases skip only when `sysctl` or the
 `ansible.posix` collection is unavailable. Neither it nor the rootless scenario
 proves live application or a reboot; the users' guide owns both operator checks.
 
+#### PSI kernel argument
+
+`tasks/psi.yml` reads `grubby --info=ALL` (`check_mode: false`, because it only
+reads) and the running command line, derives the stale boot entries and the
+`system_psi_reboot_required` fact, runs `grubby --update-kernel=ALL` with
+`--args=psi=1` or `--remove-args=psi=1` only when an entry is stale, and then
+includes `psi_token_file.yml` once for `/etc/kernel/cmdline` and once for the
+`GRUB_CMDLINE_LINUX` assignment. A separate `debug` task with
+`changed_when: true` reports the pending change in check mode, because the
+`command` module is skipped there and would otherwise report nothing. The role
+has no reboot task and `tests/test_system_psi_role.py` fails if one is added.
+The marker lives under `/run` so that a reboot clears it.
+
+Jinja inside a YAML folded scalar is not unescaped: write regular expressions
+with single backslashes (`\s`, `\1`), unlike in a double-quoted YAML string.
+
+The internal variables `system_psi_grubby`, `system_psi_running_cmdline_file`,
+`system_psi_kernel_cmdline_file`, `system_psi_grub_defaults_file` and
+`system_psi_reboot_marker` live in `vars/main.yml` so that tests can redirect
+the role. `molecule/rocky10/files/fake-grubby.sh` keeps one `args` line per
+fake boot entry beside itself, applies `--args` and `--remove-args` the way
+grubby does, and logs each call. The scenario installs it as `grubby`; its two
+platforms exercise addition (default) and removal (`sssd_absent` group, with
+`system_psi_enabled: false`). `tests/test_system_psi_behaviour.py` runs the
+same script and the production task files through `RoleHarness` to prove
+addition, removal, a zero-change second converge, check mode, the marker, and
+that absent or unparsable sources are never created or rewritten. Neither
+proves that a real boot enables PSI; the users' guide owns that check.
+
+PSI costs little: the kernel accounts stalls only on scheduling and reclaim
+paths, and the major distributions enable it by default.
+
 #### Journald retention
 
 `tasks/journald.yml` is an ordered include list for validation
