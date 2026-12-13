@@ -22,9 +22,19 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import types
 
+# The scenario's module path moved with the public role under the df12.workstation
+# collection, so the segments are spelled out to keep each line within the limit.
 LIBRARY = (
     Path(__file__).resolve().parent.parent
-    / "ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/library"
+    / "ansible"
+    / "ansible_collections"
+    / "df12"
+    / "workstation"
+    / "roles"
+    / "agent_tools"
+    / "molecule"
+    / "rocky10-codegraph-daemon"
+    / "library"
 )
 
 
