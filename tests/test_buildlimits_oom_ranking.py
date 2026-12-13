@@ -1,6 +1,6 @@
 """The admission role ranks its control plane below compiles for the OOM killer.
 
-Issue 501: the supervisor and the managed sccache server must outlive the
+Issue 89: the supervisor and the managed sccache server must outlive the
 compiles they manage. `OOMScoreAdjust` is an exec property, so neither a slice
 nor a transient scope can carry it; the role sets it on the two services only,
 through drop-ins that a `daemon-reload` picks up, so that a deployment never
