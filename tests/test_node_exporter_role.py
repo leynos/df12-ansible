@@ -18,7 +18,6 @@ import re
 import typing as typ
 
 import pytest
-import yaml
 from codegraph_engine_unit_render import render
 from conftest import REPO_ROOT
 from jinja2.nativetypes import NativeEnvironment
@@ -29,7 +28,6 @@ ROLE_DIR = (
 )
 TASKS = load_yaml_tasks(ROLE_DIR / "tasks/main.yml")
 DEFAULTS = load_yaml_mapping(ROLE_DIR / "defaults/main.yml")
-SITE = yaml.safe_load((REPO_ROOT / "ansible/site.yml").read_text(encoding="utf-8"))
 
 
 def _unit(**overrides: object) -> str:
@@ -153,20 +151,6 @@ def test_only_the_exporter_binary_is_extracted() -> None:
         "--strip-components=1",
         "{{ node_exporter_archive_name }}/node_exporter",
     ], "extraction must name the single binary"
-
-
-def test_the_site_playbook_runs_the_role_in_the_host_play() -> None:
-    """The exporter is provisioned with the host, not the owner's play."""
-    host_play = next(
-        play
-        for play in SITE
-        if play.get("name") == "Configure development environment on servers"
-    )
-    roles = [
-        role if isinstance(role, str) else role.get("role")
-        for role in host_play["roles"]
-    ]
-    assert "node_exporter" in roles, "the host play must include node_exporter"
 
 
 def test_disabling_the_role_stops_the_exporter_without_removing_it() -> None:

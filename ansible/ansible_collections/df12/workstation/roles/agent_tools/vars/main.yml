@@ -48,11 +48,11 @@ agent_tools_codegraph_liveness_state_dir: codegraph-liveness
 # installed command and packages sit beside, not inside, the liveness check's,
 # and its counters live in the service's `StateDirectory=`. The textfile it
 # publishes sits in the `node_exporter` role's textfile-collector directory. The
-# sampler follows `node_exporter_textfile_dir`, so overriding it in inventory
-# moves both; the fallback is that role's default (a contract test compares
-# them) for a host that runs this role without the exporter's variables. The
-# rule file is installed for the future Prometheus and is not evaluated until
-# that exists. See
+# sampler follows `node_exporter_textfile_dir`, so overriding it in a consumer's
+# variables moves both; the fallback is that role's default (a contract test
+# compares them) for a host that runs this role without the exporter's
+# variables. The rule file is installed for the future Prometheus and is not
+# evaluated until that exists. See
 # `docs/adrs/adr-0027-codegraph-telemetry-path.md`.
 agent_tools_codegraph_telemetry_service: codegraph-telemetry-sampler.service
 agent_tools_codegraph_telemetry_timer: codegraph-telemetry-sampler.timer
