@@ -312,3 +312,22 @@ def test_a_host_without_grubby_skips_the_whole_step(
         "the grub defaults must be left alone"
     )
     assert not host.marker.exists(), "no reboot may be announced for a skipped step"
+
+
+def test_a_shell_that_reports_a_missing_command_as_127_skips_the_step(
+    tmp_path: Path,
+) -> None:
+    """Bash reports a missing command as 1 and dash as 127; both mean absent."""
+    host = _make_host(tmp_path)
+    shell = tmp_path / "bin/dash-like"
+    shell.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    shell.chmod(0o755)
+    tasks = next(tmp_path.glob("ansible_collections/**/tasks/psi.yml"))
+    source = tasks.read_text(encoding="utf-8")
+    assert source.count("- /bin/sh\n") == 1, "the lookup must run one shell"
+    tasks.write_text(source.replace("- /bin/sh\n", f"- {shell}\n"), encoding="utf-8")
+
+    result = host.harness.converge(host.with_enabled(is_enabled=True))
+
+    assert result.is_successful(), result
+    assert host.updates == [], "grubby must not be called"

@@ -22,7 +22,8 @@
       - "{{ system_psi_grubby }}"
   register: system_psi_grubby_lookup
   changed_when: false
-  failed_when: system_psi_grubby_lookup.rc not in [0, 1]
+  # A missing command is 1 from bash and 127 from dash.
+  failed_when: system_psi_grubby_lookup.rc not in [0, 1, 127]
   check_mode: false
 
 - name: Manage the PSI kernel argument on a host that has grubby
