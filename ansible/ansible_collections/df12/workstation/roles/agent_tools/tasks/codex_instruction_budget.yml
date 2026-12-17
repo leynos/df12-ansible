@@ -1,0 +1,12 @@
+---
+# Codex refuses to start when this setting is text, so it needs the native
+# Jinja types that the collection already requires.
+- name: Set the Codex project instruction budget
+  df12.agent_configs.toml_file:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+    key: project_doc_max_bytes
+    value: "{{ agent_tools_codex_project_doc_max_bytes | int }}"
+    mode: '0644'
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_codex_project_doc_max_bytes | int > 0

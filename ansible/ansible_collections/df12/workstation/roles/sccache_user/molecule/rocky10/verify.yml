@@ -53,10 +53,10 @@
             import tomllib
 
             with open(sys.argv[1], "rb") as handle:
-                print(json.dumps(tomllib.load(handle)["env"], sort_keys=True))
+                print(json.dumps(tomllib.load(handle), sort_keys=True))
           - "{{ verify_home_dir }}/.codex/config.toml"
       changed_when: false
-      register: sccache_user_codex_env
+      register: sccache_user_codex_config
 
     - name: Read Claude sccache environment
       ansible.builtin.command:
@@ -76,7 +76,8 @@
     - name: Assert structured agent configuration content
       ansible.builtin.assert:
         that:
-          - (sccache_user_codex_env.stdout | from_json) == verify_expected_env
+          - (sccache_user_codex_config.stdout | from_json).shell_environment_policy.set == verify_expected_env
+          - "'env' not in (sccache_user_codex_config.stdout | from_json)"
           - (sccache_user_claude_env.stdout | from_json).RUSTC_WRAPPER == verify_expected_env.RUSTC_WRAPPER
           - (sccache_user_claude_env.stdout | from_json).RUSTC_HEARTBEAT_SECS == verify_expected_env.RUSTC_HEARTBEAT_SECS
           - (sccache_user_claude_env.stdout | from_json).SCCACHE_DIR == verify_expected_env.SCCACHE_DIR

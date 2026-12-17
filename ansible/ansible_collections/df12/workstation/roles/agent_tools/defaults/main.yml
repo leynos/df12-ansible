@@ -45,6 +45,10 @@ agent_tools_configure_factory_droid_runtime: true
 # under test.
 
 agent_tools_configure_codex_features: true
+# How many bytes of a project's AGENTS.md files Codex reads before it cuts them
+# off (`project_doc_max_bytes`). Zero leaves Codex's own limit, 32768 bytes
+# unless the user has set another, alone.
+agent_tools_codex_project_doc_max_bytes: 0
 # Keep the default production install path intact while allowing isolated
 # Molecule fixtures to exercise local runtime configuration without a network
 # request to the pinned context_pack installer.

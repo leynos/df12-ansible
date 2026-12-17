@@ -176,6 +176,13 @@ argument_specs:
         type: bool
         default: true
         description: Whether the role enables the Codex feature toggles it manages.
+      agent_tools_codex_project_doc_max_bytes:
+        type: int
+        default: 0
+        description:
+          - How many bytes of a project's C(AGENTS.md) files Codex reads before
+            it cuts them off, written as C(project_doc_max_bytes). Zero leaves
+            that setting alone; Codex's own limit is 32768.
       agent_tools_configure_factory_droid_runtime:
         type: bool
         default: true
