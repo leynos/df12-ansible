@@ -62,15 +62,14 @@ def free_kib() -> int:
 
 def write_messages(count: int, tag: str) -> None:
     """Send *count* log messages through ``systemd-cat`` under *tag*."""
-    child = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
         ["/usr/bin/systemd-cat", "-t", tag], stdin=subprocess.PIPE, text=True
-    )
-    if child.stdin is None:
-        sys.exit("systemd-cat gave no stdin")
-    for index in range(count):
-        child.stdin.write(f"{tag} {index} {'x' * 300}\n")
-    child.stdin.close()
-    child.wait()
+    ) as child:
+        if child.stdin is None:
+            sys.exit("systemd-cat gave no stdin")
+        for index in range(count):
+            child.stdin.write(f"{tag} {index} {'x' * 300}\n")
+        child.stdin.close()
 
 
 def small() -> None:

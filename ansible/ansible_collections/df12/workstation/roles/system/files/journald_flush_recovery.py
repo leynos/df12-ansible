@@ -161,7 +161,9 @@ def parse_arguments(argv: list[str] | None = None) -> Arguments:
     Arguments
         The policy and the paths.
     """
-    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        description=(__doc__ or "").split("\n\n", maxsplit=1)[0]
+    )
     parser.add_argument(
         "--max-runtime-size", default="512M", help="journald size grammar"
     )
