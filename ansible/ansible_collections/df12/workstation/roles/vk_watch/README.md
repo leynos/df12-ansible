@@ -8,8 +8,8 @@ The role runs as the account that uses `vk` and writes two files in
 `~/.config/vk`:
 
 - `github-app.pem`, the App's private key, readable only by that account. The
-  role checks that the value is a private key before it replaces the file, and
-  keeps it out of Ansible's output.
+  role checks that the value is an unencrypted private key before it replaces
+  the file, and keeps it out of Ansible's output.
 - `watch-host.toml`, which holds the App's ID. The role owns this file, so it
   replaces any other settings there.
 
@@ -24,7 +24,7 @@ It leaves `config.toml` in the same directory alone.
 *Table 1: Role variables.*
 
 The role does nothing until both the App ID and the key are set. Keep the key
-in your own secrets store, such as Ansible Vault, and map it onto the variable:
+in a secrets store, such as Ansible Vault, and map it onto the variable:
 
 ```yaml
 - hosts: workstations

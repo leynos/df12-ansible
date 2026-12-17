@@ -1990,9 +1990,9 @@ the App's request allowance and not the user's. The opt-in
 `df12.workstation.vk_watch` role installs the App's private key and names the
 App; it does not install `vk`.
 
-Set `vk_watch_app_id` to the App's ID, and map `vk_watch_private_key` from your
-own secrets store. The role changes nothing until both are set. A value that is
-not a private key stops the run and leaves the installed key in place. The
+Set `vk_watch_app_id` to the App's ID, and map `vk_watch_private_key` from a
+secrets store. The role changes nothing until both are set. A value that is not
+a private key stops the run and leaves the installed key in place. The
 [role README](../ansible/ansible_collections/df12/workstation/roles/vk_watch/README.md)
 lists the variables and gives an example play.
 
