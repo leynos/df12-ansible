@@ -15,6 +15,8 @@ import jinja2
 import pytest
 import yaml
 from admission_package_install import ADMISSION_ROLE
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from role_harness.runner_models import FailedRoleResult
 from test_admission_outcome_validation import _guard_harness, _task_event
 
@@ -22,6 +24,15 @@ if typ.TYPE_CHECKING:
     from role_harness import RoleHarness
 
 PRIORITY_TASK = "Require a supported admission priority configuration"
+# The lines the template adds when priority is `gating` and the bound is the
+# default. Listed here rather than derived, so the test cannot approve a line
+# only because the template emitted it.
+PRIORITY_BLOCK = (
+    "# Queue order. A request overtaken priority_max_bypass times is protected from",
+    "# further overtaking, so gating work cannot starve the rest indefinitely.",
+    'admission_priority = "gating"',
+    "priority_max_bypass = 4",
+)
 PRIORITY_KEYS = ("admission_priority", "priority_max_bypass")
 # Values the template reads that are not under test; the defaults file derives
 # some of them from host facts, so the render fixes them instead.
@@ -46,13 +57,7 @@ def _defaults() -> dict[str, object]:
 
 
 def _render(**overrides: object) -> str:
-    """Render the supervisor template the way Ansible's template module does.
-
-    Returns
-    -------
-    str
-        The configuration text.
-    """
+    """Render the supervisor template as Ansible's template module does."""
     environment = jinja2.Environment(
         undefined=jinja2.StrictUndefined,
         trim_blocks=True,
@@ -104,28 +109,28 @@ def test_priority_gating_renders_both_keys() -> None:
 
 
 def test_priority_gating_changes_only_the_priority_block() -> None:
-    """Enabling priority leaves every other rendered line as it was."""
+    """Enabling priority adds the documented block and changes nothing else.
+
+    The permitted lines are listed in ``PRIORITY_BLOCK``, not derived from the
+    render, so an unrelated line added to the block, such as a second
+    ``cache_outcomes_max_bytes`` assignment, fails this test.
+    """
     off = _render().splitlines()
-    on = [
-        line
-        for line in _render(admission_priority="gating").splitlines()
-        if line not in _priority_lines()
-    ]
-    assert on == off, "only the priority block may differ"
-
-
-def _priority_lines() -> set[str]:
-    """Return the exact lines the priority block adds when enabled."""
-    added = set(_render(admission_priority="gating").splitlines()) - set(
-        _render().splitlines()
+    on = _render(admission_priority="gating").splitlines()
+    assert all(line in on for line in PRIORITY_BLOCK), "the block must be written"
+    assert [line for line in on if line not in PRIORITY_BLOCK] == off, (
+        "only the listed priority lines may differ"
     )
-    assert any(line.startswith("admission_priority =") for line in added), added
-    return added
 
 
 @pytest.fixture
 def priority_harness(tmp_path: Path) -> RoleHarness:
     """Run the production priority guard in a disposable role.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the disposable role.
 
     Returns
     -------
@@ -148,7 +153,20 @@ def priority_harness(tmp_path: Path) -> RoleHarness:
 def test_priority_validation_accepts_supported_values(
     tmp_path: Path, priority_harness: RoleHarness, priority: str, max_bypass: object
 ) -> None:
-    """Let the supported switch and bound values reach role completion."""
+    """Let the supported switch and bound values reach role completion.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, where the runner writes its events.
+    priority_harness : RoleHarness
+        The isolated runner for the production priority guard.
+    priority : str
+        The ``admission_priority`` value under test.
+    max_bypass : object
+        The ``admission_priority_max_bypass`` value under test; it may be a
+        number or the decimal text a site chain renders.
+    """
     result = priority_harness.converge({
         "admission_priority": priority,
         "admission_priority_max_bypass": max_bypass,
@@ -185,7 +203,20 @@ def test_priority_validation_accepts_supported_values(
 def test_priority_validation_rejects_unsupported_values(
     tmp_path: Path, priority_harness: RoleHarness, priority: str, max_bypass: object
 ) -> None:
-    """Refuse a value the package would reject, before any file is written."""
+    """Refuse a value the package would reject, before any file is written.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, where the runner writes its events.
+    priority_harness : RoleHarness
+        The isolated runner for the production priority guard.
+    priority : str
+        The ``admission_priority`` value under test.
+    max_bypass : object
+        The ``admission_priority_max_bypass`` value under test; it may be a
+        number or the decimal text a site chain renders.
+    """
     result = priority_harness.converge({
         "admission_priority": priority,
         "admission_priority_max_bypass": max_bypass,
@@ -197,3 +228,72 @@ def test_priority_validation_rejects_unsupported_values(
     assert "admission_priority must be off or gating" in str(
         task_result.get("msg", "")
     ), "the named validation task must explain the refusal"
+
+
+def _bypass_is_supported(max_bypass: str) -> bool:
+    """Return whether the guard should accept this decimal text as a bound."""
+    text = max_bypass.strip()
+    return text.isascii() and text.isdigit() and 1 <= int(text) <= 1000
+
+
+@settings(
+    max_examples=8,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(max_bypass=st.integers(min_value=-5, max_value=1005))
+def test_every_generated_integer_bound_follows_the_documented_range(
+    priority_harness: RoleHarness, max_bypass: int
+) -> None:
+    """Accept exactly the integers from 1 to 1000 as the bypass bound.
+
+    Parameters
+    ----------
+    priority_harness : RoleHarness
+        The isolated runner for the production priority guard.
+    max_bypass : int
+        A bound drawn from both sides of the documented range.
+    """
+    result = priority_harness.converge({
+        "admission_priority": "gating",
+        "admission_priority_max_bypass": max_bypass,
+    })
+
+    assert result.is_successful() == (1 <= max_bypass <= 1000), (
+        "the guard must accept exactly 1 to 1000"
+    )
+
+
+@settings(
+    max_examples=8,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(
+    max_bypass=st.tuples(
+        st.sampled_from(["", " ", "0", "00"]),
+        st.integers(min_value=0, max_value=1200),
+        st.sampled_from(["", " ", "\t"]),
+    ).map(lambda parts: f"{parts[0]}{parts[1]}{parts[2]}")
+)
+def test_every_generated_decimal_text_bound_follows_the_same_range(
+    priority_harness: RoleHarness, max_bypass: str
+) -> None:
+    """Accept decimal text with padding or leading zeros by its numeric value.
+
+    Parameters
+    ----------
+    priority_harness : RoleHarness
+        The isolated runner for the production priority guard.
+    max_bypass : str
+        Decimal text, as a site chain renders it, with optional surrounding
+        whitespace and leading zeros.
+    """
+    result = priority_harness.converge({
+        "admission_priority": "gating",
+        "admission_priority_max_bypass": max_bypass,
+    })
+
+    assert result.is_successful() == _bypass_is_supported(max_bypass), (
+        f"the guard must apply the range to the text {max_bypass!r}"
+    )

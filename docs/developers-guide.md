@@ -4047,6 +4047,30 @@ only with `test_admission_outcome_rollout.py` to identify the exact failed task
 and its remedy. Keep that reader within these admission tests; it is not a
 general `RoleHarness` interface.
 
+#### Priority admission settings
+
+The admission role also renders `admission_priority` (`off` or `gating`) and
+`admission_priority_max_bypass` (1 to 1000, default `4`) into
+`supervisor.toml`, but only while the policy is `gating`. With `off` the file
+is byte-identical to the one an earlier release wrote, so a package pin that
+predates the keys still starts. Gating needs a pin that includes
+leynos/buildlimits#121; an older supervisor stops at start-up with status 2 on
+the unknown keys. Enable it in stages: merge the package change, bump
+`admission_package_rev` with the switch `off`, then set `gating` on one host at
+a quiet point. A pin bump that turns gating on must first confirm that the
+pinned commit includes that change. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+carries the operator steps.
+
+`tests/test_admission_priority.py` pins the rendering and the guard. Its
+template tests render `supervisor.toml.j2` with the policy off and on, and
+compare the on-render with the off-render apart from an explicit list of the
+four lines the block adds, so an unrelated added assignment fails. Its guard
+tests run the parsed production task in a disposable role: named boundary cases
+cover the accepted and refused values, and two Hypothesis tests check that the
+bound is accepted exactly from 1 to 1000, as an integer and as decimal text
+with padding or leading zeros.
+
 ### Host systemd verifier safety
 
 Ordinary repository pytest must never launch the real systemd unit verifier,
@@ -4509,7 +4533,9 @@ it appears anywhere else under `ansible/`. To adopt a newer release:
 3. If the unit-file contract changed, update the templates and
    `tests/test_buildlimits_unit_contract.py` together. If the supervisor's
    configuration keys changed, update `supervisor.toml.j2`: an unknown key
-   stops the new supervisor's start-up with status 2.
+   stops the new supervisor's start-up with status 2. The priority keys are
+   rendered only while `admission_priority` is `gating`; a pin bump that
+   enables gating must include leynos/buildlimits#121.
 4. If the status or recovery wording the managed agent prompt quotes changed,
    update the "Compile admission" section of
    `ansible/site_files/agent-instructions.md` and the phrase list in the site's

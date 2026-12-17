@@ -3642,8 +3642,7 @@ Admission is first-in, first-out unless a host opts in. The admission role's
 `admission_priority` setting is `off` by default; `gating` lets
 procedural-macro and build-script compiles overtake queued work, because other
 crates must wait for them. `admission_priority_max_bypass` (default `4`, from 1
-to
-1000) bounds how many times one request may be overtaken before it is
+to 1000) bounds how many times one request may be overtaken before it is
 protected, so ordinary work cannot wait indefinitely. While the switch is `off`
 the role renders neither key and the supervisor configuration is unchanged, so
 a package pin that predates the keys is unaffected. The role refuses an unknown
@@ -3653,7 +3652,9 @@ settings are described in leynos/buildlimits#109 and leynos/buildlimits#121.
 Enable in this order. First merge the package change in leynos/buildlimits.
 Then bump `admission_package_rev` and run the role with the switch still `off`.
 Only then, at a quiet point, set `admission_priority: gating` on one host and
-run the role again.
+run the role again. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+covers the settings, who is affected and how to go back.
 
 ### Retention and archiving
 
