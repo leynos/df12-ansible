@@ -197,6 +197,11 @@ cat unleased-cargo.log* | grep -c ' kind=refused '
 cat unleased-cargo.log* | wc -l
 ```
 
+If the journal cannot be written (an unwritable state directory, for example),
+the shim still runs Cargo and prints
+`cargo: could not record this run in <journal path>` on standard error, so a
+run that is missing from the count is visible.
+
 Limits to know about:
 
 - A build that names Cargo by another path (`rustup run`, a toolchain's own
