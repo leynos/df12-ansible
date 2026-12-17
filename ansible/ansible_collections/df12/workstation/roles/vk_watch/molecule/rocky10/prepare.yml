@@ -1,0 +1,28 @@
+---
+- name: Prepare the vk_watch role fixture
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install the role's and the fixture's tools
+      ansible.builtin.dnf:
+        name:
+          - openssl
+          - python3
+          - sudo
+        state: present
+
+    - name: Create the account that uses vk
+      ansible.builtin.user:
+        name: dev
+
+    # The scenario makes its own key, so no key is stored in the repository.
+    - name: Generate a throwaway App key
+      ansible.builtin.command:
+        argv: [openssl, genrsa, -out, /root/app-key.pem, "2048"]
+        creates: /root/app-key.pem

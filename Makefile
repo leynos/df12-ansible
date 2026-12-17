@@ -87,6 +87,7 @@ MOLECULE_SCENARIO_TARGETS = \
 	molecule-scenario-rust-crates-rocky10 \
 	molecule-scenario-rust-cleanup-rocky10 \
 	molecule-scenario-lody-diagnostics-rocky10 \
+	molecule-scenario-vk-watch-rocky10 \
 	molecule-scenario-dafny-rocky10 \
 	molecule-scenario-dafny-rocky10-update \
 	molecule-scenario-coderabbit-cli-rocky10 \
@@ -1126,6 +1127,12 @@ molecule-scenario-lody-diagnostics-rocky10:
 	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
 	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
 
+molecule-scenario-vk-watch-rocky10:
+	cd ansible/ansible_collections/df12/workstation/roles/vk_watch && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
+
 molecule-scenario-dafny-rocky10:
 	cd ansible/ansible_collections/df12/workstation/roles/dafny && \
 	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
@@ -1214,6 +1221,7 @@ molecule-cleanup-rustup-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_co
 molecule-cleanup-rust-crates-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rust_crates
 molecule-cleanup-rust-cleanup-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rust_cleanup
 molecule-cleanup-lody-diagnostics-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/lody_diagnostics
+molecule-cleanup-vk-watch-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/vk_watch
 molecule-cleanup-dafny-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/dafny
 molecule-cleanup-dafny-rocky10-update: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/dafny
 molecule-cleanup-coderabbit-cli-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/coderabbit_cli

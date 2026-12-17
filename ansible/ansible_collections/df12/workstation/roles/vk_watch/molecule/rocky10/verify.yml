@@ -1,0 +1,131 @@
+---
+- name: Verify vk_watch
+  hosts: all
+  gather_facts: false
+
+  vars:
+    vk_watch_fx_config: /home/dev/.config/vk
+
+  tasks:
+    - name: Inspect what the role left
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ vk_watch_fx_config }}"
+        - "{{ vk_watch_fx_config }}/github-app.pem"
+        - "{{ vk_watch_fx_config }}/watch-host.toml"
+        - /root/app-key.pem
+        - /root/.config/vk
+      register: vk_watch_fx_paths
+
+    # vk refuses a key that anyone but its owner can read.
+    - name: Require the key to belong to its account alone
+      vars:
+        vk_watch_fx_stats: "{{ vk_watch_fx_paths.results | map(attribute='stat') | list }}"
+      ansible.builtin.assert:
+        that:
+          - vk_watch_fx_stats[0].pw_name == 'dev'
+          - vk_watch_fx_stats[1].pw_name == 'dev'
+          - vk_watch_fx_stats[1].mode == '0600'
+          - vk_watch_fx_stats[1].checksum == vk_watch_fx_stats[3].checksum
+          - vk_watch_fx_stats[2].pw_name == 'dev'
+          - not vk_watch_fx_stats[4].exists
+        fail_msg: "The key is not installed for its account alone."
+        quiet: true
+
+    - name: Read the host settings as the account
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))"
+          - "{{ vk_watch_fx_config }}/watch-host.toml"
+      become: true
+      become_user: dev
+      register: vk_watch_fx_settings
+      changed_when: false
+
+    - name: Require the settings to name the App
+      ansible.builtin.assert:
+        that:
+          - (vk_watch_fx_settings.stdout | from_json).app_id == 123456
+          - (vk_watch_fx_settings.stdout | from_json) | length == 1
+        quiet: true
+
+    # -- A value that is not a key --------------------------------------------
+
+    - name: Offer the role a damaged key
+      block:
+        - name: Apply the role with text that is not a key
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            apply:
+              become: true
+              become_user: dev
+          vars:
+            vk_watch_app_id: 654321
+            vk_watch_private_key: "not a key\n"
+            vk_watch_config_dir: "{{ vk_watch_fx_config }}"
+
+        - name: Record that the damaged key was accepted
+          ansible.builtin.set_fact:
+            vk_watch_fx_refused: false
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            vk_watch_fx_refused: true
+
+    - name: Inspect the key after the refusal
+      ansible.builtin.stat:
+        path: "{{ vk_watch_fx_config }}/github-app.pem"
+      register: vk_watch_fx_kept
+
+    - name: Require the working key to survive
+      ansible.builtin.assert:
+        that:
+          - vk_watch_fx_refused
+          - vk_watch_fx_kept.stat.checksum == vk_watch_fx_paths.results[3].stat.checksum
+          - vk_watch_fx_kept.stat.mode == '0600'
+        fail_msg: "A damaged key was accepted, or it replaced the working one."
+        quiet: true
+
+    # -- Ansible's own output -------------------------------------------------
+
+    - name: Remove the key so that the next run writes it again
+      ansible.builtin.file:
+        path: "{{ vk_watch_fx_config }}/github-app.pem"
+        state: absent
+
+    - name: Install the key again with the most revealing output
+      ansible.builtin.shell:
+        cmd: >-
+          {{ ansible_playbook_python | quote }} -m ansible.cli.playbook -vvv --diff
+          {% for inventory_source in ansible_inventory_sources %}
+          -i {{ inventory_source | quote }}
+          {% endfor %}
+          --limit {{ inventory_hostname | quote }}
+          {{ (playbook_dir ~ '/converge.yml') | quote }} 2>&1
+      environment:
+        ANSIBLE_NOCOLOR: '1'
+        ANSIBLE_FORCE_COLOR: '0'
+        ANSIBLE_STDOUT_CALLBACK: default
+      register: vk_watch_fx_verbose
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Read a line of the key's body
+      ansible.builtin.command:
+        argv: [sed, -n, 2p, /root/app-key.pem]
+      register: vk_watch_fx_body
+      changed_when: false
+
+    - name: Require the key to stay out of the output
+      ansible.builtin.assert:
+        that:
+          - vk_watch_fx_body.stdout | length > 40
+          - "'Install the GitHub App private key' in vk_watch_fx_verbose.stdout"
+          - vk_watch_fx_verbose.stdout is search('changed=1 ')
+          - vk_watch_fx_body.stdout not in vk_watch_fx_verbose.stdout
+        fail_msg: "The key was not rewritten, or Ansible printed it."
+        quiet: true
