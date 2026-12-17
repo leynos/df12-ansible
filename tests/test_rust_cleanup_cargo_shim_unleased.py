@@ -281,3 +281,30 @@ def test_state_home_is_honoured_only_when_absolute(
     assert journal_kinds(host) == ["refused"], (
         "the contract does not hold: journal_kinds(host) == ['refused']"
     )
+
+
+def test_a_journal_that_cannot_be_written_is_reported(
+    host: ShimHost, tmp_path: Path
+) -> None:
+    """An unwritable journal does not stop Cargo, but the run says so.
+
+    Parameters
+    ----------
+    host : ShimHost
+        Fixture: the rendered shim with a stand-in launcher and proxy.
+    tmp_path : pathlib.Path
+        Per-test directory supplied by pytest.
+    """
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("x", encoding="utf-8")
+
+    result = host.run(
+        "build",
+        environment={"FAKE_REFUSAL": "no manifest", "XDG_STATE_HOME": str(blocker)},
+    )
+
+    assert result.returncode == 0, "Cargo must still run"
+    assert host.calls()[-1] == _proxy_line("build"), "Cargo must still run"
+    assert "could not record" in result.stderr, (
+        "the unrecorded run must be announced on standard error"
+    )

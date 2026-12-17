@@ -30,11 +30,20 @@ esac
 journal=$state_home/rust-cleanup/unleased-cargo.log
 journal_limit=65536
 
+# A journal that cannot be written must not stop Cargo, but the run would then
+# be missing from the count, so say so.
+journal_failed() {
+    printf 'cargo: could not record this run in %s\n' "$journal" >&2
+}
+
 # One line per unleased run: no command line, no environment, no path. The
 # detail is the launcher's own bounded refusal text.
 record_unleased() {
     journal_directory=${journal%/*}
-    ( umask 077 && mkdir -p -- "$journal_directory" ) 2>/dev/null || return 0
+    if ! ( umask 077 && mkdir -p -- "$journal_directory" ) 2>/dev/null; then
+        journal_failed
+        return 0
+    fi
     if [ -f "$journal" ]; then
         journal_size=$(wc -c <"$journal" 2>/dev/null || echo 0)
         if [ "${journal_size:-0}" -gt "$journal_limit" ]; then
@@ -44,7 +53,7 @@ record_unleased() {
     journal_detail=$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-200)
     printf '%s kind=%s pid=%s detail=%s\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$$" "$journal_detail" \
-        >>"$journal" 2>/dev/null || true
+        >>"$journal" 2>/dev/null || journal_failed
 }
 
 # Run Cargo through rustup's proxy. Without the proxy link, ask rustup for the
