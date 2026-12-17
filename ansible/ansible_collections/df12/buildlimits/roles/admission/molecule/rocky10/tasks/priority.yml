@@ -1,0 +1,23 @@
+---
+# The supervisor reads strict TOML: a key the pinned package does not know ends
+# it with exit 2, which is the failure the fast-lane settings risk on a host
+# whose package predates them. This file therefore starts the real supervisor
+# three times: with the default (no priority keys), with `gating` and a
+# non-default bound, and back to `off`, and requires each to report ready.
+#
+# The package's status output carries only the queued counts by class
+# (`queued_gating`, `queued_ordinary`), not the active policy, so the rendered
+# file is the evidence of the setting and the status of a running supervisor.
+- name: Require the default run to have rendered no priority keys
+  ansible.builtin.include_tasks: priority_check.yml
+  vars:
+    admission_verify_priority_expected: 'off'
+
+- name: Switch the fast lane on and off again
+  ansible.builtin.include_tasks: priority_step.yml
+  loop:
+    - { policy: gating, bound: 7 }
+    - { policy: 'off', bound: 4 }
+  loop_control:
+    loop_var: admission_verify_priority_step
+    label: "{{ admission_verify_priority_step.policy }}"
