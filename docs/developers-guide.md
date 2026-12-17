@@ -4066,6 +4066,21 @@ host at a quiet point. The
 [0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
 carries the operator steps.
 
+The `admission` Molecule scenario (`rocky10`) covers the gating path on a real
+host, so the rendering is not proved by templates alone. Its `verify.yml` first
+requires the default converge to have rendered no priority keys. Then
+`tasks/priority.yml` converges the role three times against the pinned package:
+with the switch `off`, with `admission_priority: gating` and a bound of 7, and
+with `off` again. After each it reads the rendered `supervisor.toml`, requires
+`admission_priority = "gating"` and `priority_max_bypass = 7` while gating and
+neither key otherwise, requires a new supervisor process, and requires the unit
+to be active and `build-limits-status --json` to report healthy and ready. An
+unknown key makes the supervisor exit 2, so a pin that predates the keys fails
+here before it reaches a host. The package's status reports only the queued
+counts by class (`queued_gating`, `queued_ordinary`) and not the active policy,
+so the scenario asserts those two counts are zero and uses the rendered file as
+the evidence of the setting.
+
 `tests/test_admission_priority.py` pins the rendering and the guard. Its
 template tests render `supervisor.toml.j2` with the policy off and on, and
 compare the on-render with the off-render apart from an explicit list of the
