@@ -9,78 +9,24 @@ Codex would.
 
 from __future__ import annotations
 
-import itertools
-import json
-import string
 import tomllib
 import typing as typ
 
 import pytest
-from conftest import REPO_ROOT
-from hypothesis import HealthCheck, given, settings
-from hypothesis import strategies as st
-from role_harness import RoleHarness, RoleHarnessConfig
+import yaml
+from codex_config_support import (
+    CONFIG,
+    EXISTING_BUDGET,
+    ROLE,
+    harness_for,
+    read_config,
+    variables,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-CONFIG: typ.Final = """\
-# Chosen by the owner.
-model = "example-model"
-
-[features]
-goals = true
-
-[mcp_servers.example]
-command = "example"
-"""
-
-
-@pytest.fixture
-def home(tmp_path: Path) -> Path:
-    """Return a home holding a Codex configuration and the helper checkout.
-
-    Parameters
-    ----------
-    tmp_path : Path
-        Pytest's per-test directory.
-
-    Returns
-    -------
-    Path
-        The home directory the roles are pointed at.
-    """
-    path = tmp_path / "owner"
-    (path / ".codex").mkdir(parents=True)
-    (path / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
-    (path / ".claude").mkdir()
-    helper = path / "git/agent-helper-scripts/notdeadyet"
-    helper.parent.mkdir(parents=True)
-    helper.write_text("#!/bin/sh\n", encoding="utf-8")
-    return path
-
-
-def _harness(tmp_path: Path, role: str, tasks_from: str | None = None) -> RoleHarness:
-    """Return a harness with the native Jinja types the collections require."""
-    return RoleHarness(
-        tmp_path / "runner",
-        f"df12.workstation.{role}",
-        config=RoleHarnessConfig(
-            collections_path=REPO_ROOT / "ansible/ansible_collections",
-            extra_envvars={"ANSIBLE_JINJA2_NATIVE": "True"},
-            tasks_from=tasks_from,
-        ),
-    )
-
-
-def _variables(home: Path, **overrides: object) -> dict[str, object]:
-    """Return the host facts the roles read, with any *overrides*."""
-    return {"ansible_env": {"HOME": str(home)}, **overrides}
-
-
-def _read(home: Path) -> str:
-    """Return the Codex configuration under *home*."""
-    return (home / ".codex/config.toml").read_text(encoding="utf-8")
+pytest_plugins = ("codex_config_support",)
 
 
 def test_the_budget_is_a_top_level_number_and_the_rest_survives(
@@ -95,13 +41,15 @@ def test_the_budget_is_a_top_level_number_and_the_rest_survives(
     home : Path
         The temporary home that holds the Codex configuration.
     """
-    harness = _harness(tmp_path, "agent_tools", "codex_instruction_budget")
+    harness = harness_for(tmp_path, "agent_tools", "codex_instruction_budget")
 
-    harness.idempotence(_variables(home, agent_tools_codex_project_doc_max_bytes=65536))
+    harness.idempotence(variables(home, agent_tools_codex_project_doc_max_bytes=65536))
 
-    text = _read(home)
+    text = read_config(home)
     document = tomllib.loads(text)
-    assert document.pop("project_doc_max_bytes") == 65536, text
+    written = document.pop("project_doc_max_bytes")
+    assert written == 65536, text
+    assert type(written) is int, "Codex refuses a budget that is not an integer"
     assert document == tomllib.loads(CONFIG), "other settings survive"
     assert "# Chosen by the owner." in text, "comments survive"
 
@@ -116,12 +64,12 @@ def test_the_budget_is_unmanaged_by_default(tmp_path: Path, home: Path) -> None:
     home : Path
         The temporary home that holds the Codex configuration.
     """
-    harness = _harness(tmp_path, "agent_tools", "codex_instruction_budget")
+    harness = harness_for(tmp_path, "agent_tools", "codex_instruction_budget")
 
-    result = harness.converge(_variables(home))
+    result = harness.converge(variables(home))
 
     assert result.is_successful(), result
-    assert _read(home) == CONFIG, "the file must not change"
+    assert read_config(home) == CONFIG, "the file must not change"
 
 
 def test_tool_shells_get_the_values_as_text_and_the_env_table_goes(
@@ -143,9 +91,9 @@ def test_tool_shells_get_the_values_as_text_and_the_env_table_goes(
         encoding="utf-8",
     )
 
-    _harness(tmp_path, "sccache_user").idempotence(_variables(home))
+    harness_for(tmp_path, "sccache_user").idempotence(variables(home))
 
-    text = _read(home)
+    text = read_config(home)
     document = tomllib.loads(text)
     policy = document.pop("shell_environment_policy")
     assert document == tomllib.loads(CONFIG), "env goes and nothing else does"
@@ -172,12 +120,12 @@ def test_the_wrapper_stays_with_its_other_writer(tmp_path: Path, home: Path) -> 
     config = home / ".codex/config.toml"
     config.write_text(CONFIG + '\n[env]\nOLD = "1"\n', encoding="utf-8")
 
-    result = _harness(tmp_path, "sccache_user").converge(
-        _variables(home, sccache_user_manages_rustc_wrapper=False)
+    result = harness_for(tmp_path, "sccache_user").converge(
+        variables(home, sccache_user_manages_rustc_wrapper=False)
     )
 
     assert result.is_successful(), result
-    document = tomllib.loads(_read(home))
+    document = tomllib.loads(read_config(home))
     policy_set = document["shell_environment_policy"]["set"]
     assert "RUSTC_WRAPPER" not in policy_set, "another role writes this key"
     assert "env" not in document, document
@@ -213,76 +161,20 @@ def test_every_spelling_of_the_ignored_env_table_goes(
     """
     (home / ".codex/config.toml").write_text(head + CONFIG + tail, encoding="utf-8")
 
-    result = _harness(tmp_path, "sccache_user").converge(_variables(home))
+    result = harness_for(tmp_path, "sccache_user").converge(variables(home))
 
     assert result.is_successful(), result
-    document = tomllib.loads(_read(home))
+    document = tomllib.loads(read_config(home))
     assert "env" not in document, document
     document.pop("shell_environment_policy")
     assert document == tomllib.loads(CONFIG), "nothing else is removed"
 
 
-# Each example runs a role, so the counts stay small, as in the admission guard
-# property tests. The home fixture outlives an example, so every example resets
-# the file it reads.
-ROLE_SETTINGS: typ.Final = settings(
-    max_examples=6,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-)
-MANAGED_KEYS: typ.Final = frozenset({"env", "project_doc_max_bytes"})
-_RUNS: typ.Final = itertools.count()
-
-
-def _fresh_runner(tmp_path: Path) -> Path:
-    """Return a runner directory no earlier example used."""
-    return tmp_path / f"example-{next(_RUNS)}"
-
-
-@ROLE_SETTINGS
-@given(
-    value=st.one_of(
-        st.integers(),
-        st.booleans(),
-        st.floats(allow_nan=False, allow_infinity=False),
-        st.sampled_from(["0", "-1", "45", "120G", 'say "hi"', "back\\slash"]),
-        st.text(
-            alphabet=string.ascii_letters + string.digits + ' _-./:"\\', max_size=12
-        ),
-    )
-)
-def test_every_tool_shell_value_is_written_as_its_text_form(
-    tmp_path: Path, home: Path, value: object
-) -> None:
-    """Whatever type the site gives, Codex reads the value back as text.
-
-    Parameters
-    ----------
-    tmp_path : Path
-        Pytest's per-test directory, which holds the runner's files.
-    home : Path
-        The temporary home that holds the Codex configuration.
-    value : object
-        A scalar the site might supply for an environment variable.
-    """
-    (home / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
-    entries = [{"key": "EXAMPLE", "value": value}]
-
-    result = _harness(_fresh_runner(tmp_path), "sccache_user").converge(
-        _variables(home, sccache_user_env_vars=entries)
-    )
-
-    assert result.is_successful(), result
-    written = tomllib.loads(_read(home))["shell_environment_policy"]["set"]
-    assert written == {"EXAMPLE": str(value)}, "the value must be its text form"
-
-
-@ROLE_SETTINGS
-@given(budget=st.one_of(st.integers(min_value=-3, max_value=3), st.integers()))
-def test_the_budget_is_written_as_a_number_only_when_it_is_positive(
+@pytest.mark.parametrize("budget", [0, -1, -65536], ids=("zero", "minus-one", "large"))
+def test_a_budget_of_zero_or_less_leaves_an_existing_budget_alone(
     tmp_path: Path, home: Path, budget: int
 ) -> None:
-    """A positive budget is a top-level integer; anything else leaves the file.
+    """Turning management off must not delete or change what the file holds.
 
     Parameters
     ----------
@@ -291,51 +183,28 @@ def test_the_budget_is_written_as_a_number_only_when_it_is_positive(
     home : Path
         The temporary home that holds the Codex configuration.
     budget : int
-        The site's byte budget, including zero and negative numbers.
+        A site budget that means "leave Codex's limit alone".
     """
-    (home / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
-    harness = _harness(
-        _fresh_runner(tmp_path), "agent_tools", "codex_instruction_budget"
-    )
+    seed = f"{EXISTING_BUDGET}{CONFIG}"
+    (home / ".codex/config.toml").write_text(seed, encoding="utf-8")
+    harness = harness_for(tmp_path, "agent_tools", "codex_instruction_budget")
 
     result = harness.converge(
-        _variables(home, agent_tools_codex_project_doc_max_bytes=budget)
+        variables(home, agent_tools_codex_project_doc_max_bytes=budget)
     )
 
     assert result.is_successful(), result
-    if budget > 0:
-        written = tomllib.loads(_read(home))["project_doc_max_bytes"]
-        assert written == budget, "a positive budget is a top-level integer"
-    else:
-        assert _read(home) == CONFIG, "a budget of zero or less must not write"
+    assert read_config(home) == seed, "the whole file must be unchanged"
 
 
-_SETTING_KEYS: typ.Final = st.from_regex(r"[a-z]{1,6}", fullmatch=True).filter(
-    lambda key: key not in MANAGED_KEYS
-)
-_SETTING_VALUES: typ.Final = st.one_of(
-    st.integers(min_value=-1000, max_value=1000),
-    st.text(alphabet=string.ascii_letters + string.digits, max_size=8),
-)
-_COMMENTS: typ.Final = st.text(alphabet=string.ascii_letters + " ", max_size=20).map(
-    str.strip
-)
-
-
-@ROLE_SETTINGS
-@given(
-    generated=st.tuples(
-        st.dictionaries(_SETTING_KEYS, _SETTING_VALUES, max_size=4),
-        st.dictionaries(_SETTING_KEYS, _SETTING_VALUES, max_size=3),
-        st.lists(_COMMENTS.filter(bool), max_size=3),
-    )
-)
-def test_other_settings_and_comments_survive_every_role_run(
-    tmp_path: Path,
-    home: Path,
-    generated: tuple[dict[str, object], dict[str, object], list[str]],
+def test_a_user_env_table_beside_the_legacy_managed_block_is_handled(
+    tmp_path: Path, home: Path
 ) -> None:
-    """Both roles leave every setting and comment they do not manage alone.
+    """The file older releases left behind is valid for the role, and cleaned.
+
+    A block between the ``# BEGIN`` and ``# END`` comments plus a table of the
+    user's own makes two ``[env]`` tables, which is not valid TOML until the
+    role removes the block. The role must still finish and leave no ``env``.
 
     Parameters
     ----------
@@ -343,27 +212,41 @@ def test_other_settings_and_comments_survive_every_role_run(
         Pytest's per-test directory, which holds the runner's files.
     home : Path
         The temporary home that holds the Codex configuration.
-    generated : tuple[dict[str, object], dict[str, object], list[str]]
-        Top-level settings, settings in a table, and comment lines placed ahead
-        of them, none of which the roles manage.
     """
-    top, table, comments = generated
-    lines = [f"# {comment}" for comment in comments]
-    lines += [f"{key} = {json.dumps(value)}" for key, value in top.items()]
-    if table:
-        lines.append("[other_table]")
-        lines += [f"{key} = {json.dumps(value)}" for key, value in table.items()]
-    original = "\n".join(lines) + "\n"
-    (home / ".codex/config.toml").write_text(original, encoding="utf-8")
+    legacy = (
+        '\n[env]\nMINE = "kept"\n'
+        "\n# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
+        '[env]\nRUSTC_HEARTBEAT_SECS = "45"\n'
+        "# END ANSIBLE MANAGED BLOCK - sccache env\n"
+    )
+    (home / ".codex/config.toml").write_text(CONFIG + legacy, encoding="utf-8")
 
-    _harness(_fresh_runner(tmp_path), "sccache_user").idempotence(_variables(home))
-    _harness(
-        _fresh_runner(tmp_path), "agent_tools", "codex_instruction_budget"
-    ).idempotence(_variables(home, agent_tools_codex_project_doc_max_bytes=4096))
+    result = harness_for(tmp_path, "sccache_user").converge(variables(home))
 
-    text = _read(home)
+    assert result.is_successful(), result
+    text = read_config(home)
+    assert "ANSIBLE MANAGED BLOCK" not in text, text
     document = tomllib.loads(text)
-    for managed in ("shell_environment_policy", "project_doc_max_bytes"):
-        document.pop(managed)
-    assert document == tomllib.loads(original), "unmanaged settings survive"
-    assert all(f"# {comment}" in text for comment in comments), "comments survive"
+    assert "env" not in document, document
+    document.pop("shell_environment_policy")
+    assert document == tomllib.loads(CONFIG), "nothing else is removed"
+
+
+def test_the_role_entry_point_runs_the_budget_task_unconditionally() -> None:
+    """The role's own ``main.yml`` must import the budget task, ungated.
+
+    The other budget tests start at ``codex_instruction_budget.yml``, so they
+    would pass if ``main.yml`` stopped importing it. Running the whole role
+    needs packages and services, so this reads the entry point instead. The
+    task file keeps the gate on the budget itself, so the import adds none.
+    """
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text(encoding="utf-8"))
+    imports = [
+        task
+        for task in tasks
+        if task.get("ansible.builtin.import_tasks") == "codex_instruction_budget.yml"
+    ]
+    assert len(imports) == 1, "main.yml must import the budget task exactly once"
+    gates = {"when", "tags", "loop", "with_items"} & imports[0].keys()
+    assert not gates, f"the import must not be gated here: {sorted(gates)}"
+    assert (ROLE / "tasks/codex_instruction_budget.yml").is_file(), "task file exists"

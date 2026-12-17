@@ -23,15 +23,31 @@ and entries other tools wrote. Nothing else in the file changes.
 
 1. Before the next run, print everything the `env` mapping holds. The command
    parses the file, so it also finds an inline table (`env = { ... }`), dotted
-   keys (`env.NAME = 1`) and a table of any length. It prints `{}` when there
-   is no `env` table:
+   keys (`env.NAME = 1`) and a table of any length. It prints `{}` for each
+   part when there is no `env` table.
+
+   Releases before this one wrote the sccache values as a block between
+   `# BEGIN ANSIBLE MANAGED BLOCK - sccache env` and the matching `# END`
+   comment. A file that also holds an `[env]` table of its own is invalid TOML
+   with that block in it, and the role removes the block before it reads the
+   file. The command does the same, then prints both parts, so values from
+   either place can be kept:
 
    ```bash
    python3 - ~/.codex/config.toml <<'PY'
-   import json, pathlib, sys, tomllib
+   import json, pathlib, re, sys, tomllib
 
-   config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
-   print(json.dumps(config.get("env", {}), indent=2))
+   text = pathlib.Path(sys.argv[1]).read_text()
+   block = re.compile(
+       r"\n?# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n(.*?)"
+       r"# END ANSIBLE MANAGED BLOCK - sccache env\n?",
+       re.DOTALL,
+   )
+   managed = {}
+   for part in block.findall(text):
+       managed.update(tomllib.loads(part).get("env", {}))
+   own = tomllib.loads(block.sub("\n", text)).get("env", {})
+   print(json.dumps({"managed_block": managed, "env": own}, indent=2))
    PY
    ```
 
