@@ -256,7 +256,8 @@ user-systemd environment.
   `AGENTS.md` files Codex reads before it cuts them off
   (`project_doc_max_bytes`). It defaults to `0`, which leaves the setting
   alone; Codex's own limit is 32768. Set a larger number, such as `65536`, when
-  Codex reports that it loaded only part of a project's instructions.
+  Codex reports that it loaded only part of a project's instructions. See the
+  [migration note](migration-0.2.0-codex-project-doc-budget.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
