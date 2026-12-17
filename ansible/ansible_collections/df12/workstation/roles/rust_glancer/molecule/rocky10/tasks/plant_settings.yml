@@ -1,0 +1,15 @@
+---
+# A settings file like a long-lived user's: the keys the role must leave alone
+# far outnumber the two it edits, and `enabledPlugins` already holds another
+# plugin beside the rust-analyzer one.
+- name: Create Claude Code's configuration directory
+  ansible.builtin.file:
+    path: /root/.claude
+    state: directory
+    mode: '0700'
+
+- name: Write the user's settings
+  ansible.builtin.copy:
+    dest: /root/.claude/settings.json
+    mode: '0600'
+    content: "{{ rust_glancer_fx_settings | default(rust_glancer_fx_default_settings) | to_nice_json }}\n"

@@ -1,0 +1,58 @@
+---
+# The settings file belongs to the user and holds much besides plugins. The
+# role only reads it here, to decide which of its two plugin entries exist; the
+# edits themselves go through the structured JSON module, which keeps every
+# other key.
+- name: Look for Claude Code's user settings
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_settings_path }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_settings_stat
+
+- name: Read Claude Code's user settings
+  ansible.builtin.slurp:
+    src: "{{ rust_glancer_settings_path }}"
+  register: rust_glancer_settings_slurp
+  when: rust_glancer_settings_stat.stat.exists
+
+- name: Decode Claude Code's user settings
+  block:
+    - name: Parse the settings document
+      ansible.builtin.set_fact:
+        rust_glancer_settings: >-
+          {{ (rust_glancer_settings_slurp.content | b64decode | from_json)
+             if rust_glancer_settings_stat.stat.exists else {} }}
+  rescue:
+    - name: Refuse to edit settings that are not JSON
+      ansible.builtin.fail:
+        msg: >-
+          {{ rust_glancer_settings_path }} is not valid JSON, so the role
+          leaves it untouched. Repair or remove the file, then rerun.
+
+- name: Require settings that are an object with an object of plugins
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_settings is mapping
+      - rust_glancer_settings.get('enabledPlugins') is none or rust_glancer_settings.get('enabledPlugins') is mapping
+    fail_msg: >-
+      {{ rust_glancer_settings_path }} must hold a JSON object whose
+      enabledPlugins, when present, is an object.
+    quiet: true
+
+# Each plugin is `absent` (no entry), `disabled` (an entry that is false) or
+# `enabled` (any other entry). Words rather than a null keep the later
+# conditions independent of how Ansible types a templated value. A JSON null
+# counts as absent: it names no plugin state to preserve or restore.
+- name: Record the state of the two plugin entries
+  ansible.builtin.set_fact:
+    rust_glancer_rust_analyzer_state: >-
+      {{ 'absent' if rust_glancer_plugin_entries.get(rust_glancer_rust_analyzer_plugin) is none
+         else 'disabled' if rust_glancer_plugin_entries.get(rust_glancer_rust_analyzer_plugin) is sameas false
+         else 'enabled' }}
+    rust_glancer_glancer_state: >-
+      {{ 'absent' if rust_glancer_plugin_entries.get(rust_glancer_plugin_id) is none
+         else 'disabled' if rust_glancer_plugin_entries.get(rust_glancer_plugin_id) is sameas false
+         else 'enabled' }}
+  vars:
+    rust_glancer_plugin_entries: "{{ rust_glancer_settings.get('enabledPlugins') or {} }}"

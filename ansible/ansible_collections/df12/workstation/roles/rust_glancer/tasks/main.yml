@@ -1,0 +1,15 @@
+---
+# `argument_specs` has already rejected an unknown provider and mistyped
+# variables. The default provider does nothing, so a host that adds this role
+# without choosing one is unchanged.
+- name: Check the role's paths and names
+  ansible.builtin.import_tasks: validate.yml
+  when: rust_glancer_provider != 'unmanaged'
+
+- name: Make Rust Glancer the Claude Code language server
+  ansible.builtin.import_tasks: glancer.yml
+  when: rust_glancer_provider == 'rust_glancer'
+
+- name: Roll Claude Code back to the rust-analyzer plugin
+  ansible.builtin.import_tasks: rollback.yml
+  when: rust_glancer_provider == 'rust_analyzer'

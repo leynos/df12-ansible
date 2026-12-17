@@ -86,6 +86,7 @@ MOLECULE_SCENARIO_TARGETS = \
 	molecule-scenario-rustup-rocky10 \
 	molecule-scenario-rust-crates-rocky10 \
 	molecule-scenario-rust-cleanup-rocky10 \
+	molecule-scenario-rust-glancer-rocky10 \
 	molecule-scenario-lody-diagnostics-rocky10 \
 	molecule-scenario-dafny-rocky10 \
 	molecule-scenario-dafny-rocky10-update \
@@ -560,7 +561,7 @@ TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 .PHONY: help lint ansible-lint fmt fmt-python fmt-markdown \
         check-fmt lint-uv markdownlint spelling interrogate molecule \
         molecule-toolchain molecule-dependencies nixie test \
-        test-podman test-molecule-profiling test-admission-transitions \
+        test-podman test-molecule-profiling test-admission-transitions test-rust-glancer-qualification \
         molecule-fingerprint \
         molecule-profile typecheck skylos skylos-allow duplication public-boundary \
         duplication-allow docs-snapshots \
@@ -1120,6 +1121,12 @@ molecule-scenario-rust-cleanup-rocky10:
 	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
 	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
 
+molecule-scenario-rust-glancer-rocky10:
+	cd ansible/ansible_collections/df12/workstation/roles/rust_glancer && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
+
 molecule-scenario-lody-diagnostics-rocky10:
 	cd ansible/ansible_collections/df12/workstation/roles/lody_diagnostics && \
 	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
@@ -1213,6 +1220,7 @@ molecule-cleanup-paths-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_col
 molecule-cleanup-rustup-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rustup
 molecule-cleanup-rust-crates-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rust_crates
 molecule-cleanup-rust-cleanup-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rust_cleanup
+molecule-cleanup-rust-glancer-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/rust_glancer
 molecule-cleanup-lody-diagnostics-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/lody_diagnostics
 molecule-cleanup-dafny-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/dafny
 molecule-cleanup-dafny-rocky10-update: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/dafny
@@ -1313,6 +1321,15 @@ test-admission-transitions: lint-uv ## Exercise admission restart-intent and ret
 	ADMISSION_TRANSITION_TRACE="$(CURDIR)/.uv-cache/admission-transitions-trace-$$$$.json" \
 	  $(ADMISSION_TRANSITION_PYTEST) -v $(PYTEST_ADMISSION_XDIST) -p admission_transition_evidence \
 	  tests/admission_transition_suite.py
+
+# The qualification suite needs the network (it downloads the pinned release),
+# the `claude` command and a Rust toolchain on PATH, so it is deliberately not
+# part of `make test` or the Molecule gate. It runs the role against a throwaway
+# home and a real, fresh Claude Code process whose model API is a local stub:
+# no credential is read and no inference quota is spent.
+test-rust-glancer-qualification: lint-uv ## Qualify the rust_glancer role with a real Claude Code process
+	RUST_GLANCER_QUALIFICATION_SUITE=1 \
+	  $(MOLECULE_BDD_PYTEST) -v -p no:cacheprovider tests/rust_glancer_qualification_suite.py
 
 test-molecule-profiling: ANSIBLE_GALAXY = $(ANSIBLE_GALAXY_PODMAN_RUN)
 test-molecule-profiling: molecule-dependencies ## Prove the scenario logs carry per-task timings

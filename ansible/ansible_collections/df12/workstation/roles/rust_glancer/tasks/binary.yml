@@ -1,0 +1,117 @@
+---
+# The executable is replaced only after the tarball's checksum has been
+# verified, the one wanted member has been extracted, and the extracted file has
+# reported the expected version. `copy` writes a temporary file beside the
+# destination and renames it into place, so a server that is already running
+# keeps the old file and is never disturbed; nothing here restarts one.
+- name: Inspect the installed Rust Glancer executable
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_executable }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_executable_stat
+
+- name: Read the installed Rust Glancer version
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_glancer_executable }}"
+      - --version
+  register: rust_glancer_installed_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - rust_glancer_executable_stat.stat.exists
+    - rust_glancer_executable_stat.stat.isreg | default(false)
+
+- name: Decide whether the pinned release is already installed
+  ansible.builtin.set_fact:
+    rust_glancer_binary_is_current: >-
+      {{ rust_glancer_executable_stat.stat.exists
+         and (rust_glancer_executable_stat.stat.isreg | default(false))
+         and (rust_glancer_executable_stat.stat.xusr | default(false))
+         and (rust_glancer_installed_version.rc | default(1)) == 0
+         and (rust_glancer_installed_version.stdout | default('') | trim)
+             == 'rust-glancer ' ~ rust_glancer_version }}
+
+- name: Report the Rust Glancer install in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Would install Rust Glancer {{ rust_glancer_version }} for
+      {{ rust_glancer_target }} to {{ rust_glancer_executable }}.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - not rust_glancer_binary_is_current
+
+- name: Install the pinned Rust Glancer release
+  when:
+    - not ansible_check_mode
+    - not rust_glancer_binary_is_current
+  vars:
+    rust_glancer_staging_dir: "{{ rust_glancer_data_dir }}/staging-{{ rust_glancer_version }}-{{ rust_glancer_target }}"
+    rust_glancer_archive: "{{ rust_glancer_staging_dir }}/rust-glancer-{{ rust_glancer_target }}.tar.gz"
+  block:
+    - name: Start from an empty staging directory
+      ansible.builtin.file:
+        path: "{{ rust_glancer_staging_dir }}"
+        state: absent
+
+    - name: Create the staging directory
+      ansible.builtin.file:
+        path: "{{ rust_glancer_staging_dir }}/extracted"
+        state: directory
+        mode: '0700'
+
+    # `get_url` hashes the download before moving it to its destination and
+    # fails on a mismatch, so an unverified tarball is never in place. The
+    # retries are bounded by the role's download policy variables.
+    - name: Download the release tarball and verify its SHA-256
+      ansible.builtin.get_url:
+        url: "{{ rust_glancer_download_base_url }}/v{{ rust_glancer_version }}/rust-glancer-{{ rust_glancer_target }}.tar.gz"
+        dest: "{{ rust_glancer_archive }}"
+        checksum: "sha256:{{ rust_glancer_expected_sha256 }}"
+        mode: '0600'
+        timeout: "{{ rust_glancer_download_timeout }}"
+      register: rust_glancer_download
+      until: rust_glancer_download is succeeded
+      retries: "{{ rust_glancer_download_retries }}"
+      delay: "{{ rust_glancer_download_delay }}"
+
+    - name: Extract only the Rust Glancer executable
+      ansible.builtin.unarchive:
+        src: "{{ rust_glancer_archive }}"
+        dest: "{{ rust_glancer_staging_dir }}/extracted"
+        remote_src: true
+        include:
+          - rust-glancer
+
+    - name: Check the extracted executable reports the pinned version
+      ansible.builtin.command:
+        argv:
+          - "{{ rust_glancer_staging_dir }}/extracted/rust-glancer"
+          - --version
+      register: rust_glancer_staged_version
+      changed_when: false
+      failed_when: >-
+        rust_glancer_staged_version.rc != 0
+        or (rust_glancer_staged_version.stdout | trim) != 'rust-glancer ' ~ rust_glancer_version
+
+    - name: Ensure the executable's directory exists
+      ansible.builtin.file:
+        path: "{{ rust_glancer_executable | dirname }}"
+        state: directory
+        mode: '0755'
+
+    - name: Install the executable by renaming a copy into place
+      ansible.builtin.copy:
+        src: "{{ rust_glancer_staging_dir }}/extracted/rust-glancer"
+        dest: "{{ rust_glancer_executable }}"
+        mode: '0755'
+        remote_src: true
+  always:
+    - name: Remove the staging directory
+      ansible.builtin.file:
+        path: "{{ rust_glancer_staging_dir }}"
+        state: absent

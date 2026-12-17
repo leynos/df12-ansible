@@ -1,0 +1,24 @@
+---
+# Rollback only edits Claude Code's settings. It leaves the executable, the
+# marketplace files and the marketplace registration in place, so choosing Rust
+# Glancer again is a settings change rather than a download.
+- name: Read Claude Code's user settings
+  ansible.builtin.import_tasks: settings_read.yml
+
+# An entry for the rust-analyzer plugin means the user's Claude Code knows the
+# plugin; a missing entry means it never did, and enabling a plugin that is not
+# installed would only add a dangling entry. The same rule covers Rust Glancer:
+# there is nothing to disable on a host that never enabled it.
+- name: Re-enable the rust-analyzer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_rust_analyzer_plugin }}"
+    value: true
+  when: rust_glancer_rust_analyzer_state == 'disabled'
+
+- name: Disable the Rust Glancer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_plugin_id }}"
+    value: false
+  when: rust_glancer_glancer_state == 'enabled'

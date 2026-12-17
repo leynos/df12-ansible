@@ -1,0 +1,132 @@
+---
+argument_specs:
+  main:
+    short_description: Make Rust Glancer, or rust-analyzer, Claude Code's Rust language server
+    description:
+      - Installs the Rust Glancer language server from a pinned upstream release
+        and registers it with Claude Code as a plugin in a local marketplace,
+        at the managed user's scope. Choosing C(rust_analyzer) rolls the user
+        back to the rust-analyzer plugin by editing settings only.
+      - The role is off until C(rust_glancer_provider) names a provider. It never
+        runs C(claude), never restarts a daemon or a session, and never installs
+        a Rust toolchain.
+    options:
+      rust_glancer_provider:
+        type: str
+        default: unmanaged
+        choices:
+          - unmanaged
+          - rust_glancer
+          - rust_analyzer
+        description:
+          - Which language server Claude Code loads for Rust files.
+          - C(unmanaged) leaves the host as it is.
+          - C(rust_glancer) installs Rust Glancer, enables its plugin and
+            disables the rust-analyzer plugin when the user's settings have it
+            enabled.
+          - C(rust_analyzer) disables the Rust Glancer plugin and re-enables the
+            rust-analyzer plugin when the user's settings carry an entry for it.
+            It removes no file.
+      rust_glancer_version:
+        type: str
+        default: "0.5.3"
+        description:
+          - Upstream release to install. Pinned checksums exist for the releases
+            listed in the role's C(vars/main.yml); another release needs
+            C(rust_glancer_sha256).
+      rust_glancer_sha256:
+        type: str
+        default: ""
+        description:
+          - SHA-256 of the release tarball for the host's target, in lower-case
+            hex. When set it replaces the pinned checksum, which is how a
+            consumer installs a release they have audited or a repackaged
+            mirror. Empty uses the pinned checksum.
+      rust_glancer_download_base_url:
+        type: str
+        default: https://github.com/rust-glancer/rust-glancer/releases/download
+        description:
+          - Base URL of the release downloads. The role appends
+            C(/v<version>/rust-glancer-<target>.tar.gz). Any scheme C(get_url)
+            accepts works; the checksum is verified for all of them.
+      rust_glancer_download_timeout:
+        type: int
+        default: 30
+        description:
+          - Request timeout, in seconds, for the release download.
+      rust_glancer_download_retries:
+        type: int
+        default: 3
+        description:
+          - Attempts the download is retried after a failure, a checksum
+            mismatch included, before the run fails.
+      rust_glancer_download_delay:
+        type: int
+        default: 5
+        description:
+          - Seconds to wait between download attempts.
+      rust_glancer_home:
+        type: str
+        description:
+          - The managed user's home directory, an absolute path. Defaults to
+            C(HOME) in the gathered environment.
+      rust_glancer_executable:
+        type: str
+        description:
+          - Where the Rust Glancer executable is installed, an absolute path.
+            Defaults to C(.local/bin/rust-glancer) under the home directory.
+            The plugin's C(.lsp.json) names this path.
+      rust_glancer_data_dir:
+        type: str
+        description:
+          - Directory for the role's own files, an absolute path. Defaults to
+            C(.local/share/rust-glancer) under the home directory.
+      rust_glancer_marketplace_dir:
+        type: str
+        description:
+          - The local Claude Code marketplace directory, an absolute path.
+            Defaults to C(claude-marketplace) under the data directory.
+      rust_glancer_claude_config_dir:
+        type: str
+        description:
+          - Claude Code's user configuration directory, an absolute path, which
+            holds C(settings.json). Defaults to C(.claude) under the home
+            directory.
+      rust_glancer_marketplace_name:
+        type: str
+        default: df12-local-lsp
+        description:
+          - Name of the local marketplace. Letters, digits, C(-) and C(_) only.
+      rust_glancer_plugin_name:
+        type: str
+        default: rust-glancer-lsp
+        description:
+          - Name of the plugin in the marketplace. Letters, digits, C(-) and
+            C(_) only.
+      rust_glancer_rust_analyzer_plugin:
+        type: str
+        default: rust-analyzer-lsp@claude-plugins-official
+        description:
+          - The C(<plugin>@<marketplace>) identifier of the rust-analyzer plugin
+            that is kept mutually exclusive with Rust Glancer. Only its entry in
+            C(enabledPlugins) is changed.
+      rust_glancer_rust_toolchains:
+        type: list
+        elements: str
+        default: []
+        description:
+          - Rustup toolchains, by the names C(rustup) accepts, that get the
+            C(rust-src) component. A named toolchain that is not installed fails
+            the run. No toolchain that is not named is changed. Empty adds
+            nothing. Used only by the C(rust_glancer) provider.
+      rust_glancer_rustup:
+        type: str
+        description:
+          - Path of the C(rustup) executable, used only when toolchains are
+            named. Defaults to C(.cargo/bin/rustup) under the home directory.
+      rust_glancer_rustup_home:
+        type: str
+        default: ""
+        description:
+          - Value for C(RUSTUP_HOME) when the user's toolchains are not in the
+            default location. Empty leaves it unset.

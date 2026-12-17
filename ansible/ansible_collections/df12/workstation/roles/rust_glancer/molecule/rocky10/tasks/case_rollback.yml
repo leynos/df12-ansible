@@ -1,0 +1,70 @@
+---
+# Rolling back edits settings only. The executable and the marketplace stay, so
+# choosing Rust Glancer again is a settings change.
+- name: Observe the host before the rollback
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: Roll back to rust-analyzer
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Observe the host after the rollback
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert rust-analyzer is back, Rust Glancer is off and nothing else moved
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int > 0
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas true
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
+      - rust_glancer_fx_doc.settings.enabledPlugins | length == 3
+      - rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] is defined
+      - rust_glancer_fx_doc.settings | dict2items | rejectattr('key', 'in', ['enabledPlugins', 'extraKnownMarketplaces']) | list | items2dict
+        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list | items2dict
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.plugin.checksum == rust_glancer_fx_before.plugin.checksum
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Roll back again
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Assert the second rollback changes nothing
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Choose Rust Glancer again
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Observe the host after switching forward again
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the switch is reversible and the executable was not replaced
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

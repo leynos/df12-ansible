@@ -1,0 +1,92 @@
+---
+# Rust Glancer reads the standard library's sources from the toolchain, so the
+# toolchains the consumer names need the `rust-src` component. The role works on
+# exactly that list: it installs no toolchain and changes no other one.
+- name: Look for rustup
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_rustup }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_rustup_stat
+
+- name: Require rustup to add rust-src
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_rustup_stat.stat.exists
+      - rust_glancer_rustup_stat.stat.xusr | default(false)
+    fail_msg: >-
+      rust_glancer_rust_toolchains names toolchains, but {{ rust_glancer_rustup }}
+      is not an executable file. Install rustup, or set rust_glancer_rustup to
+      its path, or leave rust_glancer_rust_toolchains empty.
+    quiet: true
+
+# `rustup which` fails for a toolchain that is not installed, and unlike
+# `rustup run` or `rustup component add` it never installs one.
+- name: Check that each named toolchain is installed
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_glancer_rustup }}"
+      - which
+      - --toolchain
+      - "{{ item }}"
+      - rustc
+  environment: "{{ rust_glancer_rustup_environment }}"
+  register: rust_glancer_toolchain_checks
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ rust_glancer_rust_toolchains }}"
+
+- name: Require every named toolchain to be installed
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_toolchain_checks.results | selectattr('rc', 'ne', 0) | list | length == 0
+    fail_msg: >-
+      These toolchains named in rust_glancer_rust_toolchains are not installed:
+      {{ rust_glancer_toolchain_checks.results | selectattr('rc', 'ne', 0) | map(attribute='item') | join(', ') }}.
+      The role never installs a toolchain; install each with rustup first.
+    quiet: true
+
+- name: Read the components installed for each named toolchain
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_glancer_rustup }}"
+      - component
+      - list
+      - --installed
+      - --toolchain
+      - "{{ item }}"
+  environment: "{{ rust_glancer_rustup_environment }}"
+  register: rust_glancer_component_lists
+  changed_when: false
+  check_mode: false
+  loop: "{{ rust_glancer_rust_toolchains }}"
+
+- name: Work out which toolchains lack rust-src
+  ansible.builtin.set_fact:
+    rust_glancer_toolchains_missing_rust_src: >-
+      {{ rust_glancer_component_lists.results
+         | rejectattr('stdout_lines', 'contains', 'rust-src')
+         | map(attribute='item') | list }}
+
+- name: Report the rust-src that would be added in check mode
+  ansible.builtin.debug:
+    msg: "Would add rust-src to {{ rust_glancer_toolchains_missing_rust_src | join(', ') }}."
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - rust_glancer_toolchains_missing_rust_src | length > 0
+
+- name: Add rust-src to the toolchains that lack it
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_glancer_rustup }}"
+      - component
+      - add
+      - rust-src
+      - --toolchain
+      - "{{ item }}"
+  environment: "{{ rust_glancer_rustup_environment }}"
+  changed_when: true
+  when: not ansible_check_mode
+  loop: "{{ rust_glancer_toolchains_missing_rust_src }}"

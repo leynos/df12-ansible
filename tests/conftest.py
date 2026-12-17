@@ -45,6 +45,12 @@ collect_ignore: list[str] = []
 if not os.environ.get("ADMISSION_TRANSITION_SUITE"):
     collect_ignore.append("admission_transition_suite.py")
 
+# The Rust Glancer qualification suite downloads a release and runs a real
+# Claude Code process, so it needs the network, Claude Code and a toolchain. It
+# is selected only by `make test-rust-glancer-qualification`.
+if not os.environ.get("RUST_GLANCER_QUALIFICATION_SUITE"):
+    collect_ignore.append("rust_glancer_qualification_suite.py")
+
 REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 WORKSTATION_ROLES: Path = (
     REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles"

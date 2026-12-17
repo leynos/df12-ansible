@@ -1,0 +1,55 @@
+---
+# Order is the safety property. The checksum is verified before anything on the
+# host changes, the toolchain check comes before the executable is replaced, and
+# Claude Code's settings change last, so a failure anywhere earlier leaves both
+# the current executable and the current settings as they were.
+- name: Resolve the release target and its audited checksum
+  ansible.builtin.import_tasks: platform.yml
+
+- name: Ensure rust-src for the named toolchains
+  ansible.builtin.import_tasks: rust_src.yml
+  when: rust_glancer_rust_toolchains | length > 0
+
+- name: Install the Rust Glancer executable
+  ansible.builtin.import_tasks: binary.yml
+
+- name: Publish the local Claude Code marketplace
+  ansible.builtin.import_tasks: marketplace.yml
+
+- name: Read Claude Code's user settings
+  ansible.builtin.import_tasks: settings_read.yml
+
+- name: Ensure Claude Code's configuration directory exists
+  ansible.builtin.file:
+    path: "{{ rust_glancer_claude_config_dir }}"
+    state: directory
+    mode: '0700'
+
+# Settings are the whole registration. Claude Code reads a directory
+# marketplace in place and records its own state files from these entries on
+# its first run, so the role never runs the `claude` command or writes
+# Claude's internal state.
+- name: Register the local marketplace with Claude Code
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "extraKnownMarketplaces.{{ rust_glancer_marketplace_name }}"
+    value:
+      source:
+        source: directory
+        path: "{{ rust_glancer_marketplace_dir }}"
+
+- name: Enable the Rust Glancer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_plugin_id }}"
+    value: true
+
+# Only an entry that exists and is enabled is switched off: a host that never
+# had the rust-analyzer plugin must not gain a stray entry for it, and Rust
+# Glancer is enabled first so a failure never leaves neither server.
+- name: Disable the rust-analyzer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_rust_analyzer_plugin }}"
+    value: false
+  when: rust_glancer_rust_analyzer_state == 'enabled'

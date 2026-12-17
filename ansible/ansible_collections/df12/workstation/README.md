@@ -22,6 +22,7 @@ command-line tools, and they configure the agent tooling that runs on them.
 | `packages`         | Install the system package profile.                                                                 |
 | `paths`            | Manage login-shell `PATH` entries.                                                                  |
 | `rust_cleanup`     | Install and schedule the `rust_cleanup` tool.                                                       |
+| `rust_glancer`     | Make Rust Glancer, or rust-analyzer, Claude Code's Rust language server.                            |
 | `rust_crates`      | Install Cargo crates with `cargo-binstall`.                                                         |
 | `rustup`           | Bootstrap the Rust toolchain.                                                                       |
 | `sccache_user`     | Configure `sccache` for a user.                                                                     |

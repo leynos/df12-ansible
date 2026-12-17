@@ -1,0 +1,41 @@
+---
+# `ansible_system` and `ansible_architecture` belong to the minimal fact subset,
+# so a play that gathered only the environment still needs them gathered.
+- name: Gather the facts that identify the platform
+  ansible.builtin.setup:
+    gather_subset:
+      - min
+  when: ansible_system is not defined or ansible_architecture is not defined
+
+- name: Require a platform with an upstream release
+  ansible.builtin.assert:
+    that:
+      - (ansible_system ~ '-' ~ ansible_architecture) in rust_glancer_targets
+    fail_msg: >-
+      No Rust Glancer release is pinned for {{ ansible_system }} on
+      {{ ansible_architecture }}. Supported targets:
+      {{ rust_glancer_targets.keys() | sort | join(', ') }}. Another platform
+      needs its release audited and added to the role before it can be used.
+    quiet: true
+
+# An explicit checksum wins so that a consumer can audit a release this
+# collection has not pinned, or install from a mirror that repackages the
+# tarball. With neither, the role refuses: there is no unpinned download.
+- name: Resolve the release target and its checksum
+  ansible.builtin.set_fact:
+    rust_glancer_target: "{{ rust_glancer_targets[ansible_system ~ '-' ~ ansible_architecture] }}"
+    rust_glancer_expected_sha256: >-
+      {{ (rust_glancer_sha256 | trim | lower)
+         if (rust_glancer_sha256 | trim | length) > 0
+         else (rust_glancer_pinned_sha256.get(rust_glancer_version, {}).get(ansible_system ~ '-' ~ ansible_architecture, '')) }}
+
+- name: Require an audited SHA-256 for the release
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_expected_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: >-
+      This collection pins no SHA-256 for Rust Glancer {{ rust_glancer_version }}
+      on {{ ansible_system }} {{ ansible_architecture }}. Audit the upstream
+      tarball and set rust_glancer_sha256 to its 64-digit SHA-256, or choose a
+      pinned version ({{ rust_glancer_pinned_sha256.keys() | sort | join(', ') }}).
+    quiet: true

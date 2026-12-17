@@ -1,0 +1,32 @@
+---
+# The user's settings before any run: far more keys than the role edits, and an
+# `enabledPlugins` that already holds another plugin beside rust-analyzer's.
+rust_glancer_fx_default_settings:
+  env:
+    RUSTC_WRAPPER: /root/.local/bin/example-wrapper
+    EXAMPLE_FLAG: "1"
+  hooks:
+    Stop:
+      - hooks:
+          - type: command
+            command: /root/.local/bin/example-hook
+  model: example-model
+  theme: dark
+  statusLine:
+    type: command
+    command: /root/.local/bin/example-statusline
+  permissions:
+    allow:
+      - Bash(ls:*)
+    deny: []
+  enabledPlugins:
+    example-plugin@example-marketplace: true
+    rust-analyzer-lsp@claude-plugins-official: true
+
+# A user whose Claude Code never knew the rust-analyzer plugin.
+rust_glancer_fx_settings_without_rust_analyzer:
+  theme: dark
+  enabledPlugins:
+    example-plugin@example-marketplace: true
+
+rust_glancer_fx_marketplace_dir: /root/.local/share/rust-glancer/claude-marketplace

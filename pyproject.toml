@@ -101,6 +101,20 @@ extend-ignore = [
 "ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
 "ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/skill_layout_test_support.py" = ["S101"]
 "ansible/ansible_collections/df12/packaging/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
+# The Rust Glancer qualification suite is a pytest module that is deliberately
+# not named ``test_*.py`` (see tests/conftest.py), so it carries the same
+# exemptions as a test module.
+"tests/rust_glancer_qualification_suite.py" = [
+    "ANN001",
+    "D103",
+    "DOC201",
+    "DOC402",
+    "DOC501",
+    "E501",
+    "PLR2004",
+    "S101",
+    "TRY003",
+]
 "tests/steps/*.py" = ["S101", "PLR0913", "PLR0917", "PLR2004", "PLR6301"]
 # The role-inventory harness is pytest support code: it reports a malformed
 # role declaration with assertions so the failure names the role contract. Its

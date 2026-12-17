@@ -1,0 +1,71 @@
+---
+# A user whose Claude Code never had the rust-analyzer plugin must not gain an
+# entry for it, whichever way the provider is switched, and a user with no
+# settings file at all must not gain one from a rollback.
+- name: Plant settings with no rust-analyzer entry and none for Rust Glancer
+  ansible.builtin.include_tasks: plant_settings.yml
+  vars:
+    rust_glancer_fx_settings: "{{ rust_glancer_fx_settings_without_rust_analyzer }}"
+
+- name: Roll back
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Observe the host after the rollback
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the rollback left the settings alone
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+      - rust_glancer_fx_doc.settings == rust_glancer_fx_settings_without_rust_analyzer
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Choose Rust Glancer
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Observe the host after choosing Rust Glancer
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert Rust Glancer is on and no rust-analyzer entry appeared
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
+      - "'rust-analyzer-lsp@claude-plugins-official' not in rust_glancer_fx_doc.settings.enabledPlugins"
+      - rust_glancer_fx_doc.settings.theme == 'dark'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Remove the settings file
+  ansible.builtin.file:
+    path: /root/.claude/settings.json
+    state: absent
+
+- name: Roll back with no settings file
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Look for a settings file
+  ansible.builtin.stat:
+    path: /root/.claude/settings.json
+  register: rust_glancer_fx_settings_after
+
+- name: Assert the rollback created nothing
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+      - not rust_glancer_fx_settings_after.stat.exists
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

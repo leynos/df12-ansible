@@ -3941,6 +3941,145 @@ root, a pin bump between two real releases, or an active tree held by a live
 Cargo process: the tool's own repository tests those, and the scenario's active
 tree is protected by recent activity alone.
 
+## Rust Glancer role
+
+The `rust_glancer` role in `df12.workstation` installs the
+[Rust Glancer](https://github.com/rust-glancer/rust-glancer) language server
+for Claude Code. Operator behaviour is in the
+[users' guide](users-guide.md#rust-glancer-for-claude-code); the role's own
+README lists its variables. This section records why the role is built as it
+is, what Claude Code does with the files it writes, and how to maintain it.
+
+### Design
+
+One role, with templated plugin files, does the whole job. A generic
+`claude_plugin` module or a generic plugin role was considered and not built:
+this is the only plugin the collection manages, and a second consumer can
+justify the abstraction later. The three plugin documents (marketplace, plugin
+manifest and `.lsp.json`) are mappings in `vars/main.yml`, rendered by
+templates that do nothing but `to_nice_json` them, so no value is ever spliced
+into JSON text. `tests/test_rust_glancer_role.py` holds that shape.
+
+`rust_glancer_provider` is the one selector: `unmanaged` (the default, so
+upgrading the collection changes nothing), `rust_glancer` and `rust_analyzer`
+(rollback). The settings edits go through `df12.agent_configs.json_file`, one
+key per call, so every other key in the user's `settings.json` survives and an
+unchanged key reports no change. The module sorts keys when it writes, so a
+hand-ordered file is reordered once. The role reads the settings only to learn
+whether the two plugin entries exist (`absent`, `disabled` or `enabled`), and
+acts on an entry only when it exists:
+
+| Provider        | Rust Glancer entry            | rust-analyzer entry                      |
+| --------------- | ----------------------------- | ---------------------------------------- |
+| `rust_glancer`  | written `true`                | set `false` when it is `true`; else left |
+| `rust_analyzer` | set `false` when it is `true` | set `true` when it is `false`; else left |
+
+*Table 1: Which plugin entries each provider changes.*
+
+A plugin entry that does not exist is never created for the rust-analyzer
+plugin, so a host whose Claude Code never knew it gains no dangling entry, and
+rollback never enables a plugin the user never had. An entry the user disabled
+by hand is indistinguishable from one the role disabled; the documentation says
+so and offers `unmanaged` for hosts that should not be touched.
+
+Task order is the safety property: platform and checksum resolution, then the
+`rust-src` check for the named toolchains, then the download, verification,
+extraction and install of the executable, then the marketplace files, and the
+settings last. A failure in any earlier step therefore leaves the executable
+and the settings as they were; the Molecule scenario proves it for a checksum
+failure, an unsupported architecture, an unpinned release, a toolchain that is
+not installed and a missing `rustup`.
+
+### What Claude Code does with the files
+
+Established by experiment with Claude Code 2.1.351 and Rust Glancer 0.5.3, in a
+throwaway `HOME`, with the model API replaced by a local stub:
+
+- Settings alone are enough. With the marketplace directory on disk and
+  `extraKnownMarketplaces` and `enabledPlugins` in `settings.json`, a fresh
+  headless process loaded the plugin, started `rust-glancer lsp` and answered a
+  cross-file definition. Claude Code then wrote its own
+  `known_marketplaces.json` and `installed_plugins.json` entries from the
+  settings. Running `claude plugin marketplace add` and `claude plugin install`
+  produces the same two settings keys and, in addition, a copy of the plugin
+  under `plugins/cache/<marketplace>/<plugin>/<version>/`.
+- A directory marketplace is read in place, not from that copy. After a CLI
+  install, a changed `.lsp.json` and a bumped `plugin.json` version in the
+  marketplace directory both took effect in the next fresh process, while the
+  cache copy kept the old file and `installed_plugins.json` kept the old
+  version. An upgrade therefore needs no reinstall and no cache edit; the role
+  rewrites the marketplace files.
+- The `LSP` tool is a deferred tool. A stubbed session must call `ToolSearch`
+  with `select:LSP` before the first lookup. With the plugin disabled that
+  search answers `No matching deferred tools found`, which the qualification
+  suite uses as the rollback check.
+- A cold server answers `the document analysis route is still being resolved`,
+  and sometimes
+  `the open document could not be associated with an analysis engine`, for a
+  few seconds after first use. The qualification stub repeats a lookup while
+  the result carries either text, up to 40 attempts two seconds apart.
+- Rust Glancer runs `cargo metadata`, so the toolchain must be reachable from
+  the server's environment. In a throwaway `HOME` that means `RUSTUP_HOME` and
+  `RUSTUP_TOOLCHAIN`; without them the server logs that rustup could not choose
+  a cargo and the lookup fails.
+
+For these reasons the role does not run the `claude` command, does not write
+Claude's internal state, and does not need `claude` on the managed host's
+`PATH`.
+
+### Pins
+
+`rust_glancer_pinned_sha256` in `vars/main.yml` maps a release to each
+supported target's tarball SHA-256, and `rust_glancer_targets` maps
+`<ansible_system>-<ansible_architecture>` to the upstream target triple. To add
+a release or a platform:
+
+1. Download each tarball from the release, hash it, and compare the hash with
+   the digest GitHub publishes for the asset. Record only values that agree.
+2. Add every supported target for the release. A partial row would pass the
+   contract test for the default release while failing a host.
+3. Change `rust_glancer_version` in `defaults/main.yml` and
+   `meta/argument_specs.yml`, and the audited values in
+   `tests/test_rust_glancer_role.py`, which hold the default release's digests.
+4. Run the qualification suite, which downloads the real tarball through the
+   pinned checksum.
+
+`get_url` verifies the checksum before it moves the tarball into place, so an
+unverified file is never extracted, and the role stages and extracts under
+`rust_glancer_data_dir` and removes the staging directory in an `always` block.
+The download follows the bounded external-download policy above. The extraction
+names the one member it wants, and the extracted file must report the pinned
+version before it replaces the installed one; the replacement is a `copy` that
+renames a temporary file into place, so a running server keeps its old file.
+
+### Tests for the Rust Glancer role
+
+- `tests/test_rust_glancer_role.py` and `tests/test_rust_glancer_molecule.py`
+  are the fast contracts: the off-by-default switch, the argument spec, the
+  pins, the order of the tasks, the structured-only settings edits, and the
+  scenario's verification names.
+- `make test-podman` runs `molecule-scenario-rust-glancer-rocky10`. It needs no
+  network: `prepare.yml` builds fake release tarballs, a fake `rustup` that
+  logs every call, and a settings file with many unrelated keys. `converge.yml`
+  installs; the idempotence run proves the second run; `verify.yml` then runs
+  the role again, each case in its own `ansible-playbook` process so that its
+  exit status, messages and recap are Ansible's own. The cases are first
+  install, an upgrade while an old file is held open, a checksum failure, five
+  refusals, rollback and switching forward again, entries the user never had,
+  and convergence over the layout a hand-made pilot leaves.
+- `make test-rust-glancer-qualification` is the one thing Molecule cannot do.
+  The Molecule image has no Claude Code, no Rust toolchain and, by design, no
+  network, and Claude Code is not something CI may fetch. The suite applies the
+  role with the real pinned download to a throwaway home, runs the real
+  `claude` command with a local stub as its model API and no plugin-directory
+  flag, and asserts a cross-file definition and a find-references lookup. It
+  also checks that a process running the installed executable with `lsp` as its
+  only argument, started by `claude`, was alive when each lookup was answered,
+  and that choosing `rust_analyzer` removes the `LSP` tool from the next fresh
+  session. It reads no credential and never touches the operator's own
+  configuration directory. It runs on a machine that has the three tools; it is
+  not part of `make test`.
+
 ## Concurrent build limits
 
 [RFC: Transparent concurrent Cargo compilation limits](rfc-concurrent-build-limits.md)

@@ -2112,6 +2112,76 @@ The role exposes two user-facing variables:
 | `rustup_cargo_home`   | `{{ ansible_env.HOME }}` | Override to support `become` or non-standard home directories.                                                                                                                                                   |
 | `rustup_init_version` | (pinned in defaults)     | Semver pin for rustup-init; update alongside `rustup_init_checksums`. It only affects first-time bootstrap, so remove an existing toolchain or run the updater separately to change an already provisioned host. |
 
+## Rust Glancer for Claude Code
+
+The `rust_glancer` role installs the
+[Rust Glancer](https://github.com/rust-glancer/rust-glancer) language server
+and registers it with Claude Code, so new sessions answer go-to-definition and
+find-references for Rust through Rust Glancer rather than the rust-analyzer
+plugin. It targets Claude Code's built-in `LSP` tool; it is not an MCP server.
+One variable chooses the provider, and the role does nothing until it is set:
+
+| `rust_glancer_provider` | Effect                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `unmanaged` (default)   | The role changes nothing, so upgrading the collection changes no host.                    |
+| `rust_glancer`          | Install Rust Glancer, enable its Claude Code plugin and disable the rust-analyzer plugin. |
+| `rust_analyzer`         | Roll back: disable the Rust Glancer plugin and re-enable the rust-analyzer plugin.        |
+
+```yaml
+- hosts: rust_developers
+  roles:
+    - role: df12.workstation.rust_glancer
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_rust_toolchains:
+          - stable
+```
+
+The role downloads a pinned upstream release, verifies its SHA-256 before
+extracting anything, and installs only the `rust-glancer` executable at
+`~/.local/bin/rust-glancer`. Releases are pinned for Linux on x86-64 and
+aarch64; any other platform fails with the supported list, and a release the
+role does not pin needs `rust_glancer_sha256` from your own audit. There is no
+"latest" download and no remote install script. A failed checksum, an
+unsupported platform or a named toolchain that is not installed stops the run
+before the current executable or the user's settings change.
+
+Registration is a settings edit. The role writes a local marketplace under
+`~/.local/share/rust-glancer/claude-marketplace` and adds three things to
+`~/.claude/settings.json` through the structured JSON module, keeping every
+other key: the marketplace under `extraKnownMarketplaces`, the Rust Glancer
+plugin enabled under `enabledPlugins`, and the rust-analyzer plugin set to
+`false` when it was enabled. It does not run `claude` or write Claude Code's
+own plugin state, and a fresh headless session needs no wrapper, no
+plugin-directory flag and no interactive shell. The settings file is rewritten
+through the JSON module, which sorts its keys, so a hand-ordered file is
+reordered the first time the role changes it.
+
+Name the toolchains that should get the `rust-src` component in
+`rust_glancer_rust_toolchains`. The role checks that each is installed, adds
+`rust-src` where it is missing, and never installs or changes a toolchain it
+was not given. Rust Glancer reads the standard library's sources from there.
+
+The role never restarts a daemon or a Claude Code session. It replaces the
+executable by renaming a copy into place, so a server that is already running
+keeps its open file, and the next session starts the new release. Rolling back
+likewise affects new sessions only.
+
+Rolling back edits settings only. It re-enables the rust-analyzer plugin when
+the user's settings already carry an entry for it, and it adds no entry for a
+plugin the user never had. It leaves the executable and the marketplace files
+in place, so choosing Rust Glancer again is a settings change. The
+rust-analyzer binary and other editors are never touched, and only user scope
+is managed: a plugin enabled by a project's settings or by managed settings is
+outside the role. A plugin the user disabled by hand before the role ran is
+indistinguishable from one the role disabled, so choose `unmanaged` to stop
+managing a host rather than `rust_analyzer`.
+
+An existing hand-made layout with the same paths and plugin names is adopted:
+the role keeps the installed executable when it already reports the pinned
+version, adds no duplicate entry, and reports no change on the second run. The
+role's README lists every variable.
+
 ## Rust Crates
 
 The `rust_crates` role installs user-scoped Rust command-line tools, normally

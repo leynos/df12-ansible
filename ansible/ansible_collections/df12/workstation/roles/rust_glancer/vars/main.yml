@@ -1,0 +1,55 @@
+---
+# Internal to the role; not a public interface.
+
+# Upstream release targets by `<ansible_system>-<ansible_architecture>`. A host
+# outside this table fails with the list of supported targets.
+rust_glancer_targets:
+  Linux-x86_64: x86_64-unknown-linux-gnu
+  Linux-aarch64: aarch64-unknown-linux-gnu
+
+# SHA-256 of each upstream release tarball, audited by downloading the asset
+# and hashing it, and compared with the digest GitHub publishes for the asset.
+# Adding a release means auditing every target in the table, never copying a
+# checksum from the release page unchecked.
+rust_glancer_pinned_sha256:
+  "0.5.3":
+    Linux-x86_64: 9b17cbfec5143d36540339d6dfcfaf935ae4b061fa4ecdcc6188f1f0db1633d9
+    Linux-aarch64: f639d14ea04f6f269c6acc72635cc71d9a57e41562e6e7fc08e527d39877e9fd
+
+# The marketplace, plugin and `.lsp.json` documents Claude Code reads. They are
+# rendered through `to_nice_json`, so a value is escaped rather than spliced
+# into JSON text.
+rust_glancer_marketplace_document:
+  name: "{{ rust_glancer_marketplace_name }}"
+  owner:
+    name: df12
+  plugins:
+    - name: "{{ rust_glancer_plugin_name }}"
+      source: "./plugins/{{ rust_glancer_plugin_name }}"
+      description: Rust Glancer language server
+
+rust_glancer_plugin_document:
+  name: "{{ rust_glancer_plugin_name }}"
+  version: "{{ rust_glancer_version }}"
+  description: Rust Glancer language server
+  author:
+    name: df12
+
+rust_glancer_lsp_document:
+  rust-glancer:
+    command: "{{ rust_glancer_executable }}"
+    args:
+      - lsp
+    extensionToLanguage:
+      .rs: rust
+
+rust_glancer_plugin_dir: "{{ rust_glancer_marketplace_dir }}/plugins/{{ rust_glancer_plugin_name }}"
+rust_glancer_settings_path: "{{ rust_glancer_claude_config_dir }}/settings.json"
+rust_glancer_plugin_id: "{{ rust_glancer_plugin_name }}@{{ rust_glancer_marketplace_name }}"
+
+# Stops rustup choosing to install a toolchain it was not asked about, and
+# points it at a rustup home other than the default when the consumer sets one.
+rust_glancer_rustup_environment: >-
+  {{ {'RUSTUP_AUTO_INSTALL': '0'}
+     | combine({'RUSTUP_HOME': rust_glancer_rustup_home}
+               if rust_glancer_rustup_home | length > 0 else {}) }}

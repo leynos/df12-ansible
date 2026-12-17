@@ -27,6 +27,8 @@ accepted = ["COLOR"]
 # upstream spelling in ADR 016 so operators can locate the real API.
 # `systemd-analyze` is the installed command name; its upstream spelling
 # cannot be changed without breaking the documented invocation.
+# rust-analyzer is the language server's product name, and `rust_analyzer` is
+# the rust_glancer role's provider value that names it.
 ignore = [
   '\bNO_COLOR\b',
   '\bPY_COLORS\b',
@@ -40,6 +42,8 @@ ignore = [
   '\bworkspace-catalog\.json\b',
   '\bensureCatalogDir\b',
   '\bsystemd-analyze\b',
+  'rust[-_]analyzer',
+  '\brust-analyzer-lsp\b',
 ]
 
 [files]
