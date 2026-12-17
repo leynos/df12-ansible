@@ -4565,7 +4565,9 @@ for the field trace and migration behaviour.
 Two Codex settings that the roles write have opposite types, and Codex refuses
 to start on either mistake. `project_doc_max_bytes` must be a number, so the
 `agent_tools` task renders it with `| int` and relies on the collection's
-native Jinja types (`ANSIBLE_JINJA2_NATIVE`). Every value under
+native Jinja types (`ANSIBLE_JINJA2_NATIVE`). That task sets no file mode,
+because the MCP server modules publish the file as 0600 and a second mode would
+report a change on the next run. Every value under
 `shell_environment_policy.set` must be text, so the `sccache_user` task renders
 each with `| string`, which stops native types turning `"45"` into `45`.
 `sccache_user` also removes the top-level `[env]` table that earlier releases
