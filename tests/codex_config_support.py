@@ -105,6 +105,22 @@ def variables(home: Path, **overrides: object) -> dict[str, object]:
     return {"ansible_env": {"HOME": str(home)}, **overrides}
 
 
+def read_config_bytes(home: Path) -> bytes:
+    """Return the Codex configuration exactly as stored, line endings included.
+
+    Parameters
+    ----------
+    home : Path
+        The temporary home that holds the Codex configuration.
+
+    Returns
+    -------
+    bytes
+        The file's raw content.
+    """
+    return (home / ".codex/config.toml").read_bytes()
+
+
 def read_config(home: Path) -> str:
     """Return the Codex configuration under *home*.
 

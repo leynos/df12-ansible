@@ -18,6 +18,7 @@ from codex_config_support import (
     EXISTING_BUDGET,
     harness_for,
     read_config,
+    read_config_bytes,
     variables,
 )
 from hypothesis import HealthCheck, given, settings
@@ -118,7 +119,9 @@ def test_the_budget_is_written_as_a_number_only_when_it_is_positive(
         assert written == budget, "a positive budget is written"
         assert type(written) is int, "a positive budget is a top-level integer"
     else:
-        assert read_config(home) == seed, "a budget of zero or less must not write"
+        assert read_config_bytes(home) == seed.encode(), (
+            "a budget of zero or less must not write"
+        )
 
 
 _SETTING_KEYS: typ.Final = st.from_regex(r"[a-z]{1,6}", fullmatch=True).filter(

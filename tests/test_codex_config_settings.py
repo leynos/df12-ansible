@@ -21,6 +21,7 @@ from codex_config_support import (
     ROLE,
     harness_for,
     read_config,
+    read_config_bytes,
     variables,
 )
 
@@ -97,7 +98,7 @@ def test_the_budget_is_unmanaged_by_default(tmp_path: Path, home: Path) -> None:
     result = harness.converge(variables(home))
 
     assert result.is_successful(), result
-    assert read_config(home) == CONFIG, "the file must not change"
+    assert read_config_bytes(home) == CONFIG.encode(), "the file must not change"
 
 
 def test_tool_shells_get_the_values_as_text_and_the_env_table_goes(
@@ -222,7 +223,7 @@ def test_a_budget_of_zero_or_less_leaves_an_existing_budget_alone(
     )
 
     assert result.is_successful(), result
-    assert read_config(home) == seed, "the whole file must be unchanged"
+    assert read_config_bytes(home) == seed.encode(), "the whole file must be unchanged"
 
 
 def test_a_user_env_table_beside_the_legacy_managed_block_is_handled(
