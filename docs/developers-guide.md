@@ -4066,15 +4066,16 @@ host at a quiet point. The
 [0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
 carries the operator steps.
 
-The `admission` Molecule scenario (`rocky10`) covers the gating path on a real
-host, so the rendering is not proved by templates alone. Its `verify.yml` first
-requires the default converge to have rendered no priority keys. Then
-`tasks/priority.yml` converges the role three times against the pinned package:
-with the switch `off`, with `admission_priority: gating` and a bound of 7, and
-with `off` again. After each it reads the rendered `supervisor.toml`, requires
-`admission_priority = "gating"` and `priority_max_bypass = 7` while gating and
-neither key otherwise, requires a new supervisor process, and requires the unit
-to be active and `build-limits-status --json` to report healthy and ready. An
+The `admission` role's `rocky10` Molecule scenario covers the gating path with
+the pinned package and a real supervisor in a systemd container, so it does not
+rest on template tests alone. Its `verify.yml` includes `tasks/priority.yml`,
+which first requires the default converge to have rendered no priority keys and
+to have left a ready supervisor. It then runs the role twice more: with
+`admission_priority: gating` and a bound of 7, and with `off` again. Each of
+those runs must start a new supervisor process. After each, the rendered
+`supervisor.toml` must hold `admission_priority = "gating"` and
+`priority_max_bypass = 7` while gating and neither key once off, the unit must
+be active, and `build-limits-status --json` must report healthy and ready. An
 unknown key makes the supervisor exit 2, so a pin that predates the keys fails
 here before it reaches a host. The package's status reports only the queued
 counts by class (`queued_gating`, `queued_ordinary`) and not the active policy,

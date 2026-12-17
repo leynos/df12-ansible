@@ -1,9 +1,9 @@
 ---
 # The supervisor reads strict TOML: a key the pinned package does not know ends
 # it with exit 2, which is the failure the fast-lane settings risk on a host
-# whose package predates them. This file therefore starts the real supervisor
-# three times: with the default (no priority keys), with `gating` and a
-# non-default bound, and back to `off`, and requires each to report ready.
+# whose package predates them. This file therefore checks the supervisor that the
+# default converge started, then restarts it twice: with `gating` and a
+# non-default bound, and back to `off`. Each must report ready.
 #
 # The package's status output carries only the queued counts by class
 # (`queued_gating`, `queued_ordinary`), not the active policy, so the rendered
