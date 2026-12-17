@@ -129,6 +129,9 @@
     - name: Exercise retention, eviction and migration evidence
       ansible.builtin.include_tasks: tasks/retention.yml
 
+    - name: Rank the control plane below a memory hog in a compile scope
+      ansible.builtin.include_tasks: tasks/oom_ranking.yml
+
     - name: Require a healthy, caching supervisor with the configured capacity
       ansible.builtin.assert:
         that:

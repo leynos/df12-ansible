@@ -27,6 +27,11 @@ admission_nofile_limit: 524288
 admission_cancel_grace_seconds: 10
 admission_drain_timeout_seconds: 120
 admission_compilers_slice: buildlimits-compilers.slice
+# OOM score of the supervisor and the managed sccache server. Compile groups
+# must rank above it, so that memory pressure kills a compile before the
+# control plane. 100 is the floor of an unprivileged owner's user manager: a
+# lower request cannot be granted, and the role fails rather than pretend.
+admission_control_plane_oom_score_adjust: 100
 
 # sccache composes admitted compilers with a managed server (ADR 011); direct
 # runs each compiler without a cache.
