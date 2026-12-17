@@ -288,8 +288,9 @@ preset 6, so the default `TimeoutStartSec=2h` covers a large backlog.
 ## Priority admission
 
 By default the supervisor admits queued compiler groups in arrival order. Two
-opt-in settings let gating compiles overtake queued work (see
-leynos/buildlimits#109 and leynos/buildlimits#121):
+opt-in settings let gating compiles overtake queued work. A gating compile is
+one that builds a procedural macro or a build script, which other crates must
+wait for. See leynos/buildlimits#109 and leynos/buildlimits#121.
 
 | Setting                         | Default | Meaning                                                                   |
 | ------------------------------- | ------- | ------------------------------------------------------------------------- |

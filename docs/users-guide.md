@@ -3639,8 +3639,10 @@ run, see the Codex compile-admission
 ### Priority admission
 
 Admission is first-in, first-out unless a host opts in. The admission role's
-`admission_priority` setting is `off` by default; `gating` lets gating compiles
-overtake queued work. `admission_priority_max_bypass` (default `4`, from 1 to
+`admission_priority` setting is `off` by default; `gating` lets
+procedural-macro and build-script compiles overtake queued work, because other
+crates must wait for them. `admission_priority_max_bypass` (default `4`, from 1
+to
 1000) bounds how many times one request may be overtaken before it is
 protected, so ordinary work cannot wait indefinitely. While the switch is `off`
 the role renders neither key and the supervisor configuration is unchanged, so
