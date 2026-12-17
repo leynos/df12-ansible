@@ -1,0 +1,39 @@
+---
+- name: Report that vk watch is left unconfigured
+  ansible.builtin.debug:
+    msg: >-
+      vk_watch_app_id is set but no private key is available, so vk watch is
+      left as it is. Set vk_watch_private_key from your secrets store.
+  when:
+    - vk_watch_app_id | int > 0
+    - vk_watch_private_key | length == 0
+
+- name: Configure vk watch
+  when:
+    - vk_watch_app_id | int > 0
+    - vk_watch_private_key | length > 0
+  block:
+    - name: Ensure the vk configuration directory exists
+      ansible.builtin.file:
+        path: "{{ vk_watch_config_dir }}"
+        state: directory
+        mode: '0755'
+
+    # Validation runs on the staged copy, so a damaged value never replaces a
+    # working key. vk refuses a key that anyone but its owner can read.
+    - name: Install the GitHub App private key
+      ansible.builtin.copy:
+        content: "{{ vk_watch_private_key }}"
+        dest: "{{ vk_watch_config_dir }}/github-app.pem"
+        mode: '0600'
+        validate: openssl pkey -in %s -noout
+      no_log: true
+
+    # vk reads the key from beside this file, so the App's ID is all it needs.
+    - name: Name the GitHub App that vk watch authenticates as
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (role vk_watch).
+          app_id = {{ vk_watch_app_id | int }}
+        dest: "{{ vk_watch_config_dir }}/watch-host.toml"
+        mode: '0644'
