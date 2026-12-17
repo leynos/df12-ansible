@@ -4571,7 +4571,10 @@ report a change on the next run. Every value under
 `shell_environment_policy.set` must be text, so the `sccache_user` task renders
 each with `| string`, which stops native types turning `"45"` into `45`.
 `sccache_user` also removes the top-level `[env]` table that earlier releases
-wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md).
+wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
+and the 2026-12-17 addendum to
+[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
+has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
 would.
 
