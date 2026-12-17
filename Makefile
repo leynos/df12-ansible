@@ -234,6 +234,8 @@ CODEGRAPH_LIVENESS_PACKAGE = ansible/ansible_collections/df12/workstation/roles/
 # its probes under `files/`, and the container-only module under `library/`
 # that `verify.yml` resolves through the scenario's own module path.
 CODEGRAPH_DAEMON_FIXTURES_PY = \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/library/codegraph_fixture_bundle.py \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/library/codegraph_fixture_directories.py \
 	ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/library/codegraph_quota_parser_info.py \
 	ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/files/codegraph_engine.py \
 	ansible/ansible_collections/df12/workstation/roles/agent_tools/molecule/rocky10-codegraph-daemon/files/codegraph_fixture_catalogue.py \
