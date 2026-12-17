@@ -1,0 +1,28 @@
+---
+# Installs the key as the documented example does: root escalates to the account
+# that uses vk. Verify reruns this playbook at high verbosity to look for leaks,
+# so the fixture's own reading of the key is hidden too.
+- name: Read the throwaway App key
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Read the key
+      ansible.builtin.slurp:
+        src: /root/app-key.pem
+      register: vk_watch_fx_key
+      no_log: true
+
+- name: Converge vk_watch
+  hosts: all
+  become: true
+  become_user: dev
+  gather_facts: true
+  gather_subset:
+    - env
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        vk_watch_app_id: 123456
+        vk_watch_private_key: "{{ vk_watch_fx_key.content | b64decode }}"

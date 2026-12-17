@@ -1982,6 +1982,20 @@ succeeds without credentials; they never need preview access. GitHub states the
 exact refusal an unenrolled account receives; this guide does not record it,
 because it was not observed.
 
+## Waiting for CI with vk watch
+
+[`vk watch`](https://github.com/leynos/vk/blob/main/docs/users-guide.md) waits
+for a pull request's checks and signs in as a GitHub App, so the wait spends
+the App's request allowance and not the user's. The opt-in
+`df12.workstation.vk_watch` role installs the App's private key and names the
+App; it does not install `vk`.
+
+Set `vk_watch_app_id` to the App's ID, and map `vk_watch_private_key` from a
+secrets store. The role changes nothing until both are set. A value that is not
+a private key stops the run and leaves the installed key in place. The
+[role README](../ansible/ansible_collections/df12/workstation/roles/vk_watch/README.md)
+lists the variables and gives an example play.
+
 ## .NET Global Tools
 
 `make check` reports Dafny installation and update decisions without asserting

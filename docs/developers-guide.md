@@ -255,8 +255,8 @@ those targets and of any reference to the inventory, the vault, `site/`,
 every list to name a path that exists in the tree. `INV-SITE-COVERED`
 (`tests/site/test_site_gate_coverage.py`) holds each combined list to the
 public list plus the literal private paths in
-`tests/site/site_python_paths.py`, and holds the Molecule scenario set at 28. A
-gate that scans less with `site.mk` than before the split is a failure.
+`tests/site/site_python_paths.py`. A gate that scans less with `site.mk` than
+before the split is a failure.
 
 ### Ansible configuration
 
@@ -578,6 +578,7 @@ the vaulted value onto it, so the public repository needs no vault.
 | `user`           | `user_name`, `user_home`                                                                                                                    | `{{ owner_user }}`, `{{ owner_home }}`                                                                                             |
 | `user`           | `user_authorized_keys`                                                                                                                      | the owner's SSH public keys (formerly `dev_env_authorized_ssh_keys`)                                                               |
 | `user_linger`    | `user_linger_user`                                                                                                                          | `{{ owner_user }}` (formerly the play variable `systemd_user`)                                                                     |
+| `vk_watch`       | `vk_watch_app_id`, `vk_watch_private_key` (secret)                                                                                          | the App's ID in the host's variables, and its vaulted key; the role does nothing without both                                      |
 | `coderabbit_cli` | `coderabbit_cli_user`                                                                                                                       | `{{ owner_user }}`                                                                                                                 |
 | `coderabbit_cli` | `coderabbit_cli_api_key` (secret)                                                                                                           | the host's entry in `coderabbit_api_keys`, empty when absent                                                                       |
 | `node_packages`  | `node_packages_install_droid`                                                                                                               | `dev_env_install_droid` or `dev_env_enable_droid_server`                                                                           |
@@ -3243,6 +3244,26 @@ root and requires the second to leave both archives in place, which a byte
 comparison alone cannot show because a rebuild of the same source reproduces
 the same bytes. `molecule/rocky10/fixture_archives.yml` keeps serving whichever
 bytes the published archives now hold.
+
+## vk_watch Role
+
+The `vk_watch` role installs a GitHub App's private key and names the App, so
+that `vk watch` can authenticate as it. It acts only when both
+`vk_watch_app_id` and `vk_watch_private_key` are set. Clearing them later
+leaves the installed files in place.
+
+The role pipes the key to `openssl pkey` and refuses a value that `openssl`
+cannot read, before any task that writes to the host. `copy` with `validate` is
+not enough: it replaces a symlinked destination with an empty file before it
+validates. The tasks that handle the key set `no_log`, so a separate assertion
+reports the refusal.
+
+`tests/test_vk_watch_role.py` runs the role through the role harness against a
+temporary home. Its property tests check that no generated damage replaces an
+installed key, and that any positive App ID is written intact. The Rocky 10
+scenario, `make molecule-scenario-vk-watch-rocky10`, covers another account's
+home and checks that Ansible never prints the key. `make test-podman` includes
+it, and `make molecule-cleanup-vk-watch-rocky10` removes its container.
 
 ## ShellCheck Role
 
@@ -6225,6 +6246,8 @@ work are:
   binary for projects that use Ninja as their build backend;
 - `htop`, installed by the `packages` role to provide an interactive process
   viewer for inspecting CPU, memory, and process state;
+- `openssl`, which the `vk_watch` role requires on the host but does not
+  install;
 - `bubblewrap`, installed by the `packages` role to provide the `bwrap`
   unprivileged namespace sandbox;
 - `ffmpeg-free`, installed by the `packages` role to provide the `ffmpeg` and
