@@ -9,11 +9,16 @@ Codex would.
 
 from __future__ import annotations
 
+import itertools
+import json
+import string
 import tomllib
 import typing as typ
 
 import pytest
 from conftest import REPO_ROOT
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
 
 if typ.TYPE_CHECKING:
@@ -176,3 +181,189 @@ def test_the_wrapper_stays_with_its_other_writer(tmp_path: Path, home: Path) -> 
     policy_set = document["shell_environment_policy"]["set"]
     assert "RUSTC_WRAPPER" not in policy_set, "another role writes this key"
     assert "env" not in document, document
+
+
+@pytest.mark.parametrize(
+    ("head", "tail"),
+    [
+        ("", '\n[env]\nOLD = 1\nOTHER = "2"\n'),
+        ('env = { OLD = 1, OTHER = "2" }\n', ""),
+        ('env.OLD = 1\nenv.OTHER = "2"\n', ""),
+        ("", "\n[env]\n" + "".join(f"KEY_{n} = {n}\n" for n in range(30))),
+    ],
+    ids=("header-table", "inline-table", "dotted-keys", "long-table"),
+)
+def test_every_spelling_of_the_ignored_env_table_goes(
+    tmp_path: Path, home: Path, head: str, tail: str
+) -> None:
+    """The role removes the legacy table however the file wrote it.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    head : str
+        Legacy settings written ahead of the first table, where an inline table
+        or dotted keys are top-level.
+    tail : str
+        A legacy header table, appended after the other tables, including one
+        longer than twenty lines.
+    """
+    (home / ".codex/config.toml").write_text(head + CONFIG + tail, encoding="utf-8")
+
+    result = _harness(tmp_path, "sccache_user").converge(_variables(home))
+
+    assert result.is_successful(), result
+    document = tomllib.loads(_read(home))
+    assert "env" not in document, document
+    document.pop("shell_environment_policy")
+    assert document == tomllib.loads(CONFIG), "nothing else is removed"
+
+
+# Each example runs a role, so the counts stay small, as in the admission guard
+# property tests. The home fixture outlives an example, so every example resets
+# the file it reads.
+ROLE_SETTINGS: typ.Final = settings(
+    max_examples=6,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+MANAGED_KEYS: typ.Final = frozenset({"env", "project_doc_max_bytes"})
+_RUNS: typ.Final = itertools.count()
+
+
+def _fresh_runner(tmp_path: Path) -> Path:
+    """Return a runner directory no earlier example used."""
+    return tmp_path / f"example-{next(_RUNS)}"
+
+
+@ROLE_SETTINGS
+@given(
+    value=st.one_of(
+        st.integers(),
+        st.booleans(),
+        st.floats(allow_nan=False, allow_infinity=False),
+        st.sampled_from(["0", "-1", "45", "120G", 'say "hi"', "back\\slash"]),
+        st.text(
+            alphabet=string.ascii_letters + string.digits + ' _-./:"\\', max_size=12
+        ),
+    )
+)
+def test_every_tool_shell_value_is_written_as_its_text_form(
+    tmp_path: Path, home: Path, value: object
+) -> None:
+    """Whatever type the site gives, Codex reads the value back as text.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    value : object
+        A scalar the site might supply for an environment variable.
+    """
+    (home / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
+    entries = [{"key": "EXAMPLE", "value": value}]
+
+    result = _harness(_fresh_runner(tmp_path), "sccache_user").converge(
+        _variables(home, sccache_user_env_vars=entries)
+    )
+
+    assert result.is_successful(), result
+    written = tomllib.loads(_read(home))["shell_environment_policy"]["set"]
+    assert written == {"EXAMPLE": str(value)}, "the value must be its text form"
+
+
+@ROLE_SETTINGS
+@given(budget=st.one_of(st.integers(min_value=-3, max_value=3), st.integers()))
+def test_the_budget_is_written_as_a_number_only_when_it_is_positive(
+    tmp_path: Path, home: Path, budget: int
+) -> None:
+    """A positive budget is a top-level integer; anything else leaves the file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    budget : int
+        The site's byte budget, including zero and negative numbers.
+    """
+    (home / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
+    harness = _harness(
+        _fresh_runner(tmp_path), "agent_tools", "codex_instruction_budget"
+    )
+
+    result = harness.converge(
+        _variables(home, agent_tools_codex_project_doc_max_bytes=budget)
+    )
+
+    assert result.is_successful(), result
+    if budget > 0:
+        written = tomllib.loads(_read(home))["project_doc_max_bytes"]
+        assert written == budget, "a positive budget is a top-level integer"
+    else:
+        assert _read(home) == CONFIG, "a budget of zero or less must not write"
+
+
+_SETTING_KEYS: typ.Final = st.from_regex(r"[a-z]{1,6}", fullmatch=True).filter(
+    lambda key: key not in MANAGED_KEYS
+)
+_SETTING_VALUES: typ.Final = st.one_of(
+    st.integers(min_value=-1000, max_value=1000),
+    st.text(alphabet=string.ascii_letters + string.digits, max_size=8),
+)
+_COMMENTS: typ.Final = st.text(alphabet=string.ascii_letters + " ", max_size=20).map(
+    str.strip
+)
+
+
+@ROLE_SETTINGS
+@given(
+    generated=st.tuples(
+        st.dictionaries(_SETTING_KEYS, _SETTING_VALUES, max_size=4),
+        st.dictionaries(_SETTING_KEYS, _SETTING_VALUES, max_size=3),
+        st.lists(_COMMENTS.filter(bool), max_size=3),
+    )
+)
+def test_other_settings_and_comments_survive_every_role_run(
+    tmp_path: Path,
+    home: Path,
+    generated: tuple[dict[str, object], dict[str, object], list[str]],
+) -> None:
+    """Both roles leave every setting and comment they do not manage alone.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    generated : tuple[dict[str, object], dict[str, object], list[str]]
+        Top-level settings, settings in a table, and comment lines placed ahead
+        of them, none of which the roles manage.
+    """
+    top, table, comments = generated
+    lines = [f"# {comment}" for comment in comments]
+    lines += [f"{key} = {json.dumps(value)}" for key, value in top.items()]
+    if table:
+        lines.append("[other_table]")
+        lines += [f"{key} = {json.dumps(value)}" for key, value in table.items()]
+    original = "\n".join(lines) + "\n"
+    (home / ".codex/config.toml").write_text(original, encoding="utf-8")
+
+    _harness(_fresh_runner(tmp_path), "sccache_user").idempotence(_variables(home))
+    _harness(
+        _fresh_runner(tmp_path), "agent_tools", "codex_instruction_budget"
+    ).idempotence(_variables(home, agent_tools_codex_project_doc_max_bytes=4096))
+
+    text = _read(home)
+    document = tomllib.loads(text)
+    for managed in ("shell_environment_policy", "project_doc_max_bytes"):
+        document.pop(managed)
+    assert document == tomllib.loads(original), "unmanaged settings survive"
+    assert all(f"# {comment}" in text for comment in comments), "comments survive"

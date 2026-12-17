@@ -21,10 +21,18 @@ and entries other tools wrote. Nothing else in the file changes.
 
 ## Operator actions
 
-1. Before the next run, list what the table holds:
+1. Before the next run, print everything the `env` mapping holds. The command
+   parses the file, so it also finds an inline table (`env = { ... }`), dotted
+   keys (`env.NAME = 1`) and a table of any length. It prints `{}` when there
+   is no `env` table:
 
    ```bash
-   grep -n -A20 '^\[env\]' ~/.codex/config.toml
+   python3 - ~/.codex/config.toml <<'PY'
+   import json, pathlib, sys, tomllib
+
+   config = tomllib.loads(pathlib.Path(sys.argv[1]).read_text())
+   print(json.dumps(config.get("env", {}), indent=2))
+   PY
    ```
 
 2. Move each value that is still wanted to `shell_environment_policy.set`, as
