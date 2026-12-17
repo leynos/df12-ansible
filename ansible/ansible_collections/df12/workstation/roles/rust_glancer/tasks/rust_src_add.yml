@@ -1,0 +1,17 @@
+---
+# Runs after the executable is installed, so a failed checksum has already
+# stopped the run before any toolchain changes. It acts only on the toolchains
+# rust_src.yml found to lack the component.
+- name: Add rust-src to the toolchains that lack it
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_glancer_rustup }}"
+      - component
+      - add
+      - rust-src
+      - --toolchain
+      - "{{ item }}"
+  environment: "{{ rust_glancer_rustup_environment }}"
+  changed_when: true
+  when: not ansible_check_mode
+  loop: "{{ rust_glancer_toolchains_missing_rust_src }}"

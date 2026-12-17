@@ -40,6 +40,10 @@ REQUIRED_VERIFICATION = (
     "Assert the second run changes nothing",
     # checksum failure with the existing install and settings intact
     "Assert the run failed on the checksum and changed nothing",
+    "Assert the failed checksum added rust-src to no toolchain",
+    # the configuration directory is the user's
+    "Assert the existing modes were kept",
+    "Assert a directory the role creates is private",
     # rollback to rust-analyzer, and back
     "Assert rust-analyzer is back, Rust Glancer is off and nothing else moved",
     "Assert the second rollback changes nothing",
@@ -70,6 +74,7 @@ CASE_FILES = (
     "tasks/refusal.yml",
     "tasks/case_rollback.yml",
     "tasks/case_absent_entries.yml",
+    "tasks/case_config_dir_mode.yml",
     "tasks/case_displacement.yml",
     "tasks/case_pilot_layout.yml",
 )
@@ -130,6 +135,7 @@ def test_verify_runs_every_case_file() -> None:
             "case_refusals.yml",
             "case_rollback.yml",
             "case_absent_entries.yml",
+            "case_config_dir_mode.yml",
             "case_displacement.yml",
             "case_pilot_layout.yml",
         )

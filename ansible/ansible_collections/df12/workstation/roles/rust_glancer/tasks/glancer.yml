@@ -1,8 +1,10 @@
 ---
-# Order is the safety property. The checksum is verified before anything on the
-# host changes, the toolchain check comes before the executable is replaced, and
-# Claude Code's settings change last, so a failure anywhere earlier leaves both
-# the current executable and the current settings as they were.
+# Order is the safety property. Everything before the install only reads: the
+# release and checksum are resolved, the settings and the plugins that serve
+# Rust are read, and the toolchains are checked. The checksum is verified as the
+# executable is downloaded, before any toolchain gets `rust-src`, and Claude
+# Code's settings change last, so a failure in any earlier step leaves the
+# toolchains, the current executable and the current settings as they were.
 - name: Resolve the release target and its audited checksum
   ansible.builtin.import_tasks: platform.yml
 
@@ -22,14 +24,28 @@
 - name: Install the Rust Glancer executable
   ansible.builtin.import_tasks: binary.yml
 
+- name: Add rust-src to the named toolchains that lack it
+  ansible.builtin.import_tasks: rust_src_add.yml
+  when: rust_glancer_rust_toolchains | length > 0
+
 - name: Publish the local Claude Code marketplace
   ansible.builtin.import_tasks: marketplace.yml
 
-- name: Ensure Claude Code's configuration directory exists
+# The directory belongs to the user: its mode is the role's to set only when the
+# role creates it. An existing directory keeps whatever mode its owner chose.
+- name: Look for Claude Code's configuration directory
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_claude_config_dir }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_config_dir_stat
+
+- name: Create Claude Code's configuration directory when it is missing
   ansible.builtin.file:
     path: "{{ rust_glancer_claude_config_dir }}"
     state: directory
     mode: '0700'
+  when: not rust_glancer_config_dir_stat.stat.exists
 
 # What each plugin entry is before the role switches it off, kept so rollback
 # can restore that and no more. An entry already in the record keeps its

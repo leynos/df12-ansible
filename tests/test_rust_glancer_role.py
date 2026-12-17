@@ -182,6 +182,7 @@ def test_settings_change_last() -> None:
         "displaced.yml",
         "rust_src.yml",
         "binary.yml",
+        "rust_src_add.yml",
         "marketplace.yml",
     ], "the settings must follow every step that can fail on the network or host"
     names = [str(task["name"]) for task in load_yaml_tasks(ROLE / "tasks/glancer.yml")]
@@ -222,9 +223,46 @@ def test_settings_are_edited_only_through_the_json_module() -> None:
     assert "kill " not in text, "the role must not signal any process"
 
 
+def test_rust_src_is_added_only_after_the_executable_is_installed() -> None:
+    """The toolchain checks only read; the component is added after the install."""
+    checks = load_yaml_tasks(ROLE / "tasks/rust_src.yml")
+    adding = load_yaml_tasks(ROLE / "tasks/rust_src_add.yml")
+
+    commands = [
+        task for task in iter_yaml_tasks(checks) if "ansible.builtin.command" in task
+    ]
+    for task in commands:
+        argv = typ.cast(
+            "list[str]", task_module(task, "ansible.builtin.command")["argv"]
+        )
+        assert "add" not in argv, (
+            f"{task['name']}: the checks before the download must not change a toolchain"
+        )
+    assert find_yaml_task(adding, "Add rust-src to the toolchains that lack it"), (
+        "the component is added by its own task file, imported after binary.yml"
+    )
+
+
+def test_the_configuration_directory_mode_is_set_only_on_creation() -> None:
+    """An existing ~/.claude keeps the mode its owner gave it."""
+    tasks = load_yaml_tasks(ROLE / "tasks/glancer.yml")
+    create = find_yaml_task(
+        tasks, "Create Claude Code's configuration directory when it is missing"
+    )
+
+    assert "not rust_glancer_config_dir_stat.stat.exists" in str(create["when"]), (
+        "the directory, and its mode, are only the role's when the role creates it"
+    )
+    assert task_module(create, "ansible.builtin.file")["mode"] == "0700", (
+        "a directory the role creates holds credentials, so it is private"
+    )
+
+
 def test_rust_src_acts_only_on_the_named_toolchains() -> None:
     """Every toolchain-facing command loops over named, or named-and-missing, ones."""
-    tasks = load_yaml_tasks(ROLE / "tasks/rust_src.yml")
+    tasks = load_yaml_tasks(ROLE / "tasks/rust_src.yml") + load_yaml_tasks(
+        ROLE / "tasks/rust_src_add.yml"
+    )
     allowed = {
         "{{ rust_glancer_rust_toolchains }}",
         "{{ rust_glancer_toolchains_missing_rust_src }}",

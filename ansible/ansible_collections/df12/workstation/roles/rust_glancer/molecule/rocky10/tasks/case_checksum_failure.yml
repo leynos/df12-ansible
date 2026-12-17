@@ -9,6 +9,11 @@
   ansible.builtin.set_fact:
     rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
 
+- name: Read what the fake rustup was asked before the failing run
+  ansible.builtin.slurp:
+    src: /root/.fake-rustup/calls.log
+  register: rust_glancer_fx_calls_before
+
 - name: Try a release whose checksum is wrong
   ansible.builtin.include_tasks: run_playbook.yml
   vars:
@@ -16,6 +21,7 @@
       rust_glancer_provider: rust_glancer
       rust_glancer_version: "0.5.5"
       rust_glancer_sha256: "{{ 'f' * 64 }}"
+      rust_glancer_rust_toolchains: [named-a, unnamed-c]
       rust_glancer_download_delay: 1
 
 - name: Observe the host after the failing run
@@ -27,6 +33,27 @@
     patterns: 'staging-*'
     file_type: directory
   register: rust_glancer_fx_staging
+
+- name: Read what the fake rustup was asked after the failing run
+  ansible.builtin.slurp:
+    src: /root/.fake-rustup/calls.log
+  register: rust_glancer_fx_calls_after
+
+- name: Look for rust-src in the toolchain that lacks it
+  ansible.builtin.stat:
+    path: /root/.fake-rustup/toolchains/unnamed-c/components/rust-src
+  register: rust_glancer_fx_unnamed_rust_src
+
+# unnamed-c was named for this run and lacks rust-src, so a role that added the
+# component before verifying the download would have added it here.
+- name: Assert the failed checksum added rust-src to no toolchain
+  ansible.builtin.assert:
+    that:
+      - (rust_glancer_fx_calls_after.content | b64decode).splitlines() | select('search', 'component add') | list
+        == (rust_glancer_fx_calls_before.content | b64decode).splitlines() | select('search', 'component add') | list
+      - not rust_glancer_fx_unnamed_rust_src.stat.exists
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
 
 - name: Assert the run failed on the checksum and changed nothing
   ansible.builtin.assert:

@@ -65,7 +65,7 @@ rust_glancer_rust_analyzer_plugins:
 
 # Enabled plugins whose declarations the role cannot find (a marketplace that
 # has not been fetched yet, for example) stop the run, because one of them might
-# serve Rust. List here a plugin you know does not, to let the run proceed.
+# serve Rust. A plugin known not to serve Rust can be listed here, to let the run proceed.
 rust_glancer_unrelated_plugins: []
 
 # Rustup toolchains that get the `rust-src` component. Name each one; the role

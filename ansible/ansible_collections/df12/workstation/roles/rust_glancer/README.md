@@ -9,7 +9,7 @@ rust-analyzer: a new session has exactly one Rust language server, and it is
 Glancer. It is a language server for Claude Code's own `LSP` tool, not an MCP
 server.
 
-The role is off until you choose a provider. Adding it to a play, or upgrading
+The role is off until a provider is chosen. Adding it to a play, or upgrading
 the collection, changes nothing on its own.
 
 ## What it changes
@@ -35,8 +35,10 @@ With `rust_glancer_provider: rust_glancer` the role:
 The settings change last, so a failure in any earlier step leaves the current
 executable and the current settings as they were. A failed checksum, an
 unsupported platform, a named toolchain that is not installed, a missing
-`rustup`, or an enabled plugin that cannot be identified stops the run before
-anything on the host changes.
+`rustup`, or an enabled plugin that cannot be identified stops the run with the
+toolchains, the executable and the settings as they were. The `rust-src`
+component is added only after the executable is installed, so a failed checksum
+adds nothing to any toolchain.
 
 ## Replacing rust-analyzer
 
@@ -62,7 +64,7 @@ off every plugin that could serve Rust, in three ways:
   marketplace has not been fetched or the plugin not installed, might serve
   Rust, so the run stops before it changes anything and names it. Install or
   fetch it; or add it to `rust_glancer_rust_analyzer_plugins` if it serves
-  Rust; or add it to `rust_glancer_unrelated_plugins` if you know it does not.
+  Rust; or add it to `rust_glancer_unrelated_plugins` if it is known not to.
 
 The role records what each entry was before it first switched it off in
 `<data dir>/displaced-plugins.json`, so rollback can restore exactly that.

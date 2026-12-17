@@ -2143,10 +2143,15 @@ The role downloads a pinned upstream release, verifies its SHA-256 before
 extracting anything, and installs only the `rust-glancer` executable at
 `~/.local/bin/rust-glancer`. Releases are pinned for Linux on x86-64 and
 aarch64; any other platform fails with the supported list, and a release the
-role does not pin needs `rust_glancer_sha256` from your own audit. There is no
-"latest" download and no remote install script. A failed checksum, an
-unsupported platform or a named toolchain that is not installed stops the run
-before the current executable or the user's settings change.
+role does not pin needs `rust_glancer_sha256` from an audit of that release.
+There is no "latest" download and no remote install script. A failed checksum,
+an unsupported platform or a named toolchain that is not installed stops the
+run before the current executable or the user's settings change, and `rust-src`
+is added to a toolchain only after the executable has been installed.
+
+Claude Code's configuration directory is created with mode `0700` only when it
+is missing. An existing directory keeps its mode, and `settings.json` keeps its
+own.
 
 Registration is a settings edit. The role writes a local marketplace under
 `~/.local/share/rust-glancer/claude-marketplace` and edits

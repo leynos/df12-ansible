@@ -4008,13 +4008,15 @@ command for them (see the users' guide).
 
 Task order is the safety property: platform and checksum resolution, then the
 read-only look at the settings and at which plugins serve Rust, then the
-`rust-src` check for the named toolchains, then the download, verification,
-extraction and install of the executable, then the marketplace files, then the
-record, and the settings last. A failure in any earlier step therefore leaves
-the executable and the settings as they were; the Molecule scenario proves it
-for a checksum failure, an unsupported architecture, an unpinned release, a
-toolchain that is not installed, a missing `rustup` and an enabled plugin that
-cannot be identified.
+read-only `rust-src` check for the named toolchains, then the download,
+verification, extraction and install of the executable, then `rust-src` itself
+(`rust_src_add.yml`), the marketplace files, the record, and the settings last.
+The configuration directory's mode is set only when the role creates the
+directory, because an existing one is the user's. A failure in any earlier step
+therefore leaves the executable and the settings as they were; the Molecule
+scenario proves it for a checksum failure, an unsupported architecture, an
+unpinned release, a toolchain that is not installed, a missing `rustup` and an
+enabled plugin that cannot be identified.
 
 ### What Claude Code does with the files
 

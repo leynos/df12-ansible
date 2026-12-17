@@ -28,6 +28,9 @@
     - name: Plugin entries the user never had
       ansible.builtin.include_tasks: tasks/case_absent_entries.yml
 
+    - name: Claude Code's configuration directory keeps the user's mode
+      ansible.builtin.include_tasks: tasks/case_config_dir_mode.yml
+
     - name: Every plugin that serves Rust is displaced
       ansible.builtin.include_tasks: tasks/case_displacement.yml
 

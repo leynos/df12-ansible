@@ -1,7 +1,10 @@
 ---
 # Rust Glancer reads the standard library's sources from the toolchain, so the
 # toolchains the consumer names need the `rust-src` component. The role works on
-# exactly that list: it installs no toolchain and changes no other one.
+# exactly that list: it installs no toolchain and changes no other one. This
+# file only reads, so a run that goes on to fail on the download leaves every
+# toolchain as it was; rust_src_add.yml adds the component once the executable
+# is installed.
 - name: Look for rustup
   ansible.builtin.stat:
     path: "{{ rust_glancer_rustup }}"
@@ -76,17 +79,3 @@
   when:
     - ansible_check_mode
     - rust_glancer_toolchains_missing_rust_src | length > 0
-
-- name: Add rust-src to the toolchains that lack it
-  ansible.builtin.command:
-    argv:
-      - "{{ rust_glancer_rustup }}"
-      - component
-      - add
-      - rust-src
-      - --toolchain
-      - "{{ item }}"
-  environment: "{{ rust_glancer_rustup_environment }}"
-  changed_when: true
-  when: not ansible_check_mode
-  loop: "{{ rust_glancer_toolchains_missing_rust_src }}"
