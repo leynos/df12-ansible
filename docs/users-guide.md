@@ -1617,8 +1617,8 @@ enables PSI.
 *Table: Pressure Stall Information setting for the `system` role.*
 
 **The role never reboots.** It edits boot configuration only, so a changed run
-leaves the running kernel as it was and you choose the reboot window. While the
-running kernel disagrees with the boot configuration, every run:
+leaves the running kernel as it was and the operator chooses the reboot window.
+While the running kernel disagrees with the boot configuration, every run:
 
 - prints a "Reboot required" warning;
 - sets the `system_psi_reboot_required` fact; and
