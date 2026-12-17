@@ -3965,30 +3965,56 @@ upgrading the collection changes nothing), `rust_glancer` and `rust_analyzer`
 (rollback). The settings edits go through `df12.agent_configs.json_file`, one
 key per call, so every other key in the user's `settings.json` survives and an
 unchanged key reports no change. The module sorts keys when it writes, so a
-hand-ordered file is reordered once. The role reads the settings only to learn
-whether the two plugin entries exist (`absent`, `disabled` or `enabled`), and
-acts on an entry only when it exists:
+hand-ordered file is reordered once. Rust Glancer replaces rust-analyzer, and
+Claude Code starts the first enabled plugin that declares `.rs` (experiment
+below), so enabling Glancer beside rust-analyzer would leave rust-analyzer
+serving. `json_file` sorts keys, which would also put `rust-analyzer-...` before
+`rust-glancer-...`. The role therefore disables everything that could serve
+Rust. `files/rust_lsp_plugins.py` is the read-only helper that finds it: for
+each enabled plugin it reads the language server declaration from the plugin's
+installed copy (found through `plugins/installed_plugins.json`) and from its
+marketplace entry (found through `known_marketplaces.json`, a directory
+marketplace in the settings, or the default marketplace directory), and reports
+plugins that map `.rs` as `serving_rust`, plugins whose declarations were read
+and do not as `other`, and plugins it could find nothing for as `unidentified`.
+The three layouts it reads are the ones seen in the real marketplaces: servers
+inline in the marketplace entry (`claude-plugins-official`, `strict: false`),
+inline in the installed `plugin.json` (Claude Code's built-in
+`anthropic-plugin-directory`), and in a `.lsp.json` file.
+`tests/test_rust_lsp_plugins.py` builds each.
 
-| Provider        | Rust Glancer entry            | rust-analyzer entry                      |
-| --------------- | ----------------------------- | ---------------------------------------- |
-| `rust_glancer`  | written `true`                | set `false` when it is `true`; else left |
-| `rust_analyzer` | set `false` when it is `true` | set `true` when it is `false`; else left |
+| Step            | Effect on `enabledPlugins`                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| enable          | Rust Glancer written `true`                                                                                                                |
+| displace        | each known or found Rust plugin written `false`, unless already so                                                                         |
+| record          | each one's earlier state (`enabled`, `disabled`, `absent`) is kept                                                                         |
+| `rust_analyzer` | recorded `enabled` entries still `false` set `true`; recorded `absent` entries removed; recorded `disabled` left; Rust Glancer set `false` |
 
-*Table 1: Which plugin entries each provider changes.*
+*Table 1: What each provider does to the plugin entries.*
 
-A plugin entry that does not exist is never created for the rust-analyzer
-plugin, so a host whose Claude Code never knew it gains no dangling entry, and
-rollback never enables a plugin the user never had. An entry the user disabled
-by hand is indistinguishable from one the role disabled; the documentation says
-so and offers `unmanaged` for hosts that should not be touched.
+The record, `<data dir>/displaced-plugins.json`, is why rollback is exact. A
+second run reads `disabled` for entries the role itself disabled, so it keeps
+the first recorded state rather than overwriting it. Without the record the
+role could not tell a plugin the user never had (which must not be enabled)
+from one the user disabled themselves, now that absent known identifiers are
+written `false` explicitly.
+
+An enabled plugin the helper cannot identify stops the run before any change:
+it might be a Rust server, and guessing either way would be wrong. The consumer
+resolves it with `rust_glancer_rust_analyzer_plugins` or
+`rust_glancer_unrelated_plugins`. Project, local and managed settings are out
+of scope for the role and documented as such; the helper is also the audit
+command for them (see the users' guide).
 
 Task order is the safety property: platform and checksum resolution, then the
+read-only look at the settings and at which plugins serve Rust, then the
 `rust-src` check for the named toolchains, then the download, verification,
-extraction and install of the executable, then the marketplace files, and the
-settings last. A failure in any earlier step therefore leaves the executable
-and the settings as they were; the Molecule scenario proves it for a checksum
-failure, an unsupported architecture, an unpinned release, a toolchain that is
-not installed and a missing `rustup`.
+extraction and install of the executable, then the marketplace files, then the
+record, and the settings last. A failure in any earlier step therefore leaves
+the executable and the settings as they were; the Molecule scenario proves it
+for a checksum failure, an unsupported architecture, an unpinned release, a
+toolchain that is not installed, a missing `rustup` and an enabled plugin that
+cannot be identified.
 
 ### What Claude Code does with the files
 
@@ -4022,6 +4048,27 @@ throwaway `HOME`, with the model API replaced by a local stub:
   the server's environment. In a throwaway `HOME` that means `RUSTUP_HOME` and
   `RUSTUP_TOOLCHAIN`; without them the server logs that rustup could not choose
   a cargo and the lookup fails.
+
+- With two enabled plugins that both declare `.rs`, only the first one's server
+  starts. In the runs made, the plugin listed first in `enabledPlugins` served
+  and the second was never started: with the real rust-analyzer plugin enabled
+  first, a session started rust-analyzer and no Glancer, and with Glancer first
+  it started Glancer and no rust-analyzer. Two Rust servers are therefore never
+  both in play; the choice is the order, which the settings editor sorts
+  alphabetically.
+- The real rust-analyzer plugin has two identifiers. A GitHub marketplace
+  added as `anthropics/claude-plugins-official` gives
+  `rust-analyzer-lsp@claude-plugins-official`, with the server declared inline
+  in the marketplace entry. Claude Code's built-in directory gives
+  `rust-analyzer-lsp@anthropic-plugin-directory`, installed under
+  `plugins/cache/anthropic-plugin-directory/...` with the server inline in
+  `plugin.json`. A marketplace of local files cannot be named
+  `claude-plugins-official`: a directory marketplace by that name loaded no
+  plugin.
+- Project and local settings outrank the user's. A repository's
+  `.claude/settings.json` and `.claude/settings.local.json` that set
+  `enabledPlugins.<rust-analyzer id>` to `true` started rust-analyzer in a
+  session whose user settings said `false`.
 
 For these reasons the role does not run the `claude` command, does not write
 Claude's internal state, and does not need `claude` on the managed host's
@@ -4066,7 +4113,10 @@ renames a temporary file into place, so a running server keeps its old file.
   exit status, messages and recap are Ansible's own. The cases are first
   install, an upgrade while an old file is held open, a checksum failure, five
   refusals, rollback and switching forward again, entries the user never had,
-  and convergence over the layout a hand-made pilot leaves.
+  convergence over the layout a hand-made pilot leaves, and displacement: a
+  user with both rust-analyzer identifiers enabled, a Rust plugin from a third
+  marketplace and a Python one, an unidentified plugin that stops the run, and
+  rollback restoring exactly what was enabled.
 - `make test-rust-glancer-qualification` is the one thing Molecule cannot do.
   The Molecule image has no Claude Code, no Rust toolchain and, by design, no
   network, and Claude Code is not something CI may fetch. The suite applies the
@@ -4079,6 +4129,20 @@ renames a temporary file into place, so a running server keeps its old file.
   session. It reads no credential and never touches the operator's own
   configuration directory. It runs on a machine that has the three tools; it is
   not part of `make test`.
+- `tests/rust_glancer_displacement_suite.py`, in the same target, proves the
+  goal that Rust Glancer replaces rust-analyzer. Each test builds a throwaway
+  home as a user's Claude Code would have it, with the real rust-analyzer
+  plugin installed through `claude plugin install` (under either marketplace
+  name), or a rust-analyzer-like plugin from a marketplace the role has never
+  heard of, or no rust-analyzer plugin at all. It applies the role, then starts
+  a fresh session whose `PATH` begins with a `rust-analyzer` script that
+  records every start, and asserts that Rust Glancer answered the lookup, that
+  the script's log is empty, and that no process named `rust-analyzer` with the
+  throwaway home in its environment was alive. A control shows the script
+  catches an enabled rust-analyzer plugin when the role has not run, one test
+  shows rollback makes rust-analyzer the server again, and the project and
+  local settings tests show a repository switching rust-analyzer back on and
+  the helper reporting it.
 
 ## Concurrent build limits
 

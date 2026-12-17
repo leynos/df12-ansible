@@ -30,14 +30,18 @@
       printf '%s%s\n' \
         '{"rust-glancer": {"command": "/root/.local/bin/rust-glancer", "args": ["lsp"], ' \
         '"extensionToLanguage": {".rs": "rust"}}}' > "${plugin}/.lsp.json"
-      printf '%s%s%s%s%s\n' \
+      printf '%s%s%s%s%s%s\n' \
         '{"model": "example-model", "env": {"EXAMPLE_FLAG": "1"}, ' \
         '"enabledPlugins": {"example-plugin@example-marketplace": true, ' \
-        '"rust-glancer-lsp@df12-local-lsp": true, "rust-analyzer-lsp@claude-plugins-official": false}, ' \
+        '"rust-glancer-lsp@df12-local-lsp": true, "rust-analyzer-lsp@claude-plugins-official": false, ' \
+        '"rust-analyzer-lsp@anthropic-plugin-directory": false}, ' \
         '"extraKnownMarketplaces": {"df12-local-lsp": {"source": {"source": "directory", ' \
         '"path": "/root/.local/share/rust-glancer/claude-marketplace"}}}}' > /root/.claude/settings.json
     executable: /bin/bash
   changed_when: true
+
+- name: Record the plugins as Claude Code would have installed them
+  ansible.builtin.include_tasks: plant_claude_state.yml
 
 - name: Observe the hand-made layout
   ansible.builtin.include_tasks: read_state.yml
@@ -81,7 +85,7 @@
       - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
       - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
       - rust_glancer_fx_stat.settings.checksum == rust_glancer_fx_before.settings.checksum
-      - rust_glancer_fx_doc.settings.enabledPlugins | length == 3
+      - rust_glancer_fx_doc.settings.enabledPlugins | length == 4
       - rust_glancer_fx_doc.lsp['rust-glancer'].command == '/root/.local/bin/rust-glancer'
       - rust_glancer_fx_doc.plugin.version == '0.5.3'
     fail_msg: "{{ rust_glancer_fx_play.stdout }}"

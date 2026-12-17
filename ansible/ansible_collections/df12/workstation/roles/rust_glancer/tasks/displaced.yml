@@ -1,0 +1,83 @@
+---
+# Rust Glancer replaces rust-analyzer, so no other enabled plugin may supply
+# Rust. Claude Code starts the first enabled plugin that declares `.rs`, and the
+# settings editor sorts keys, which would put a plugin named rust-analyzer-...
+# ahead of rust-glancer-... if both were enabled. Everything that could serve
+# Rust is therefore switched off, and what each entry was before is recorded so
+# rollback restores that and nothing else.
+#
+# This file only reads, and glancer.yml runs it before anything changes, so an
+# enabled plugin that cannot be identified stops the run with the host untouched.
+- name: Find the enabled plugins that serve Rust
+  ansible.builtin.script:
+    executable: python3
+    cmd: >-
+      rust_lsp_plugins.py
+      --config-dir {{ rust_glancer_claude_config_dir | quote }}
+      --settings {{ rust_glancer_settings_path | quote }}
+      --ignore {{ rust_glancer_plugin_id | quote }}
+      {% for plugin_id in rust_glancer_rust_analyzer_plugins + rust_glancer_unrelated_plugins %}
+      --ignore {{ plugin_id | quote }}
+      {% endfor %}
+  register: rust_glancer_rust_plugins_raw
+  changed_when: false
+  check_mode: false
+
+- name: Parse the report of Rust-serving plugins
+  ansible.builtin.set_fact:
+    rust_glancer_rust_plugins: "{{ rust_glancer_rust_plugins_raw.stdout | from_json }}"
+
+- name: Refuse to continue while an enabled plugin cannot be identified
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_rust_plugins.unidentified | length == 0
+    fail_msg: >-
+      Rust Glancer must be the only Rust language server, but the role cannot
+      tell whether these enabled plugins serve Rust, because it found no
+      declaration of their language servers: {{ rust_glancer_rust_plugins.unidentified | join(', ') }}.
+      Install or fetch them so Claude Code has their files on disk; add the ones
+      that do serve Rust to rust_glancer_rust_analyzer_plugins; or add the ones
+      that do not to rust_glancer_unrelated_plugins.
+    quiet: true
+
+# Plugins to switch off: the configured identifiers, then whatever else was
+# found serving Rust. Each carries the state its entry is in now.
+- name: Work out which plugin entries to switch off
+  ansible.builtin.set_fact:
+    rust_glancer_displaced: >-
+      {%- set ids = (rust_glancer_rust_analyzer_plugins + rust_glancer_rust_plugins.serving_rust) | unique | list -%}
+      {%- set found = [] -%}
+      {%- for plugin_id in ids if plugin_id != rust_glancer_plugin_id -%}
+      {%- set _ = found.append({'id': plugin_id, 'state': rust_glancer_plugin_states.get(plugin_id, 'absent')}) -%}
+      {%- endfor -%}
+      {{ found }}
+
+- name: Look for the record of earlier displacements
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_displaced_record_path }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_record_stat
+
+- name: Read the record of earlier displacements
+  ansible.builtin.slurp:
+    src: "{{ rust_glancer_displaced_record_path }}"
+  register: rust_glancer_record_slurp
+  when: rust_glancer_record_stat.stat.exists
+
+# An entry already in the record keeps its recorded state: after the first run
+# the entry reads `disabled` because the role made it so, and that is not what
+# the user had.
+- name: Work out the record to keep
+  ansible.builtin.set_fact:
+    rust_glancer_record_before: >-
+      {{ (rust_glancer_record_slurp.content | b64decode | from_json)
+         if rust_glancer_record_stat.stat.exists else {} }}
+    rust_glancer_record_after: >-
+      {%- set kept = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set merged = {} -%}
+      {%- for key, value in kept.items() -%}{%- set _ = merged.update({key: value}) -%}{%- endfor -%}
+      {%- for item in rust_glancer_displaced if item.id not in merged -%}
+      {%- set _ = merged.update({item.id: item.state}) -%}
+      {%- endfor -%}
+      {{ merged }}

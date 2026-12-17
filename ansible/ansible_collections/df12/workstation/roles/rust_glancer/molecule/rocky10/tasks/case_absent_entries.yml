@@ -2,6 +2,11 @@
 # A user whose Claude Code never had the rust-analyzer plugin must not gain an
 # entry for it, whichever way the provider is switched, and a user with no
 # settings file at all must not gain one from a rollback.
+- name: Forget what earlier cases recorded
+  ansible.builtin.file:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+    state: absent
+
 - name: Plant settings with no rust-analyzer entry and none for Rust Glancer
   ansible.builtin.include_tasks: plant_settings.yml
   vars:
@@ -35,13 +40,33 @@
 - name: Observe the host after choosing Rust Glancer
   ansible.builtin.include_tasks: read_state.yml
 
-- name: Assert Rust Glancer is on and no rust-analyzer entry appeared
+- name: Assert Rust Glancer is on and the rust-analyzer entries are explicitly off
   ansible.builtin.assert:
     that:
       - rust_glancer_fx_play.rc == 0
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
-      - "'rust-analyzer-lsp@claude-plugins-official' not in rust_glancer_fx_doc.settings.enabledPlugins"
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@anthropic-plugin-directory'] is sameas false
       - rust_glancer_fx_doc.settings.theme == 'dark'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Roll back after the entries were written
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Observe the host after rolling back
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert rollback removed the entries it wrote and enabled nothing
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - >-
+        rust_glancer_fx_doc.settings.enabledPlugins ==
+        {'example-plugin@example-marketplace': true, 'rust-glancer-lsp@df12-local-lsp': false}
     fail_msg: "{{ rust_glancer_fx_play.stdout }}"
     quiet: true
 

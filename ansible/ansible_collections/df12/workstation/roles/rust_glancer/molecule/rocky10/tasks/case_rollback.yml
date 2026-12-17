@@ -23,6 +23,7 @@
       - rust_glancer_fx_play.rc == 0
       - rust_glancer_fx_changed | int > 0
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas true
+      - "'rust-analyzer-lsp@anthropic-plugin-directory' not in rust_glancer_fx_doc.settings.enabledPlugins"
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas false
       - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins | length == 3
@@ -64,6 +65,7 @@
       - rust_glancer_fx_play.rc == 0
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@anthropic-plugin-directory'] is sameas false
       - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
       - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
     fail_msg: "{{ rust_glancer_fx_play.stdout }}"

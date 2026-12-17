@@ -27,18 +27,28 @@
     that:
       - rust_glancer_marketplace_name is match('^[A-Za-z0-9_-]+$')
       - rust_glancer_plugin_name is match('^[A-Za-z0-9_-]+$')
-      - rust_glancer_rust_analyzer_plugin is match('^[A-Za-z0-9_-]+@[A-Za-z0-9_-]+$')
     fail_msg: >-
       rust_glancer_marketplace_name and rust_glancer_plugin_name may contain
-      only letters, digits, '-' and '_'; rust_glancer_rust_analyzer_plugin must
-      be '<plugin>@<marketplace>' built from the same characters.
+      only letters, digits, '-' and '_'.
     quiet: true
 
-- name: Require a different plugin for each provider
+- name: Require plugin identifiers of the form plugin@marketplace
   ansible.builtin.assert:
     that:
-      - rust_glancer_plugin_id != rust_glancer_rust_analyzer_plugin
+      - item is match('^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$')
     fail_msg: >-
-      The Rust Glancer plugin and the rust-analyzer plugin must differ, or
-      switching provider would disable the plugin it just enabled.
+      '{{ item }}' in rust_glancer_rust_analyzer_plugins or
+      rust_glancer_unrelated_plugins must be '<plugin>@<marketplace>'.
+    quiet: true
+  loop: "{{ rust_glancer_rust_analyzer_plugins + rust_glancer_unrelated_plugins }}"
+
+- name: Keep the Rust Glancer plugin out of the displaced lists
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_plugin_id not in rust_glancer_rust_analyzer_plugins
+      - rust_glancer_plugin_id not in rust_glancer_unrelated_plugins
+    fail_msg: >-
+      The Rust Glancer plugin ({{ rust_glancer_plugin_id }}) must not appear in
+      rust_glancer_rust_analyzer_plugins or rust_glancer_unrelated_plugins, or
+      the role would disable the plugin it just enabled.
     quiet: true

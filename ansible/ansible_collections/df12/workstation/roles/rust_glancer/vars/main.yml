@@ -47,6 +47,10 @@ rust_glancer_plugin_dir: "{{ rust_glancer_marketplace_dir }}/plugins/{{ rust_gla
 rust_glancer_settings_path: "{{ rust_glancer_claude_config_dir }}/settings.json"
 rust_glancer_plugin_id: "{{ rust_glancer_plugin_name }}@{{ rust_glancer_marketplace_name }}"
 
+# What the role disabled, and what each entry was before it did, so rollback can
+# restore exactly that and no more.
+rust_glancer_displaced_record_path: "{{ rust_glancer_data_dir }}/displaced-plugins.json"
+
 # Stops rustup choosing to install a toolchain it was not asked about, and
 # points it at a rustup home other than the default when the consumer sets one.
 rust_glancer_rustup_environment: >-

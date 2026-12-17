@@ -28,5 +28,8 @@
     - name: Plugin entries the user never had
       ansible.builtin.include_tasks: tasks/case_absent_entries.yml
 
+    - name: Every plugin that serves Rust is displaced
+      ansible.builtin.include_tasks: tasks/case_displacement.yml
+
     - name: Convergence over the manual pilot layout
       ansible.builtin.include_tasks: tasks/case_pilot_layout.yml

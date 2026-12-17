@@ -143,7 +143,9 @@ def _ansible_environment(home: Path) -> dict[str, str]:
     }
 
 
-def apply_role(home: Path, provider: str) -> RoleRun:
+def apply_role(
+    home: Path, provider: str, extra_vars: cabc.Mapping[str, object] | None = None
+) -> RoleRun:
     """Apply the role to *home* with the pinned release and real download.
 
     Parameters
@@ -152,6 +154,8 @@ def apply_role(home: Path, provider: str) -> RoleRun:
         The throwaway home directory the role manages.
     provider : str
         The ``rust_glancer_provider`` value.
+    extra_vars : Mapping[str, object] | None
+        Further role variables to set.
 
     Returns
     -------
@@ -166,7 +170,7 @@ def apply_role(home: Path, provider: str) -> RoleRun:
             "-i",
             "localhost,",
             "-e",
-            json.dumps({"rust_glancer_provider": provider}),
+            json.dumps({**(extra_vars or {}), "rust_glancer_provider": provider}),
             str(playbook),
         ],
         env=_ansible_environment(home),

@@ -103,13 +103,27 @@ argument_specs:
         description:
           - Name of the plugin in the marketplace. Letters, digits, C(-) and
             C(_) only.
-      rust_glancer_rust_analyzer_plugin:
-        type: str
-        default: rust-analyzer-lsp@claude-plugins-official
+      rust_glancer_rust_analyzer_plugins:
+        type: list
+        elements: str
+        default:
+          - rust-analyzer-lsp@claude-plugins-official
+          - rust-analyzer-lsp@anthropic-plugin-directory
         description:
-          - The C(<plugin>@<marketplace>) identifier of the rust-analyzer plugin
-            that is kept mutually exclusive with Rust Glancer. Only its entry in
-            C(enabledPlugins) is changed.
+          - C(<plugin>@<marketplace>) identifiers of plugins that supply a Rust
+            language server and are always disabled in the user's C(enabledPlugins)
+            when Rust Glancer is chosen, even when the settings do not mention
+            them. The defaults are the official rust-analyzer plugin under both
+            names Claude Code gives its marketplace. Other enabled plugins that
+            serve C(.rs) are found from their declarations and disabled too.
+      rust_glancer_unrelated_plugins:
+        type: list
+        elements: str
+        default: []
+        description:
+          - Enabled plugins whose declarations the role cannot find are treated
+            as possible Rust servers and stop the run. List one here to assert it
+            does not serve Rust.
       rust_glancer_rust_toolchains:
         type: list
         elements: str

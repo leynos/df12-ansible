@@ -13,3 +13,6 @@
     dest: /root/.claude/settings.json
     mode: '0600'
     content: "{{ rust_glancer_fx_settings | default(rust_glancer_fx_default_settings) | to_nice_json }}\n"
+
+- name: Record the plugins as Claude Code would have installed them
+  ansible.builtin.include_tasks: plant_claude_state.yml

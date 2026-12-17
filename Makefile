@@ -1329,7 +1329,8 @@ test-admission-transitions: lint-uv ## Exercise admission restart-intent and ret
 # no credential is read and no inference quota is spent.
 test-rust-glancer-qualification: lint-uv ## Qualify the rust_glancer role with a real Claude Code process
 	RUST_GLANCER_QUALIFICATION_SUITE=1 \
-	  $(MOLECULE_BDD_PYTEST) -v -p no:cacheprovider tests/rust_glancer_qualification_suite.py
+	  $(MOLECULE_BDD_PYTEST) -v -p no:cacheprovider tests/rust_glancer_qualification_suite.py \
+	  tests/rust_glancer_displacement_suite.py
 
 test-molecule-profiling: ANSIBLE_GALAXY = $(ANSIBLE_GALAXY_PODMAN_RUN)
 test-molecule-profiling: molecule-dependencies ## Prove the scenario logs carry per-task timings

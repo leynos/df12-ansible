@@ -48,9 +48,25 @@ rust_glancer_claude_config_dir: "{{ rust_glancer_home }}/.claude"
 rust_glancer_marketplace_name: df12-local-lsp
 rust_glancer_plugin_name: rust-glancer-lsp
 
-# The plugin the role keeps mutually exclusive with Rust Glancer. Only its
-# entry in the user's settings is changed; its binary is never touched.
-rust_glancer_rust_analyzer_plugin: rust-analyzer-lsp@claude-plugins-official
+# Rust Glancer replaces rust-analyzer: when a new Claude Code session opens a
+# Rust file, exactly one language server must serve it, and it must be Glancer.
+# Claude Code starts the first enabled plugin that declares `.rs`, so every such
+# plugin is switched off in the user's settings. These identifiers are always
+# switched off, whether or not the settings mention them: the official
+# rust-analyzer plugin, as the official marketplace and as Claude Code's
+# built-in directory name it. Add any other `<plugin>@<marketplace>` that
+# supplies Rust. Enabled plugins not listed here are identified by their
+# declarations (see `rust_glancer_unrelated_plugins`). Only the plugins' entries
+# in the user's settings are changed; the rust-analyzer executable is never
+# touched.
+rust_glancer_rust_analyzer_plugins:
+  - rust-analyzer-lsp@claude-plugins-official
+  - rust-analyzer-lsp@anthropic-plugin-directory
+
+# Enabled plugins whose declarations the role cannot find (a marketplace that
+# has not been fetched yet, for example) stop the run, because one of them might
+# serve Rust. List here a plugin you know does not, to let the run proceed.
+rust_glancer_unrelated_plugins: []
 
 # Rustup toolchains that get the `rust-src` component. Name each one; the role
 # never installs a toolchain and never touches one it was not given.

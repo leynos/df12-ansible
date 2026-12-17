@@ -49,7 +49,10 @@ if not os.environ.get("ADMISSION_TRANSITION_SUITE"):
 # Claude Code process, so it needs the network, Claude Code and a toolchain. It
 # is selected only by `make test-rust-glancer-qualification`.
 if not os.environ.get("RUST_GLANCER_QUALIFICATION_SUITE"):
-    collect_ignore.append("rust_glancer_qualification_suite.py")
+    collect_ignore.extend([
+        "rust_glancer_qualification_suite.py",
+        "rust_glancer_displacement_suite.py",
+    ])
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 WORKSTATION_ROLES: Path = (

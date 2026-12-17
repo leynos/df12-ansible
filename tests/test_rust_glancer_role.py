@@ -178,10 +178,11 @@ def test_settings_change_last() -> None:
     """The settings are touched after the download, toolchains and executable."""
     assert _imports("glancer.yml") == [
         "platform.yml",
+        "settings_read.yml",
+        "displaced.yml",
         "rust_src.yml",
         "binary.yml",
         "marketplace.yml",
-        "settings_read.yml",
     ], "the settings must follow every step that can fail on the network or host"
     names = [str(task["name"]) for task in load_yaml_tasks(ROLE / "tasks/glancer.yml")]
     edits = [name for name in names if name.endswith("plugin") or "marketplace" in name]
@@ -198,9 +199,10 @@ def test_settings_are_edited_only_through_the_json_module() -> None:
         task for task in _all_tasks() if "df12.agent_configs.json_file" in task
     ]
 
-    assert len(settings_tasks) == 5, (
-        "the role makes exactly five structured settings edits: register, "
-        "enable, disable rust-analyzer, re-enable it, disable Rust Glancer"
+    assert len(settings_tasks) == 6, (
+        "the role makes exactly six structured settings edits: register, "
+        "enable, disable every other Rust server, re-enable what the user had, "
+        "remove what the user never had, disable Rust Glancer"
     )
     forbidden_modules = {
         "ansible.builtin.lineinfile",
@@ -246,23 +248,44 @@ def test_rust_src_acts_only_on_the_named_toolchains() -> None:
     )
 
 
-def test_rollback_changes_only_entries_that_exist() -> None:
-    """Rollback and the switch to Rust Glancer act on existing entries alone."""
+def test_rollback_restores_only_what_the_role_displaced() -> None:
+    """Rollback acts on recorded entries that still read disabled, and no others."""
     rollback = load_yaml_tasks(ROLE / "tasks/rollback.yml")
     glancer = load_yaml_tasks(ROLE / "tasks/glancer.yml")
+    displaced = load_yaml_tasks(ROLE / "tasks/displaced.yml")
 
+    work_out = task_module(
+        find_yaml_task(rollback, "Work out which entries to restore"),
+        "ansible.builtin.set_fact",
+    )
+    expression = str(work_out["rust_glancer_restore"])
+    assert "before in ['enabled', 'absent']" in expression, (
+        "a plugin the user had disabled themselves is not touched"
+    )
+    assert "== 'disabled'" in expression, (
+        "an entry the user changed since is not overwritten"
+    )
     assert (
-        find_yaml_task(rollback, "Re-enable the rust-analyzer plugin")["when"]
-        == "rust_glancer_rust_analyzer_state == 'disabled'"
-    ), "rust-analyzer is re-enabled only when the user has a disabled entry"
+        find_yaml_task(rollback, "Re-enable the plugins the user had enabled")["loop"]
+        == "{{ rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list }}"
+    ), "only plugins that were enabled before are enabled again"
     assert (
-        find_yaml_task(glancer, "Disable the rust-analyzer plugin")["when"]
-        == "rust_glancer_rust_analyzer_state == 'enabled'"
-    ), "rust-analyzer is disabled only when the user has an enabled entry"
+        find_yaml_task(rollback, "Remove the entries for plugins the user never had")[
+            "loop"
+        ]
+        == "{{ rust_glancer_restore | selectattr('before', 'eq', 'absent') | list }}"
+    ), "a plugin the user never had is removed, never enabled"
     assert (
         find_yaml_task(rollback, "Disable the Rust Glancer plugin")["when"]
         == "rust_glancer_glancer_state == 'enabled'"
     ), "Rust Glancer is disabled only when it is enabled"
+    assert (
+        find_yaml_task(glancer, "Disable every other plugin that serves Rust")["loop"]
+        == "{{ rust_glancer_displaced | selectattr('state', 'ne', 'disabled') | list }}"
+    ), "every plugin that could serve Rust is switched off unless it already is"
+    assert find_yaml_task(displaced, "Find the enabled plugins that serve Rust"), (
+        "enabled plugins are identified by their declarations"
+    )
 
 
 def test_role_files_name_no_host_user_or_private_resource() -> None:

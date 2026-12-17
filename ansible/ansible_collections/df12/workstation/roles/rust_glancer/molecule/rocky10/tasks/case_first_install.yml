@@ -29,11 +29,26 @@
       - "rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] == {'source': {'source': 'directory', 'path': rust_glancer_fx_marketplace_dir}}"
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@anthropic-plugin-directory'] is sameas false
       - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
-      - rust_glancer_fx_doc.settings.enabledPlugins | length == 3
+      - rust_glancer_fx_doc.settings.enabledPlugins | length == 4
       - rust_glancer_fx_doc.settings | dict2items | rejectattr('key', 'in', ['enabledPlugins', 'extraKnownMarketplaces']) | list | items2dict
         == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list | items2dict
       - rust_glancer_fx_stat.settings.mode == '0600'
+    quiet: true
+
+- name: Read what the role recorded about the rust-analyzer entries
+  ansible.builtin.slurp:
+    src: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record
+
+- name: Assert every rust-analyzer plugin is off and the record keeps what it was
+  ansible.builtin.assert:
+    that:
+      - >-
+        rust_glancer_fx_record.content | b64decode | from_json ==
+        {'rust-analyzer-lsp@claude-plugins-official': 'enabled',
+         'rust-analyzer-lsp@anthropic-plugin-directory': 'absent'}
     quiet: true
 
 - name: Read what the fake rustup was asked

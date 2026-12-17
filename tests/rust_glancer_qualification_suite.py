@@ -23,60 +23,26 @@ Run it with::
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 
 import pytest
-from rust_glancer_model_stub import ModelStub, StepResult, ToolStep
+from rust_glancer_model_stub import ToolStep
 from rust_glancer_qualification_support import (
     TRANSIENT_MARKERS,
-    ServerProcess,
     apply_role,
-    claude_environment,
     prepare_claude_home,
-    run_claude,
-    server_processes,
     tool_path,
     write_workspace,
 )
-
-# Cold indexing took a few seconds on the machine that qualified this role; the
-# bound leaves ample room and still ends the run if indexing never finishes.
-MAX_ATTEMPTS = 40
-PAUSE_SECONDS = 2.0
-# Both lookups use 1-based positions, as Claude Code's LSP tool does: `greet`
-# at its call in main.rs, and at its definition in lib.rs.
-DEFINITION: dict[str, object] = {
-    "operation": "goToDefinition",
-    "filePath": "src/main.rs",
-    "line": 4,
-    "character": 19,
-}
-REFERENCES: dict[str, object] = {
-    "operation": "findReferences",
-    "filePath": "src/lib.rs",
-    "line": 2,
-    "character": 8,
-}
-# Claude Code's rendering of the three references: the definition, the `use`
-# in main.rs and the call. The columns are 1-based.
-EXPECTED_REFERENCES = (
-    "Found 3 references across 2 files:\n\n"
-    "src/lib.rs:\n  Line 2:8\n\n"
-    "src/main.rs:\n  Line 1:28\n  Line 4:19"
+from rust_glancer_session_support import (
+    DEFINITION,
+    EXPECTED_REFERENCES,
+    REFERENCES,
+    Session,
+    lookup,
+    run_session,
 )
-PROMPT = "Use the LSP tool as scripted."
-
-
-@dataclasses.dataclass(slots=True)
-class Session:
-    """What one scripted Claude Code session produced."""
-
-    returncode: int
-    stderr: str
-    results: list[StepResult]
-    servers_at_result: list[list[ServerProcess]]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -104,47 +70,18 @@ def executable(home: Path) -> Path:
     return home / ".local/bin/rust-glancer"
 
 
-def _session(
-    home: Path, workspace: Path, executable: Path, steps: list[ToolStep]
-) -> Session:
-    """Run one fresh Claude Code process against a stub scripted with *steps*."""
-    snapshots: list[list[ServerProcess]] = []
-
-    def observe(_step: ToolStep, _text: str) -> None:
-        """Record the language servers alive when a result came back."""
-        snapshots.append(server_processes(executable))
-
-    with ModelStub(steps, after_result=observe) as stub:
-        completed = run_claude(workspace, claude_environment(home, stub.url), PROMPT)
-        results = list(stub.results)
-    return Session(completed.returncode, completed.stderr, results, snapshots)
-
-
-def _lookup(arguments: dict[str, object]) -> ToolStep:
-    """Build an LSP lookup step that waits out cold indexing, within a bound."""
-    return ToolStep(
-        "LSP",
-        arguments,
-        retry_while=TRANSIENT_MARKERS,
-        max_attempts=MAX_ATTEMPTS,
-        pause_seconds=PAUSE_SECONDS,
-    )
-
-
 @pytest.fixture(scope="module")
-def glancer_session(
-    home: Path, executable: Path, tmp_path_factory: pytest.TempPathFactory
-) -> Session:
+def glancer_session(home: Path, tmp_path_factory: pytest.TempPathFactory) -> Session:
     """Install through the role, then run the scripted lookups in a fresh process."""
     first = apply_role(home, "rust_glancer")
     assert first.returncode == 0, first.output
     workspace = write_workspace(tmp_path_factory.mktemp("workspace") / "fixture")
     steps = [
         ToolStep("ToolSearch", {"query": "select:LSP"}),
-        _lookup(DEFINITION),
-        _lookup(REFERENCES),
+        lookup(DEFINITION),
+        lookup(REFERENCES),
     ]
-    return _session(home, workspace, executable, steps)
+    return run_session(home, workspace, steps)
 
 
 def _answer(session: Session, operation: str) -> str:
@@ -223,15 +160,15 @@ def test_the_answers_came_from_the_installed_glancer_server(
 
 
 def test_choosing_rust_analyzer_removes_the_server_from_new_sessions(
-    home: Path, executable: Path, glancer_session: Session, tmp_path: Path
+    home: Path, glancer_session: Session, tmp_path: Path
 ) -> None:
     """After rollback, a fresh process is offered no LSP tool and starts no server."""
     assert glancer_session.returncode == 0, glancer_session.stderr
     rollback = apply_role(home, "rust_analyzer")
     settings = json.loads((home / ".claude/settings.json").read_text(encoding="utf-8"))
     workspace = write_workspace(tmp_path / "fixture")
-    session = _session(
-        home, workspace, executable, [ToolStep("ToolSearch", {"query": "select:LSP"})]
+    session = run_session(
+        home, workspace, [ToolStep("ToolSearch", {"query": "select:LSP"})]
     )
 
     assert rollback.returncode == 0, rollback.output

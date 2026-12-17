@@ -29,4 +29,40 @@ rust_glancer_fx_settings_without_rust_analyzer:
   enabledPlugins:
     example-plugin@example-marketplace: true
 
+# Claude Code's own record of what is installed, which the role reads to tell
+# whether an enabled plugin serves Rust. This plugin declares no language server.
+rust_glancer_fx_default_installed:
+  - id: example-plugin@example-marketplace
+    name: example-plugin
+    market: example-marketplace
+    manifest:
+      name: example-plugin
+      version: 1.0.0
+
+# Plugins from a marketplace the role has no special knowledge of: one declares
+# a Rust language server, one a Python one.
+rust_glancer_fx_third_party:
+  - id: rust-tools@third-party
+    name: rust-tools
+    market: third-party
+    manifest:
+      name: rust-tools
+      version: 1.0.0
+      lspServers:
+        rust-tools:
+          command: rust-tools-server
+          extensionToLanguage:
+            .rs: rust
+  - id: py-tools@third-party
+    name: py-tools
+    market: third-party
+    manifest:
+      name: py-tools
+      version: 1.0.0
+      lspServers:
+        py-tools:
+          command: py-tools-server
+          extensionToLanguage:
+            .py: python
+
 rust_glancer_fx_marketplace_dir: /root/.local/share/rust-glancer/claude-marketplace

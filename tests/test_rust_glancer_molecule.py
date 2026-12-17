@@ -46,8 +46,14 @@ REQUIRED_VERIFICATION = (
     "Assert the switch is reversible and the executable was not replaced",
     # entries the user never had
     "Assert the rollback left the settings alone",
-    "Assert Rust Glancer is on and no rust-analyzer entry appeared",
+    "Assert Rust Glancer is on and the rust-analyzer entries are explicitly off",
+    "Assert rollback removed the entries it wrote and enabled nothing",
     "Assert the rollback created nothing",
+    # Rust Glancer must be the only Rust language server
+    "Assert every rust-analyzer plugin is off and the record keeps what it was",
+    "Assert the unidentified plugin stopped the run before anything changed",
+    "Assert every plugin that serves Rust is off and the others are untouched",
+    "Assert rollback enabled what the user had enabled, and forgot the record",
     # a hand-made layout is adopted
     "Assert the layout was adopted, not rebuilt",
     "Assert the second run reports no change",
@@ -64,6 +70,7 @@ CASE_FILES = (
     "tasks/refusal.yml",
     "tasks/case_rollback.yml",
     "tasks/case_absent_entries.yml",
+    "tasks/case_displacement.yml",
     "tasks/case_pilot_layout.yml",
 )
 
@@ -123,6 +130,7 @@ def test_verify_runs_every_case_file() -> None:
             "case_refusals.yml",
             "case_rollback.yml",
             "case_absent_entries.yml",
+            "case_displacement.yml",
             "case_pilot_layout.yml",
         )
     } == included, "verify.yml must include exactly the case files"
