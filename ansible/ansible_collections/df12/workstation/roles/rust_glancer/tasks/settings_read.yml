@@ -1,6 +1,6 @@
 ---
 # The settings file belongs to the user and holds much besides plugins. The
-# role only reads it here, to decide which of its two plugin entries exist; the
+# role only reads it here, to decide what state each plugin entry is in; the
 # edits themselves go through the structured JSON module, which keeps every
 # other key.
 - name: Look for Claude Code's user settings

@@ -51,13 +51,13 @@ REQUIRED_VERIFICATION = (
     # entries the user never had
     "Assert the rollback left the settings alone",
     "Assert Rust Glancer is on and the rust-analyzer entries are explicitly off",
-    "Assert rollback removed the entries it wrote and enabled nothing",
     "Assert the rollback created nothing",
     # Rust Glancer must be the only Rust language server
     "Assert every rust-analyzer plugin is off and the record keeps what it was",
     "Assert the unidentified plugin stopped the run before anything changed",
     "Assert every plugin that serves Rust is off and the others are untouched",
     "Assert rollback enabled what the user had enabled, and forgot the record",
+    "Assert rollback removed the entries it wrote and enabled nothing",
     # a hand-made layout is adopted
     "Assert the layout was adopted, not rebuilt",
     "Assert the second run reports no change",

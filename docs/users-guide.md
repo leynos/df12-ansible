@@ -2195,7 +2195,10 @@ python3 -I rust_lsp_plugins.py --config-dir ~/.claude \
 
 Any plugin in the `serving_rust` list of its report, other than
 `rust-glancer-lsp@df12-local-lsp`, is a second Rust server. Remove the entry
-from the repository's file, or set it to `false` there.
+from the repository's file, or set it to `false` there. A plugin listed under
+`unidentified` could not be read in full (`problems` says why), so it may also
+serve Rust. A settings file that exists but is not valid JSON makes the command
+exit 1 with no report; a missing one is read as empty.
 
 Name the toolchains that should get the `rust-src` component in
 `rust_glancer_rust_toolchains`. The role checks that each is installed, adds
@@ -2215,13 +2218,15 @@ enabled, disabled or not at all. Rolling back sets the Rust Glancer plugin to
 again if the user had it enabled, removes its entry if the user never had it,
 and leaves it disabled if the user had disabled it. It forgets the record
 afterwards. An entry the user changed since is not overwritten, and a host that
-never ran the role is left alone. It leaves the executable and the marketplace
-files in place, so choosing Rust Glancer again is a settings change. The
-rust-analyzer binary and other editors are never touched. A host where the
-trial was set up by hand, with rust-analyzer already disabled by hand, is
-adopted as the user's own disabled entry, so rollback leaves it disabled;
-enable it yourself to return to rust-analyzer there, or choose `unmanaged` to
-stop managing a host.
+never ran the role is left alone. When the user had rust-analyzer disabled, or
+never had it, rollback leaves no Rust language server, and the run prints a
+message naming the plugin entries to enable and the settings file to edit. It
+leaves the executable and the marketplace files in place, so choosing Rust
+Glancer again is a settings change. The rust-analyzer binary and other editors
+are never touched. A host where the trial was set up by hand, with
+rust-analyzer already disabled by hand, is adopted as the user's own disabled
+entry, so rollback leaves it disabled; enabling that entry returns such a host
+to rust-analyzer, and `unmanaged` stops the role managing a host.
 
 An existing hand-made layout with the same paths and plugin names is adopted:
 the role keeps the installed executable when it already reports the pinned

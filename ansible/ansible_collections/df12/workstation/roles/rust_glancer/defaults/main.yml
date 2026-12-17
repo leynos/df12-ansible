@@ -5,9 +5,9 @@
 #
 #   unmanaged     leave the host as it is (the default)
 #   rust_glancer  install Rust Glancer and make it the provider
-#   rust_analyzer roll back: disable the Rust Glancer plugin and re-enable the
-#                 rust-analyzer plugin if the user's settings carry an entry
-#                 for it
+#   rust_analyzer roll back: disable the Rust Glancer plugin and restore each
+#                 plugin entry the role switched off to what the user had
+#                 before (enabled again, removed, or left disabled)
 rust_glancer_provider: unmanaged
 
 # Upstream release to install. The audited SHA-256 pins for the releases this

@@ -64,6 +64,7 @@
   ansible.builtin.assert:
     that:
       - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_play.stdout is search('No Rust language server is enabled')
       - >-
         rust_glancer_fx_doc.settings.enabledPlugins ==
         {'example-plugin@example-marketplace': true, 'rust-glancer-lsp@df12-local-lsp': false}

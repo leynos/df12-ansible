@@ -20,11 +20,27 @@ marketplace's ``.claude-plugin/marketplace.json``). It prints one JSON object:
     Enabled plugins whose declarations could not be found anywhere, so nothing
     can be said about whether they serve Rust.
 ``other``
-    Enabled plugins that were identified and do not serve Rust.
+    Enabled plugins whose declarations were all found and read, and do not
+    serve Rust.
+``problems``
+    For each unidentified plugin, why: which file could not be read, or what
+    is missing.
+
+A plugin is "other" only when the evidence is complete. A plugin may declare
+its language servers in its own manifest, in its marketplace entry, or both (the
+official rust-analyzer plugin declares them only in the entry), so a plugin
+whose entry cannot be seen is unidentified however its own manifest reads. The
+entry is seen in the marketplace's ``marketplace.json`` or in the
+``entryDeclarations`` that Claude Code records in ``installed_plugins.json``
+when it installs the plugin. A manifest that is present but cannot be read, and
+a language server file that is named but missing, also leave the plugin
+unidentified; a file that is simply absent is an empty declaration.
 
 A plugin named with ``--ignore`` is reported nowhere: the caller has decided it
-needs no identification. The command exits 0 whenever it could read its inputs,
-so the caller decides what an unidentified plugin means.
+needs no identification. A settings file that exists but cannot be read is an
+error, because a report built from it would look clean; an absent one is read as
+empty. Otherwise the command exits 0, and the caller decides what an
+unidentified plugin means.
 """
 
 from __future__ import annotations
@@ -45,25 +61,49 @@ MARKETPLACE_MANIFEST = Path(".claude-plugin/marketplace.json")
 BUILTIN_SUFFIX = "@builtin"
 
 
-def read_object(path: Path) -> dict[str, typ.Any]:
-    """Read a JSON object, treating a missing or malformed file as empty.
+class ManifestError(Exception):
+    """A file that should describe a plugin is present but cannot be used."""
+
+
+def read_object(path: Path, *, required: bool = False) -> dict[str, typ.Any]:
+    """Read a JSON object.
 
     Parameters
     ----------
     path : Path
         The file to read.
+    required : bool
+        Whether a missing file is an error rather than an empty object.
 
     Returns
     -------
     dict[str, Any]
-        The object, or an empty mapping when the file is absent, unreadable or
-        not a JSON object.
+        The object; empty when the file is absent and not required.
+
+    Raises
+    ------
+    ManifestError
+        If the file cannot be read, is not JSON, or is not a JSON object.
     """
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if required:
+            message = f"{path} does not exist"
+            raise ManifestError(message) from None
         return {}
-    return document if isinstance(document, dict) else {}
+    except OSError as error:
+        message = f"{path} cannot be read: {error.strerror or error}"
+        raise ManifestError(message) from error
+    try:
+        document = json.loads(text)
+    except ValueError as error:
+        message = f"{path} is not valid JSON"
+        raise ManifestError(message) from error
+    if not isinstance(document, dict):
+        message = f"{path} is not a JSON object"
+        raise ManifestError(message)
+    return document
 
 
 def is_enabled(value: object) -> bool:
@@ -90,19 +130,30 @@ def enabled_plugins(settings_files: cabc.Iterable[Path]) -> list[str]:
     Parameters
     ----------
     settings_files : Iterable[Path]
-        Settings files, lowest precedence first.
+        Settings files, lowest precedence first. An absent file enables
+        nothing.
 
     Returns
     -------
     list[str]
         Plugin identifiers that end up enabled, in first-seen order.
+
+    Raises
+    ------
+    ManifestError
+        If a settings file cannot be read or its ``enabledPlugins`` is not an
+        object.
     """
     state: dict[str, bool] = {}
     for path in settings_files:
         plugins = read_object(path).get("enabledPlugins")
-        if isinstance(plugins, dict):
-            for plugin_id, value in plugins.items():
-                state[plugin_id] = is_enabled(value)
+        if plugins is None:
+            continue
+        if not isinstance(plugins, dict):
+            message = f"{path} has an enabledPlugins that is not an object"
+            raise ManifestError(message)
+        for plugin_id, value in plugins.items():
+            state[plugin_id] = is_enabled(value)
     return [plugin_id for plugin_id, on in state.items() if on]
 
 
@@ -121,19 +172,24 @@ def declares_rust(servers: object, root: Path | None) -> bool:
     -------
     bool
         True when any server maps ``.rs`` to a language.
+
+    Raises
+    ------
+    ManifestError
+        If the declaration names a file that is missing or unreadable, or has
+        no directory to resolve a path against.
     """
     if isinstance(servers, list):
-        return any(declares_rust(item, root) for item in servers)
+        return any([declares_rust(item, root) for item in servers])
     if isinstance(servers, str):
         if root is None:
-            return False
-        return declares_rust(read_object(root / servers), root)
+            message = f"the language server file {servers!r} has no directory"
+            raise ManifestError(message)
+        return declares_rust(read_object(root / servers, required=True), root)
     if not isinstance(servers, dict):
         return False
     for server in servers.values():
-        mapping = (
-            server.get("extensionToLanguage") if isinstance(server, dict) else None
-        )
+        mapping = server.get("extensionToLanguage") if isinstance(server, dict) else None
         if isinstance(mapping, dict) and any(
             str(extension).lower() == RUST_EXTENSION for extension in mapping
         ):
@@ -141,8 +197,8 @@ def declares_rust(servers: object, root: Path | None) -> bool:
     return False
 
 
-def installed_roots(config_dir: Path, plugin_id: str) -> list[Path]:
-    """List the directories Claude Code has installed a plugin into.
+def installed_records(config_dir: Path, plugin_id: str) -> list[dict[str, typ.Any]]:
+    """List the records Claude Code keeps of one installed plugin.
 
     Parameters
     ----------
@@ -153,18 +209,13 @@ def installed_roots(config_dir: Path, plugin_id: str) -> list[Path]:
 
     Returns
     -------
-    list[Path]
-        The existing install directories, possibly none.
+    list[dict[str, Any]]
+        The plugin's entries in ``installed_plugins.json``, possibly none.
     """
     records = read_object(config_dir / "plugins/installed_plugins.json")
     plugins = records.get("plugins")
     entries = plugins.get(plugin_id) if isinstance(plugins, dict) else None
-    roots = []
-    for entry in entries if isinstance(entries, list) else []:
-        install_path = entry.get("installPath") if isinstance(entry, dict) else None
-        if isinstance(install_path, str) and Path(install_path).is_dir():
-            roots.append(Path(install_path))
-    return roots
+    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
 
 def marketplace_roots(
@@ -220,8 +271,8 @@ def plugin_dir_declares_rust(plugin_root: Path) -> bool:
     )
 
 
-def marketplace_entry_verdict(root: Path, name: str) -> bool | None:
-    """Decide whether a marketplace's entry for a plugin serves Rust.
+def marketplace_entry(root: Path, name: str) -> dict[str, typ.Any] | None:
+    """Find a plugin's entry in a marketplace.
 
     Parameters
     ----------
@@ -232,20 +283,37 @@ def marketplace_entry_verdict(root: Path, name: str) -> bool | None:
 
     Returns
     -------
-    bool | None
-        True when the entry or the plugin directory it names serves ``.rs``,
-        False when the entry exists and does not, None when there is no entry.
+    dict[str, Any] | None
+        The entry, or None when the marketplace has none for the plugin.
     """
     listing = read_object(root / MARKETPLACE_MANIFEST).get("plugins")
     for entry in listing if isinstance(listing, list) else []:
-        if not isinstance(entry, dict) or entry.get("name") != name:
-            continue
-        source = entry.get("source")
-        plugin_root = root / source if isinstance(source, str) else None
-        return declares_rust(entry.get("lspServers"), plugin_root) or (
-            plugin_root is not None and plugin_dir_declares_rust(plugin_root)
-        )
+        if isinstance(entry, dict) and entry.get("name") == name:
+            return entry
     return None
+
+
+def entry_declares_rust(root: Path, entry: dict[str, typ.Any]) -> bool:
+    """Say whether a marketplace entry, or the plugin it names, serves Rust.
+
+    Parameters
+    ----------
+    root : Path
+        The marketplace directory.
+    entry : dict[str, Any]
+        The plugin's entry in it.
+
+    Returns
+    -------
+    bool
+        True when the entry's own servers or the plugin directory's serve
+        ``.rs``.
+    """
+    source = entry.get("source")
+    plugin_root = root / source if isinstance(source, str) else None
+    return declares_rust(entry.get("lspServers"), plugin_root) or (
+        plugin_root is not None and plugin_dir_declares_rust(plugin_root)
+    )
 
 
 def inspect_plugin(
@@ -265,26 +333,40 @@ def inspect_plugin(
     Returns
     -------
     bool | None
-        True when it serves ``.rs``, False when its declarations were found
-        and do not, None when no declaration could be found at all.
+        True when a declaration serves ``.rs``. False when every declaration
+        was found and none does: the plugin's entry was seen, in the
+        marketplace or in Claude Code's record of the install. None when the
+        entry was not seen, however the plugin's own manifest reads.
+
+    Raises
+    ------
+    ManifestError
+        If a declaration is present but cannot be read.
     """
     name, _, marketplace = plugin_id.partition("@")
-    verdicts = [
-        plugin_dir_declares_rust(root)
-        for root in installed_roots(config_dir, plugin_id)
-    ]
+    entry_seen = False
+    serves = False
+    for record in installed_records(config_dir, plugin_id):
+        install = record.get("installPath")
+        if isinstance(install, str) and Path(install).is_dir():
+            serves = plugin_dir_declares_rust(Path(install)) or serves
+        declarations = record.get("entryDeclarations")
+        if isinstance(declarations, dict):
+            entry_seen = True
+            serves = declares_rust(declarations.get("lspServers"), None) or serves
     for root in marketplace_roots(config_dir, settings_files, marketplace):
-        verdict = marketplace_entry_verdict(root, name)
-        if verdict is not None:
-            verdicts.append(verdict)
-    if not verdicts:
-        return None
-    return any(verdicts)
+        entry = marketplace_entry(root, name)
+        if entry is not None:
+            entry_seen = True
+            serves = entry_declares_rust(root, entry) or serves
+    if serves:
+        return True
+    return False if entry_seen else None
 
 
 def classify(
     config_dir: Path, settings_files: list[Path], ignore: frozenset[str]
-) -> dict[str, list[str]]:
+) -> dict[str, typ.Any]:
     """Sort every enabled plugin into serving Rust, other or unidentified.
 
     Parameters
@@ -298,21 +380,33 @@ def classify(
 
     Returns
     -------
-    dict[str, list[str]]
-        The three lists, each sorted.
+    dict[str, Any]
+        The three sorted lists, and ``problems``, which says why each
+        unidentified plugin is.
+
+    Raises
+    ------
+    ManifestError
+        If a settings file cannot be read.
     """
     report: dict[str, list[str]] = {
         "serving_rust": [],
         "other": [],
         "unidentified": [],
     }
+    problems: dict[str, str] = {}
     for plugin_id in enabled_plugins(settings_files):
         if plugin_id in ignore or plugin_id.endswith(BUILTIN_SUFFIX):
             continue
-        verdict = inspect_plugin(config_dir, settings_files, plugin_id)
+        try:
+            verdict = inspect_plugin(config_dir, settings_files, plugin_id)
+        except ManifestError as error:
+            verdict, problems[plugin_id] = None, str(error)
+        if verdict is None and plugin_id not in problems:
+            problems[plugin_id] = "no declaration of its language servers was found"
         key = {True: "serving_rust", False: "other", None: "unidentified"}[verdict]
         report[key].append(plugin_id)
-    return {key: sorted(ids) for key, ids in report.items()}
+    return {**{key: sorted(ids) for key, ids in report.items()}, "problems": problems}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -326,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit status: 0 after printing a report.
+        0 after printing a report; 1 when a settings file cannot be read.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config-dir", required=True, type=Path)
@@ -340,7 +434,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ignore", action="append", default=[])
     arguments = parser.parse_args(argv)
     settings = arguments.settings or [arguments.config_dir / "settings.json"]
-    report = classify(arguments.config_dir, settings, frozenset(arguments.ignore))
+    try:
+        report = classify(arguments.config_dir, settings, frozenset(arguments.ignore))
+    except ManifestError as error:
+        sys.stderr.write(f"rust_lsp_plugins: {error}\n")
+        return 1
     sys.stdout.write(json.dumps(report, sort_keys=True) + "\n")
     return 0
 

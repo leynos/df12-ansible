@@ -33,8 +33,9 @@
       - rust_glancer_rust_plugins.unidentified | length == 0
     fail_msg: >-
       Rust Glancer must be the only Rust language server, but the role cannot
-      tell whether these enabled plugins serve Rust, because it found no
-      declaration of their language servers: {{ rust_glancer_rust_plugins.unidentified | join(', ') }}.
+      tell whether these enabled plugins serve Rust, because it could not see a
+      complete declaration of their language servers:
+      {% for plugin_id in rust_glancer_rust_plugins.unidentified %}{{ plugin_id }} ({{ rust_glancer_rust_plugins.problems[plugin_id] }}){{ ', ' if not loop.last else '' }}{% endfor %}.
       Install or fetch them so Claude Code has their files on disk; add the ones
       that do serve Rust to rust_glancer_rust_analyzer_plugins; or add the ones
       that do not to rust_glancer_unrelated_plugins.

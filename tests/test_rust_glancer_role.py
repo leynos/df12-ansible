@@ -326,6 +326,24 @@ def test_rollback_restores_only_what_the_role_displaced() -> None:
     )
 
 
+def test_rollback_says_when_it_leaves_no_rust_server() -> None:
+    """A rollback that restores no rust-analyzer entry names what to enable."""
+    rollback = load_yaml_tasks(ROLE / "tasks/rollback.yml")
+    task = find_yaml_task(rollback, "Say that no Rust language server is enabled")
+    message = str(task_module(task, "ansible.builtin.debug")["msg"])
+    assert "enabledPlugins" in message, "the message names the setting to change"
+    assert "rust_glancer_rust_analyzer_plugins" in message, (
+        "the message names the entries that could be enabled"
+    )
+    conditions = " ".join(typ.cast("list[str]", task["when"]))
+    assert "before', 'eq', 'enabled'" in conditions, (
+        "it stays silent when rust-analyzer was enabled again"
+    )
+    assert "rust_glancer_glancer_state == 'enabled'" in conditions, (
+        "it stays silent on a host that never switched to Rust Glancer"
+    )
+
+
 def test_role_files_name_no_host_user_or_private_resource() -> None:
     """The role is public: no home path, host, user or deployment detail."""
     # The private names are assembled from fragments so that this test file does

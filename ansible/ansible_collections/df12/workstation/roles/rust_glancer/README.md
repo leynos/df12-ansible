@@ -60,11 +60,16 @@ off every plugin that could serve Rust, in three ways:
   through `plugins/installed_plugins.json`) and the marketplace entry the
   plugin came from (`marketplace.json`, whether a marketplace Claude Code
   cloned or a directory named in the settings).
-- An enabled plugin whose declaration the role cannot find at all, because the
-  marketplace has not been fetched or the plugin not installed, might serve
+- An enabled plugin whose declarations the role cannot see in full might serve
   Rust, so the run stops before it changes anything and names it. Install or
   fetch it; or add it to `rust_glancer_rust_analyzer_plugins` if it serves
   Rust; or add it to `rust_glancer_unrelated_plugins` if it is known not to.
+  The role cannot see a plugin in full when its marketplace entry is missing (a
+  plugin may declare its servers only there, as the official rust-analyzer
+  plugin does, so an installed copy that declares none proves nothing), when a
+  manifest or language server file is present but cannot be read, or when a
+  named language server file is missing. Claude Code's record of an install
+  (`entryDeclarations` in `installed_plugins.json`) counts as the entry.
 
 The role records what each entry was before it first switched it off in
 `<data dir>/displaced-plugins.json`, so rollback can restore exactly that.
@@ -92,7 +97,12 @@ python3 -I files/rust_lsp_plugins.py --config-dir ~/.claude \
 The `serving_rust` list in the report is the enabled plugins that serve Rust,
 and a Rust plugin that is listed there after the role has run is one the
 repository switched back on. Run it from the role's directory, or give the
-script's full path. A missing settings file is read as empty.
+script's full path. A missing settings file is read as empty. A settings file
+that exists but is not valid JSON, or whose `enabledPlugins` is not an object,
+makes the command exit 1 with a message naming the file and print no report, so
+a clean report is never the result of settings that could not be read. A plugin
+whose manifest cannot be read, or whose marketplace entry cannot be seen, is
+listed under `unidentified`, with the reason in `problems`.
 
 The role never runs `claude`, never restarts a daemon or a Claude Code session,
 never installs a Rust toolchain, and never writes Claude Code's own state files
@@ -123,14 +133,20 @@ never ran the role has no record, and rollback changes nothing about
 rust-analyzer there: it does not enable a plugin the user never had. Rollback
 leaves the executable, the marketplace files and the marketplace registration
 in place, so choosing Rust Glancer again is a settings change, not a download.
-Neither provider touches the rust-analyzer binary or any other editor. Choose
-`unmanaged` to stop managing the host instead.
+
+Rollback restores the user's own choices, so a user who had rust-analyzer
+disabled, or never had it, is left with no Rust language server. The role then
+prints a message that names the entries to enable
+(`rust_glancer_rust_analyzer_plugins`) and the settings file to edit. It stays
+silent when a rust-analyzer entry was enabled again. Neither provider touches
+the rust-analyzer binary or any other editor. Choose `unmanaged` to stop
+managing the host instead.
 
 A host where the Rust Glancer trial was set up by hand, with the rust-analyzer
 plugin already disabled by hand, is adopted without a change to its settings;
 the role records that plugin as the user's own disabled entry, so rollback
-leaves it disabled. Enable it yourself, or remove its `false`, to return to
-rust-analyzer on such a host.
+leaves it disabled. Enabling that entry, or removing its `false`, returns such
+a host to rust-analyzer.
 
 ## Variables
 

@@ -27,7 +27,7 @@
     content: >-
       {%- set records = {} -%}
       {%- for item in rust_glancer_fx_installed | default(rust_glancer_fx_default_installed) -%}
-      {%- set _ = records.update({item.id: [{'scope': 'user', 'version': '1.0.0',
+      {%- set _ = records.update({item.id: [{'scope': 'user', 'version': '1.0.0', 'entryDeclarations': {'strict': true},
           'installPath': '/root/.claude/plugins/cache/' ~ item.market ~ '/' ~ item.name ~ '/1.0.0'}]}) -%}
       {%- endfor -%}
       {{ {'version': 2, 'plugins': records} | to_nice_json }}

@@ -131,6 +131,7 @@
     that:
       - rust_glancer_fx_play.rc == 0
       - rust_glancer_fx_doc.settings.enabledPlugins == rust_glancer_fx_rollback_after
+      - rust_glancer_fx_play.stdout is not search('No Rust language server is enabled')
       - not rust_glancer_fx_record_stat.stat.exists
     fail_msg: "{{ rust_glancer_fx_play.stdout }}"
     quiet: true

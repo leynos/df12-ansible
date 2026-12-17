@@ -3975,13 +3975,21 @@ each enabled plugin it reads the language server declaration from the plugin's
 installed copy (found through `plugins/installed_plugins.json`) and from its
 marketplace entry (found through `known_marketplaces.json`, a directory
 marketplace in the settings, or the default marketplace directory), and reports
-plugins that map `.rs` as `serving_rust`, plugins whose declarations were read
-and do not as `other`, and plugins it could find nothing for as `unidentified`.
-The three layouts it reads are the ones seen in the real marketplaces: servers
-inline in the marketplace entry (`claude-plugins-official`, `strict: false`),
-inline in the installed `plugin.json` (Claude Code's built-in
-`anthropic-plugin-directory`), and in a `.lsp.json` file.
-`tests/test_rust_lsp_plugins.py` builds each.
+plugins that map `.rs` as `serving_rust`, plugins whose declarations were all
+found, read and do not as `other`, and every other plugin as `unidentified`,
+with the reason in `problems`. "All found" means the plugin's marketplace entry
+was seen, in the marketplace or as the `entryDeclarations` Claude Code records
+in `installed_plugins.json`, because the official plugin declares its server
+only in the entry: an installed copy that declares nothing, with no entry on
+disk, is unidentified. A manifest that is present but unreadable, and a named
+language server file that is missing, are unidentified too; an absent optional
+file is an empty declaration. The command exits 1 on a settings file that
+exists but cannot be read, so the audit never reports clean for settings it
+could not read. The three layouts it reads are the ones seen in the real
+marketplaces: servers inline in the marketplace entry
+(`claude-plugins-official`, `strict: false`), inline in the installed
+`plugin.json` (Claude Code's built-in `anthropic-plugin-directory`), and in a
+`.lsp.json` file. `tests/test_rust_lsp_plugins.py` builds each.
 
 | Step            | Effect on `enabledPlugins`                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -3998,6 +4006,11 @@ the first recorded state rather than overwriting it. Without the record the
 role could not tell a plugin the user never had (which must not be enabled)
 from one the user disabled themselves, now that absent known identifiers are
 written `false` explicitly.
+
+Rollback prints a message naming the entries to enable when it restores no
+rust-analyzer entry (the user had it disabled, or never had it), since the
+faithful outcome is then no Rust server. The scenario asserts it in the
+absent-entries case and its absence in the displacement case.
 
 An enabled plugin the helper cannot identify stops the run before any change:
 it might be a Rust server, and guessing either way would be wrong. The consumer

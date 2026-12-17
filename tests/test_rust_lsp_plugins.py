@@ -68,9 +68,10 @@ def test_installed_plugin_declaring_rust_inline_is_found(
 
     report = helper.classify(tmp_path, [settings], frozenset())
 
-    assert report == {"serving_rust": ["rust@dir"], "other": [], "unidentified": []}, (
+    assert report["serving_rust"] == ["rust@dir"], (
         "a plugin declaring Rust in its installed plugin.json must be found"
     )
+    assert report["unidentified"] == [], "nothing about it is unknown"
 
 
 def test_marketplace_entry_declaring_rust_inline_is_found(
@@ -190,9 +191,12 @@ def test_disabled_ignored_and_builtin_plugins_are_not_reported(
 
     report = helper.classify(tmp_path, [settings], frozenset({"skip@x"}))
 
-    assert report == {"serving_rust": [], "other": [], "unidentified": []}, (
-        "disabled, ignored and built-in plugins must not be reported"
-    )
+    assert report == {
+        "serving_rust": [],
+        "other": [],
+        "unidentified": [],
+        "problems": {},
+    }, "disabled, ignored and built-in plugins must not be reported"
 
 
 def test_a_later_settings_file_overrides_an_earlier_one(
@@ -213,21 +217,6 @@ def test_a_later_settings_file_overrides_an_earlier_one(
     ], "a project settings file must override the user's"
 
 
-@pytest.mark.parametrize("content", ["", "not json", "[1, 2]", '{"enabledPlugins": 3}'])
-def test_unreadable_settings_enable_nothing(
-    helper: types.ModuleType, tmp_path: Path, content: str
-) -> None:
-    """A malformed settings file yields an empty report, never a crash."""
-    path = tmp_path / "settings.json"
-    path.write_text(content, encoding="utf-8")
-
-    assert helper.classify(tmp_path, [path], frozenset()) == {
-        "serving_rust": [],
-        "other": [],
-        "unidentified": [],
-    }, "malformed settings must enable nothing"
-
-
 def test_the_command_prints_one_json_report(
     helper: types.ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -239,6 +228,9 @@ def test_the_command_prints_one_json_report(
     assert status == 0, "the command must exit 0 after printing a report"
     assert json.loads(capsys.readouterr().out) == {
         "other": [],
+        "problems": {
+            "mystery@nowhere": "no declaration of its language servers was found"
+        },
         "serving_rust": [],
         "unidentified": ["mystery@nowhere"],
     }, "the command must print the report as JSON"

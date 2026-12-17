@@ -61,6 +61,23 @@
     value: false
   when: rust_glancer_glancer_state == 'enabled'
 
+# Rollback restores the user's own choices, so a user who had rust-analyzer
+# disabled, or never had it, ends with no Rust language server. That is the
+# faithful outcome, but it is easy to miss, so say what to enable.
+- name: Say that no Rust language server is enabled
+  ansible.builtin.debug:
+    msg: >-
+      No Rust language server is enabled for new Claude Code sessions: the
+      user's settings did not have a rust-analyzer plugin enabled before the role
+      first ran, so none was enabled again. To use rust-analyzer, set
+      enabledPlugins.<plugin> to true in {{ rust_glancer_settings_path }} for
+      one of {{ rust_glancer_rust_analyzer_plugins | join(', ') }}, or install it
+      with `claude plugin install <plugin>`.
+  changed_when: false
+  when:
+    - rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list | length == 0
+    - rust_glancer_glancer_state == 'enabled' or rust_glancer_restore | length > 0
+
 # The record described a past switch-on. Once it has been applied, the next
 # switch-on takes a fresh look at what the user has.
 - name: Forget the record
