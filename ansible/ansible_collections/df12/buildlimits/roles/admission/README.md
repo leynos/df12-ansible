@@ -301,14 +301,19 @@ While `admission_priority` is `off`, the role renders neither key, so the
 configuration is byte-identical to the one an earlier release wrote and a pin
 that predates the keys keeps reading it. The bound is written only when the
 switch is on. The role refuses any other switch value and a bound outside 1 to
-1000 before it writes the file.
+1000 before it writes the file, and it checks the bound while the switch is
+`off` too. A bound given as text may have at most 19 digits, leading zeros
+included.
 
 Roll out in this order, because a package that predates the keys cannot read
 them:
 
-1. Merge the package change in leynos/buildlimits.
-2. Bump `admission_package_rev` and run the role with the switch still `off`.
-3. Set `admission_priority: gating` on one host at a quiet point, then run the
+1. Run the role with the switch still `off`. The default
+   `admission_package_rev` includes leynos/buildlimits#121; a site that
+   overrides it must first move to a commit that does. On a host whose release
+   predates leynos/buildlimits#14, pause builds first, because this supervisor
+   restart terminates running compiles.
+2. Set `admission_priority: gating` on one host at a quiet point, then run the
    role again and confirm the supervisor restarts and reports ready.
 
 ## Pinning and bumping the package

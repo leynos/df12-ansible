@@ -34,6 +34,8 @@ PRIORITY_BLOCK = (
     "priority_max_bypass = 4",
 )
 PRIORITY_KEYS = ("admission_priority", "priority_max_bypass")
+# The guard counts leading zeros towards this limit, as its task file explains.
+MAX_BOUND_DIGITS = 19
 # Values the template reads that are not under test; the defaults file derives
 # some of them from host facts, so the render fixes them instead.
 BASE_CONTEXT: dict[str, object] = {
@@ -112,15 +114,16 @@ def test_priority_gating_changes_only_the_priority_block() -> None:
     """Enabling priority adds the documented block and changes nothing else.
 
     The permitted lines are listed in ``PRIORITY_BLOCK``, not derived from the
-    render, so an unrelated line added to the block, such as a second
-    ``cache_outcomes_max_bytes`` assignment, fails this test.
+    render, and each is removed once. An unrelated line added to the block, such
+    as a second ``cache_outcomes_max_bytes`` assignment, therefore fails this
+    test, and so does a repeated priority line.
     """
     off = _render().splitlines()
-    on = _render(admission_priority="gating").splitlines()
-    assert all(line in on for line in PRIORITY_BLOCK), "the block must be written"
-    assert [line for line in on if line not in PRIORITY_BLOCK] == off, (
-        "only the listed priority lines may differ"
-    )
+    remainder = _render(admission_priority="gating").splitlines()
+    for line in PRIORITY_BLOCK:
+        assert line in remainder, f"the block must contain {line!r}"
+        remainder.remove(line)
+    assert remainder == off, "only one copy of each listed priority line may differ"
 
 
 @pytest.fixture
@@ -147,8 +150,15 @@ def priority_harness(tmp_path: Path) -> RoleHarness:
         ("gating", 1),
         ("gating", 1000),
         ("gating", "8"),
+        ("gating", "4".zfill(MAX_BOUND_DIGITS)),
     ],
-    ids=("off", "lower-bound", "upper-bound", "numeric-string"),
+    ids=(
+        "off",
+        "lower-bound",
+        "upper-bound",
+        "numeric-string",
+        "longest-zero-padded-text",
+    ),
 )
 def test_priority_validation_accepts_supported_values(
     tmp_path: Path, priority_harness: RoleHarness, priority: str, max_bypass: object
@@ -188,6 +198,9 @@ def test_priority_validation_accepts_supported_values(
         ("gating", "4.5"),
         ("gating", True),
         ("gating", "9" * 5000),
+        ("gating", "4".zfill(MAX_BOUND_DIGITS + 1)),
+        ("off", 0),
+        ("off", 1001),
     ],
     ids=(
         "unknown-policy",
@@ -198,12 +211,18 @@ def test_priority_validation_accepts_supported_values(
         "fractional-bound",
         "boolean-bound",
         "overlong-digits",
+        "zero-padded-past-the-digit-limit",
+        "zero-bound-while-off",
+        "bound-above-ceiling-while-off",
     ),
 )
 def test_priority_validation_rejects_unsupported_values(
     tmp_path: Path, priority_harness: RoleHarness, priority: str, max_bypass: object
 ) -> None:
-    """Refuse a value the package would reject, before any file is written.
+    """Refuse an unsupported value before any file is written.
+
+    The bound is checked while the policy is ``off`` as well, so a bad value is
+    reported when it is set and not when the policy is later switched on.
 
     Parameters
     ----------
@@ -233,7 +252,12 @@ def test_priority_validation_rejects_unsupported_values(
 def _bypass_is_supported(max_bypass: str) -> bool:
     """Return whether the guard should accept this decimal text as a bound."""
     text = max_bypass.strip()
-    return text.isascii() and text.isdigit() and 1 <= int(text) <= 1000
+    return (
+        text.isascii()
+        and text.isdigit()
+        and len(text) <= MAX_BOUND_DIGITS
+        and 1 <= int(text) <= 1000
+    )
 
 
 @settings(
@@ -271,7 +295,7 @@ def test_every_generated_integer_bound_follows_the_documented_range(
 )
 @given(
     max_bypass=st.tuples(
-        st.sampled_from(["", " ", "0", "00"]),
+        st.sampled_from(["", " ", "0", "0" * 15, "0" * 18, "0" * 19]),
         st.integers(min_value=0, max_value=1200),
         st.sampled_from(["", " ", "\t"]),
     ).map(lambda parts: f"{parts[0]}{parts[1]}{parts[2]}")

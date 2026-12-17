@@ -3991,16 +3991,20 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`91ee6c99d0769aef1dd38c237bd007c1e9c2f676` from upstream `main`. It still
+`814a6c0b3d0dc3b3630537078680a2f854cf7a96` from upstream `main`. It still
 exposes the retention keys and `build-limits-outcome-archive`, and it also
 classifies Cargo's target-information probe as a toolchain query when it
 carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
 `-C linker`, `-Z threads`, `--cfg`, `--verbose` and `--diagnostic-width`). Such
 probes no longer queue behind compiles; any other argument still needs
-admission. Its only runtime dependency is `opentelemetry-sdk`, which uv
-resolves when the role installs the tool. The `filelock` 4.3.3 advisory bump in
-the package's lockfile reaches only its development tooling, through
-`pip-audit`.
+admission. It also carries priority admission (leynos/buildlimits#121), which
+stays off unless a host opts in, and raises each admitted compile's
+`oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
+the kernel prefers a compile to the supervisor and the cache server. The role
+leaves that score at the package's default. Its only runtime dependency is
+`opentelemetry-sdk`, which uv resolves when the role installs the tool. The
+`filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
+development tooling, through `pip-audit`.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
@@ -4055,10 +4059,10 @@ The admission role also renders `admission_priority` (`off` or `gating`) and
 is byte-identical to the one an earlier release wrote, so a package pin that
 predates the keys still starts. Gating needs a pin that includes
 leynos/buildlimits#121; an older supervisor stops at start-up with status 2 on
-the unknown keys. Enable it in stages: merge the package change, bump
-`admission_package_rev` with the switch `off`, then set `gating` on one host at
-a quiet point. A pin bump that turns gating on must first confirm that the
-pinned commit includes that change. The
+the unknown keys. The role's default pin includes it; a site that overrides
+`admission_package_rev` must confirm that its commit does too. Enable it in
+stages: provision the new pin with the switch `off`, then set `gating` on one
+host at a quiet point. The
 [0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
 carries the operator steps.
 
@@ -4069,7 +4073,10 @@ four lines the block adds, so an unrelated added assignment fails. Its guard
 tests run the parsed production task in a disposable role: named boundary cases
 cover the accepted and refused values, and two Hypothesis tests check that the
 bound is accepted exactly from 1 to 1000, as an integer and as decimal text
-with padding or leading zeros.
+with surrounding whitespace or leading zeros. Decimal text is limited to 19
+digits, leading zeros included: the production task explains why the limit
+exists, and named cases pin both sides of it. The bound is checked while the
+policy is `off` too, so a bad value is reported when it is set.
 
 ### Host systemd verifier safety
 
