@@ -1,0 +1,20 @@
+# Managed by the dev-env-rocky system role; change the role variables instead.
+[Unit]
+Description=Return journald to persistent storage after a low-space spell
+Documentation=man:journald.conf(5) man:journalctl(1)
+# The boot-time flush is the right one while it is pending; the script also
+# checks that it has finished.
+After=systemd-journal-flush.service
+
+[Service]
+Type=oneshot
+ExecStart={{ system_journald_flush_script_path }} --max-runtime-size {{ system_journald_flush_max_runtime_size }} --oversize {{ system_journald_flush_oversize }} --backoff-seconds {{ system_journald_flush_backoff_seconds }}
+# Holds the script's back-off and waiting stamps.
+StateDirectory=df12-journald-flush-recovery
+# Lets a person find every line with `journalctl -t journald-flush-recovery`.
+SyslogIdentifier=journald-flush-recovery
+# The script allows a flush 30 minutes before it gives up.
+TimeoutStartSec=35min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

@@ -16,3 +16,11 @@ system_journald_retry_marker: >-
 # interrupted after the write is retried even when the content now matches.
 system_journald_restart_stamp: >-
   {{ system_journald_dropin_directory }}/.60-dev-env-retention.last-restart
+
+# Internal locations of the journald flush recovery units. Tests override them
+# through extra vars to exercise the tasks in a temporary tree.
+system_journald_flush_script_path: /usr/local/libexec/df12-journald-flush-recovery
+system_journald_flush_unit_directory: /etc/systemd/system
+system_journald_flush_unit_name: df12-journald-flush-recovery
+system_journald_flush_owner: root
+system_journald_flush_group: root

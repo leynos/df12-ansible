@@ -127,3 +127,54 @@ argument_specs:
           - When false, provisioning writes only the drop-in; the running
             kernel keeps its value until systemd-sysctl loads the drop-in at
             the next boot.
+      system_journald_flush_recovery:
+        type: bool
+        default: true
+        description:
+          - Install a root-owned systemd service and timer that return
+            journald to persistent storage after a low-space spell.
+          - journald logs to memory only when it cannot create a new system
+            journal file, and never goes back to disk by itself. The timer
+            runs C(journalctl --flush) when persistent storage is configured,
+            journald is writing only to C(/run), and the file system has room
+            for C(SystemKeepFree), the runtime journal and one journal file.
+            It does nothing, silently, on any other host, including one with
+            volatile storage.
+          - Every action is logged under the identifier
+            C(journald-flush-recovery); a failure is an error-level line
+            that starts C(FAILED).
+          - When false, the role stops and removes the timer, service and
+            script if they exist.
+      system_journald_flush_interval:
+        type: str
+        default: 5min
+        description:
+          - The time between checks, and the delay after boot before the first.
+          - A systemd time span of one to four digits and one of C(s),
+            C(min), C(h) or C(d).
+      system_journald_flush_max_runtime_size:
+        type: str
+        default: 512M
+        description:
+          - The largest runtime journal flushed in one go, from 64M. Uses the
+            journald size grammar with a required K, M, G or T suffix.
+          - journald copies the runtime journal in one pass of its event loop
+            and pings its watchdog only between passes. A longer flush gets
+            journald killed and restarted. The copy time grows with the entry
+            count, which C(RuntimeMaxUse) bounds.
+      system_journald_flush_oversize:
+        type: str
+        default: refuse
+        choices: [refuse, shed]
+        description:
+          - What to do when the runtime journal is larger than
+            C(system_journald_flush_max_runtime_size).
+          - C(refuse) logs an error and leaves it. C(shed) deletes the oldest
+            archived runtime journal files down to the limit, logs how much it
+            discarded, and flushes the rest. The active file is never deleted.
+      system_journald_flush_backoff_seconds:
+        type: int
+        default: 3600
+        description:
+          - Seconds to wait after a failed attempt before trying again, from
+            60 to 86400. A flush that kills journald leaves a core dump.

@@ -118,3 +118,8 @@
     setype: _default
     selevel: _default
   when: "'sssd-common' in ansible_facts.packages"
+
+# Last, because it is only a safety net for the journald limits above and needs
+# nothing else from this role.
+- name: Install the journald flush recovery timer
+  ansible.builtin.include_tasks: journald_flush_recovery.yml
