@@ -33,6 +33,8 @@ scenario:
 
 provisioner:
   name: ansible
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
   config_options:
     defaults:
       interpreter_python: /usr/bin/python3

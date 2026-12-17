@@ -3589,7 +3589,12 @@ the role uses them:
   `preserved`.
 - `df12.agent_configs.path_stat_info` observes a vector of paths with
   `ansible.builtin.stat` field names, for scenario verifiers. It reports what
-  is on disk; the expectation stays in the verifying play.
+  is on disk; the expectation stays in the verifying play. `detail` adds the
+  owner, inode and nanosecond times, and `checksum` adds a SHA-1 for regular
+  files; neither reports `atime`. The ShellCheck, Dafny and infrastructure
+  dry-run checks call it once per phase and compare the whole observation
+  vector from before and after the role, where they used a stat loop plus an
+  assertion loop.
 - `df12.packaging.cargo_binstall` accepts `names` or `crates` (entries with
   `version`, `git`, `tag`, `locked` and `force`) instead of `name`, and
   `df12.packaging.bun_global` accepts `packages` (entries with `spec`,

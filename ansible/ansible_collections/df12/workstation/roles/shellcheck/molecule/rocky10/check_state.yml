@@ -1,9 +1,11 @@
 ---
 - name: Inspect the managed ShellCheck paths during the dry run
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    get_mime: false
-  loop: "{{ shellcheck_check_paths }}"
+  # One module run observes every path (2026-12-07, DF12-124). `detail` and
+  # `checksum` keep the fields that prove a path was not touched.
+  df12.agent_configs.path_stat_info:
+    paths: "{{ shellcheck_check_paths }}"
+    detail: true
+    checksum: true
   register: shellcheck_check_current
 
 - name: Retain ShellCheck state from before the role
@@ -14,15 +16,13 @@
 - name: Require the dry run to leave every managed ShellCheck path unchanged
   ansible.builtin.assert:
     that:
-      # Reading a binary or computing its checksum may update atime.
-      - >-
-        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-    fail_msg: "ShellCheck check mode changed {{ shellcheck_check_paths[item] }}"
-  loop: "{{ range(shellcheck_check_paths | length) | list }}"
-  vars:
-    before_stat: "{{ shellcheck_check_before.results[item].stat }}"
-    after_stat: "{{ shellcheck_check_current.results[item].stat }}"
+      # Reading a binary or computing its checksum may update atime, which the
+      # observations never carry.
+      - shellcheck_check_before.observations == shellcheck_check_current.observations
+    fail_msg: >-
+      ShellCheck check mode changed a managed path: before
+      {{ shellcheck_check_before.observations }}, after
+      {{ shellcheck_check_current.observations }}
   when: shellcheck_check_phase == 'after'
 
 - name: Require ShellCheck to report the pending installation accurately
@@ -30,8 +30,8 @@
     that:
       - >-
         shellcheck_pending_install.changed
-        == (not (shellcheck_check_before.results
-        | selectattr('item', 'equalto', shellcheck_install_root ~ '/' ~ shellcheck_version ~ '/shellcheck')
-        | first).stat.exists)
+        == (not (shellcheck_check_before.observations
+        | selectattr('path', 'equalto', (shellcheck_install_root | regex_replace('/+$', '')) ~ '/' ~ shellcheck_version ~ '/shellcheck')
+        | first).exists)
     fail_msg: The ShellCheck dry run must report installation only while the pinned binary is missing
   when: shellcheck_check_phase == 'after'

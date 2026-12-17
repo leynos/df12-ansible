@@ -1,9 +1,11 @@
 ---
 - name: Inspect infrastructure files during the dry run
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    get_mime: false
-  loop: "{{ infra_tools_check_paths }}"
+  # One module run observes every path (2026-12-07, DF12-124). `detail` and
+  # `checksum` keep the fields that prove a path was not touched.
+  df12.agent_configs.path_stat_info:
+    paths: "{{ infra_tools_check_paths }}"
+    detail: true
+    checksum: true
   register: infra_tools_check_current
 
 - name: Read the fixture-owned installed-version state
@@ -55,7 +57,7 @@
   ansible.builtin.assert:
     that:
       - >-
-        infra_tools_check_current.results[item + 2].stat.exists
+        infra_tools_check_current.observations[item + 2].exists
         == (infra_tools_fixture_state != 'absent')
       - not (fixture_probe.skipped | default(false))
       - fixture_probe.rc is defined
@@ -89,14 +91,13 @@
 - name: Require the dry run to leave every infrastructure path unchanged
   ansible.builtin.assert:
     that:
-      - >-
-        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-    fail_msg: "Infrastructure check mode changed {{ infra_tools_check_paths[item] }}"
-  loop: "{{ range(infra_tools_check_paths | length) | list }}"
-  vars:
-    before_stat: "{{ infra_tools_check_before.results[item].stat }}"
-    after_stat: "{{ infra_tools_check_current.results[item].stat }}"
+      # Reading a binary or computing its checksum may update atime, which the
+      # observations never carry.
+      - infra_tools_check_before.observations == infra_tools_check_current.observations
+    fail_msg: >-
+      Infrastructure check mode changed a managed path: before
+      {{ infra_tools_check_before.observations }}, after
+      {{ infra_tools_check_current.observations }}
   when: infra_tools_check_phase == 'after'
 
 - name: Require accurate infrastructure plans without staging directories
