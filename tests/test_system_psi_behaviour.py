@@ -314,13 +314,18 @@ def test_a_host_without_grubby_skips_the_whole_step(
     assert not host.marker.exists(), "no reboot may be announced for a skipped step"
 
 
-def test_a_shell_that_reports_a_missing_command_as_127_skips_the_step(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("code", "is_skipped"),
+    [(1, True), (127, True), (2, False)],
+    ids=("bash-missing", "dash-missing", "other-failure"),
+)
+def test_only_a_missing_command_status_skips_the_grubby_lookup(
+    tmp_path: Path, code: int, *, is_skipped: bool
 ) -> None:
-    """Bash reports a missing command as 1 and dash as 127; both mean absent."""
+    """Bash reports a missing command as 1 and dash as 127; any other fails."""
     host = _make_host(tmp_path)
-    shell = tmp_path / "bin/dash-like"
-    shell.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    shell = tmp_path / "bin/fake-shell"
+    shell.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
     shell.chmod(0o755)
     tasks = next(tmp_path.glob("ansible_collections/**/tasks/psi.yml"))
     source = tasks.read_text(encoding="utf-8")
@@ -329,5 +334,7 @@ def test_a_shell_that_reports_a_missing_command_as_127_skips_the_step(
 
     result = host.harness.converge(host.with_enabled(is_enabled=True))
 
-    assert result.is_successful(), result
+    assert result.is_successful() is is_skipped, (
+        f"exit {code} must {'skip the step' if is_skipped else 'fail the run'}"
+    )
     assert host.updates == [], "grubby must not be called"
