@@ -16,8 +16,10 @@ consistent, and never reboot the host.
 Update the boot entries with `grubby --update-kernel=ALL`, adding `psi=1` or
 removing only `psi=1`, and edit `/etc/kernel/cmdline` and the
 `GRUB_CMDLINE_LINUX` assignment only when they already exist. The role skips
-the whole step with a warning on a host that has no `grubby`, instead of
-failing the run.
+the whole step on a host that has no `grubby`, instead of failing the run. The
+skip carries a warning only when `system_psi_enabled` is true; with PSI off the
+skip is silent, because a warning on every host that never asked for PSI is
+noise.
 
 ## Evidence
 
@@ -39,5 +41,11 @@ It confirmed the semantics that the test double,
   owns the format.
 - The fake can drift from real grubby; this record is the reference for what it
   must reproduce.
-- A host without `grubby` gets no PSI argument and a visible warning, and the
-  rest of the `system` role is unaffected.
+- A host without `grubby` gets no PSI argument, and the rest of the `system`
+  role is unaffected. With `system_psi_enabled` true the skip is visible as a
+  warning. With it false the skip is silent, so silence does not show that
+  `psi=1` was removed: a host that gained it earlier keeps it until `grubby`
+  is present for a run with PSI off.
+- The reboot marker is written and cleared only inside `psi_boot.yml`, so a
+  host without `grubby` never updates it. A marker left by an earlier run
+  stays until the next reboot clears `/run`.

@@ -26,7 +26,7 @@ opts out. The role never reboots: PSI starts at the next reboot.
 | -------- | -------------------------- | ---------------------------------------------------- |
 | Required | Every managed host         | Run the playbook, then reboot in a chosen window.    |
 | Optional | Hosts that must stay stock | Set `system_psi_enabled: false` before the next run. |
-| None     | Hosts without `grubby`     | The role skips the step and prints a warning.        |
+| None     | Hosts without `grubby`     | The role skips the step; it warns only if PSI is on. |
 
 _Table 1: Obligations when adopting the PSI kernel argument._
 
@@ -36,6 +36,18 @@ The role reads the boot entries with `grubby --info=ALL`, runs
 `grubby --update-kernel=ALL --args=psi=1` only when an entry lacks the
 argument, and keeps `/etc/kernel/cmdline` and the `GRUB_CMDLINE_LINUX`
 assignment in step when those files exist. A second run changes nothing.
+
+The role updates `GRUB_CMDLINE_LINUX` only when the last such line in
+`/etc/default/grub` is one double-quoted value with no quote inside it and
+nothing after the closing quote, such as `GRUB_CMDLINE_LINUX="rhgb quiet"`. A
+single-quoted value, an unquoted one or one with a trailing comment is left
+unchanged, even if it holds `psi=0`, so edit it by hand if later kernel
+installs must follow the setting.
+
+On a host without `grubby` the role skips the whole step. It prints a warning
+when `system_psi_enabled` is true and stays silent when it is false, so
+silence does not mean the argument was removed. The skip does not touch the
+marker file either: one left by an earlier run stays until the next reboot.
 
 While the running kernel disagrees with the boot configuration, every run
 prints a "Reboot required" warning, sets the `system_psi_reboot_required` fact

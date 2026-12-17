@@ -9005,7 +9005,10 @@ proves live application or a reboot; the users' guide owns both operator checks.
 `tasks/psi.yml` looks for `grubby` with `/bin/sh -c 'command -v'` (the
 `command` module does not run a shell, so it cannot call the builtin itself)
 and includes `tasks/psi_boot.yml` only when it is found; otherwise it warns, or
-stays quiet when `system_psi_enabled` is false, and the run still succeeds.
+stays quiet when `system_psi_enabled` is false, and the run still succeeds. The
+silent skip does not mean the argument was removed. The reboot marker tasks sit
+inside `psi_boot.yml`, so a host without `grubby` never writes or clears the
+marker: one left earlier persists until a reboot empties `/run`.
 `tasks/psi_boot.yml` reads `grubby --info=ALL` (`check_mode: false`, because it
 only reads) and the running command line, derives the stale boot entries and the
 `system_psi_reboot_required` fact, runs `grubby --update-kernel=ALL` with

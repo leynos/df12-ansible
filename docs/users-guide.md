@@ -1623,10 +1623,14 @@ While the running kernel disagrees with the boot configuration, every run:
 - prints a "Reboot required" warning;
 - sets the `system_psi_reboot_required` fact; and
 - keeps the marker file `/run/psi-reboot-required`. `/run` is a tmpfs, so the
-  reboot removes the marker and the role never leaves a stale one.
+  reboot removes the marker. A host without `grubby` skips the step and so
+  never clears the marker either: one left by an earlier run stays until the
+  next reboot.
 
 The role needs `grubby` to edit boot entries. On a host without it, the role
-prints a warning and skips the whole step instead of failing the run.
+skips the whole step instead of failing the run. It prints a warning only when
+`system_psi_enabled` is true; with it false the skip is silent, so silence does
+not mean `psi=1` was removed.
 
 The role updates the boot entries with
 `grubby --update-kernel=ALL --args=psi=1`, but only when an entry lacks the
@@ -1634,7 +1638,8 @@ argument, so a second run changes nothing. Kernels installed later keep the
 argument through `/etc/kernel/cmdline`, which `kernel-install` reads, and the
 `GRUB_CMDLINE_LINUX` assignment in `/etc/default/grub`. The role edits those
 two files only when they already exist and, for GRUB, only when the assignment
-is a double-quoted value; it never creates them. If `/etc/kernel/cmdline` is
+is one double-quoted value (a single-quoted, unquoted or commented one is left
+unchanged); it never creates them. If `/etc/kernel/cmdline` is
 absent, `kernel-install` derives new entries from the running command line, so
 they gain `psi=1` only after the first reboot. Check mode (`--check`) reads the
 real boot entries, reports the pending change and writes nothing, including the
