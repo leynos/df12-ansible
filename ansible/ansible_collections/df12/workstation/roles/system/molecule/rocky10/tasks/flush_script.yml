@@ -1,0 +1,11 @@
+---
+# Runs the installed script directly with its own state directory, so a case
+# can choose the limits and is not held back by an earlier case's back-off.
+- name: Run the flush recovery script with the case's options
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/local/libexec/df12-journald-flush-recovery',
+          '--state-dir', system_flush_case_state] + system_flush_case_options }}
+  register: system_flush_script
+  changed_when: false
+  failed_when: false

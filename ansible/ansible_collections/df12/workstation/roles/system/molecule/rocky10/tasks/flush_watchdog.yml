@@ -1,0 +1,79 @@
+---
+# journald is killed by its watchdog when a flush takes too long. The watchdog is
+# shortened to four seconds so a runtime journal of a few hundred megabytes does
+# it; the script is run with a limit high enough not to refuse, to show what it
+# reports when the protection is switched off and the flush fails.
+- name: Start again from a clean journald and trip it
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, "{{ item }}"]
+  loop: [restore, small, trip]
+  changed_when: true
+
+- name: Fill the runtime journal with a million and a half entries
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, fill, "1500000", fixture-watchdog]
+  changed_when: true
+
+- name: Free the space
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, release]
+  changed_when: true
+
+- name: Shorten journald's watchdog to four seconds
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, watchdog, "4"]
+  changed_when: true
+
+- name: Read the state before the flush
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Remember journald's invocation
+  ansible.builtin.set_fact:
+    system_flush_invocation: "{{ system_flush_state.invocation }}"
+
+- name: Run the script with a limit that lets the flush through
+  ansible.builtin.include_tasks: flush_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-watchdog
+    system_flush_case_options: [--max-runtime-size, 8G, --oversize, refuse]
+
+- name: Read the state after the failed flush
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Remember journald's invocation after the kill
+  ansible.builtin.set_fact:
+    system_flush_invocation_after: "{{ system_flush_state.invocation }}"
+
+- name: Assert the failure names the restart and the watchdog
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 1
+      - system_flush_errors | length == 1
+      - "'journald was restarted during the flush' in system_flush_errors[0]"
+      - "'watchdog' in system_flush_errors[0]"
+      - system_flush_state.invocation != system_flush_invocation
+      - not system_flush_state.flushed
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true
+
+- name: Count the lines logged so far
+  ansible.builtin.set_fact:
+    system_flush_lines_before: "{{ system_flush_lines | length }}"
+
+- name: Run it again inside the back-off
+  ansible.builtin.include_tasks: flush_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-watchdog
+    system_flush_case_options: [--max-runtime-size, 8G, --oversize, refuse]
+
+- name: Read the lines after the second attempt
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Assert the back-off stopped a second attempt from killing journald again
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 0
+      - system_flush_lines | length == system_flush_lines_before | int
+      - system_flush_state.invocation == system_flush_invocation_after
+    fail_msg: "{{ system_flush_script | to_json }}"
+    quiet: true

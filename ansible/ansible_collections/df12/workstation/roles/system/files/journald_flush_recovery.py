@@ -24,7 +24,7 @@ Three limits keep the flush safe:
   that size by deleting its oldest archived files.
 * A failed attempt is not repeated until ``--backoff-seconds`` have passed.
 
-Every line it logs starts with ``journald-flush-recovery:``.
+Every line it logs carries the syslog identifier ``journald-flush-recovery``.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ import os
 import re
 import subprocess  # noqa: S404  # ruff: ignore[suspicious-subprocess-import]
 import sys
+import syslog
 import time
 import typing as typ
 from pathlib import Path
@@ -53,7 +54,8 @@ DEFAULT_MAX_FILE_SIZE = 128 * MIB
 DEFAULT_KEEP_FREE_CAP = 4 * GIB
 FLUSH_TIMEOUT_SECONDS = 1800.0
 QUERY_TIMEOUT_SECONDS = 30.0
-EMERG_ERR, NOTICE, INFO = 3, 5, 6
+RESTART_POLLS = 10
+ERROR, NOTICE, INFO = 3, 5, 6
 SETTLED_BOOT_FLUSH_STATES = frozenset({"active", "failed"})
 
 
@@ -327,9 +329,24 @@ def file_system_space(path: Path) -> tuple[int, int]:
 
 
 def emit_line(priority: int, text: str) -> None:
-    """Print one log line with the syslog priority prefix systemd understands."""
-    sys.stdout.write(f"<{priority}>{TAG}: {text}\n")
-    sys.stdout.flush()
+    """Log one line to the journal, and to the terminal when run from one.
+
+    The line goes through ``syslog(3)``, not stdout. A flush that kills journald
+    breaks the service's stdout stream to it, and the failure line is the one a
+    person most needs to find; ``/dev/log`` is a socket systemd holds across the
+    restart, so a line sent through it is delivered to the new journald.
+
+    Parameters
+    ----------
+    priority : int
+        The syslog priority: 3 error, 5 notice, 6 info.
+    text : str
+        The message, without the identifier.
+    """
+    syslog.openlog(TAG, 0, syslog.LOG_DAEMON)
+    syslog.syslog(priority, text)
+    if sys.stdout.isatty():
+        sys.stdout.write(f"{TAG}: {text}\n")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -341,6 +358,7 @@ class Environment:
     free_space: cabc.Callable[[Path], tuple[int, int]] = file_system_space
     now: cabc.Callable[[], float] = time.time
     emit: cabc.Callable[[int, str], None] = emit_line
+    sleep: cabc.Callable[[float], None] = time.sleep
 
 
 def _runtime_files(root: Path) -> list[Path]:
@@ -366,6 +384,24 @@ def _unit_property(environment: Environment, unit: str, name: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _invocation_after(environment: Environment, before: str, *, failed: bool) -> str:
+    """Return journald's invocation once it is active again.
+
+    A flush that kills journald fails before systemd has restarted it, so after
+    a failure this waits, up to ten seconds, for a new invocation to be active.
+    After a success one read is enough.
+    """
+    unit = "systemd-journald.service"
+    current = ""
+    for _ in range(RESTART_POLLS):
+        current = _unit_property(environment, unit, "InvocationID")
+        active = _unit_property(environment, unit, "ActiveState") == "active"
+        if active and current and (current != before or not failed):
+            return current
+        environment.sleep(1.0)
+    return current
+
+
 def _read_stamp(path: Path) -> float | None:
     """Read the time a stamp file recorded, or None when it is absent."""
     try:
@@ -389,7 +425,7 @@ def _forget(environment: Environment, *names: str) -> None:
 
 def _fail(environment: Environment, text: str) -> int:
     """Log a failure, start the back-off and return the failing exit status."""
-    environment.emit(EMERG_ERR, f"FAILED: {text}")
+    environment.emit(ERROR, f"FAILED: {text}")
     _write_stamp(environment, "failed")
     return 1
 
@@ -483,7 +519,7 @@ def _flush(environment: Environment, observation: Observation, policy: Policy) -
     started = environment.now()
     done = environment.runner(["journalctl", "--flush"], FLUSH_TIMEOUT_SECONDS)
     elapsed = environment.now() - started
-    after = _unit_property(environment, "systemd-journald.service", "InvocationID")
+    after = _invocation_after(environment, invocation, failed=done.returncode != 0)
     problem = _flush_problem(environment, done, (invocation, after))
     if problem is not None:
         return _fail(environment, f"{problem} (runtime journal was {format_size(observation.runtime_bytes)})")

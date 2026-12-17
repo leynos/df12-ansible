@@ -167,6 +167,7 @@ class FakeHost:
             free_space=lambda _path: (self.free, self.total),
             now=lambda: self.now,
             emit=lambda priority, text: self.lines.append((priority, text)),
+            sleep=lambda _seconds: None,
         )
 
     def messages(self, priority: int | None = None) -> list[str]:

@@ -317,3 +317,8 @@
         fail_msg: >-
           systemd-journald was active before convergence but is not active
           after it
+
+    # One instance is enough for the real-journald cases, which take minutes.
+    - name: Verify the journald flush recovery against a real journald
+      ansible.builtin.include_tasks: tasks/flush_recovery.yml
+      when: "'sssd_absent' in group_names"

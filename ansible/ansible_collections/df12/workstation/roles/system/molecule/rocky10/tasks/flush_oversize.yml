@@ -1,0 +1,71 @@
+---
+# A runtime journal above the limit is refused, or shed down to it. The limit is
+# lowered for these runs only, so the journal the fixture builds is "oversize".
+- name: Start again from a clean journald and trip it
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, "{{ item }}"]
+  loop: [restore, small, trip]
+  changed_when: true
+
+- name: Write enough more to exceed the limit
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, fill, "400000", fixture-big]
+  changed_when: true
+
+- name: Free the space so that only the size stands in the way
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, release]
+  changed_when: true
+
+- name: Count the persistent entries before
+  ansible.builtin.command:
+    argv: [journalctl, --directory=/var/log/journal, --no-pager, -o, cat]
+  register: system_flush_before
+  changed_when: false
+
+- name: Run the script with a small limit that refuses
+  ansible.builtin.include_tasks: flush_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-refuse
+    system_flush_case_options: [--max-runtime-size, 64M, --oversize, refuse]
+
+- name: Read the lines after the refusal
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Assert the oversize journal was refused loudly and left alone
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 1
+      - system_flush_errors | length == 1
+      - system_flush_errors[0] is search('FAILED: .*exceeds the limit of 64.0 MiB.*watchdog')
+      - not system_flush_state.flushed
+      - system_flush_state.runtime_bytes > 64 * 1024 * 1024
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true
+
+- name: Run the script with the same limit, allowed to shed
+  ansible.builtin.include_tasks: flush_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-shed
+    system_flush_case_options: [--max-runtime-size, 64M, --oversize, shed]
+
+- name: Read the lines after shedding
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Count the persistent entries after
+  ansible.builtin.command:
+    argv: [journalctl, --directory=/var/log/journal, --no-pager, -o, cat]
+  register: system_flush_after
+  changed_when: false
+
+- name: Assert shedding discarded only runtime files, logged it, and flushed
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 0
+      - system_flush_lines | select('search', 'discarded .* of the oldest archived runtime journal') | list | length == 1
+      - system_flush_info | select('search', 'flushed ') | list | length == 1
+      - system_flush_state.flushed
+      - system_flush_state.runtime_bytes == 0
+      - system_flush_after.stdout_lines | length >= system_flush_before.stdout_lines | length
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true

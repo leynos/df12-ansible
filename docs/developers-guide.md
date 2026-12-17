@@ -9056,6 +9056,70 @@ last-restart stamp records a confirmed activation but is not a retry input. In
 check mode the template is skipped only when the parent does not exist; a
 metadata-only directory change must not hide a stale drop-in.
 
+#### Journald flush recovery
+
+`tasks/journald_flush_recovery.yml` installs `files/journald_flush_recovery.py`
+under `/usr/local/libexec`, a oneshot service and a timer (templates beside it),
+and runs the `systemctl` calls through `ansible.builtin.command` so a stateful
+fake `systemctl` can stand in for the manager. Validation comes first and emits
+`[system-journald-flush-invalid-setting]`. The unit locations and ownership are
+internal vars, overridable in tests. Setting `system_journald_flush_recovery:
+false` removes the units and script and stops the timer first.
+
+What journald does, read from `src/journal/journald-server.c` (v257) and
+confirmed against a real journald in a container:
+
+- When rotation cannot create a new system journal file, `system_journal`
+  becomes null and journald opens the runtime journal, then
+  `server_drop_flushed_flag()`. `server_system_journal_open()` tries the system
+  journal again only while `flushed` exists (or when a flush is requested), so
+  the state is permanent until `journalctl --flush` (varlink `FlushToVar`).
+- The state is detected by one `stat`: persistent storage configured (read from
+  `systemd-analyze cat-config`, not guessed), `flushed` absent, runtime journal
+  files present, and `systemd-journal-flush.service` active or failed (while it
+  is pending the state is the normal early-boot one). Free space low enough to
+  vacuum persistent files is not the trigger. In a container with the journal
+  on a tmpfs and `SystemMaxFileSize=8M`, journald kept vacuuming at 20 MiB and
+  10 MiB free, and fell back at 5 MiB free: the trigger is free space below one
+  new file, with nothing left to vacuum.
+- `server_flush_to_var()` copies every entry in one event-loop dispatch and
+  never pings the watchdog, so its duration must stay below `WatchdogSec`, and
+  worst case below half of it, because the next ping may be half an interval
+  away, so a flush should stay well inside half. Measured at about 100,000
+  entries a second on tmpfs: 1.6 million entries in 15 seconds. With
+  `WatchdogSec=8`, a flush of that size was killed after about 7 seconds
+  (`Watchdog timeout (limit 8s)`), journald restarted and `NRestarts` went up;
+  no entry was lost, but the memory-only state persisted.
+
+The decision is a pure function of an observation (`decide`), tested without a
+host; `run` gathers the observation through an `Environment` of paths, command
+runner, clock and logger. Resume threshold: effective `SystemKeepFree` + runtime
+journal as it will be flushed + one `SystemMaxFileSize`. A runtime journal above
+`--max-runtime-size` is refused, or shed through
+`journalctl --directory=<runtime machine directory> --vacuum-size=...`; the
+`--directory` keeps the vacuum off the persistent journal, which a bare
+`--vacuum-size` would also trim. After a flush the script checks the exit
+status, that the flag exists, that no runtime file remains and that journald's
+`InvocationID` is unchanged, waiting up to ten seconds for a restarted journald
+to be active again before comparing. Every failure writes a `failed` stamp, and
+a failure inside the back-off window is silent. Lines go through `syslog(3)`,
+not stdout: a flush that kills journald breaks the service's stdout stream, and
+the failure line is the one a person needs; `/dev/log` survives the restart.
+
+Tests: `tests/test_journald_flush_recovery.py` (size grammar, effective
+settings, `decide`), `tests/test_journald_flush_recovery_run.py` (`run` with a
+fake host), `tests/test_system_journald_flush_role.py` (defaults, argument
+specs, templates), `tests/test_system_journald_flush_behaviour.py` (the tasks
+through Ansible with a stateful fake `systemctl`). The `system` Molecule
+scenario drives a real journald on its `sssd_absent` instance
+(`tasks/flush_recovery.yml` and the `flush_*.yml` cases it includes, with
+`files/journald_fixture.py`): a tmpfs stands in for the full disk, the fixture
+writes until journald logs to `/run` only, and the cases cover a healthy host
+(silent), waiting (one `waiting` line), flushing once there is room, an
+oversize journal refused and shed (the persistent journal untouched), and a
+flush that outlasts a four-second watchdog (`FAILED`, journald restarted, back
+off). The fixture undoes every change it makes in an `always` section.
+
 `tasks/journald_restart.yml` is the handler entry point: a read-only service
 probe, the activation actions, the named confirmation decision and the final
 asserts/bookkeeping. It probes `systemctl is-active`, writes `activating` into

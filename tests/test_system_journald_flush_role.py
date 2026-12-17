@@ -144,3 +144,29 @@ def test_validation_runs_before_any_write() -> None:
     writes = [i for i, n in enumerate(names) if n.startswith("Install")]
     assert validate, "there must be a validation task"
     assert not writes or max(validate) < min(writes), "validation precedes every write"
+
+
+def test_the_molecule_scenario_drives_a_real_journald_through_each_case() -> None:
+    """The scenario names every case, so a dropped one fails this test."""
+    molecule = ROLE_DIR / "molecule/rocky10"
+    verify = (molecule / "verify.yml").read_text(encoding="utf-8")
+    assert "tasks/flush_recovery.yml" in verify, "verify must run the flush cases"
+    recovery = (molecule / "tasks/flush_recovery.yml").read_text(encoding="utf-8")
+    for case in ("flush_oversize.yml", "flush_watchdog.yml"):
+        assert case in recovery, f"{case} must be included by the flush cases"
+        assert (molecule / "tasks" / case).is_file(), f"{case} must exist"
+    expected = (
+        "Assert a healthy journald is left alone and the run says nothing",
+        "Assert it waited, said so once, and flushed nothing",
+        "Assert the flush returned journald to disk and left a line to find",
+        "Assert the oversize journal was refused loudly and left alone",
+        "Assert shedding discarded only runtime files, logged it, and flushed",
+        "Assert the failure names the restart and the watchdog",
+        "Assert the back-off stopped a second attempt from killing journald again",
+    )
+    text = "".join(
+        path.read_text(encoding="utf-8")
+        for path in (molecule / "tasks").glob("flush_*.yml")
+    )
+    for name in expected:
+        assert name in text, f"the scenario must keep the {name!r} verification"

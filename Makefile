@@ -372,6 +372,11 @@ AGENT_SKILL_GIT_FIXTURES_PY = \
 PACKAGING_TOOLS_PY = ansible/ansible_collections/df12/packaging/plugins/modules \
 	ansible/ansible_collections/df12/packaging/plugins/module_utils
 PACKAGING_TOOLS_TESTS_PY = ansible/ansible_collections/df12/packaging/tests
+# The journald flush recovery script, which the system role installs, and the
+# fixture its Molecule scenario uses to put a real journald in the memory-only
+# state. Role files rather than an installed package, so enrolled here.
+SYSTEM_JOURNALD_FLUSH_PY = ansible/ansible_collections/df12/workstation/roles/system/files/journald_flush_recovery.py \
+	ansible/ansible_collections/df12/workstation/roles/system/molecule/rocky10/files/journald_fixture.py
 # The Lody diagnostic commands and every private module they ship with. The
 # commands are role files rather than an installed package, so they are
 # enrolled here to reach formatting, lint, typecheck and Skylos; each module
@@ -409,7 +414,7 @@ PUBLIC_BOUNDARY_PY = scripts/public_boundary.py \
 	scripts/tests/test_public_boundary_cli.py \
 	scripts/tests/test_public_boundary_properties.py \
 	scripts/tests/test_public_boundary_rules.py
-PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(SITE_PYTHON_PATHS)
+PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(SITE_PYTHON_PATHS)
 PYLINT_TARGETS ?= $(PYTHON_PATHS)
 # ``docs/*.md`` stops at the directory boundary, so pair it with a one-level
 # wildcard to reach ``docs/execplans/*.md`` and other nested records.
@@ -754,7 +759,7 @@ ansible-lint: ## Lint the example playbook and the Molecule scenarios
 	  $(call ansible_lint_scenarios,$(ANSIBLE_LINT_CONFIG),$(WORKSTATION_ROLES_DIR))
 
 typecheck: uv $(SITE_TYPECHECK_PREREQUISITES) ## Run Python typechecking
-	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
+	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
 
 markdownlint: $(MDLINT) ## Lint Markdown files
 	$(MDLINT) $(MARKDOWN_PATHS)

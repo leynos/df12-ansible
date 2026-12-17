@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Put a real journald into, and out of, the memory-only state.
+
+The Molecule scenario runs this inside its container. It puts the persistent
+journal on a small tmpfs, uses up the room one new journal file needs, and
+writes until journald gives up on the disk and logs to ``/run`` only, which is
+what a full disk does to a host. Nothing here mocks journald.
+
+Subcommands: ``small``, ``trip``, ``fill``, ``release``, ``watchdog``,
+``restore`` and ``state``.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess  # noqa: S404  # ruff: ignore[suspicious-subprocess-import]
+import sys
+import time
+from pathlib import Path
+
+PERSISTENT = Path("/var/log/journal")
+FLAG = Path("/run/systemd/journal/flushed")
+RUNTIME = Path("/run/log/journal")
+DROPIN = Path("/etc/systemd/journald.conf.d/95-flush-fixture.conf")
+WATCHDOG = Path("/etc/systemd/system/systemd-journald.service.d/95-flush-fixture.conf")
+BALLAST = PERSISTENT / "ballast"
+SOCKETS = (
+    "systemd-journald.socket",
+    "systemd-journald-dev-log.socket",
+    "systemd-journald-audit.socket",
+)
+KEEP_FREE = "50M"
+FILE_SIZE = "8M"
+SMALL_SIZE = "80M"
+FREE_LEFT_KIB = 1024
+
+
+def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    """Run a command and capture its output."""
+    return subprocess.run(  # noqa: S603  # ruff: ignore[subprocess-without-shell-equals-true]
+        argv, capture_output=True, text=True, check=check
+    )
+
+
+def free_kib() -> int:
+    """Return the free space on the persistent journal's file system, in KiB."""
+    return int(sh("df", "-k", "--output=avail", str(PERSISTENT)).stdout.split()[-1])
+
+
+def write_messages(count: int, tag: str) -> None:
+    """Send *count* log messages through ``systemd-cat`` under *tag*."""
+    child = subprocess.Popen(  # noqa: S603  # ruff: ignore[subprocess-without-shell-equals-true]
+        ["systemd-cat", "-t", tag], stdin=subprocess.PIPE, text=True
+    )
+    assert child.stdin is not None, "systemd-cat must give a stdin"
+    for index in range(count):
+        child.stdin.write(f"{tag} {index} {'x' * 300}\n")
+    child.stdin.close()
+    child.wait()
+
+
+def small() -> None:
+    """Move the persistent journal onto a small tmpfs with a high reserve."""
+    DROPIN.parent.mkdir(parents=True, exist_ok=True)
+    DROPIN.write_text(
+        "[Journal]\n"
+        f"SystemKeepFree={KEEP_FREE}\nSystemMaxUse=1G\nSystemMaxFileSize={FILE_SIZE}\n"
+        "RateLimitIntervalSec=0\nRuntimeMaxUse=2G\nRuntimeKeepFree=1M\n"
+        "Storage=persistent\n",
+        encoding="utf-8",
+    )
+    sh("systemctl", "stop", "systemd-journald.service", *SOCKETS, check=False)
+    sh("umount", str(PERSISTENT), check=False)
+    PERSISTENT.mkdir(parents=True, exist_ok=True)
+    sh("mount", "-t", "tmpfs", "-o", f"size={SMALL_SIZE}", "tmpfs", str(PERSISTENT))
+    sh("systemctl", "start", *SOCKETS[:2], "systemd-journald.service")
+    sh("journalctl", "--flush")
+
+
+def trip() -> None:
+    """Use up the room for a new file, then write until journald gives up on disk."""
+    sh("fallocate", "-l", "40M", str(BALLAST))
+    write_messages(30000, "fixture-pre")
+    leave = free_kib() - FREE_LEFT_KIB
+    sh("fallocate", "-l", f"{leave}K", str(PERSISTENT / "ballast2"))
+    for _ in range(8):
+        write_messages(100000, "fixture-trip")
+        time.sleep(1)
+        if not FLAG.exists():
+            return
+    sys.exit("journald never fell back to the runtime journal")
+
+
+def release() -> None:
+    """Give the persistent file system room again, as freeing disk space would."""
+    sh("mount", "-o", "remount,size=4G", str(PERSISTENT))
+    for path in PERSISTENT.glob("ballast*"):
+        path.unlink()
+
+
+def watchdog(seconds: str) -> None:
+    """Shorten journald's watchdog so a modest flush outlasts it."""
+    WATCHDOG.parent.mkdir(parents=True, exist_ok=True)
+    WATCHDOG.write_text(f"[Service]\nWatchdogSec={seconds}\n", encoding="utf-8")
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "restart", "systemd-journald.service")
+
+
+def restore() -> None:
+    """Undo everything: the watchdog, the tmpfs, the drop-in and the runtime journal."""
+    WATCHDOG.unlink(missing_ok=True)
+    DROPIN.unlink(missing_ok=True)
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "stop", "systemd-journald.service", *SOCKETS, check=False)
+    sh("umount", str(PERSISTENT), check=False)
+    shutil.rmtree(RUNTIME, ignore_errors=True)
+    FLAG.unlink(missing_ok=True)
+    sh("systemctl", "start", *SOCKETS[:2], "systemd-journald.service")
+    sh("journalctl", "--flush")
+
+
+def state() -> None:
+    """Print what a verifying task needs to know as one JSON object."""
+    runtime = sum(p.stat().st_size for p in RUNTIME.rglob("*.journal*")) if RUNTIME.is_dir() else 0
+    invocation = sh("systemctl", "show", "systemd-journald.service", "-p", "InvocationID", "--value")
+    print(
+        json.dumps({
+            "flushed": FLAG.exists(),
+            "runtime_bytes": runtime,
+            "free_kib": free_kib(),
+            "invocation": invocation.stdout.strip(),
+        })
+    )
+
+
+def main(argv: list[str]) -> None:
+    """Dispatch the subcommand named by the first argument."""
+    commands = {
+        "small": small,
+        "trip": trip,
+        "release": release,
+        "restore": restore,
+        "state": state,
+    }
+    if argv[:1] == ["fill"]:
+        write_messages(int(argv[1]), argv[2])
+    elif argv[:1] == ["watchdog"]:
+        watchdog(argv[1])
+    elif len(argv) == 1 and argv[0] in commands:
+        commands[argv[0]]()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
