@@ -17,7 +17,9 @@ written as `"45"`, not `45`.
 
 Every host that runs the `sccache_user` role and has a `~/.codex/config.toml`.
 The next run removes the whole `[env]` table, including entries added by hand
-and entries other tools wrote. Nothing else in the file changes.
+and entries other tools wrote. The role also writes its four values under
+`shell_environment_policy.set`, replacing any value already there under those
+names. Other keys in the file are kept.
 
 ## Operator actions
 
@@ -51,8 +53,15 @@ and entries other tools wrote. Nothing else in the file changes.
    PY
    ```
 
-2. Move each value that is still wanted to `shell_environment_policy.set`, as
-   text:
+2. Set the role's own four variables through the role, not by hand. A value
+   moved by hand to `shell_environment_policy.set` under one of those names is
+   overwritten on the next run. Each entry of `sccache_user_env_vars` has a
+   `key` and a `value`; to change one, set the whole list in the inventory,
+   keeping the entries that are still wanted. `RUSTC_WRAPPER` is left alone when
+   `sccache_user_manages_rustc_wrapper` is false, as described below.
+
+3. Move each other value that is still wanted to
+   `shell_environment_policy.set`, as text:
 
    Before:
 
@@ -68,7 +77,7 @@ and entries other tools wrote. Nothing else in the file changes.
    MOLD_JOBS = "1"
    ```
 
-3. Provision as usual. A value in `shell_environment_policy.set` that the role
+4. Provision as usual. A value in `shell_environment_policy.set` that the role
    does not manage stays as it is.
 
 A host whose `RUSTC_WRAPPER` is written by another role (the site sets
