@@ -8954,8 +8954,16 @@ it tears down rather than being matched to it by a shared ordinal.
 `RunCorrelatedTelemetry` stamps the trace once at the run boundary, so a new
 emission site cannot forget it. Compile-admission queue-depth metrics are
 specified in [ADR 013](adrs/adr-0013-compile-admission-metrics.md); they do not
-cover the Molecule scheduler. Its worker-utilization and queue-depth metrics
-remain tracked by follow-up issue #187.
+cover the Molecule scheduler. The `scheduler.run` events carry the scheduler's
+own two utilization counts as bounded integers, without a new event or a
+free-text field. The start event reports `queue_depth`, the number of targets
+queued. The finish event reports `queue_depth` again, now the targets admission
+never reached after a failure or interrupt, and `active_high_water`, the most
+scenario processes active at once. Compare `active_high_water` with
+`worker_limit` to tell a run that saturated its bound from one that never did.
+"Resource-limit failures" are not reported: the scheduler has no such
+condition, and a failure caused by exhausted host resources already surfaces as
+the ordinary `failure` outcome of the scenario that hit it.
 
 ### System role scenario
 
