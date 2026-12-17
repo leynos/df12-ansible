@@ -56,9 +56,13 @@
     fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
     quiet: true
 
-- name: Count the lines logged so far
-  ansible.builtin.set_fact:
-    system_flush_lines_before: "{{ system_flush_lines | length }}"
+# Lines logged earlier can become visible late once journald has restarted, so
+# the back-off is judged by what is stamped after the second attempt began.
+- name: Note when the second attempt begins
+  ansible.builtin.command:
+    argv: [date, +%s%6N]
+  register: system_flush_second_start
+  changed_when: false
 
 - name: Run it again inside the back-off
   ansible.builtin.include_tasks: flush_script.yml
@@ -73,7 +77,12 @@
   ansible.builtin.assert:
     that:
       - system_flush_script.rc == 0
-      - system_flush_lines | length == system_flush_lines_before | int
+      - system_flush_late | length == 0
       - system_flush_state.invocation == system_flush_invocation_after
-    fail_msg: "{{ system_flush_script | to_json }}"
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_late | to_json }}"
     quiet: true
+  vars:
+    system_flush_late: >-
+      {{ system_flush_records
+         | selectattr('__REALTIME_TIMESTAMP', 'ge', system_flush_second_start.stdout | trim)
+         | map(attribute='MESSAGE') | list }}

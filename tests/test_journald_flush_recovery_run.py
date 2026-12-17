@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import typing as typ
+
 import pytest
 from journald_flush_recovery_support import GIB, MIB, FakeHost, Result, load_script
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 SCRIPT = load_script()
 POLICY = SCRIPT.Policy(max_runtime=512 * MIB, oversize="refuse", backoff=3600.0)
@@ -12,9 +17,9 @@ INFO, NOTICE, ERROR = 6, 5, 3
 
 
 @pytest.fixture
-def host(tmp_path: object) -> FakeHost:
+def host(tmp_path: Path) -> FakeHost:
     """Return a host in the memory-only state with room to flush."""
-    fake = FakeHost(root=tmp_path)  # type: ignore[arg-type]
+    fake = FakeHost(root=tmp_path)
     fake.stick()
     return fake
 
@@ -150,11 +155,7 @@ def test_shedding_vacuums_only_the_runtime_journal_and_logs_the_loss(
 
 def test_an_unreadable_journald_configuration_is_a_failure(host: FakeHost) -> None:
     """Without the effective settings the threshold is a guess; do not act."""
-    host.runner = lambda argv, timeout: (  # type: ignore[method-assign]
-        Result(returncode=1, stderr="no such file")
-        if argv[0] == "systemd-analyze"
-        else FakeHost.runner(host, argv, timeout)
-    )
+    host.config_result = Result(returncode=1, stderr="no such file")
 
     assert _run(host) == 1, "the unknown configuration is a failure"
     assert "configuration" in host.messages(ERROR)[0], "the error names the cause"

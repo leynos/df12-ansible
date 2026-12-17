@@ -140,7 +140,7 @@ def run(environment: Environment, policy: Policy) -> int:
     return 0
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Arguments:
     """The parsed command line."""
 

@@ -78,7 +78,7 @@ def format_size(size: int) -> str:
     return f"{value:.1f} TiB"
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Settings:
     """The effective journald settings the decision depends on."""
 
@@ -153,7 +153,7 @@ class Action(enum.Enum):
     REFUSE = "refuse: the flush could outlast journald's watchdog"
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Observation:
     """Everything the decision depends on, gathered before deciding."""
 
@@ -169,7 +169,7 @@ class Observation:
     waiting_noted: bool
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Policy:
     """The limits the operator chose."""
 
@@ -178,7 +178,7 @@ class Policy:
     backoff: float
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Decision:
     """An action and the free space it needs."""
 

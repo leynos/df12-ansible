@@ -25,7 +25,7 @@ QUERY_TIMEOUT_SECONDS = 30.0
 ERROR, NOTICE, INFO = 3, 5, 6
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Paths:
     """Where journald keeps its files, and where the script keeps its own."""
 
@@ -35,7 +35,7 @@ class Paths:
     state_dir: Path
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Completed:
     """What a command reported."""
 
@@ -112,7 +112,7 @@ def emit_line(priority: int, text: str) -> None:
         sys.stdout.write(f"{TAG}: {text}\n")
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Environment:
     """The host's files, tools, clock and log, replaceable in tests."""
 

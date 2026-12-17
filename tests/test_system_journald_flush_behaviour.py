@@ -9,6 +9,7 @@ Molecule proves the same against a real service manager and a real journald.
 
 from __future__ import annotations
 
+import typing as typ
 from pathlib import Path
 
 import pytest
@@ -23,9 +24,21 @@ from system_journald_flush_support import (
 )
 from system_journald_role_support import failure_messages
 
+if typ.TYPE_CHECKING:
+    from role_harness import RoleResult
+    from system_journald_flush_support import Case
 
-def _converge(tmp_path: Path, **overrides: object) -> tuple[object, object, dict]:
-    """Prepare a case and apply the role once."""
+
+def _converge(
+    tmp_path: Path, **overrides: object
+) -> tuple[Case, RoleResult, dict[str, object]]:
+    """Prepare a case and apply the role once.
+
+    Returns
+    -------
+    tuple[Case, RoleResult, dict[str, object]]
+        The case, the outcome and the variables used.
+    """
     case = prepare_case(tmp_path)
     variables = role_variables(case.root, **overrides)
     return case, case.harness.converge(variables), variables

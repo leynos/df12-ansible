@@ -32,6 +32,15 @@
     fail_msg: "{{ system_flush_active.stdout }} {{ system_flush_unit.stdout }}"
     quiet: true
 
+- name: Forget the state an earlier run of the cases left behind
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /var/tmp/flush-case-refuse
+    - /var/tmp/flush-case-shed
+    - /var/tmp/flush-case-watchdog
+
 - name: Install the journald fixture
   ansible.builtin.copy:
     src: journald_fixture.py

@@ -9066,10 +9066,11 @@ under `files/` (`journald_flush_policy.py` for the pure decision,
 `/usr/local/libexec/df12-journald-flush-recovery/`, which Python puts on its
 path because it holds the entry script. They are four files because no linted
 file may exceed 400 lines. The role also installs a oneshot service and a timer
-(templates beside it), and runs the `systemctl` calls through `ansible.builtin.command` so a
-stateful fake `systemctl` can stand in for the manager. Validation comes first
-and emits `[system-journald-flush-invalid-setting]`. The unit locations and
-ownership are internal vars, overridable in tests. Setting
+(templates beside it), and runs the `systemctl` calls through
+`ansible.builtin.command` so a stateful fake `systemctl` can stand in for the
+manager. Validation comes first and emits
+`[system-journald-flush-invalid-setting]`. The unit locations and ownership are
+internal vars, overridable in tests. Setting
 `system_journald_flush_recovery: false` removes the units and script and stops
 the timer first.
 

@@ -37,7 +37,9 @@
     that:
       - system_flush_script.rc == 1
       - system_flush_errors | length == 1
-      - system_flush_errors[0] is search('FAILED: .*exceeds the limit of 64.0 MiB.*watchdog')
+      - >-
+        system_flush_errors[0] is search(
+        'FAILED: .*exceeds the limit of 64.0 MiB.*watchdog')
       - not system_flush_state.flushed
       - system_flush_state.runtime_bytes > 64 * 1024 * 1024
     fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"

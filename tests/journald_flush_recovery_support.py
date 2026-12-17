@@ -64,7 +64,7 @@ def load_script() -> types.ModuleType:
     return module
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class Result:
     """The outcome a fake command reports."""
 
@@ -73,7 +73,7 @@ class Result:
     stderr: str = ""
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class FakeHost:
     """A tree of paths plus the commands the script may run.
 
@@ -97,6 +97,8 @@ class FakeHost:
         The file system's size in bytes.
     now : float
         The wall clock, in seconds.
+    config_result : Result | None
+        When set, what ``systemd-analyze cat-config`` reports instead of *config*.
     lines : list[tuple[int, str]]
         Every log line the script emitted, as ``(priority, text)``.
     """
@@ -109,6 +111,7 @@ class FakeHost:
         default=lambda host: host.complete_flush()
     )
     calls: list[list[str]] = dataclasses.field(default_factory=list)
+    config_result: Result | None = None
     free: int = 500 * GIB
     total: int = 1024 * GIB
     now: float = 1_000_000.0
@@ -217,7 +220,7 @@ class FakeHost:
         del timeout
         self.calls.append(list(argv))
         if argv[:2] == ["systemd-analyze", "cat-config"]:
-            return Result(stdout=self.config)
+            return self.config_result or Result(stdout=self.config)
         if argv[0] == "systemctl" and any("ActiveState" in a for a in argv):
             return Result(stdout=f"{self.boot_flush}\n")
         if argv[0] == "systemctl" and any("InvocationID" in a for a in argv):

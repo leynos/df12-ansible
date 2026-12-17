@@ -18,6 +18,16 @@ EXPECTED_DEFAULTS = {
     "system_journald_flush_oversize": ("str", "refuse"),
     "system_journald_flush_backoff_seconds": ("int", 3600),
 }
+INTERNAL_VARIABLES = {
+    "system_journald_flush_install_directory",
+    "system_journald_flush_script_name",
+    "system_journald_flush_script_path",
+    "system_journald_flush_modules",
+    "system_journald_flush_unit_directory",
+    "system_journald_flush_unit_name",
+    "system_journald_flush_owner",
+    "system_journald_flush_group",
+}
 SERVICE_VARIABLES = {
     "system_journald_flush_script_path": (
         "/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py"
@@ -66,16 +76,9 @@ def test_internal_locations_are_overridable_vars_not_defaults() -> None:
     variables = yaml.safe_load((ROLE_DIR / "vars/main.yml").read_text("utf-8"))
     defaults = yaml.safe_load((ROLE_DIR / "defaults/main.yml").read_text("utf-8"))
     internal = {k for k in variables if k.startswith("system_journald_flush_")}
-    assert internal == {
-        "system_journald_flush_install_directory",
-        "system_journald_flush_script_name",
-        "system_journald_flush_script_path",
-        "system_journald_flush_modules",
-        "system_journald_flush_unit_directory",
-        "system_journald_flush_unit_name",
-        "system_journald_flush_owner",
-        "system_journald_flush_group",
-    }, "the internal flush locations must live in vars"
+    assert internal == INTERNAL_VARIABLES, (
+        "the internal flush locations must live in vars"
+    )
     assert internal.isdisjoint(defaults), "no internal location may be public"
 
 
