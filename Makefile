@@ -376,6 +376,9 @@ PACKAGING_TOOLS_TESTS_PY = ansible/ansible_collections/df12/packaging/tests
 # fixture its Molecule scenario uses to put a real journald in the memory-only
 # state. Role files rather than an installed package, so enrolled here.
 SYSTEM_JOURNALD_FLUSH_PY = ansible/ansible_collections/df12/workstation/roles/system/files/journald_flush_recovery.py \
+	ansible/ansible_collections/df12/workstation/roles/system/files/journald_flush_actions.py \
+	ansible/ansible_collections/df12/workstation/roles/system/files/journald_flush_host.py \
+	ansible/ansible_collections/df12/workstation/roles/system/files/journald_flush_policy.py \
 	ansible/ansible_collections/df12/workstation/roles/system/molecule/rocky10/files/journald_fixture.py
 # The Lody diagnostic commands and every private module they ship with. The
 # commands are role files rather than an installed package, so they are

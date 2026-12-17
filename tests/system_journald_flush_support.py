@@ -17,11 +17,13 @@ import shutil
 import stat
 import textwrap
 import typing as typ
-from pathlib import Path
 
 from conftest import REPO_ROOT
 from role_harness import RoleHarness, RoleHarnessConfig
 from system_journald_role_support import recording_runner
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/system"
 UNIT = "df12-journald-flush-recovery"
@@ -77,14 +79,26 @@ class Case(typ.NamedTuple):
 
 
 def read_calls(path: Path) -> list[list[str]]:
-    """Return the recorded ``systemctl`` argument vectors in call order."""
+    """Return the recorded ``systemctl`` argument vectors in call order.
+
+    Returns
+    -------
+    list[list[str]]
+        The calls in order.
+    """
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
 
 
 def mutating(calls: list[list[str]]) -> list[list[str]]:
-    """Return the calls that change the service manager's state."""
+    """Return the calls that change the service manager's state.
+
+    Returns
+    -------
+    list[list[str]]
+        The state-changing calls.
+    """
     return [c for c in calls if c[0] not in {"is-enabled", "is-active"}]
 
 
@@ -147,7 +161,7 @@ def role_variables(root: Path, **overrides: object) -> dict[str, object]:
         Variables accepted by the production tasks.
     """
     variables: dict[str, object] = {
-        "system_journald_flush_script_path": str(root / "libexec" / UNIT),
+        "system_journald_flush_install_directory": str(root / "libexec" / UNIT),
         "system_journald_flush_unit_directory": str(root / "systemd"),
         "system_journald_flush_owner": str(os.getuid()),
         "system_journald_flush_group": str(os.getgid()),

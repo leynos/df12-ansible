@@ -4,7 +4,7 @@
 - name: Run the flush recovery script with the case's options
   ansible.builtin.command:
     argv: >-
-      {{ ['/usr/local/libexec/df12-journald-flush-recovery',
+      {{ ['/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py',
           '--state-dir', system_flush_case_state] + system_flush_case_options }}
   register: system_flush_script
   changed_when: false

@@ -31,9 +31,12 @@
 - name: Install the journald flush recovery timer
   when: system_journald_flush_recovery | bool
   block:
+    # The script is four modules, because no linted file may exceed 400 lines.
+    # Python puts the entry script's own directory first on its path, so the
+    # modules are imported by bare name from the directory beside it.
     - name: Create the directory for the journald flush recovery script
       ansible.builtin.file:
-        path: "{{ system_journald_flush_script_path | dirname }}"
+        path: "{{ system_journald_flush_install_directory }}"
         state: directory
         owner: "{{ system_journald_flush_owner }}"
         group: "{{ system_journald_flush_group }}"
@@ -41,11 +44,12 @@
 
     - name: Install the journald flush recovery script
       ansible.builtin.copy:
-        src: journald_flush_recovery.py
-        dest: "{{ system_journald_flush_script_path }}"
+        src: "{{ item }}"
+        dest: "{{ system_journald_flush_install_directory }}/{{ item }}"
         owner: "{{ system_journald_flush_owner }}"
         group: "{{ system_journald_flush_group }}"
-        mode: "0755"
+        mode: "{{ '0755' if item == system_journald_flush_script_name else '0644' }}"
+      loop: "{{ system_journald_flush_modules }}"
 
     - name: Create the systemd unit directory
       ansible.builtin.file:
@@ -137,7 +141,7 @@
         - not ansible_check_mode
         - system_journald_flush_leftover.stat.exists
 
-    - name: Remove the journald flush recovery units and script
+    - name: Remove the journald flush recovery units and script directory
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
@@ -145,7 +149,7 @@
       loop:
         - "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.timer"
         - "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.service"
-        - "{{ system_journald_flush_script_path }}"
+        - "{{ system_journald_flush_install_directory }}"
 
     - name: Reload systemd after the journald flush recovery units went
       ansible.builtin.command:

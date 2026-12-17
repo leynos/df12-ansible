@@ -16,6 +16,7 @@ import typing as typ
 from pathlib import Path
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import types
 
 SCRIPT = (
@@ -27,6 +28,9 @@ MIB = 1024 * 1024
 GIB = 1024 * MIB
 
 
+SCRIPT_DIRECTORY = SCRIPT.parent
+
+
 def load_script() -> types.ModuleType:
     """Load the script as a module without leaving a bytecode cache beside it.
 
@@ -34,10 +38,20 @@ def load_script() -> types.ModuleType:
     -------
     types.ModuleType
         The imported script.
+
+    Raises
+    ------
+    ImportError
+        If the script cannot be found.
     """
     spec = importlib.util.spec_from_file_location("journald_flush_recovery", SCRIPT)
-    assert spec is not None, "the script's import spec must be found"
-    assert spec.loader is not None, "the script's import spec must have a loader"
+    if spec is None or spec.loader is None:
+        message = f"cannot import {SCRIPT}"
+        raise ImportError(message)
+    # The entry script imports its sibling modules by bare name, as it does when
+    # installed, so their directory must be on the path.
+    if str(SCRIPT_DIRECTORY) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIRECTORY))
     module = importlib.util.module_from_spec(spec)
     # dataclasses resolve string annotations through the module registry.
     sys.modules[spec.name] = module
@@ -91,7 +105,7 @@ class FakeHost:
     config: str = "[Journal]\nStorage=persistent\nSystemKeepFree=100G\n"
     boot_flush: str = "active"
     invocations: list[str] = dataclasses.field(default_factory=lambda: ["one"])
-    flush: typ.Callable[[FakeHost], Result] = dataclasses.field(
+    flush: cabc.Callable[[FakeHost], Result] = dataclasses.field(
         default=lambda host: host.complete_flush()
     )
     calls: list[list[str]] = dataclasses.field(default_factory=list)
@@ -102,22 +116,22 @@ class FakeHost:
 
     @property
     def runtime(self) -> Path:
-        """Return the runtime journal root."""
+        """The runtime journal root."""
         return self.root / "run/log/journal"
 
     @property
     def persistent(self) -> Path:
-        """Return the persistent journal root."""
+        """The persistent journal root."""
         return self.root / "var/log/journal"
 
     @property
     def flag(self) -> Path:
-        """Return the file journald creates after a flush."""
+        """The file journald creates after a flush."""
         return self.root / "run/systemd/journal/flushed"
 
     @property
     def state(self) -> Path:
-        """Return the script's state directory."""
+        """The script's state directory."""
         return self.root / "state"
 
     def stick(self, runtime_bytes: int = 4 * MIB) -> None:
@@ -129,13 +143,25 @@ class FakeHost:
         self.flag.unlink(missing_ok=True)
 
     def add_archived(self, name: str, size: int) -> Path:
-        """Add an archived runtime journal file and return its path."""
+        """Add an archived runtime journal file and return its path.
+
+        Returns
+        -------
+        Path
+            The new file.
+        """
         path = self.runtime / "0123456789abcdef" / name
         path.write_bytes(b"\0" * size)
         return path
 
     def complete_flush(self) -> Result:
-        """Do what a successful flush does to the tree."""
+        """Do what a successful flush does to the tree.
+
+        Returns
+        -------
+        Result
+            A successful outcome.
+        """
         for path in self.runtime.rglob("*.journal"):
             path.unlink()
         self.flag.parent.mkdir(parents=True, exist_ok=True)
@@ -171,7 +197,13 @@ class FakeHost:
         )
 
     def messages(self, priority: int | None = None) -> list[str]:
-        """Return the emitted lines, optionally only those of one priority."""
+        """Return the emitted lines, optionally only those of one priority.
+
+        Returns
+        -------
+        list[str]
+            The matching lines.
+        """
         return [t for p, t in self.lines if priority is None or p == priority]
 
     def runner(self, argv: list[str], timeout: float) -> Result:
@@ -202,7 +234,13 @@ class FakeHost:
         return Result(returncode=127, stderr=f"unexpected command {argv}")
 
     def vacuum(self, argv: list[str]) -> Result:
-        """Delete the oldest archived runtime files down to the size asked for."""
+        """Delete the oldest archived runtime files down to the size asked for.
+
+        Returns
+        -------
+        Result
+            A successful outcome.
+        """
         limit = next(
             int(a.split("=", 1)[1].rstrip("B")) for a in argv if "--vacuum-size" in a
         )
@@ -219,5 +257,11 @@ class FakeHost:
         return Result()
 
     def calls_to(self, program: str, word: str) -> list[list[str]]:
-        """Return the recorded commands to *program* that include *word*."""
+        """Return the recorded commands to *program* that include *word*.
+
+        Returns
+        -------
+        list[list[str]]
+            The matching commands.
+        """
         return [c for c in self.calls if c[0] == program and word in " ".join(c)]

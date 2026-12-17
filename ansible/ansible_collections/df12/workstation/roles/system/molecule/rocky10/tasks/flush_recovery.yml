@@ -27,7 +27,7 @@
     that:
       - system_flush_enabled.rc == 0
       - system_flush_active.rc == 0
-      - "'ExecStart=/usr/local/libexec/df12-journald-flush-recovery' in system_flush_unit.stdout"
+      - "'ExecStart=/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py' in system_flush_unit.stdout"
       - "'SyslogIdentifier=journald-flush-recovery' in system_flush_unit.stdout"
     fail_msg: "{{ system_flush_active.stdout }} {{ system_flush_unit.stdout }}"
     quiet: true

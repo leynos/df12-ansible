@@ -36,12 +36,16 @@ def test_a_fresh_converge_installs_enables_and_starts(tmp_path: Path) -> None:
     case, result, variables = _converge(tmp_path)
 
     assert result.is_successful(), result
-    script = Path(str(variables["system_journald_flush_script_path"]))
-    assert (
-        script.read_bytes()
-        == (ROLE_DIR / "files/journald_flush_recovery.py").read_bytes()
-    ), "the installed script must be the one the role ships"
+    directory = Path(str(variables["system_journald_flush_install_directory"]))
+    for module in sorted((ROLE_DIR / "files").glob("journald_flush_*.py")):
+        assert (directory / module.name).read_bytes() == module.read_bytes(), (
+            f"{module.name} must be installed as the role ships it"
+        )
+    script = directory / "journald_flush_recovery.py"
     assert (script.stat().st_mode & 0o777) == 0o755, "the script must be executable"
+    assert (directory / "journald_flush_policy.py").stat().st_mode & 0o111 == 0, (
+        "the modules the script imports are not executable"
+    )
     units = Path(str(variables["system_journald_flush_unit_directory"]))
     assert (units / SERVICE).read_text("utf-8").count("ExecStart=") == 1, (
         "service written"
@@ -115,9 +119,9 @@ def test_check_mode_reports_the_change_and_writes_nothing(tmp_path: Path) -> Non
 
     assert result.is_successful(), result
     assert result.changed_count > 0, "check mode must report the pending install"
-    assert not Path(str(variables["system_journald_flush_script_path"])).exists(), (
-        "check mode must not install the script"
-    )
+    assert not Path(
+        str(variables["system_journald_flush_install_directory"])
+    ).exists(), "check mode must not install the script"
     assert mutating(read_calls(case.calls)) == [], "check mode must not touch systemd"
 
 
@@ -130,9 +134,9 @@ def test_turning_it_off_removes_what_was_installed(tmp_path: Path) -> None:
     off = case.harness.converge({**variables, "system_journald_flush_recovery": False})
 
     assert off.is_successful(), off
-    assert not Path(str(variables["system_journald_flush_script_path"])).exists(), (
-        "script gone"
-    )
+    assert not Path(
+        str(variables["system_journald_flush_install_directory"])
+    ).exists(), "script gone"
     units = Path(str(variables["system_journald_flush_unit_directory"]))
     assert not (units / SERVICE).exists(), "service gone"
     assert not (units / TIMER).exists(), "timer gone"
@@ -186,9 +190,9 @@ def test_bad_settings_are_refused_before_anything_is_written(
     assert any("[system-journald-flush-invalid-setting]" in m for m in messages), (
         f"the refusal must say what is wrong: {messages}"
     )
-    assert not Path(str(variables["system_journald_flush_script_path"])).exists(), (
-        "a refused run must not install the script"
-    )
+    assert not Path(
+        str(variables["system_journald_flush_install_directory"])
+    ).exists(), "a refused run must not install the script"
     assert mutating(read_calls(case.calls)) == [], (
         "a refused run must not touch systemd"
     )

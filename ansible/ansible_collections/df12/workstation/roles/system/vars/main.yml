@@ -19,7 +19,15 @@ system_journald_restart_stamp: >-
 
 # Internal locations of the journald flush recovery units. Tests override them
 # through extra vars to exercise the tasks in a temporary tree.
-system_journald_flush_script_path: /usr/local/libexec/df12-journald-flush-recovery
+system_journald_flush_install_directory: /usr/local/libexec/df12-journald-flush-recovery
+system_journald_flush_script_name: journald_flush_recovery.py
+system_journald_flush_script_path: >-
+  {{ system_journald_flush_install_directory }}/{{ system_journald_flush_script_name }}
+system_journald_flush_modules:
+  - journald_flush_recovery.py
+  - journald_flush_actions.py
+  - journald_flush_host.py
+  - journald_flush_policy.py
 system_journald_flush_unit_directory: /etc/systemd/system
 system_journald_flush_unit_name: df12-journald-flush-recovery
 system_journald_flush_owner: root

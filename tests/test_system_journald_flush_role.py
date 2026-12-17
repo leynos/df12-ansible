@@ -19,7 +19,9 @@ EXPECTED_DEFAULTS = {
     "system_journald_flush_backoff_seconds": ("int", 3600),
 }
 SERVICE_VARIABLES = {
-    "system_journald_flush_script_path": "/usr/local/libexec/df12-journald-flush-recovery",
+    "system_journald_flush_script_path": (
+        "/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py"
+    ),
     "system_journald_flush_max_runtime_size": "512M",
     "system_journald_flush_oversize": "refuse",
     "system_journald_flush_backoff_seconds": 3600,
@@ -65,7 +67,10 @@ def test_internal_locations_are_overridable_vars_not_defaults() -> None:
     defaults = yaml.safe_load((ROLE_DIR / "defaults/main.yml").read_text("utf-8"))
     internal = {k for k in variables if k.startswith("system_journald_flush_")}
     assert internal == {
+        "system_journald_flush_install_directory",
+        "system_journald_flush_script_name",
         "system_journald_flush_script_path",
+        "system_journald_flush_modules",
         "system_journald_flush_unit_directory",
         "system_journald_flush_unit_name",
         "system_journald_flush_owner",
@@ -80,7 +85,7 @@ def test_the_service_runs_the_installed_script_with_the_settings() -> None:
     lines = text.splitlines()
     assert lines[0].startswith("# Managed by"), "the file says who owns it"
     assert (
-        "ExecStart=/usr/local/libexec/df12-journald-flush-recovery"
+        "ExecStart=/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py"
         " --max-runtime-size 512M --oversize refuse --backoff-seconds 3600"
     ) in lines, "the limits reach the script"
     for expected in (
@@ -129,12 +134,14 @@ def test_the_task_file_is_the_last_include_of_the_role() -> None:
 def test_the_script_is_installed_executable_and_root_owned() -> None:
     """The role copies the script it ships, executable, with a validation step."""
     tasks = load_yaml_tasks(ROLE_DIR / "tasks/journald_flush_recovery.yml")
-    copy = task_module(
-        find_yaml_task(tasks, "Install the journald flush recovery script"),
-        "ansible.builtin.copy",
+    task = find_yaml_task(tasks, "Install the journald flush recovery script")
+    copy = task_module(task, "ansible.builtin.copy")
+    assert task["loop"] == "{{ system_journald_flush_modules }}", (
+        "every module of the script is copied"
     )
-    assert copy["src"] == "journald_flush_recovery.py", "the shipped script is copied"
-    assert copy["mode"] == "0755", "the script must be executable"
+    assert "'0755' if item == system_journald_flush_script_name" in str(copy["mode"]), (
+        "only the entry script is executable"
+    )
     assert copy["owner"] == "{{ system_journald_flush_owner }}", "root owns it"
 
 

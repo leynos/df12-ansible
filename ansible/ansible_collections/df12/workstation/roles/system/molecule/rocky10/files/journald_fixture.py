@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess  # noqa: S404  # ruff: ignore[suspicious-subprocess-import]
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import sys
 import time
 from pathlib import Path
@@ -37,23 +37,36 @@ FREE_LEFT_KIB = 1024
 
 
 def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run a command and capture its output."""
-    return subprocess.run(  # noqa: S603  # ruff: ignore[subprocess-without-shell-equals-true]
+    """Run a command and capture its output.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[str]
+        The finished command.
+    """
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
         argv, capture_output=True, text=True, check=check
     )
 
 
 def free_kib() -> int:
-    """Return the free space on the persistent journal's file system, in KiB."""
+    """Return the free space on the persistent journal's file system, in KiB.
+
+    Returns
+    -------
+    int
+        Free space in KiB.
+    """
     return int(sh("df", "-k", "--output=avail", str(PERSISTENT)).stdout.split()[-1])
 
 
 def write_messages(count: int, tag: str) -> None:
     """Send *count* log messages through ``systemd-cat`` under *tag*."""
-    child = subprocess.Popen(  # noqa: S603  # ruff: ignore[subprocess-without-shell-equals-true]
-        ["systemd-cat", "-t", tag], stdin=subprocess.PIPE, text=True
+    child = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+        ["/usr/bin/systemd-cat", "-t", tag], stdin=subprocess.PIPE, text=True
     )
-    assert child.stdin is not None, "systemd-cat must give a stdin"
+    if child.stdin is None:
+        sys.exit("systemd-cat gave no stdin")
     for index in range(count):
         child.stdin.write(f"{tag} {index} {'x' * 300}\n")
     child.stdin.close()

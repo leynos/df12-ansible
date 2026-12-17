@@ -132,7 +132,7 @@ def test_other_states_are_left_alone(changes: dict[str, object]) -> None:
 
 
 def test_auto_storage_with_a_journal_directory_counts_as_persistent() -> None:
-    """journald uses ``/var/log/journal`` in auto mode only when it exists."""
+    """Journald uses ``/var/log/journal`` in auto mode only when it exists."""
     assert _action(storage="auto", journal_dir_exists=True) == "FLUSH", (
         "auto with the directory present is persistent"
     )
@@ -161,7 +161,7 @@ def test_waiting_is_noted_once_and_then_quiet() -> None:
 
 
 def test_the_gap_between_stopping_and_resuming_is_the_data_and_a_file() -> None:
-    """journald stops below one file's room; flushing resumes much higher."""
+    """Journald stops below one file's room; flushing resumes much higher."""
     low = SCRIPT.decide(_observation(free=2 * GIB), POLICY).required_free
     assert low > 100 * GIB, "resuming needs the reserve, not just room for a file"
 

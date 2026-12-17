@@ -9058,9 +9058,15 @@ metadata-only directory change must not hide a stale drop-in.
 
 #### Journald flush recovery
 
-`tasks/journald_flush_recovery.yml` installs `files/journald_flush_recovery.py`
-under `/usr/local/libexec`, a oneshot service and a timer (templates beside
-it), and runs the `systemctl` calls through `ansible.builtin.command` so a
+`tasks/journald_flush_recovery.yml` installs the recovery script, four modules
+under `files/` (`journald_flush_policy.py` for the pure decision,
+`journald_flush_host.py` for files, commands, clock and log,
+`journald_flush_actions.py` for observing and flushing, and the entry point
+`journald_flush_recovery.py`), in
+`/usr/local/libexec/df12-journald-flush-recovery/`, which Python puts on its
+path because it holds the entry script. They are four files because no linted
+file may exceed 400 lines. The role also installs a oneshot service and a timer
+(templates beside it), and runs the `systemctl` calls through `ansible.builtin.command` so a
 stateful fake `systemctl` can stand in for the manager. Validation comes first
 and emits `[system-journald-flush-invalid-setting]`. The unit locations and
 ownership are internal vars, overridable in tests. Setting
