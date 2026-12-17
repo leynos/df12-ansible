@@ -33,7 +33,18 @@ command = "example"
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    """Return a home holding a Codex configuration and the helper checkout."""
+    """Return a home holding a Codex configuration and the helper checkout.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+
+    Returns
+    -------
+    Path
+        The home directory the roles are pointed at.
+    """
     path = tmp_path / "owner"
     (path / ".codex").mkdir(parents=True)
     (path / ".codex/config.toml").write_text(CONFIG, encoding="utf-8")
@@ -70,7 +81,15 @@ def _read(home: Path) -> str:
 def test_the_budget_is_a_top_level_number_and_the_rest_survives(
     tmp_path: Path, home: Path
 ) -> None:
-    """Codex reads the new limit, and every other setting stays as it was."""
+    """Codex reads the new limit, and every other setting stays as it was.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    """
     harness = _harness(tmp_path, "agent_tools", "codex_instruction_budget")
 
     harness.idempotence(_variables(home, agent_tools_codex_project_doc_max_bytes=65536))
@@ -83,7 +102,15 @@ def test_the_budget_is_a_top_level_number_and_the_rest_survives(
 
 
 def test_the_budget_is_unmanaged_by_default(tmp_path: Path, home: Path) -> None:
-    """Without a site value the role leaves Codex's own limit alone."""
+    """Without a site value the role leaves Codex's own limit alone.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    """
     harness = _harness(tmp_path, "agent_tools", "codex_instruction_budget")
 
     result = harness.converge(_variables(home))
@@ -95,7 +122,15 @@ def test_the_budget_is_unmanaged_by_default(tmp_path: Path, home: Path) -> None:
 def test_tool_shells_get_the_values_as_text_and_the_env_table_goes(
     tmp_path: Path, home: Path
 ) -> None:
-    """The values move to the table Codex reads, and the ignored one goes."""
+    """The values move to the table Codex reads, and the ignored one goes.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    """
     (home / ".codex/config.toml").write_text(
         CONFIG
         + '\n[env]\nRUSTC_HEARTBEAT_SECS = 45\nSCCACHE_CACHE_SIZE = "120G"\n'
@@ -120,7 +155,15 @@ def test_tool_shells_get_the_values_as_text_and_the_env_table_goes(
 
 
 def test_the_wrapper_stays_with_its_other_writer(tmp_path: Path, home: Path) -> None:
-    """A role that owns RUSTC_WRAPPER keeps it, and the old table still goes."""
+    """A role that owns RUSTC_WRAPPER keeps it, and the old table still goes.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home that holds the Codex configuration.
+    """
     config = home / ".codex/config.toml"
     config.write_text(CONFIG + '\n[env]\nOLD = "1"\n', encoding="utf-8")
 

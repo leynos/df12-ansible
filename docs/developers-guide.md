@@ -4562,6 +4562,17 @@ reach those shells independently of the systemd user environment. See the
 [Codex compile-admission migration note](migration-issue-332-codex-shell-environment-policy.md)
 for the field trace and migration behaviour.
 
+Two Codex settings that the roles write have opposite types, and Codex refuses
+to start on either mistake. `project_doc_max_bytes` must be a number, so the
+`agent_tools` task renders it with `| int` and relies on the collection's
+native Jinja types (`ANSIBLE_JINJA2_NATIVE`). Every value under
+`shell_environment_policy.set` must be text, so the `sccache_user` task renders
+each with `| string`, which stops native types turning `"45"` into `45`.
+`sccache_user` also removes the top-level `[env]` table that earlier releases
+wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md).
+`tests/test_codex_config_settings.py` reads the written file back as Codex
+would.
+
 To move the guildmaster pin, take both checksums from the new release's
 published `SHA256SUMS`, never from bytes just downloaded, and update
 `guildmaster_release` and `guildmaster_packages` together.

@@ -3537,7 +3537,9 @@ Codex receives them under `shell_environment_policy.set` in
 `~/.codex/config.toml`, which is the table it passes to tool shells. Earlier
 releases wrote them to a top-level `[env]` table. Codex ignores that table and
 warns about it in every session, so the role removes it, including any entries
-added by hand. Move a value you still want to `shell_environment_policy.set`.
+added by hand. A value that is still wanted belongs in
+`shell_environment_policy.set`, as text; the
+[migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
 Claude receives the values under the JSON `env` object in
 `~/.claude/settings.json`.
 
