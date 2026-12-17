@@ -122,8 +122,14 @@ def restore() -> None:
 
 def state() -> None:
     """Print what a verifying task needs to know as one JSON object."""
-    runtime = sum(p.stat().st_size for p in RUNTIME.rglob("*.journal*")) if RUNTIME.is_dir() else 0
-    invocation = sh("systemctl", "show", "systemd-journald.service", "-p", "InvocationID", "--value")
+    runtime = (
+        sum(p.stat().st_size for p in RUNTIME.rglob("*.journal*"))
+        if RUNTIME.is_dir()
+        else 0
+    )
+    invocation = sh(
+        "systemctl", "show", "systemd-journald.service", "-p", "InvocationID", "--value"
+    )
     print(
         json.dumps({
             "flushed": FLAG.exists(),

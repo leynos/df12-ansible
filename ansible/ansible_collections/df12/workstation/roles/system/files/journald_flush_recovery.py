@@ -49,7 +49,15 @@ KIB = 1024
 MIB = 1024 * KIB
 GIB = 1024 * MIB
 SIZE_PATTERN = re.compile(r"\A\s*(\d+)([KMGTPE]?)\s*\Z")
-UNITS = {"": 1, "K": KIB, "M": MIB, "G": GIB, "T": 1024 * GIB, "P": 1024**5, "E": 1024**6}
+UNITS = {
+    "": 1,
+    "K": KIB,
+    "M": MIB,
+    "G": GIB,
+    "T": 1024 * GIB,
+    "P": 1024**5,
+    "E": 1024**6,
+}
 DEFAULT_MAX_FILE_SIZE = 128 * MIB
 DEFAULT_KEEP_FREE_CAP = 4 * GIB
 FLUSH_TIMEOUT_SECONDS = 1800.0
@@ -473,7 +481,9 @@ def _shed(environment: Environment, policy: Policy) -> None:
     vacuum would also trim the persistent journal.
     """
     before = _runtime_bytes(environment.paths.runtime_root)
-    for machine in sorted(p for p in environment.paths.runtime_root.iterdir() if p.is_dir()):
+    for machine in sorted(
+        p for p in environment.paths.runtime_root.iterdir() if p.is_dir()
+    ):
         environment.runner(
             [
                 "journalctl",
@@ -503,7 +513,9 @@ def _flush_problem(
             "by its watchdog because the flush took too long"
         )
     if done.returncode != 0:
-        detail = (done.stderr or done.stdout).strip() or f"exit status {done.returncode}"
+        detail = (
+            done.stderr or done.stdout
+        ).strip() or f"exit status {done.returncode}"
         problems.append(f"journalctl --flush failed: {detail}")
     elif not problems:
         if not environment.paths.flag.exists():
@@ -522,7 +534,10 @@ def _flush(environment: Environment, observation: Observation, policy: Policy) -
     after = _invocation_after(environment, invocation, failed=done.returncode != 0)
     problem = _flush_problem(environment, done, (invocation, after))
     if problem is not None:
-        return _fail(environment, f"{problem} (runtime journal was {format_size(observation.runtime_bytes)})")
+        return _fail(
+            environment,
+            f"{problem} (runtime journal was {format_size(observation.runtime_bytes)})",
+        )
     _forget(environment, "failed", "waiting")
     free, _ = environment.free_space(environment.paths.persistent_dir)
     environment.emit(
@@ -554,13 +569,17 @@ def run(environment: Environment, policy: Policy) -> int:
     if paths.flag.exists():
         _forget(environment, "failed", "waiting")
         return 0
-    config = _query(environment, "systemd-analyze", "cat-config", "systemd/journald.conf")
+    config = _query(
+        environment, "systemd-analyze", "cat-config", "systemd/journald.conf"
+    )
     if config.returncode != 0:
         detail = config.stderr.strip() or f"exit status {config.returncode}"
         return _fail(environment, f"cannot read the journald configuration: {detail}")
     _, total = environment.free_space(paths.persistent_dir)
     settings = effective_settings(config.stdout, total)
-    boot_flush = _unit_property(environment, "systemd-journal-flush.service", "ActiveState")
+    boot_flush = _unit_property(
+        environment, "systemd-journal-flush.service", "ActiveState"
+    )
     observation = observe(environment, settings, boot_flush)
     decision = decide(observation, policy)
     if decision.action in {Action.FLUSH, Action.SHED}:
@@ -615,12 +634,16 @@ def parse_arguments(argv: list[str] | None = None) -> Arguments:
         The policy and the paths.
     """
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--max-runtime-size", default="512M", help="journald size grammar")
+    parser.add_argument(
+        "--max-runtime-size", default="512M", help="journald size grammar"
+    )
     parser.add_argument("--oversize", choices=("refuse", "shed"), default="refuse")
     parser.add_argument("--backoff-seconds", type=int, default=3600)
     parser.add_argument("--runtime-root", type=Path, default=Path("/run/log/journal"))
     parser.add_argument("--persistent-dir", type=Path, default=Path("/var/log/journal"))
-    parser.add_argument("--flag", type=Path, default=Path("/run/systemd/journal/flushed"))
+    parser.add_argument(
+        "--flag", type=Path, default=Path("/run/systemd/journal/flushed")
+    )
     parser.add_argument(
         "--state-dir",
         type=Path,

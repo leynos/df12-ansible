@@ -189,8 +189,10 @@ class FakeHost:
         if argv[0] == "systemctl" and any("ActiveState" in a for a in argv):
             return Result(stdout=f"{self.boot_flush}\n")
         if argv[0] == "systemctl" and any("InvocationID" in a for a in argv):
-            value = self.invocations.pop(0) if len(self.invocations) > 1 else (
-                self.invocations[0]
+            value = (
+                self.invocations.pop(0)
+                if len(self.invocations) > 1
+                else (self.invocations[0])
             )
             return Result(stdout=f"{value}\n")
         if argv[0] == "journalctl" and "--flush" in argv:

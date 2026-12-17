@@ -140,9 +140,9 @@ def test_shedding_vacuums_only_the_runtime_journal_and_logs_the_loss(
 
     vacuum = host.calls_to("journalctl", "--vacuum-size")
     assert len(vacuum) == 1, f"one vacuum expected, got {vacuum}"
-    assert any(a == f"--directory={host.runtime / '0123456789abcdef'}" for a in vacuum[0]), (
-        "the vacuum is scoped to the runtime journal, never the persistent one"
-    )
+    assert any(
+        a == f"--directory={host.runtime / '0123456789abcdef'}" for a in vacuum[0]
+    ), "the vacuum is scoped to the runtime journal, never the persistent one"
     notes = host.messages(NOTICE)
     assert any("discarded" in n for n in notes), f"the loss is logged: {notes}"
     assert host.messages(INFO), "the flush that followed is logged too"
@@ -175,16 +175,20 @@ def test_stale_stamps_are_forgotten_once_the_host_is_healthy(host: FakeHost) -> 
 
 def test_the_command_line_builds_the_policy(tmp_path: object) -> None:
     """The unit passes its limits as options, with sizes in journald's grammar."""
-    arguments = SCRIPT.parse_arguments(
-        [
-            "--max-runtime-size", "256M",
-            "--oversize", "shed",
-            "--backoff-seconds", "900",
-            "--state-dir", str(tmp_path),
-        ]
-    )
+    arguments = SCRIPT.parse_arguments([
+        "--max-runtime-size",
+        "256M",
+        "--oversize",
+        "shed",
+        "--backoff-seconds",
+        "900",
+        "--state-dir",
+        str(tmp_path),
+    ])
 
     assert arguments.policy == SCRIPT.Policy(
         max_runtime=256 * MIB, oversize="shed", backoff=900.0
     ), "the options become the policy"
-    assert str(arguments.paths.state_dir) == str(tmp_path), "the state directory is kept"
+    assert str(arguments.paths.state_dir) == str(tmp_path), (
+        "the state directory is kept"
+    )

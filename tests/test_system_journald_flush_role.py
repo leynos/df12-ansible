@@ -39,7 +39,9 @@ def test_flush_settings_are_declared_once_with_one_default() -> None:
     """Each public setting has the same type and default in both places."""
     defaults = yaml.safe_load((ROLE_DIR / "defaults/main.yml").read_text("utf-8"))
     specs = yaml.safe_load((ROLE_DIR / "meta/argument_specs.yml").read_text("utf-8"))
-    options = typ.cast("dict[str, dict[str, object]]", specs["argument_specs"]["main"]["options"])
+    options = typ.cast(
+        "dict[str, dict[str, object]]", specs["argument_specs"]["main"]["options"]
+    )
     for name, (option_type, default) in EXPECTED_DEFAULTS.items():
         assert defaults[name] == default, f"{name} must default to {default!r}"
         assert options[name]["type"] == option_type, f"{name} has the wrong type"
@@ -119,9 +121,9 @@ def test_the_task_file_is_the_last_include_of_the_role() -> None:
     """Retention comes first; the recovery follows the rest of the repairs."""
     tasks = load_yaml_tasks(ROLE_DIR / "tasks/main.yml")
     include = tasks[-1]
-    assert include.get("ansible.builtin.include_tasks") == "journald_flush_recovery.yml", (
-        "the recovery timer is installed after the other repairs"
-    )
+    assert (
+        include.get("ansible.builtin.include_tasks") == "journald_flush_recovery.yml"
+    ), "the recovery timer is installed after the other repairs"
 
 
 def test_the_script_is_installed_executable_and_root_owned() -> None:

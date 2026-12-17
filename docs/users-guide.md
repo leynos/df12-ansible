@@ -1771,9 +1771,9 @@ host out of later `system` role runs.
 When the file system holding `/var/log/journal` is too full for journald to
 create a new system journal file, journald logs to memory only, under
 `/run/log/journal`, and deletes its `/run/systemd/journal/flushed` flag. It
-looks for the system journal again only while that flag exists, so it never goes
-back to disk by itself, even after space is freed. A memory journal is small
-and rotates quickly, so a host can lose many hours of logs this way.
+looks for the system journal again only while that flag exists, so it never
+goes back to disk by itself, even after space is freed. A memory journal is
+small and rotates quickly, so a host can lose many hours of logs this way.
 `journalctl --flush` is the supported way back.
 
 The role installs a root-owned timer, `df12-journald-flush-recovery.timer`,
@@ -1783,17 +1783,17 @@ present); the flag is absent and a runtime journal exists; the boot-time flush
 service has finished; and the file system has room for the effective
 `SystemKeepFree` reserve, the whole runtime journal and one more journal file.
 On any other host, including one with volatile storage, the check ends at its
-first test and the run logs nothing. The timer is on by default, because a
-large `SystemKeepFree` is what makes the fall back likely, and the role's other
+first test and the run logs nothing. The timer is on by default, because a large
+`SystemKeepFree` is what makes the fall back likely, and the role's other
 journald settings are on by default for the same reason.
 
-| Variable                                 | Default   | Meaning                                         |
-| ---------------------------------------- | --------- | ----------------------------------------------- |
-| `system_journald_flush_recovery`         | `true`    | Install the timer; `false` removes it          |
-| `system_journald_flush_interval`         | `5min`    | Delay after boot, and between checks            |
-| `system_journald_flush_max_runtime_size` | `512M`    | The largest runtime journal flushed in one go   |
-| `system_journald_flush_oversize`         | `refuse`  | `refuse`, or `shed` the oldest archived files   |
-| `system_journald_flush_backoff_seconds`  | `3600`    | Wait after a failed attempt before the next     |
+| Variable                                 | Default  | Meaning                                       |
+| ---------------------------------------- | -------- | --------------------------------------------- |
+| `system_journald_flush_recovery`         | `true`   | Install the timer; `false` removes it         |
+| `system_journald_flush_interval`         | `5min`   | Delay after boot, and between checks          |
+| `system_journald_flush_max_runtime_size` | `512M`   | The largest runtime journal flushed in one go |
+| `system_journald_flush_oversize`         | `refuse` | `refuse`, or `shed` the oldest archived files |
+| `system_journald_flush_backoff_seconds`  | `3600`   | Wait after a failed attempt before the next   |
 
 *Table: journald flush recovery settings for the `system` role.*
 
@@ -1804,9 +1804,9 @@ journalctl -t journald-flush-recovery
 journalctl -t journald-flush-recovery -p err
 ```
 
-A line that starts `flushed` records a flush, with the size flushed, the time it
-took and the space left. A line that starts `waiting` says, once per spell, that
-journald is in memory-only mode and what free space the timer needs; later
+A line that starts `flushed` records a flush, with the size flushed, the time
+it took and the space left. A line that starts `waiting` says, once per spell,
+that journald is in memory-only mode and what free space the timer needs; later
 checks stay silent until the state changes. A line that starts `FAILED` is an
 error and leaves the unit failed. The timer does not free disk space, and it
 does not touch any other log sink.
@@ -1834,8 +1834,8 @@ restarted, probably by its watchdog, and the timer waits
 leaves a core dump. The role does not change `WatchdogSec`.
 
 To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
-the role stops the timer and removes the units and script. To flush by hand,
-run `sudo journalctl --flush`; check the runtime journal's size first with
+the role stops the timer and removes the units and script. To flush by hand, run
+`sudo journalctl --flush`; check the runtime journal's size first with
 `du -sh /run/log/journal`.
 
 Journal retention is not a guarantee for compile-admission metrics. journald

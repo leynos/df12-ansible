@@ -37,13 +37,18 @@ def test_a_fresh_converge_installs_enables_and_starts(tmp_path: Path) -> None:
 
     assert result.is_successful(), result
     script = Path(str(variables["system_journald_flush_script_path"]))
-    assert script.read_bytes() == (ROLE_DIR / "files/journald_flush_recovery.py").read_bytes(), (
-        "the installed script must be the one the role ships"
-    )
+    assert (
+        script.read_bytes()
+        == (ROLE_DIR / "files/journald_flush_recovery.py").read_bytes()
+    ), "the installed script must be the one the role ships"
     assert (script.stat().st_mode & 0o777) == 0o755, "the script must be executable"
     units = Path(str(variables["system_journald_flush_unit_directory"]))
-    assert (units / SERVICE).read_text("utf-8").count("ExecStart=") == 1, "service written"
-    assert "OnUnitInactiveSec=5min" in (units / TIMER).read_text("utf-8"), "timer written"
+    assert (units / SERVICE).read_text("utf-8").count("ExecStart=") == 1, (
+        "service written"
+    )
+    assert "OnUnitInactiveSec=5min" in (units / TIMER).read_text("utf-8"), (
+        "timer written"
+    )
     assert mutating(read_calls(case.calls)) == [
         ["daemon-reload"],
         ["enable", "--now", TIMER],
@@ -69,7 +74,10 @@ def test_a_changed_limit_reloads_but_does_not_restart_the_timer(tmp_path: Path) 
     assert first.is_successful(), first
     case.calls.unlink()
 
-    changed = case.harness.converge({**variables, "system_journald_flush_oversize": "shed"})
+    changed = case.harness.converge({
+        **variables,
+        "system_journald_flush_oversize": "shed",
+    })
 
     assert changed.is_successful(), changed
     assert "--oversize shed" in (
@@ -86,12 +94,16 @@ def test_a_changed_interval_restarts_the_running_timer(tmp_path: Path) -> None:
     assert first.is_successful(), first
     case.calls.unlink()
 
-    changed = case.harness.converge({**variables, "system_journald_flush_interval": "10min"})
+    changed = case.harness.converge({
+        **variables,
+        "system_journald_flush_interval": "10min",
+    })
 
     assert changed.is_successful(), changed
-    assert mutating(read_calls(case.calls)) == [["daemon-reload"], ["restart", TIMER]], (
-        "reload, then restart the timer under its new schedule"
-    )
+    assert mutating(read_calls(case.calls)) == [
+        ["daemon-reload"],
+        ["restart", TIMER],
+    ], "reload, then restart the timer under its new schedule"
 
 
 def test_check_mode_reports_the_change_and_writes_nothing(tmp_path: Path) -> None:
@@ -118,7 +130,9 @@ def test_turning_it_off_removes_what_was_installed(tmp_path: Path) -> None:
     off = case.harness.converge({**variables, "system_journald_flush_recovery": False})
 
     assert off.is_successful(), off
-    assert not Path(str(variables["system_journald_flush_script_path"])).exists(), "script gone"
+    assert not Path(str(variables["system_journald_flush_script_path"])).exists(), (
+        "script gone"
+    )
     units = Path(str(variables["system_journald_flush_unit_directory"]))
     assert not (units / SERVICE).exists(), "service gone"
     assert not (units / TIMER).exists(), "timer gone"
@@ -126,7 +140,10 @@ def test_turning_it_off_removes_what_was_installed(tmp_path: Path) -> None:
         ["disable", "--now", TIMER],
         ["daemon-reload"],
     ], "stop the timer before its file goes, then reload"
-    again = case.harness.converge({**variables, "system_journald_flush_recovery": False})
+    again = case.harness.converge({
+        **variables,
+        "system_journald_flush_recovery": False,
+    })
     assert again.changed_count == 0, "a second disabled run changes nothing"
 
 
@@ -172,4 +189,6 @@ def test_bad_settings_are_refused_before_anything_is_written(
     assert not Path(str(variables["system_journald_flush_script_path"])).exists(), (
         "a refused run must not install the script"
     )
-    assert mutating(read_calls(case.calls)) == [], "a refused run must not touch systemd"
+    assert mutating(read_calls(case.calls)) == [], (
+        "a refused run must not touch systemd"
+    )

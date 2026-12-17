@@ -116,8 +116,15 @@ def test_a_stuck_host_with_room_is_flushed() -> None:
         {"boot_flush": "activating"},
         {"boot_flush": "inactive"},
     ],
-    ids=["volatile", "none", "auto-no-directory", "flag-set", "no-runtime", "booting",
-         "flush-service-stopped"],
+    ids=[
+        "volatile",
+        "none",
+        "auto-no-directory",
+        "flag-set",
+        "no-runtime",
+        "booting",
+        "flush-service-stopped",
+    ],
 )
 def test_other_states_are_left_alone(changes: dict[str, object]) -> None:
     """A host that is not in the stuck state, or is still booting, is untouched."""

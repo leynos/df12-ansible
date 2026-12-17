@@ -9059,12 +9059,13 @@ metadata-only directory change must not hide a stale drop-in.
 #### Journald flush recovery
 
 `tasks/journald_flush_recovery.yml` installs `files/journald_flush_recovery.py`
-under `/usr/local/libexec`, a oneshot service and a timer (templates beside it),
-and runs the `systemctl` calls through `ansible.builtin.command` so a stateful
-fake `systemctl` can stand in for the manager. Validation comes first and emits
-`[system-journald-flush-invalid-setting]`. The unit locations and ownership are
-internal vars, overridable in tests. Setting `system_journald_flush_recovery:
-false` removes the units and script and stops the timer first.
+under `/usr/local/libexec`, a oneshot service and a timer (templates beside
+it), and runs the `systemctl` calls through `ansible.builtin.command` so a
+stateful fake `systemctl` can stand in for the manager. Validation comes first
+and emits `[system-journald-flush-invalid-setting]`. The unit locations and
+ownership are internal vars, overridable in tests. Setting
+`system_journald_flush_recovery: false` removes the units and script and stops
+the timer first.
 
 What journald does, read from `src/journal/journald-server.c` (v257) and
 confirmed against a real journald in a container:
@@ -9093,9 +9094,9 @@ confirmed against a real journald in a container:
 
 The decision is a pure function of an observation (`decide`), tested without a
 host; `run` gathers the observation through an `Environment` of paths, command
-runner, clock and logger. Resume threshold: effective `SystemKeepFree` + runtime
-journal as it will be flushed + one `SystemMaxFileSize`. A runtime journal above
-`--max-runtime-size` is refused, or shed through
+runner, clock and logger. Resume threshold: effective `SystemKeepFree` +
+runtime journal as it will be flushed + one `SystemMaxFileSize`. A runtime
+journal above `--max-runtime-size` is refused, or shed through
 `journalctl --directory=<runtime machine directory> --vacuum-size=...`; the
 `--directory` keeps the vacuum off the persistent journal, which a bare
 `--vacuum-size` would also trim. After a flush the script checks the exit
