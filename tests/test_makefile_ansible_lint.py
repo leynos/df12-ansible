@@ -13,7 +13,6 @@ interpreter to `pypy@3.12` and runs the pinned release on managed Python.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import tomllib
 import typing as typ
@@ -22,6 +21,12 @@ from pathlib import Path
 from coderabbit_cli_test_utils import MAKEFILE, REPO_ROOT
 from makefile_python_paths import PYTHON_PATHS
 from makefile_report import PUBLIC_VIEW
+from test_makefile_fmt import (
+    MakeRun,
+    _fresh_log_path,
+    _make_environment,
+    _prepare_uv_alias,
+)
 
 # Interrogate scans directory roots rather than the file list the other linters
 # take, so a new module is covered on arrival.
@@ -49,11 +54,11 @@ def _fake_command_invocations(log_path: Path) -> list[tuple[str, tuple[str, ...]
 
 
 def _run_lint_with_fake_commands(
-    tmp_path: Path, *, ambrleaks_fails: bool = False
+    tmp_path: Path, *, ambrleaks_fails: bool = False, cwd: Path = REPO_ROOT
 ) -> tuple[subprocess.CompletedProcess[str], list[tuple[str, tuple[str, ...]]]]:
     """Run ``make lint`` with local command recorders instead of real linters."""
     command_path = tmp_path / "fake-lint-command.py"
-    log_path = tmp_path / "lint-command-log.jsonl"
+    log_path = _fresh_log_path(tmp_path, "lint-command-log")
     command_path.write_text(
         """#!/usr/bin/env python3
 import json
@@ -69,11 +74,18 @@ if os.environ.get("MAKE_LINT_FAIL_AMBRLEAKS") == "1" and sys.argv[1:] == ["."]:
         encoding="utf-8",
     )
     command_path.chmod(0o755)
-    environment = {
-        **os.environ,
-        "MAKE_LINT_COMMAND_LOG": str(log_path),
-        "MAKE_LINT_FAIL_AMBRLEAKS": "1" if ambrleaks_fails else "0",
-    }
+    if cwd != REPO_ROOT:
+        _prepare_uv_alias(tmp_path, str(command_path))
+    environment = _make_environment(
+        tmp_path,
+        MakeRun(
+            cwd=cwd,
+            log_variable="MAKE_LINT_COMMAND_LOG",
+            log_path=log_path,
+            recorder=str(command_path),
+        ),
+    )
+    environment["MAKE_LINT_FAIL_AMBRLEAKS"] = "1" if ambrleaks_fails else "0"
     command_variables = (
         "UV",
         "RUFF",
@@ -93,7 +105,7 @@ if os.environ.get("MAKE_LINT_FAIL_AMBRLEAKS") == "1" and sys.argv[1:] == ["."]:
         ],
         check=False,
         capture_output=True,
-        cwd=REPO_ROOT,
+        cwd=cwd,
         env=environment,
         text=True,
     )

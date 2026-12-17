@@ -6682,6 +6682,30 @@ records the extraction and test-splitting policy. The
 the 400/401-line boundaries. Any temporary suppression must link to a tracked
 issue with a removal plan.
 
+The CodeGraph daemon scenario's Python fixtures are enrolled explicitly in
+`CODEGRAPH_DAEMON_FIXTURES_PY` because nothing installs or imports them.
+`tests/test_codegraph_fixture_gate_completeness.py` closes the omission gap: it
+discovers every `.py` file and every extensionless Python-shebang file under
+the scenario on disk, runs the real `fmt-python`, `check-fmt`, `lint` and
+`typecheck` recipes with recording commands, and reports, per gate, any module
+the recorded subjects did not name by exact path or ancestor directory. The
+contract is proven in disposable copies of the Makefile and scenario, where an
+unlisted module fails all eight gates, enrolment clears it, and a
+`$(filter-out ...)` mutation on one recipe line fails only that gate.
+
+A new fixture module therefore needs a path in `CODEGRAPH_DAEMON_FIXTURES_PY`.
+The shared `PYTHON_PATHS` is derived from that Makefile variable, so it needs
+no second list. When the module lives under `files/`, it also needs an entry in
+the literal codegraph suffix list in `tests/test_makefile_typecheck.py`, which
+keeps one routing expectation independent of the Makefile. An intentional
+exception is recorded in `INTENTIONAL_EXCLUSIONS` in
+`tests/codegraph_fixture_gate_exclusions.py` with the gate names it exempts and
+a written reason; the register rejects an empty reason, an unknown gate name
+and a path absent from the discovered inventory. A gate-specific exclusion is
+honoured by the independent typecheck check as well as by the recorded-gate
+report. Symlinks to files are part of the inventory; a symlinked directory is
+rejected rather than followed, so it cannot hide modules from discovery.
+
 ## Continuous integration
 
 Continuous integration runs the same Makefile gates a contributor runs locally,
