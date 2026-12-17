@@ -3259,10 +3259,11 @@ validates. The tasks that handle the key set `no_log`, so a separate assertion
 reports the refusal.
 
 `tests/test_vk_watch_role.py` runs the role through the role harness against a
-temporary home. The Rocky 10 scenario,
-`make molecule-scenario-vk-watch-rocky10`, covers another account's home and
-checks that Ansible never prints the key. `make test-podman` includes it, and
-`make molecule-cleanup-vk-watch-rocky10` removes its container.
+temporary home. Its property tests check that no generated damage replaces an
+installed key, and that any positive App ID is written intact. The Rocky 10
+scenario, `make molecule-scenario-vk-watch-rocky10`, covers another account's
+home and checks that Ansible never prints the key. `make test-podman` includes
+it, and `make molecule-cleanup-vk-watch-rocky10` removes its container.
 
 ## ShellCheck Role
 

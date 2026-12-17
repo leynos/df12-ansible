@@ -3,8 +3,10 @@
 ``vk watch`` refuses a key that anyone but its owner can read, and it reads the
 App's identity only from ``watch-host.toml``. These tests apply the role with a
 throwaway key, so they check the files a host would get and that an incomplete
-configuration changes nothing. The ``rocky10`` Molecule scenario covers what
-needs a managed host: another account's home, and Ansible's output.
+configuration changes nothing. Property tests extend the refusal to generated
+damage and the App's identity to any positive number. The ``rocky10`` Molecule
+scenario covers what needs a managed host: another account's home, and
+Ansible's output.
 """
 
 from __future__ import annotations
@@ -16,12 +18,29 @@ import typing as typ
 
 import pytest
 from conftest import REPO_ROOT
+from hypothesis import HealthCheck, example, given, settings
+from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
 APP_ID: typ.Final = 123456
+
+# Each example applies the role once, so a few must do.
+ROLE_PROPERTY = settings(
+    max_examples=8,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+# Braces are left out because Ansible would read them as a template.
+NOT_A_KEY = st.text(
+    st.characters(min_codepoint=32, max_codepoint=126, exclude_characters="{}"),
+    min_size=1,
+    max_size=200,
+)
+# Where to damage a valid key, as a share of its body.
+POSITION = st.floats(min_value=0, max_value=1, exclude_max=True)
 
 
 @pytest.fixture(scope="module")
@@ -258,3 +277,98 @@ def test_an_incomplete_configuration_writes_nothing(
         assert result.is_successful(), result
         assert result.changed_count == 0, result
         assert not config.exists(), f"nothing may be written for {sorted(variables)}"
+
+
+def _damage(private_key: str, kind: str, position: float) -> str:
+    """Return *private_key* cut short, or with one character of its body spoilt."""
+    start = private_key.index("\n") + 1
+    end = private_key.index("-----END")
+    index = start + int((end - start) * position)
+    if kind == "truncated":
+        return private_key[:index]
+    # "!" is outside the base64 alphabet, so no position can stay readable.
+    return f"{private_key[:index]}!{private_key[index + 1 :]}"
+
+
+@ROLE_PROPERTY
+@example(case=(("truncated", 0.0), False))
+@example(case=(("mutated", 0.5), True))
+@given(
+    case=st.tuples(
+        st.one_of(
+            NOT_A_KEY,
+            st.tuples(st.sampled_from(("truncated", "mutated")), POSITION),
+        ),
+        st.booleans(),
+    )
+)
+def test_no_generated_damage_replaces_the_installed_key(
+    harness: RoleHarness,
+    config: Path,
+    private_key: str,
+    case: tuple[str | tuple[str, float], bool],
+) -> None:
+    """Whatever is wrong with the new value, the installed key stays as it was.
+
+    Parameters
+    ----------
+    harness : RoleHarness
+        Harness that applies the role.
+    config : Path
+        Configuration directory to inspect.
+    private_key : str
+        Throwaway key that is already installed.
+    case : tuple[str | tuple[str, float], bool]
+        Text that is not a key, or the kind and position of damage to a key;
+        and whether the installed key is kept behind a symlink.
+
+    The run must fail, and neither the key, its link nor the App's ID may change.
+    """
+    damage, is_linked = case
+    config.mkdir(parents=True, exist_ok=True)
+    kept = config.parent / "kept.pem"
+    key = config / "github-app.pem"
+    key.unlink(missing_ok=True)
+    installed = kept if is_linked else key
+    installed.write_text(private_key, encoding="utf-8")
+    if is_linked:
+        key.symlink_to(kept)
+    value = damage if isinstance(damage, str) else _damage(private_key, *damage)
+
+    result = harness.converge(
+        _variables(config, vk_watch_app_id=APP_ID, vk_watch_private_key=value)
+    )
+
+    assert not result.is_successful(), "a damaged key must stop the run"
+    assert key.is_symlink() == is_linked, "the key must stay a file or a link"
+    assert key.read_text(encoding="utf-8") == private_key, "the key must survive"
+    assert not (config / "watch-host.toml").exists(), "the App must not be named"
+
+
+@ROLE_PROPERTY
+@given(app_id=st.integers(min_value=1, max_value=2**63 - 1))
+def test_any_positive_app_id_reaches_the_host_configuration(
+    harness: RoleHarness, config: Path, private_key: str, app_id: int
+) -> None:
+    """The App's ID in ``watch-host.toml`` is the number that was configured.
+
+    Parameters
+    ----------
+    harness : RoleHarness
+        Harness that applies the role.
+    config : Path
+        Configuration directory to inspect.
+    private_key : str
+        Throwaway key to install.
+    app_id : int
+        Any positive number that TOML can hold.
+
+    The file must parse, and must hold the same integer and nothing else.
+    """
+    result = harness.converge(
+        _variables(config, vk_watch_app_id=app_id, vk_watch_private_key=private_key)
+    )
+
+    assert result.is_successful(), result
+    host = tomllib.loads((config / "watch-host.toml").read_text(encoding="utf-8"))
+    assert host == {"app_id": app_id}, host
