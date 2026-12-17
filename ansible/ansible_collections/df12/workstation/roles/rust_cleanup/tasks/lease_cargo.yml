@@ -31,10 +31,21 @@
   failed_when: rust_cleanup_cargo_marker.rc not in [0, 1]
   when: rust_cleanup_cargo_entry.stat.isreg | default(false)
 
+# Both entries are followed to the file they name, so a symlink, a hard link or
+# a chain of links to the configured rustup all compare equal, and a link to any
+# other program does not, whatever that program is called.
+- name: Inspect what the Cargo entry resolves to
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_cargo_shim_path }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_cargo_target
+
 - name: Inspect the rustup binary
   ansible.builtin.stat:
     path: "{{ rust_cleanup_rustup }}"
-    follow: false
+    follow: true
     get_checksum: false
     get_mime: false
   register: rust_cleanup_rustup_stat
@@ -56,14 +67,27 @@
         rust_cleanup_cargo_entry.stat.isreg | default(false)
         and rust_cleanup_cargo_marker.rc | default(1) == 0
       }}
+    # The same device and inode are the same file; an inode number alone could
+    # match a different file on another filesystem.
     rust_cleanup_cargo_entry_is_proxy: >-
       {{
-        (rust_cleanup_cargo_entry.stat.islnk | default(false)
-         and (rust_cleanup_cargo_entry.stat.lnk_source | default('') | basename) == 'rustup')
-        or (rust_cleanup_cargo_entry.stat.isreg | default(false)
-            and rust_cleanup_rustup_stat.stat.exists | default(false)
-            and rust_cleanup_cargo_entry.stat.inode | default(0)
-            == rust_cleanup_rustup_stat.stat.inode | default(-1))
+        rust_cleanup_rustup_stat.stat.exists | default(false)
+        and rust_cleanup_cargo_target.stat.exists | default(false)
+        and rust_cleanup_cargo_target.stat.dev | default(-1)
+        == rust_cleanup_rustup_stat.stat.dev | default(-2)
+        and rust_cleanup_cargo_target.stat.inode | default(-1)
+        == rust_cleanup_rustup_stat.stat.inode | default(-2)
+      }}
+
+# A dry run on a host that has never had the pinned package has no launcher yet:
+# the install above only reports in check mode. That one case is not an error;
+# a real run, and a dry run on a host whose install is current, still need it.
+- name: Decide whether the lease launcher is usable
+  ansible.builtin.set_fact:
+    rust_cleanup_launcher_is_available: >-
+      {{
+        (rust_cleanup_launcher_stat.stat.exists and rust_cleanup_launcher_stat.stat.xusr | default(false))
+        or (ansible_check_mode and not rust_cleanup_install_is_current | bool)
       }}
 
 # Everything is checked before anything changes: a refused install leaves
@@ -71,8 +95,7 @@
 - name: Require what the Cargo shim stands on
   ansible.builtin.assert:
     that:
-      - rust_cleanup_launcher_stat.stat.exists
-      - rust_cleanup_launcher_stat.stat.xusr | default(false)
+      - rust_cleanup_launcher_is_available | bool
       - rust_cleanup_rustup_stat.stat.exists
       - rust_cleanup_cargo_entry_is_shim | bool or rust_cleanup_cargo_entry_is_proxy | bool
     fail_msg: >-
@@ -113,7 +136,10 @@
 # Restoring is a rename too, so there is no moment without a ``cargo``.
 - name: Stage rustup's Cargo proxy for the restore
   ansible.builtin.file:
-    src: rustup
+    src: >-
+      {{ rust_cleanup_rustup | basename
+      if (rust_cleanup_rustup | dirname) == (rust_cleanup_cargo_shim_path | dirname)
+      else rust_cleanup_rustup }}
     dest: "{{ rust_cleanup_cargo_shim_path }}.restore"
     state: link
     force: true

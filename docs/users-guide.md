@@ -136,15 +136,31 @@ rustup picks the proxy from that name, so toolchain selection
 shim by renaming it into place, so a `cargo` that is a hard link of rustup is
 replaced by name and rustup itself is never rewritten. It checks, before
 changing anything, that the launcher and rustup exist and that the current
-`cargo` is rustup's proxy or its own shim, and it refuses to touch any other
-file there. Setting the variable back to `false` restores rustup's proxy, again
-only over the shim it wrote.
+`cargo` is rustup's proxy or its own shim. The proxy is a symlink or hard link
+that resolves to the very file `rust_cleanup_rustup` names (same device and
+inode); a link to some other program, even one called `rustup`, is not. The
+role refuses to touch any other file there and stops with a message saying so.
+Setting the variable back to `false` restores rustup's proxy, again only over
+the shim it wrote, as a link to `rust_cleanup_rustup`: the relative link
+`rustup` when rustup sits beside the entry, an absolute link otherwise.
+
+Left unset, nothing changes: the variable is `false`, so an upgrade neither
+touches `cargo` nor writes the shim. A host that does not use rustup, or whose
+`cargo` is some other program, is left alone and the role stops with the
+message above if the variable is turned on there. In check mode on a host that
+has never had the pinned package, the launcher does not exist yet, so the dry
+run does not require it; a real run and a dry run on a host with the package
+installed both do.
 
 How a command is run:
 
 - Commands that cannot write a managed tree (`--version`, `metadata`,
-  `install`, `binstall`, `new`, `tree`, `fmt` and similar) go straight to
-  rustup's proxy, so editors and provisioning never pay for the launcher.
+  `install --list`, `uninstall`, `binstall`, `new`, `tree`, `fmt` and similar)
+  go straight to rustup's proxy, so editors and provisioning never pay for the
+  launcher. `cargo install` otherwise compiles into a target directory
+  (`--target-dir`, `build.target-dir` or `CARGO_TARGET_DIR`), so it is leased
+  like a build; run outside a project with no target directory, it falls back
+  to an unleased, journalled run.
 - Every other command, including third-party subcommands such as `nextest`,
   takes the shared lease before Cargo starts, so before any compiler wrapper
   queues for admission, and holds it through compilation and supervised tests.
@@ -160,7 +176,10 @@ How a command is run:
   error and appends one line to
   `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
   `~/.local/state/rust-cleanup/unleased-cargo.log`). A missing launcher or
-  proxy is handled the same way.
+  proxy is handled the same way, with the kind `launcher-missing` or
+  `proxy-missing`. If the launcher exits with a status other than 2 while
+  resolving the lease units, the shim also runs Cargo without a lease and
+  records the kind `launcher-failed`, with the exit status in the reason.
 - `DF12_CARGO_LEASE_BYPASS=1` skips the lease on purpose, with the same warning
   and journal line.
 
@@ -168,10 +187,15 @@ The journal holds one line per unleased run
 (`<time> kind=<kind> pid=<pid> detail=<reason>`), no command line, environment
 or path, and is rotated once at 64 KiB. The kinds are `refused`,
 `launcher-failed`, `launcher-missing`, `proxy-missing` and `bypass`. Count the
-runs that fell back to no lease with
-`cat unleased-cargo.log* | grep -c ' kind=refused '`, and every unleased run
-with `cat unleased-cargo.log* | wc -l`; compare either with the number of
-leased builds in the cleaner's receipts when rehearsing.
+runs that fell back to no lease, and then every unleased run, from the
+journal's directory; compare either count with the number of leased builds in
+the cleaner's receipts when rehearsing:
+
+```bash
+cd "${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup"
+cat unleased-cargo.log* | grep -c ' kind=refused '
+cat unleased-cargo.log* | wc -l
+```
 
 Limits to know about:
 

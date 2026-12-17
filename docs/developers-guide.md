@@ -3911,12 +3911,18 @@ retired `rust_cleanup_source_dir` variable has no alias.
   host.
 - `tests/test_rust_cleanup_cargo_shim.py` renders the Cargo lease shim and runs
   it against stand-in launcher and proxy scripts
-  (`tests/rust_cleanup_cargo_shim_support.py`): which commands are leased, that
-  the lease resolution precedes Cargo, the unleased fallbacks and their
-  journal, and the bypass.
+  (`tests/rust_cleanup_cargo_shim_support.py`): which commands are leased and
+  that the lease resolution precedes Cargo.
+  `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
+  fallbacks, their journal and the bypass.
 - `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
   opt-in default, the precondition assertion, replacement by rename, and the
   restore.
+- `tests/test_rust_cleanup_lease_cargo_behaviour.py` runs the production
+  `lease_cargo.yml` through `RoleHarness` against a temporary home, with no
+  container: which Cargo entries are replaced (same device and inode as the
+  configured rustup, never a look-alike), what the restore links to, and how a
+  dry run treats a launcher the pinned install has not provided yet.
 - `tests/test_vendored_rust_cleanup_removed.py` fails if the vendored package
   directory returns or any file outside the historical records names it.
 - `tests/test_rust_cleanup_molecule.py` checks the scenario's structure and that
@@ -3944,9 +3950,10 @@ Molecule's idempotence stage is the second run. Verify then:
   nothing);
 - plants a stand-in rustup (hard-linked as `cargo`), switches
   `rust_cleanup_lease_cargo` on and checks that rustup is untouched, that a
-  build holds lease descriptors, that `--version` does not, that a `--config`
-  build runs unleased with a warning and one journal line, that a rerun changes
-  nothing, and that switching it off restores the proxy link.
+  build and a `cargo install --target-dir` hold lease descriptors, that
+  `--version` and `install --list` do not, that a `--config` build runs
+  unleased with a warning and one journal line, that a rerun changes nothing,
+  and that switching it off restores the proxy link.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not

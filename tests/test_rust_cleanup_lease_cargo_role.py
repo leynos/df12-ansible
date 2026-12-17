@@ -143,9 +143,7 @@ def _precondition_facts(
 ) -> dict[str, object]:
     """Return the facts the assertion reads for one observed host."""
     return {
-        "rust_cleanup_launcher_stat": {
-            "stat": {"exists": launcher_ok, "xusr": launcher_ok}
-        },
+        "rust_cleanup_launcher_is_available": launcher_ok,
         "rust_cleanup_rustup_stat": {"stat": {"exists": rustup_ok}},
         "rust_cleanup_cargo_entry_is_shim": is_shim,
         "rust_cleanup_cargo_entry_is_proxy": is_proxy,
@@ -182,52 +180,100 @@ def test_assertion_accepts_only_a_proxy_or_the_managed_shim(
     )
 
 
-def test_entry_classification_recognises_symlink_and_hard_link_proxies() -> None:
-    """A rustup symlink and a hard link of rustup are both the proxy."""
+def test_entry_classification_compares_device_and_inode() -> None:
+    """Only a file with rustup's device and inode is the proxy, however named."""
     decision = find_yaml_task(_tasks(), "Decide what the Cargo entry is")
     facts = task_module(decision, "ansible.builtin.set_fact")
-    base = {
-        "rust_cleanup_cargo_shim_marker": SHIM_MARKER,
-        "rust_cleanup_cargo_marker": {"rc": 1},
-        "rust_cleanup_rustup_stat": {"stat": {"exists": True, "inode": 77}},
-    }
 
     def classify(
-        entry: cabc.Mapping[str, object], key: str, marker_rc: int = 1
+        entry: cabc.Mapping[str, object],
+        target: cabc.Mapping[str, object],
+        key: str,
+        marker_rc: int = 1,
     ) -> object:
         """Evaluate one classification fact for the observed entry."""
         variables = {
-            **base,
+            "rust_cleanup_cargo_shim_marker": SHIM_MARKER,
             "rust_cleanup_cargo_marker": {"rc": marker_rc},
+            "rust_cleanup_rustup_stat": {
+                "stat": {"exists": True, "dev": 1, "inode": 77}
+            },
             "rust_cleanup_cargo_entry": {"stat": entry},
+            "rust_cleanup_cargo_target": {"stat": target},
         }
         return evaluate(facts[key], variables)
 
-    symlink = {"islnk": True, "lnk_source": "rustup", "isreg": False}
-    hard_link = {"islnk": False, "isreg": True, "inode": 77}
-    other_file = {"islnk": False, "isreg": True, "inode": 5}
-    other_link = {"islnk": True, "lnk_source": "elsewhere", "isreg": False}
+    proxy_key = "rust_cleanup_cargo_entry_is_proxy"
+    shim_key = "rust_cleanup_cargo_entry_is_shim"
+    symlink = {"islnk": True, "isreg": False}
+    regular = {"islnk": False, "isreg": True}
+    rustup_itself = {"exists": True, "dev": 1, "inode": 77}
+    same_inode_other_device = {"exists": True, "dev": 2, "inode": 77}
+    other_program = {"exists": True, "dev": 1, "inode": 5}
+    dangling = {"exists": False}
 
-    assert classify(symlink, "rust_cleanup_cargo_entry_is_proxy") is True, (
-        "the contract does not hold: classify(symlink, 'rust_cleanup_cargo_entry_is_proxy') is True"
+    assert classify(symlink, rustup_itself, proxy_key) is True, (
+        "a link that resolves to rustup is the proxy"
     )
-    assert classify(hard_link, "rust_cleanup_cargo_entry_is_proxy") is True, (
-        "the contract does not hold: classify(hard_link, 'rust_cleanup_cargo_entry_is_proxy') is True"
+    assert classify(regular, rustup_itself, proxy_key) is True, (
+        "a hard link of rustup is the proxy"
     )
-    assert classify(other_file, "rust_cleanup_cargo_entry_is_proxy") is False, (
-        "the contract does not hold: classify(other_file, 'rust_cleanup_cargo_entry_is_proxy') is False"
+    assert classify(regular, other_program, proxy_key) is False, (
+        "a different file is not the proxy"
     )
-    assert classify(other_link, "rust_cleanup_cargo_entry_is_proxy") is False, (
-        "the contract does not hold: classify(other_link, 'rust_cleanup_cargo_entry_is_proxy') is False"
+    assert classify(symlink, other_program, proxy_key) is False, (
+        "a link to another program is not the proxy, whatever it is called"
     )
-    assert classify(other_file, "rust_cleanup_cargo_entry_is_shim", 0) is True, (
-        "the contract does not hold: classify(other_file, 'rust_cleanup_cargo_entry_is_shim', 0) is True"
+    assert classify(regular, same_inode_other_device, proxy_key) is False, (
+        "an equal inode number on another device is not rustup"
     )
-    assert classify(other_file, "rust_cleanup_cargo_entry_is_shim", 1) is False, (
-        "the contract does not hold: classify(other_file, 'rust_cleanup_cargo_entry_is_shim', 1) is False"
+    assert classify(symlink, dangling, proxy_key) is False, (
+        "a dangling link is not the proxy"
     )
-    assert classify(symlink, "rust_cleanup_cargo_entry_is_shim", 0) is False, (
-        "the contract does not hold: classify(symlink, 'rust_cleanup_cargo_entry_is_shim', 0) is False"
+    assert classify(regular, other_program, shim_key, 0) is True, (
+        "a regular file with the marker is the managed shim"
+    )
+    assert classify(regular, other_program, shim_key, 1) is False, (
+        "a regular file without the marker is not the managed shim"
+    )
+    assert classify(symlink, rustup_itself, shim_key, 0) is False, (
+        "a link is never the managed shim"
+    )
+
+
+def test_launcher_is_required_unless_a_dry_run_precedes_the_first_install() -> None:
+    """The launcher fact is true for a usable launcher or a pending dry-run install."""
+    decision = find_yaml_task(_tasks(), "Decide whether the lease launcher is usable")
+    fact = task_module(decision, "ansible.builtin.set_fact")[
+        "rust_cleanup_launcher_is_available"
+    ]
+    present = {"stat": {"exists": True, "xusr": True}}
+    absent = {"stat": {"exists": False}}
+
+    def available(
+        launcher: cabc.Mapping[str, object], *, check_mode: bool, current: bool
+    ) -> object:
+        """Evaluate the fact for one observed host."""
+        return evaluate(
+            fact,
+            {
+                "rust_cleanup_launcher_stat": launcher,
+                "ansible_check_mode": check_mode,
+                "rust_cleanup_install_is_current": current,
+            },
+        )
+
+    assert available(present, check_mode=False, current=True) is True, (
+        "a usable launcher is always available"
+    )
+    assert available(absent, check_mode=False, current=False) is False, (
+        "a real run needs the launcher the install provides"
+    )
+    assert available(absent, check_mode=True, current=True) is False, (
+        "a dry run stays strict when the install is current"
+    )
+    assert available(absent, check_mode=True, current=False) is True, (
+        "a dry run before the first install cannot have the launcher yet"
     )
 
 
@@ -245,7 +291,7 @@ def test_shim_is_installed_by_template_with_an_executable_mode() -> None:
     assert template["mode"] == "0755", (
         "the contract does not hold: template['mode'] == '0755'"
     )
-    assert not task.get("follow"), "the contract does not hold: not task.get('follow')"
+    assert not template.get("follow"), "the template must replace the entry by name"
     assert task_fires(task, _ENABLED), (
         "the contract does not hold: task_fires(task, _ENABLED)"
     )

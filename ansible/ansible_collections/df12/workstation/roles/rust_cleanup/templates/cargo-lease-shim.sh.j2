@@ -110,13 +110,26 @@ find_subcommand() {
     done
 }
 
+# `cargo install` compiles into a target directory (`--target-dir`, a
+# configured `build.target-dir` or CARGO_TARGET_DIR), which can be a managed
+# tree, so it is leased like a build. Only `install --list` builds nothing.
+install_lists_only() {
+    for word in "$@"; do
+        case $word in
+            --) return 1 ;;
+            --list) return 0 ;;
+        esac
+    done
+    return 1
+}
+
 # Commands that never write a managed target or build directory. They stay off
 # the launcher: it refuses a command with no manifest and no target directory,
 # and editors poll `metadata` constantly.
 writes_no_build_tree() {
     case $1 in
         '' | --version | version | help | metadata | locate-project | config \
-            | search | new | init | install | uninstall | binstall | login \
+            | search | new | init | uninstall | binstall | login \
             | logout | owner | yank | read-manifest | pkgid | verify-project \
             | add | remove | update | fetch | generate-lockfile | tree \
             | vendor | fmt)
@@ -132,6 +145,9 @@ fi
 
 find_subcommand "$@"
 if writes_no_build_tree "$subcommand"; then
+    exec_cargo "$@"
+fi
+if [ "$subcommand" = install ] && install_lists_only "$@"; then
     exec_cargo "$@"
 fi
 

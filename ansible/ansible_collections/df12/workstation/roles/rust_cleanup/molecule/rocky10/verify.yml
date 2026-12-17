@@ -430,6 +430,34 @@
         fail_msg: "stdout={{ rust_cleanup_fx_unleased_version.stdout }} stderr={{ rust_cleanup_fx_unleased_version.stderr }}"
         quiet: true
 
+    - name: Install into a named target directory through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, install, --path, ., --target-dir, /tmp/lease-workspace/target]
+        chdir: /tmp/lease-workspace
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_leased_install
+      changed_when: false
+
+    - name: List installed crates through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, install, --list]
+        chdir: /tmp/lease-workspace
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_install_list
+      changed_when: false
+
+    - name: Require an install to be leased and a listing not to be
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_leased_install.stdout is search('proxy-cargo args=install .* fds=[0-9]')
+          - rust_cleanup_fx_leased_install.stderr == ''
+          - rust_cleanup_fx_install_list.stdout is search('proxy-cargo args=install --list fds=none')
+          - rust_cleanup_fx_install_list.stderr == ''
+        fail_msg: >-
+          install stdout={{ rust_cleanup_fx_leased_install.stdout }}
+          list stdout={{ rust_cleanup_fx_install_list.stdout }}
+        quiet: true
+
     - name: Build with a command shape the launcher refuses
       ansible.builtin.command:
         argv: [/root/.cargo/bin/cargo, build, --config, build.jobs=1]

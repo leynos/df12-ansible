@@ -25,8 +25,21 @@ if typ.TYPE_CHECKING:
 
 SHIM_MARKER = "# rust-cleanup-lease cargo shim: managed by Ansible, do not edit"
 
-_LAUNCHER_SCRIPT = """#!/bin/sh
-printf 'launcher %s\\n' "$*" >>"$FAKE_LOG"
+# Each stand-in logs its argument count and every argument in brackets, so a
+# shim that joined its arguments into one would not match the expected line.
+_LOG_CALL = """log_call() {
+    printf '%s argc=%s' "$1" "$(($# - 1))" >>"$FAKE_LOG"
+    shift
+    for word in "$@"; do printf ' [%s]' "$word" >>"$FAKE_LOG"; done
+    printf '%s\\n' "$LOG_SUFFIX" >>"$FAKE_LOG"
+}
+"""
+
+_LAUNCHER_SCRIPT = (
+    """#!/bin/sh
+"""
+    + _LOG_CALL
+    + """LOG_SUFFIX= log_call launcher "$@"
 if [ "$1" = --print-units ]; then
     if [ -n "${FAKE_REFUSAL:-}" ]; then
         printf 'rust-cleanup-lease: %s\\n' "$FAKE_REFUSAL" >&2
@@ -40,20 +53,54 @@ if [ -n "${FAKE_RUN_STATUS:-}" ]; then
 fi
 exec "$@"
 """
+)
 
-_PROXY_SCRIPT = """#!/bin/sh
-printf 'proxy %s\\n' "$*" >>"$FAKE_LOG"
+_PROXY_SCRIPT = (
+    """#!/bin/sh
+"""
+    + _LOG_CALL
+    + """LOG_SUFFIX= log_call proxy "$@"
 exit "${FAKE_PROXY_STATUS:-0}"
 """
+)
 
-_RUSTUP_SCRIPT = """#!/bin/sh
-printf 'rustup %s toolchain=%s\\n' "$*" "${RUSTUP_TOOLCHAIN:-}" >>"$FAKE_LOG"
+_RUSTUP_SCRIPT = (
+    """#!/bin/sh
+"""
+    + _LOG_CALL
+    + """LOG_SUFFIX=" toolchain=${RUSTUP_TOOLCHAIN:-}" log_call rustup "$@"
 printf '%s\\n' "$FAKE_TOOLCHAIN_CARGO"
 """
+)
 
-_TOOLCHAIN_CARGO_SCRIPT = """#!/bin/sh
-printf 'toolchain-cargo %s toolchain=%s\\n' "$*" "${RUSTUP_TOOLCHAIN:-}" >>"$FAKE_LOG"
+_TOOLCHAIN_CARGO_SCRIPT = (
+    """#!/bin/sh
 """
+    + _LOG_CALL
+    + """LOG_SUFFIX=" toolchain=${RUSTUP_TOOLCHAIN:-}" log_call toolchain-cargo "$@"
+"""
+)
+
+
+def format_call(name: str, *arguments: str, suffix: str = "") -> str:
+    """Return the log line a stand-in writes for one call.
+
+    Parameters
+    ----------
+    name : str
+        Stand-in name: ``launcher``, ``proxy``, ``rustup`` or ``toolchain-cargo``.
+    *arguments : str
+        The arguments the stand-in was given, each kept as its own element.
+    suffix : str, optional
+        Text the stand-in appends, such as `` toolchain=nightly``.
+
+    Returns
+    -------
+    str
+        The line, with the argument count and each argument in brackets.
+    """
+    words = "".join(f" [{word}]" for word in arguments)
+    return f"{name} argc={len(arguments)}{words}{suffix}"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -85,7 +132,14 @@ class ShimHost:
 
     @property
     def journal(self) -> Path:
-        """Unleased-cargo journal the shim writes by default."""
+        """Unleased-cargo journal the shim writes by default.
+
+        Returns
+        -------
+        pathlib.Path
+            ``~/.local/state/rust-cleanup/unleased-cargo.log`` under the host's
+            home.
+        """
         return self.home / ".local/state/rust-cleanup/unleased-cargo.log"
 
     def calls(self) -> list[str]:
@@ -104,6 +158,16 @@ class ShimHost:
         self, *arguments: str, environment: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
         """Run the shim with ``arguments`` and a minimal environment.
+
+        Parameters
+        ----------
+        *arguments : str
+            Arguments passed to the shim, as Cargo would receive them.
+        environment : dict[str, str] | None, optional
+            Variables merged over the defaults (``PATH``, ``HOME``, the stand-in
+            log and toolchain paths). A key here replaces the default, so a test
+            can set ``XDG_STATE_HOME``, ``DF12_CARGO_LEASE_BYPASS`` or the
+            ``FAKE_*`` switches that steer the stand-ins.
 
         Returns
         -------
@@ -143,6 +207,17 @@ def build_host(
 ) -> ShimHost:
     """Render the shim and plant the requested stand-ins under ``home``.
 
+    Parameters
+    ----------
+    home : pathlib.Path
+        Directory used as the shim's home.
+    with_launcher : bool, optional
+        Plant the stand-in lease launcher; ``False`` leaves it missing.
+    with_proxy : bool, optional
+        Plant the stand-in rustup proxy; ``False`` leaves it missing.
+    with_rustup : bool, optional
+        Plant a stand-in rustup and toolchain Cargo for the proxy-less fallback.
+
     Returns
     -------
     ShimHost
@@ -176,6 +251,11 @@ def build_host(
 
 def journal_kinds(host: ShimHost) -> list[str]:
     """Return the ``kind`` of every journal line, oldest first.
+
+    Parameters
+    ----------
+    host : ShimHost
+        The host whose journal is read.
 
     Returns
     -------

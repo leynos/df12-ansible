@@ -37,11 +37,15 @@ checks; this section records the mechanics.
 
 - The role checks, before changing anything, that the launcher
   (`rust_cleanup_lease_launcher`) and rustup (`rust_cleanup_rustup`) exist and
-  that the current entry is rustup's proxy (a link to `rustup`, or a hard link
-  of it) or carries the shim's marker line. Anything else is left alone.
+  that the current entry is rustup's proxy (a symlink or hard link resolving to
+  the file `rust_cleanup_rustup` names, compared by device and inode) or
+  carries the shim's marker line. Anything else is left alone. In check mode on
+  a host whose pinned install is still pending, the launcher requirement is
+  skipped, because the install only reports there.
 - It links `rust_cleanup_cargo_proxy_dir/cargo` to rustup, then renames the
   rendered shim over the entry. Switching the variable off renames a link to
-  `rustup` back over a marked shim and removes the private directory.
+  `rust_cleanup_rustup` back over a marked shim (relative `rustup` when it sits
+  beside the entry, absolute otherwise) and removes the private directory.
 - The shim runs `rust-cleanup-lease --print-units` first, without taking a
   lease, because a launcher refusal and a build that exits with status 2 cannot
   be told apart once Cargo has started. Status 2 from that call falls back to
