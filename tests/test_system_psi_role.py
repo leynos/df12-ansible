@@ -27,9 +27,10 @@ from test_yaml_task_utils import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/system"
 MAIN_TASKS = ROLE_DIR / "tasks/main.yml"
-PSI_TASKS = ROLE_DIR / "tasks/psi.yml"
+PSI_ENTRY_TASKS = ROLE_DIR / "tasks/psi.yml"
+PSI_TASKS = ROLE_DIR / "tasks/psi_boot.yml"
 PSI_FILE_TASKS = ROLE_DIR / "tasks/psi_token_file.yml"
-PSI_TASK_FILES = (PSI_TASKS, PSI_FILE_TASKS)
+PSI_TASK_FILES = (PSI_ENTRY_TASKS, PSI_TASKS, PSI_FILE_TASKS)
 GRUBBY_ARGV_TASK = "Update every boot entry"
 REBOOT_MODULES = ("ansible.builtin.reboot", "ansible.builtin.wait_for_connection")
 
@@ -80,6 +81,32 @@ def test_main_includes_psi_tasks_last() -> None:
 
     assert include.get("ansible.builtin.include_tasks") == "psi.yml", (
         "the last role task must include the PSI tasks"
+    )
+
+
+def test_a_host_without_grubby_is_skipped_with_a_warning() -> None:
+    """The step probes for grubby without a shell builtin and warns if absent."""
+    entry = load_yaml_tasks(PSI_ENTRY_TASKS)
+    lookup = find_yaml_task(entry, "Look for grubby")
+    include = find_yaml_task(
+        entry, "Manage the PSI kernel argument on a host that has grubby"
+    )
+    warning = find_yaml_task(entry, "Warn that the PSI kernel argument was skipped")
+    command = task_module(lookup, "ansible.builtin.command")
+    argv = [str(word) for word in typ.cast("list[object]", command["argv"])]
+
+    assert argv[:2] == ["/bin/sh", "-c"], (
+        "`command` is a shell builtin, so the lookup must run through a shell"
+    )
+    assert lookup.get("check_mode") is False, "the lookup only reads"
+    assert include.get("ansible.builtin.include_tasks") == "psi_boot.yml", (
+        "the body must run only through the guarded include"
+    )
+    assert "system_psi_grubby_lookup.rc == 0" in str(include["when"]), (
+        "the body must be skipped when grubby is absent"
+    )
+    assert "system_psi_grubby_lookup.rc != 0" in str(warning["when"]), (
+        "the skip must be reported"
     )
 
 

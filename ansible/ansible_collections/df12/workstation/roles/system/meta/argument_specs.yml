@@ -150,3 +150,5 @@ argument_specs:
             C(psi=0) alone; enabling replaces it with C(psi=1).
           - Check mode reads the real boot entries and reports the change
             without writing anything.
+          - The role needs C(grubby). On a host without it, the role warns and
+            skips the whole step instead of failing the run.

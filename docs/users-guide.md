@@ -1625,6 +1625,9 @@ running kernel disagrees with the boot configuration, every run:
 - keeps the marker file `/run/psi-reboot-required`. `/run` is a tmpfs, so the
   reboot removes the marker and the role never leaves a stale one.
 
+The role needs `grubby` to edit boot entries. On a host without it, the role
+prints a warning and skips the whole step instead of failing the run.
+
 The role updates the boot entries with
 `grubby --update-kernel=ALL --args=psi=1`, but only when an entry lacks the
 argument, so a second run changes nothing. Kernels installed later keep the

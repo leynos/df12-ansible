@@ -9002,8 +9002,12 @@ proves live application or a reboot; the users' guide owns both operator checks.
 
 #### PSI kernel argument
 
-`tasks/psi.yml` reads `grubby --info=ALL` (`check_mode: false`, because it only
-reads) and the running command line, derives the stale boot entries and the
+`tasks/psi.yml` looks for `grubby` with `/bin/sh -c 'command -v'` (the
+`command` module does not run a shell, so it cannot call the builtin itself)
+and includes `tasks/psi_boot.yml` only when it is found; otherwise it warns, or
+stays quiet when `system_psi_enabled` is false, and the run still succeeds.
+`tasks/psi_boot.yml` reads `grubby --info=ALL` (`check_mode: false`, because it
+only reads) and the running command line, derives the stale boot entries and the
 `system_psi_reboot_required` fact, runs `grubby --update-kernel=ALL` with
 `--args=psi=1` or `--remove-args=psi=1` only when an entry is stale, and then
 includes `psi_token_file.yml` once for `/etc/kernel/cmdline` and once for the

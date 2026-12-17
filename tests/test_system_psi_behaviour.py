@@ -32,6 +32,7 @@ ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/syste
 FAKE_GRUBBY = ROLE_DIR / "molecule/rocky10/files/fake-grubby.sh"
 FIXTURE_FILES = (
     "tasks/psi.yml",
+    "tasks/psi_boot.yml",
     "tasks/psi_token_file.yml",
     "defaults/main.yml",
     "vars/main.yml",
@@ -287,3 +288,27 @@ def test_a_host_without_boot_entries_is_not_updated(
 
     assert result.is_successful(), result
     assert host.updates == [], "grubby must not modify entries"
+
+
+@pytest.mark.parametrize("is_enabled", [True, False])
+def test_a_host_without_grubby_skips_the_whole_step(
+    tmp_path: Path, *, is_enabled: bool
+) -> None:
+    """Without grubby the run succeeds and leaves every boot source untouched."""
+    state = HostState(entries="", running=RUNNING_WITHOUT_PSI)
+    host = _make_host(tmp_path, state)
+    variables = {
+        **host.with_enabled(is_enabled=is_enabled),
+        "system_psi_grubby": str(tmp_path / "bin/absent-grubby"),
+    }
+
+    host.harness.idempotence(variables)
+
+    assert host.updates == [], "grubby must not be called"
+    assert host.read("kernel-cmdline") == "ro rhgb quiet\n", (
+        "the kernel-install command line must be left alone"
+    )
+    assert host.read("grub-defaults") == GRUB_DEFAULTS, (
+        "the grub defaults must be left alone"
+    )
+    assert not host.marker.exists(), "no reboot may be announced for a skipped step"
