@@ -44,8 +44,8 @@ It confirmed the semantics that the test double,
 - A host without `grubby` gets no PSI argument, and the rest of the `system`
   role is unaffected. With `system_psi_enabled` true the skip is visible as a
   warning. With it false the skip is silent, so silence does not show that
-  `psi=1` was removed: a host that gained it earlier keeps it until `grubby`
-  is present for a run with PSI off.
+  `psi=1` was removed: a host that gained it earlier keeps it until `grubby` is
+  present for a run with PSI off.
 - The reboot marker is written and cleared only inside `psi_boot.yml`, so a
-  host without `grubby` never updates it. A marker left by an earlier run
-  stays until the next reboot clears `/run`.
+  host without `grubby` never updates it. A marker left by an earlier run stays
+  until the next reboot clears `/run`.

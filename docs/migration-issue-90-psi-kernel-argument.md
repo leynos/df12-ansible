@@ -45,9 +45,9 @@ unchanged, even if it holds `psi=0`, so edit it by hand if later kernel
 installs must follow the setting.
 
 On a host without `grubby` the role skips the whole step. It prints a warning
-when `system_psi_enabled` is true and stays silent when it is false, so
-silence does not mean the argument was removed. The skip does not touch the
-marker file either: one left by an earlier run stays until the next reboot.
+when `system_psi_enabled` is true and stays silent when it is false, so silence
+does not mean the argument was removed. The skip does not touch the marker file
+either: one left by an earlier run stays until the next reboot.
 
 While the running kernel disagrees with the boot configuration, every run
 prints a "Reboot required" warning, sets the `system_psi_reboot_required` fact

@@ -1639,10 +1639,10 @@ argument through `/etc/kernel/cmdline`, which `kernel-install` reads, and the
 `GRUB_CMDLINE_LINUX` assignment in `/etc/default/grub`. The role edits those
 two files only when they already exist and, for GRUB, only when the assignment
 is one double-quoted value (a single-quoted, unquoted or commented one is left
-unchanged); it never creates them. If `/etc/kernel/cmdline` is
-absent, `kernel-install` derives new entries from the running command line, so
-they gain `psi=1` only after the first reboot. Check mode (`--check`) reads the
-real boot entries, reports the pending change and writes nothing, including the
+unchanged); it never creates them. If `/etc/kernel/cmdline` is absent,
+`kernel-install` derives new entries from the running command line, so they gain
+`psi=1` only after the first reboot. Check mode (`--check`) reads the real
+boot entries, reports the pending change and writes nothing, including the
 marker.
 
 To verify after the reboot:
