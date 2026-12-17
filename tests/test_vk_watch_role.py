@@ -39,6 +39,7 @@ NOT_A_KEY = st.text(
     min_size=1,
     max_size=200,
 )
+DAMAGE_KINDS = ("truncated", "mutated", "padded")
 # Where to damage a valid key, as a share of its body.
 POSITION = st.floats(min_value=0, max_value=1, exclude_max=True)
 
@@ -280,12 +281,15 @@ def test_an_incomplete_configuration_writes_nothing(
 
 
 def _damage(private_key: str, kind: str, position: float) -> str:
-    """Return *private_key* cut short, or with one character of its body spoilt."""
+    """Return *private_key* cut short, wrongly padded, or with a spoilt character."""
     start = private_key.index("\n") + 1
     end = private_key.index("-----END")
     index = start + int((end - start) * position)
     if kind == "truncated":
         return private_key[:index]
+    if kind == "padded":
+        # Base64 ends in at most two "=", so four are wrong wherever they go.
+        return f"{private_key[:index]}===={private_key[index:]}"
     # "!" is outside the base64 alphabet, so no position can stay readable.
     return f"{private_key[:index]}!{private_key[index + 1 :]}"
 
@@ -293,11 +297,13 @@ def _damage(private_key: str, kind: str, position: float) -> str:
 @ROLE_PROPERTY
 @example(case=(("truncated", 0.0), False))
 @example(case=(("mutated", 0.5), True))
+@example(case=(("padded", 0.0), True))
+@example(case=(("padded", 0.999), False))
 @given(
     case=st.tuples(
         st.one_of(
             NOT_A_KEY,
-            st.tuples(st.sampled_from(("truncated", "mutated")), POSITION),
+            st.tuples(st.sampled_from(DAMAGE_KINDS), POSITION),
         ),
         st.booleans(),
     )
@@ -341,6 +347,7 @@ def test_no_generated_damage_replaces_the_installed_key(
 
     assert not result.is_successful(), "a damaged key must stop the run"
     assert key.is_symlink() == is_linked, "the key must stay a file or a link"
+    assert key.resolve() == installed.resolve(), "a link must keep its target"
     assert key.read_text(encoding="utf-8") == private_key, "the key must survive"
     assert not (config / "watch-host.toml").exists(), "the App must not be named"
 
