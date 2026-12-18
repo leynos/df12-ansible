@@ -165,6 +165,26 @@
                 raise SystemExit(f"project_doc_max_bytes is {budget!r}, not 65536")
       changed_when: false
 
+    - name: Inspect the Codex config directory and file
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ ansible_env.HOME }}/.codex"
+        - "{{ ansible_env.HOME }}/.codex/config.toml"
+      register: agent_tools_codex_private_stat
+
+    # The prepare play planted 0755 and 0644; the role must have tightened both.
+    - name: Assert the Codex configuration is owner-only
+      ansible.builtin.assert:
+        that:
+          - agent_tools_codex_private_stat.results[0].stat.mode == '0700'
+          - agent_tools_codex_private_stat.results[1].stat.mode == '0600'
+        fail_msg: >-
+          ~/.codex is {{ agent_tools_codex_private_stat.results[0].stat.mode }}
+          and config.toml is
+          {{ agent_tools_codex_private_stat.results[1].stat.mode }}; expected
+          0700 and 0600
+
     - name: Read rendered Goose CodeGraph runtime configuration
       ansible.builtin.slurp:
         src: "{{ ansible_env.HOME }}/.config/goose/config.yaml"

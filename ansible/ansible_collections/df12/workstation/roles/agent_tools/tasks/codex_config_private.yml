@@ -1,0 +1,17 @@
+---
+# ~/.codex/config.toml can hold MCP server definitions and the environment
+# policy handed to tool shells, so it is owner-only. The modules that write it
+# publish a new file as 0600 but leave an existing file's mode alone when
+# nothing changes, so a file that an earlier release left at 0644 is tightened
+# here. A host with no file has nothing to tighten, and none is created.
+- name: Inspect the Codex config file
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+  register: agent_tools_codex_config_stat
+
+- name: Make an existing Codex config file owner-only
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+    state: file
+    mode: '0600'
+  when: agent_tools_codex_config_stat.stat.exists

@@ -97,7 +97,7 @@ EXAMPLES = r"""
     path: ~/.codex/config.toml
     key: shell_environment_policy.set.RUSTC_WRAPPER
     value: ~/.local/bin/notdeadyet
-    mode: '0644'
+    mode: '0600'
 """
 
 RETURN = r"""

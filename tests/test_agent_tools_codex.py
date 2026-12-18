@@ -22,9 +22,17 @@ def test_codex_goals_feature_uses_toml_module() -> None:
             'path: "{{ ansible_env.HOME }}/.codex/config.toml"',
             "key: features.goals",
             "value: true",
-            "mode: '0644'",
+            "mode: '0600'",
         )
     ), "Required fragments must be present"
+
+
+def test_codex_config_directory_is_private() -> None:
+    """Verify ~/.codex is created owner-only, as the config can hold credentials."""
+    content = AGENT_TOOLS_TASKS.read_text(encoding="utf-8")
+    task = extract_task(content, "Ensure Codex config directory exists")
+    assert "mode: '0700'" in task, "~/.codex must be 0700"
+    assert "mode: '0755'" not in task, "~/.codex must not be world-readable"
 
 
 def test_codex_multi_agent_v2_preferences_are_unmanaged() -> None:
