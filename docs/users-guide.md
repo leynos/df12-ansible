@@ -155,12 +155,15 @@ installed both do.
 How a command is run:
 
 - Commands that cannot write a managed tree (`--version`, `metadata`,
-  `install --list`, `uninstall`, `binstall`, `new`, `tree`, `fmt` and similar)
-  go straight to rustup's proxy, so editors and provisioning never pay for the
-  launcher. `cargo install` otherwise compiles into a target directory
+  `install --list`, `uninstall`, `binstall --help`, `new`, `tree`, `fmt` and
+  similar) go straight to rustup's proxy, so editors and provisioning never pay
+  for the launcher. `cargo install` otherwise compiles into a target directory
   (`--target-dir`, `build.target-dir` or `CARGO_TARGET_DIR`), so it is leased
   like a build; run outside a project with no target directory, it falls back
-  to an unleased, journalled run.
+  to an unleased, journalled run. `cargo binstall` is leased for the same
+  reason: when no prebuilt binary exists it runs `cargo install` from source as
+  the toolchain's own Cargo, which does not pass through the shim, so only a
+  lease taken on `binstall` itself covers that build.
 - Every other command, including third-party subcommands such as `nextest`,
   takes the shared lease before Cargo starts, so before any compiler wrapper
   queues for admission, and holds it through compilation and supervised tests.

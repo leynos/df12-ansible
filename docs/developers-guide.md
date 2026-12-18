@@ -3854,6 +3854,10 @@ with the repository in `rust_cleanup_package_repository`. The argument spec
 declares both and repeats the default, because the role variable contract
 requires it; `tests/test_rust_cleanup_role_config.py` holds the two equal.
 
+With `rust_cleanup_lease_cargo` true the pin also has to keep shipping the
+`rust-cleanup-lease` launcher the Cargo shim calls; see
+[The Cargo lease](#the-cargo-lease).
+
 To adopt a newer release:
 
 1. Choose a commit on the tool's default branch, and read its users' guide and
@@ -3944,8 +3948,17 @@ The role never rewrites rustup. It recognizes rustup's proxy by device and
 inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by
 rename, and restores a link to that file when leasing is switched off. The shim
 decides only whether to lease (`cargo install` is leased unless it is
-`install --list`); it never inspects output directories, which stay the
-launcher's concern.
+`install --list`, and `binstall` unless it only asks for help, a version or a
+dry run); it never inspects output directories, which stay the launcher's
+concern. `binstall` is leased because its source-build fallback runs
+`cargo install` as `$CARGO`, the toolchain's own Cargo, which bypasses the shim.
+
+[ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md)
+records why the role replaces rustup's `cargo` entry instead of shadowing it on
+`PATH`, how that differs from the rejected `PATH` shim in the
+[concurrent build limits RFC](rfc-concurrent-build-limits.md), and the known
+gaps (callers that run a toolchain's own Cargo, and unresolvable command
+shapes).
 
 ### Tests and the Molecule scenario
 
@@ -3963,10 +3976,19 @@ launcher's concern.
   `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
   fallbacks, their journal and the bypass.
 - `tests/test_rust_cleanup_cargo_shim_properties.py` drives the shim with
-  Hypothesis over generated command lines: leased commands resolve before they
-  launch and reach Cargo word for word, commands that write no build tree never
-  touch the launcher, option values are never taken for the subcommand, Cargo's
-  exit status is the shim's, and each unleased run leaves one journal line.
+  Hypothesis over generated command lines (`+toolchain`, global options with
+  and without values, `--opt=value`, `--`, `install` and `binstall` with and
+  without their no-build requests). The oracle is fixed by how each line is
+  built, not by parsing it: the launcher is reached exactly when the command
+  can build, so no command that can build reaches Cargo directly, and every
+  word arrives intact. Cargo's exit status is the shim's, and each unleased run
+  leaves one journal line.
+- `tests/test_rust_cleanup_lease_cargo_transitions.py` runs the production
+  tasks through `RoleHarness` for generated starting entries (proxy link, hard
+  link, managed shim, foreign file, link to another program, missing) and
+  sequences of enable, disable and dry run, against a four-state model: only
+  the proxy and the shim are replaced, only the shim is restored, and anything
+  else stays byte for byte as it was.
 - `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
   opt-in default, the precondition assertion, replacement by rename, and the
   restore.
