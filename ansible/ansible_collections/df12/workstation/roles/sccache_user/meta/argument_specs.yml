@@ -7,6 +7,9 @@ argument_specs:
         C(notdeadyet) helper from C(~/git/agent-helper-scripts), and writes the
         compiler environment into the Codex C(config.toml) and the Claude
         C(settings.json) of the account the play runs as.
+      - Codex receives the values under C(shell_environment_policy.set). The
+        role removes a top-level C(env) table from its configuration, because
+        Codex ignores that table and warns about it.
     options:
       sccache_user_env_vars:
         type: list

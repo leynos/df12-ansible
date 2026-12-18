@@ -252,6 +252,12 @@ user-systemd environment.
   networked download and installation of the pinned `context_pack` installer.
 - `agent_tools_configure_codex_features` defaults to `true` and gates the
   Codex feature-toggle tasks.
+- `agent_tools_codex_project_doc_max_bytes` sets how many bytes of a project's
+  `AGENTS.md` files Codex reads before it cuts them off
+  (`project_doc_max_bytes`). It defaults to `0`, which leaves the setting
+  alone; Codex's own limit is 32768. Set a larger number, such as `65536`, when
+  Codex reports that it loaded only part of a project's instructions. See the
+  [migration note](migration-0.2.0-codex-project-doc-budget.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
@@ -3610,15 +3616,15 @@ The `sccache_user` role writes these environment values for Codex and Claude:
 - `SCCACHE_DIR`
 - `SCCACHE_CACHE_SIZE`
 
-Codex's `~/.codex/config.toml` may list `RUSTC_WRAPPER`, `RUSTC_HEARTBEAT_SECS`,
-`SCCACHE_DIR` and `SCCACHE_CACHE_SIZE` under a top-level `[env]` table, but
-Codex CLI does not pass that table to tool shells. A field trace on
-24 October 2026 found that table's `MOLD_JOBS`, `SCCACHE_DIR`,
-`SCCACHE_CACHE_SIZE` and `RUSTC_HEARTBEAT_SECS` values absent from those
-shells; see site issue 328. Compile admission's `RUSTC_WRAPPER`, `RUSTDOC`,
-`BUILD_LIMITS_RUSTUP` and `BUILD_LIMITS_HEARTBEAT_SECS` settings use
-`shell_environment_policy.set` below. Claude receives the sccache values under
-the JSON `env` object in `~/.claude/settings.json`.
+Codex receives them under `shell_environment_policy.set` in
+`~/.codex/config.toml`, which is the table it passes to tool shells. Earlier
+releases wrote them to a top-level `[env]` table. Codex ignores that table and
+warns about it in every session, so the role removes it, including any entries
+added by hand. A value that is still wanted belongs in
+`shell_environment_policy.set`, as text; the
+[migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
+Claude receives the values under the JSON `env` object in
+`~/.claude/settings.json`.
 
 Claude also receives a scoped `PATH` value in `~/.claude/settings.json` so
 stop-hook commands can find user-installed tools without changing Codex or the

@@ -588,6 +588,7 @@ the vaulted value onto it, so the public repository needs no vault.
 | `agent_tools`    | `agent_tools_user`, `agent_tools_home`                                                                                                      | `{{ owner_user }}`, `{{ owner_home }}`                                                                                             |
 | `agent_tools`    | `agent_tools_goose_provider_keys`, `agent_tools_firecrawl_api_key`, `agent_tools_deepseek_api_key`, `agent_tools_lody_auth_token` (secrets) | the vault values, mapped in `ansible/group_vars/all/agent_tools.yml`; empty when absent; Firecrawl and DeepSeek then fail the role |
 | `agent_tools`    | `agent_tools_install_droid`, `agent_tools_enable_droid_server`, `agent_tools_enable_lody`                                                   | `dev_env_install_droid`, `dev_env_enable_droid_server`, `dev_env_enable_lody`                                                      |
+| `agent_tools`    | `agent_tools_codex_project_doc_max_bytes`                                                                                                   | the limit the owner's projects need; `0` by default, which leaves Codex's own limit                                                |
 | `agent_tools`    | `agent_tools_skill_repositories`, `agent_tools_deepseek_skill_repositories`                                                                 | the owner's skill repositories (empty by default in the role)                                                                      |
 | `agent_tools`    | `agent_tools_agent_instructions_src`                                                                                                        | `{{ playbook_dir }}/site_files/agent-instructions.md` (no instructions by default)                                                 |
 | `agent_tools`    | `agent_tools_lody_shared_storage_root`                                                                                                      | none (required whenever shared storage is enabled; the site chooses it)                                                            |
@@ -4581,6 +4582,22 @@ top-level `[env]` table when creating tool shells, so these explicit values
 reach those shells independently of the systemd user environment. See the
 [Codex compile-admission migration note](migration-issue-332-codex-shell-environment-policy.md)
 for the field trace and migration behaviour.
+
+Two Codex settings that the roles write have opposite types, and Codex refuses
+to start on either mistake. `project_doc_max_bytes` must be a number, so the
+`agent_tools` task renders it with `| int` and relies on the collection's
+native Jinja types (`ANSIBLE_JINJA2_NATIVE`). That task sets no file mode,
+because the MCP server modules publish the file as 0600 and a second mode would
+report a change on the next run. Every value under
+`shell_environment_policy.set` must be text, so the `sccache_user` task renders
+each with `| string`, which stops native types turning `"45"` into `45`.
+`sccache_user` also removes the top-level `[env]` table that earlier releases
+wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
+and the 2026-12-17 addendum to
+[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
+has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
+`tests/test_codex_config_settings.py` reads the written file back as Codex
+would.
 
 To move the guildmaster pin, take both checksums from the new release's
 published `SHA256SUMS`, never from bytes just downloaded, and update

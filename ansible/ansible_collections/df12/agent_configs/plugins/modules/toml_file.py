@@ -95,7 +95,7 @@ EXAMPLES = r"""
 - name: Configure Codex environment variable
   df12.agent_configs.toml_file:
     path: ~/.codex/config.toml
-    key: env.RUSTC_WRAPPER
+    key: shell_environment_policy.set.RUSTC_WRAPPER
     value: ~/.local/bin/notdeadyet
     mode: '0644'
 """

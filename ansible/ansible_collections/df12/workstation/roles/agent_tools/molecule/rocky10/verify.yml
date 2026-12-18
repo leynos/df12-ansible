@@ -148,6 +148,23 @@
         agent_tools_runtime_config_data: >-
           {{ agent_tools_runtime_configs.stdout | from_json }}
 
+    # Codex rejects anything but an integer here, so check the parsed type. The
+    # key must sit at the top level, which is why the whole document is read.
+    - name: Check the project instruction budget Codex will read
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import pathlib
+            import tomllib
+
+            config = pathlib.Path.home() / ".codex/config.toml"
+            budget = tomllib.loads(config.read_text()).get("project_doc_max_bytes")
+            if type(budget) is not int or budget != 65536:
+                raise SystemExit(f"project_doc_max_bytes is {budget!r}, not 65536")
+      changed_when: false
+
     - name: Read rendered Goose CodeGraph runtime configuration
       ansible.builtin.slurp:
         src: "{{ ansible_env.HOME }}/.config/goose/config.yaml"
