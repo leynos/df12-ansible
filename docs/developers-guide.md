@@ -3922,6 +3922,53 @@ removes `~/.local/src/rust-cleanup`, the tree that earlier versions copied from
 this repository (`rust_cleanup_legacy_source_dir` in `vars/main.yml`). The
 retired `rust_cleanup_source_dir` variable has no alias.
 
+### The Cargo lease
+
+With `rust_cleanup_lease_cargo` true the role routes Cargo through the pinned
+package's `rust-cleanup-lease` launcher. That adds a tooling requirement and an
+architectural boundary, both recorded here.
+
+**Requirement.** The pinned `rust-cleanup` package must ship an executable
+`rust-cleanup-lease` at `rust_cleanup_lease_launcher` (by default
+`~/.local/bin/rust-cleanup-lease`, installed beside the entry point). The role
+asserts that before it changes anything. In check mode, while the pinned
+install is still pending, the launcher cannot exist yet and the assertion is
+skipped; a real run and a dry run on an installed host stay strict. The role
+does not install or version the launcher itself: moving the pin moves it.
+
+**Launcher interface the shim depends on.** The shim calls the launcher two
+ways, and a new pin must keep both:
+
+- `rust-cleanup-lease --print-units -- <proxy> <cargo words>` resolves the
+  lease units without taking a lease or starting Cargo. Status 0 means the
+  command shape is supported; status 2 with a one-line reason on standard error
+  means it is refused; any other status is a launcher failure. The shim
+  journals refusals as `refused` and other statuses as `launcher-failed`, and
+  runs Cargo unleased either way. This pre-check exists because, after the
+  launcher has started Cargo, status 2 could equally be the build's own
+  (`leynos/rust-cleanup#60` tracks telling them apart).
+- `rust-cleanup-lease -- <proxy> <cargo words>` takes the shared lease, waits
+  for a cleaner that holds the tree, and execs the command. Its exit status is
+  the build's.
+
+**Boundary.** Four parts, each owning one thing:
+
+| Part                                    | Owns                                                               |
+| --------------------------------------- | ------------------------------------------------------------------ |
+| `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore.   |
+| `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unleased fallbacks and the journal. |
+| `rust-cleanup-lease` (pinned package)   | Resolving output trees, taking and holding the lease.              |
+| rustup's proxy, reached by private link | Toolchain selection and running Cargo itself.                      |
+
+*Table: Responsibilities of the Cargo lease parts.*
+
+The role never rewrites rustup. It recognizes rustup's proxy by device and
+inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by
+rename, and restores a link to that file when leasing is switched off. The shim
+decides only whether to lease (`cargo install` is leased unless it is
+`install --list`); it never inspects output directories, which stay the
+launcher's concern.
+
 ### Tests and the Molecule scenario
 
 - `tests/test_rust_cleanup_role.py` and `tests/test_rust_cleanup_role_config.py`
@@ -3931,6 +3978,25 @@ retired `rust_cleanup_source_dir` variable has no alias.
   install command, task ordering, the receipt decision, the retired variable
   and the absence of any `df12.*` collection name in the files deployed to the
   host.
+- `tests/test_rust_cleanup_cargo_shim.py` renders the Cargo lease shim and runs
+  it against stand-in launcher and proxy scripts
+  (`tests/rust_cleanup_cargo_shim_support.py`): which commands are leased and
+  that the lease resolution precedes Cargo.
+  `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
+  fallbacks, their journal and the bypass.
+- `tests/test_rust_cleanup_cargo_shim_properties.py` drives the shim with
+  Hypothesis over generated command lines: leased commands resolve before they
+  launch and reach Cargo word for word, commands that write no build tree never
+  touch the launcher, option values are never taken for the subcommand, Cargo's
+  exit status is the shim's, and each unleased run leaves one journal line.
+- `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
+  opt-in default, the precondition assertion, replacement by rename, and the
+  restore.
+- `tests/test_rust_cleanup_lease_cargo_behaviour.py` runs the production
+  `lease_cargo.yml` through `RoleHarness` against a temporary home, with no
+  container: which Cargo entries are replaced (same device and inode as the
+  configured rustup, never a look-alike), what the restore links to, and how a
+  dry run treats a launcher the pinned install has not provided yet.
 - `tests/test_vendored_rust_cleanup_removed.py` fails if the vendored package
   directory returns or any file outside the historical records names it.
 - `tests/test_rust_cleanup_molecule.py` checks the scenario's structure and that
@@ -3955,7 +4021,13 @@ Molecule's idempotence stage is the second run. Verify then:
   does not hold (fails at the install, the previous command still runs), in
   check mode with no installation (reports the install, installs nothing), and
   twice for a fresh install (the first installs the pin, the second changes
-  nothing).
+  nothing);
+- plants a stand-in rustup (hard-linked as `cargo`), switches
+  `rust_cleanup_lease_cargo` on and checks that rustup is untouched, that a
+  build and a `cargo install --target-dir` hold lease descriptors, that
+  `--version` and `install --list` do not, that a `--config` build runs
+  unleased with a warning and one journal line, that a rerun changes nothing,
+  and that switching it off restores the proxy link.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not
