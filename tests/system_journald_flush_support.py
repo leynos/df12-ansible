@@ -47,8 +47,13 @@ _FAKE = textwrap.dedent(
     units = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {{}}
     verb = ARGS[0] if ARGS else ""
     unit = ARGS[-1] if len(ARGS) > 1 else ""
+    known = unit in units
     entry = units.get(unit, {{"enabled": False, "active": False}})
     if verb == "is-enabled":
+        if not known:
+            # The real tool reports a unit with no file as not-found, status 4.
+            print("Failed to get unit file state: no such unit", file=sys.stderr)
+            raise SystemExit(4)
         print("enabled" if entry["enabled"] else "disabled")
         raise SystemExit(0 if entry["enabled"] else 1)
     if verb == "is-active":
@@ -70,7 +75,19 @@ _FAKE = textwrap.dedent(
 
 
 class Case(typ.NamedTuple):
-    """One isolated role run and where to look afterwards."""
+    """One isolated role run and where to look afterwards.
+
+    Attributes
+    ----------
+    harness : RoleHarness
+        Runs the production tasks.
+    root : Path
+        The directory standing in for ``/`` on the host.
+    calls : Path
+        The file the fake ``systemctl`` appends each call to.
+    events : list[dict[str, object]]
+        The runner events Ansible emitted, for failure messages.
+    """
 
     harness: RoleHarness
     root: Path
@@ -80,6 +97,11 @@ class Case(typ.NamedTuple):
 
 def read_calls(path: Path) -> list[list[str]]:
     """Return the recorded ``systemctl`` argument vectors in call order.
+
+    Parameters
+    ----------
+    path : Path
+        The fake's call log; it may not exist yet.
 
     Returns
     -------
@@ -93,6 +115,11 @@ def read_calls(path: Path) -> list[list[str]]:
 
 def mutating(calls: list[list[str]]) -> list[list[str]]:
     """Return the calls that change the service manager's state.
+
+    Parameters
+    ----------
+    calls : list[list[str]]
+        Recorded ``systemctl`` argument vectors.
 
     Returns
     -------

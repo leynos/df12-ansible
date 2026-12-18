@@ -172,8 +172,12 @@ def test_the_molecule_scenario_drives_a_real_journald_through_each_case() -> Non
         "Assert it waited, said so once, and flushed nothing",
         "Assert the flush returned journald to disk and left a line to find",
         "Assert the oversize journal was refused loudly and left alone",
-        "Assert shedding discarded only runtime files, logged it, and flushed",
+        "Assert shedding discarded only runtime files, kept every persistent entry, "
+        "logged it, and flushed",
+        "Assert the script reported one of its two outcomes",
+        "Assert a flush that fitted within the watchdog left journald healthy",
         "Assert the failure names the restart and the watchdog",
+        "Confirm the service is inactive",
         "Assert the back-off stopped a second attempt from killing journald again",
     )
     text = "".join(

@@ -64,6 +64,20 @@ def load_script() -> types.ModuleType:
     return module
 
 
+def sparse(path: Path, size: int) -> None:
+    """Create a file of logical size *size* without writing its contents.
+
+    Parameters
+    ----------
+    path : Path
+        The file to create or replace.
+    size : int
+        Its length in bytes.
+    """
+    with path.open("wb") as handle:
+        handle.truncate(size)
+
+
 @dataclasses.dataclass(slots=True)
 class Result:
     """The outcome a fake command reports."""
@@ -97,6 +111,10 @@ class FakeHost:
         The file system's size in bytes.
     now : float
         The wall clock, in seconds.
+    machine_id : str
+        The machine ID, which names the default journal's runtime directory.
+    vacuum : typ.Callable[[FakeHost, list[str]], Result]
+        What ``journalctl --vacuum-size`` does to the tree and reports.
     config_result : Result | None
         When set, what ``systemd-analyze cat-config`` reports instead of *config*.
     lines : list[tuple[int, str]]
@@ -116,6 +134,15 @@ class FakeHost:
     total: int = 1024 * GIB
     now: float = 1_000_000.0
     lines: list[tuple[int, str]] = dataclasses.field(default_factory=list)
+    machine_id: str = "0123456789abcdef0123456789abcdef"
+    vacuum: cabc.Callable[[FakeHost, list[str]], Result] = dataclasses.field(
+        default=lambda host, argv: host.complete_vacuum(argv)
+    )
+
+    @property
+    def machine(self) -> Path:
+        """The default journal's runtime directory."""
+        return self.runtime / self.machine_id
 
     @property
     def runtime(self) -> Path:
@@ -140,9 +167,10 @@ class FakeHost:
     def stick(self, runtime_bytes: int = 4 * MIB) -> None:
         """Put the tree in the memory-only state: no flag, a runtime journal."""
         self.persistent.mkdir(parents=True, exist_ok=True)
-        machine = self.runtime / "0123456789abcdef"
-        machine.mkdir(parents=True, exist_ok=True)
-        (machine / "system.journal").write_bytes(b"\0" * runtime_bytes)
+        self.machine.mkdir(parents=True, exist_ok=True)
+        self.machine_id_file.parent.mkdir(parents=True, exist_ok=True)
+        self.machine_id_file.write_text(f"{self.machine_id}\n", encoding="utf-8")
+        sparse(self.machine / "system.journal", runtime_bytes)
         self.flag.unlink(missing_ok=True)
 
     def add_archived(self, name: str, size: int) -> Path:
@@ -153,9 +181,28 @@ class FakeHost:
         Path
             The new file.
         """
-        path = self.runtime / "0123456789abcdef" / name
-        path.write_bytes(b"\0" * size)
+        path = self.machine / name
+        sparse(path, size)
         return path
+
+    def add_namespace(self, namespace: str, size: int) -> Path:
+        """Add a namespace journal file beside the default journal's directory.
+
+        Returns
+        -------
+        Path
+            The new file.
+        """
+        directory = self.runtime / f"{self.machine_id}.{namespace}"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "system.journal"
+        sparse(path, size)
+        return path
+
+    @property
+    def machine_id_file(self) -> Path:
+        """The file holding the machine ID."""
+        return self.root / "etc/machine-id"
 
     def complete_flush(self) -> Result:
         """Do what a successful flush does to the tree.
@@ -165,7 +212,7 @@ class FakeHost:
         Result
             A successful outcome.
         """
-        for path in self.runtime.rglob("*.journal"):
+        for path in self.machine.glob("*.journal"):
             path.unlink()
         self.flag.parent.mkdir(parents=True, exist_ok=True)
         self.flag.touch()
@@ -189,6 +236,7 @@ class FakeHost:
             persistent_dir=self.persistent,
             flag=self.flag,
             state_dir=self.state,
+            machine_id_file=self.machine_id_file,
         )
         return module.Environment(
             paths=paths,
@@ -233,10 +281,10 @@ class FakeHost:
         if argv[0] == "journalctl" and "--flush" in argv:
             return self.flush(self)
         if argv[0] == "journalctl" and any(a.startswith("--vacuum-size") for a in argv):
-            return self.vacuum(argv)
+            return self.vacuum(self, argv)
         return Result(returncode=127, stderr=f"unexpected command {argv}")
 
-    def vacuum(self, argv: list[str]) -> Result:
+    def complete_vacuum(self, argv: list[str]) -> Result:
         """Delete the oldest archived runtime files down to the size asked for.
 
         Returns
@@ -247,11 +295,8 @@ class FakeHost:
         limit = next(
             int(a.split("=", 1)[1].rstrip("B")) for a in argv if "--vacuum-size" in a
         )
-        files = sorted(
-            (p for p in self.runtime.rglob("system@*.journal")),
-            key=lambda p: p.name,
-        )
-        total = sum(p.stat().st_size for p in self.runtime.rglob("*.journal"))
+        files = sorted(self.machine.glob("system@*.journal"), key=lambda p: p.name)
+        total = sum(p.stat().st_size for p in self.machine.glob("*.journal"))
         for path in files:
             if total <= limit:
                 break

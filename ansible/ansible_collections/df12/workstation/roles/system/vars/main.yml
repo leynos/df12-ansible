@@ -26,8 +26,12 @@ system_journald_flush_script_path: >-
 system_journald_flush_modules:
   - journald_flush_recovery.py
   - journald_flush_actions.py
+  - journald_flush_apply.py
   - journald_flush_host.py
+  - journald_flush_messages.py
   - journald_flush_policy.py
+  - journald_flush_runtime.py
+  - journald_flush_store.py
 system_journald_flush_unit_directory: /etc/systemd/system
 system_journald_flush_unit_name: df12-journald-flush-recovery
 system_journald_flush_owner: root

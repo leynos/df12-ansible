@@ -35,29 +35,24 @@ import os
 import sys
 from pathlib import Path
 
-from journald_flush_actions import (
-    fail,
-    flush,
-    forget,
-    observe,
-    query,
-    runtime_bytes,
-    shed,
-    unit_property,
-    write_stamp,
-)
-from journald_flush_host import NOTICE, Environment, Paths
+from journald_flush_actions import fail, observe, query, unit_property
+from journald_flush_apply import flush
+from journald_flush_host import NOTICE, Environment, Paths, config_command
+from journald_flush_messages import refusal, shed_notice, still_oversize, waiting
 from journald_flush_policy import (
     Action,
     Decision,
     Observation,
     Policy,
     Settings,
+    SizeError,
     decide,
     effective_settings,
     format_size,
     parse_size,
 )
+from journald_flush_runtime import shed
+from journald_flush_store import StampError, forget, write_stamp
 
 __all__ = [
     "Action",
@@ -67,6 +62,8 @@ __all__ = [
     "Paths",
     "Policy",
     "Settings",
+    "SizeError",
+    "StampError",
     "decide",
     "effective_settings",
     "format_size",
@@ -77,8 +74,95 @@ __all__ = [
 ]
 
 
+def _shed_then_decide(
+    environment: Environment, observation: Observation, policy: Policy
+) -> tuple[Observation, Decision] | str:
+    """Shed the oldest archived runtime files, then decide again on what is left.
+
+    Returns
+    -------
+    tuple[Observation, Decision] | str
+        The observation and decision after shedding, or the failure text when
+        the vacuum failed or left the journal over the limit.
+    """
+    outcome = shed(environment, policy)
+    if outcome.lost > 0:
+        environment.emit(NOTICE, shed_notice(outcome.lost, outcome.after, policy))
+    if outcome.problem is not None:
+        return outcome.problem
+    free, _ = environment.free_space(environment.paths.persistent_dir)
+    observation = dataclasses.replace(
+        observation, runtime_bytes=outcome.after, free=free
+    )
+    decision = decide(observation, policy)
+    if decision.action in {Action.SHED, Action.REFUSE}:
+        return still_oversize(outcome.after, policy)
+    return observation, decision
+
+
+def _respond(
+    environment: Environment,
+    observation: Observation,
+    policy: Policy,
+    decision: Decision,
+) -> int:
+    """Act on a decision that needs no shedding.
+
+    Returns
+    -------
+    int
+        0 when nothing needed doing or the flush worked; 1 otherwise.
+    """
+    if decision.action is Action.FLUSH:
+        return flush(environment, observation)
+    if decision.action is Action.REFUSE:
+        return fail(environment, refusal(observation, policy))
+    if decision.action is Action.NOTE_WAIT:
+        environment.emit(
+            NOTICE,
+            waiting(observation, decision, environment.paths.persistent_dir),
+        )
+        write_stamp(environment, "waiting")
+    return 0
+
+
+def _check(environment: Environment, policy: Policy) -> int:
+    """Check journald's state and act on it; failures may raise.
+
+    Returns
+    -------
+    int
+        0 when nothing needed doing or the flush worked; 1 otherwise.
+    """
+    paths = environment.paths
+    if paths.flag.exists():
+        forget(environment, "failed", "waiting")
+        return 0
+    config = query(environment, config_command())
+    if config.returncode != 0:
+        detail = config.stderr.strip() or f"exit status {config.returncode}"
+        return fail(environment, f"cannot read the journald configuration: {detail}")
+    _, total = environment.free_space(paths.persistent_dir)
+    settings = effective_settings(config.stdout, total)
+    boot_flush = unit_property(
+        environment, "systemd-journal-flush.service", "ActiveState"
+    )
+    observation = observe(environment, settings, boot_flush)
+    decision = decide(observation, policy)
+    if decision.action is Action.SHED:
+        shed_result = _shed_then_decide(environment, observation, policy)
+        if isinstance(shed_result, str):
+            return fail(environment, shed_result)
+        observation, decision = shed_result
+    return _respond(environment, observation, policy, decision)
+
+
 def run(environment: Environment, policy: Policy) -> int:
     """Check journald's state and act on it.
+
+    This is the boundary: a file that cannot be read, a stamp or a setting that
+    is not what it should be, are reported as a failure with a back-off, not as
+    a traceback.
 
     Parameters
     ----------
@@ -93,51 +177,12 @@ def run(environment: Environment, policy: Policy) -> int:
         0 when nothing needed doing or the flush worked; 1 when the state could
         not be read, the flush was refused, or it failed.
     """
-    paths = environment.paths
-    if paths.flag.exists():
-        forget(environment, "failed", "waiting")
-        return 0
-    config = query(
-        environment, "systemd-analyze", "cat-config", "systemd/journald.conf"
-    )
-    if config.returncode != 0:
-        detail = config.stderr.strip() or f"exit status {config.returncode}"
-        return fail(environment, f"cannot read the journald configuration: {detail}")
-    _, total = environment.free_space(paths.persistent_dir)
-    settings = effective_settings(config.stdout, total)
-    boot_flush = unit_property(
-        environment, "systemd-journal-flush.service", "ActiveState"
-    )
-    observation = observe(environment, settings, boot_flush)
-    decision = decide(observation, policy)
-    if decision.action in {Action.FLUSH, Action.SHED}:
-        if decision.action is Action.SHED:
-            shed(environment, policy)
-            observation = dataclasses.replace(
-                observation, runtime_bytes=runtime_bytes(paths.runtime_root)
-            )
-        return flush(environment, observation, policy)
-    if decision.action is Action.REFUSE:
+    try:
+        return _check(environment, policy)
+    except (OSError, ValueError) as error:
         return fail(
-            environment,
-            f"the runtime journal is {format_size(observation.runtime_bytes)}, which "
-            f"exceeds the limit of {format_size(policy.max_runtime)}; flushing it "
-            "could outlast journald's watchdog and get journald killed. Raise "
-            "system_journald_flush_max_runtime_size or set "
-            "system_journald_flush_oversize to shed",
+            environment, f"{type(error).__name__} while checking journald: {error}"
         )
-    if decision.action is Action.NOTE_WAIT:
-        environment.emit(
-            NOTICE,
-            "journald is logging to memory only and persistent storage is "
-            f"configured; waiting for {format_size(decision.required_free)} free on "
-            f"{paths.persistent_dir}, have {format_size(observation.free)} "
-            f"(SystemKeepFree {format_size(observation.keep_free)} + runtime "
-            f"journal {format_size(observation.runtime_bytes)} + one journal file "
-            f"{format_size(observation.file_size)})",
-        )
-        write_stamp(environment, "waiting")
-    return 0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -146,6 +191,25 @@ class Arguments:
 
     policy: Policy
     paths: Paths
+
+
+def _size_argument(text: str) -> int:
+    """Parse a size option for argparse.
+
+    Returns
+    -------
+    int
+        The size in bytes.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If *text* is not in journald's size grammar.
+    """
+    try:
+        return parse_size(text)
+    except SizeError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def parse_arguments(argv: list[str] | None = None) -> Arguments:
@@ -165,11 +229,15 @@ def parse_arguments(argv: list[str] | None = None) -> Arguments:
         description=(__doc__ or "").split("\n\n", maxsplit=1)[0]
     )
     parser.add_argument(
-        "--max-runtime-size", default="512M", help="journald size grammar"
+        "--max-runtime-size",
+        type=_size_argument,
+        default=parse_size("512M"),
+        help="journald size grammar",
     )
     parser.add_argument("--oversize", choices=("refuse", "shed"), default="refuse")
     parser.add_argument("--backoff-seconds", type=int, default=3600)
     parser.add_argument("--runtime-root", type=Path, default=Path("/run/log/journal"))
+    parser.add_argument("--machine-id-file", type=Path, default=Path("/etc/machine-id"))
     parser.add_argument("--persistent-dir", type=Path, default=Path("/var/log/journal"))
     parser.add_argument(
         "--flag", type=Path, default=Path("/run/systemd/journal/flushed")
@@ -184,7 +252,7 @@ def parse_arguments(argv: list[str] | None = None) -> Arguments:
     options = parser.parse_args(argv)
     return Arguments(
         policy=Policy(
-            max_runtime=parse_size(options.max_runtime_size),
+            max_runtime=options.max_runtime_size,
             oversize=options.oversize,
             backoff=float(options.backoff_seconds),
         ),
@@ -193,6 +261,7 @@ def parse_arguments(argv: list[str] | None = None) -> Arguments:
             persistent_dir=options.persistent_dir,
             flag=options.flag,
             state_dir=options.state_dir,
+            machine_id_file=options.machine_id_file,
         ),
     )
 

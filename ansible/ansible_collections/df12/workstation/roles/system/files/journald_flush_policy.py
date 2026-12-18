@@ -10,15 +10,17 @@ and acts on the decision.
 from __future__ import annotations
 
 import dataclasses
+import decimal
 import enum
 import re
 
 KIB = 1024
 MIB = 1024 * KIB
 GIB = 1024 * MIB
-SIZE_PATTERN = re.compile(r"\A\s*(\d+)([KMGTPE]?)\s*\Z")
+SIZE_TERM = re.compile(r"\s*(\d+(?:\.\d*)?)\s*([BKMGTPE]?)")
 UNITS = {
     "": 1,
+    "B": 1,
     "K": KIB,
     "M": MIB,
     "G": GIB,
@@ -31,14 +33,24 @@ DEFAULT_KEEP_FREE_CAP = 4 * GIB
 SETTLED_BOOT_FLUSH_STATES = frozenset({"active", "failed"})
 
 
+class SizeError(ValueError):
+    """A size, or a setting that holds one, is not in journald's grammar."""
+
+
 def parse_size(text: str) -> int:
-    """Convert a journald size such as ``100G`` to bytes.
+    """Convert a journald size such as ``100G`` or ``1.5G`` to bytes.
+
+    journald reads its sizes with systemd's ``parse_size``, which takes one or
+    more terms, each a number (with an optional fraction) and an optional
+    binary suffix, and adds them: ``1G 512M`` is one and a half gibibytes.
+    Fractions are truncated to whole bytes.
 
     Parameters
     ----------
     text : str
-        Digits with an optional ``K``, ``M``, ``G``, ``T``, ``P`` or ``E``
-        binary suffix. A bare number is bytes.
+        Terms of digits, an optional ``.`` with any digits after it, and an optional
+        ``B``, ``K``, ``M``, ``G``, ``T``, ``P`` or ``E`` suffix. A bare number
+        is bytes. Whitespace may separate terms.
 
     Returns
     -------
@@ -47,14 +59,24 @@ def parse_size(text: str) -> int:
 
     Raises
     ------
-    ValueError
+    SizeError
         If *text* is not in that grammar.
     """
-    match = SIZE_PATTERN.match(text)
-    if match is None:
+    position = 0
+    total = decimal.Decimal(0)
+    terms = 0
+    while position < len(text) and text[position:].strip():
+        match = SIZE_TERM.match(text, position)
+        if match is None:
+            message = f"invalid size {text!r}"
+            raise SizeError(message)
+        total += decimal.Decimal(match.group(1)) * UNITS[match.group(2)]
+        position = match.end()
+        terms += 1
+    if terms == 0:
         message = f"invalid size {text!r}"
-        raise ValueError(message)
-    return int(match.group(1)) * UNITS[match.group(2)]
+        raise SizeError(message)
+    return int(total)
 
 
 def format_size(size: int) -> str:
@@ -109,6 +131,29 @@ def _journal_assignments(text: str) -> dict[str, str]:
     return values
 
 
+def _directive_size(values: dict[str, str], name: str) -> int | None:
+    """Read the size a directive sets, or None when it is unset or empty.
+
+    Returns
+    -------
+    int | None
+        The size in bytes, or None.
+
+    Raises
+    ------
+    SizeError
+        If the value is not a size; the message names the directive.
+    """
+    value = values.get(name) or ""
+    if not value:
+        return None
+    try:
+        return parse_size(value)
+    except SizeError as error:
+        message = f"{name}={value} is not a size journald accepts ({error})"
+        raise SizeError(message) from error
+
+
 def effective_settings(text: str, filesystem_bytes: int) -> Settings:
     """Work out the settings journald runs with from ``cat-config`` output.
 
@@ -128,16 +173,16 @@ def effective_settings(text: str, filesystem_bytes: int) -> Settings:
         that are unset or empty.
     """
     values = _journal_assignments(text)
-    keep_free = values.get("SystemKeepFree") or ""
-    file_size = values.get("SystemMaxFileSize") or ""
+    keep_free = _directive_size(values, "SystemKeepFree")
+    file_size = _directive_size(values, "SystemMaxFileSize")
     return Settings(
         storage=(values.get("Storage") or "auto").lower(),
         keep_free=(
-            parse_size(keep_free)
-            if keep_free
-            else min(filesystem_bytes * 15 // 100, DEFAULT_KEEP_FREE_CAP)
+            min(filesystem_bytes * 15 // 100, DEFAULT_KEEP_FREE_CAP)
+            if keep_free is None
+            else keep_free
         ),
-        file_size=parse_size(file_size) if file_size else DEFAULT_MAX_FILE_SIZE,
+        file_size=DEFAULT_MAX_FILE_SIZE if file_size is None else file_size,
     )
 
 
@@ -167,6 +212,7 @@ class Observation:
     boot_flush: str
     failure_age: float | None
     waiting_noted: bool
+    unsheddable_bytes: int = 0
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -242,5 +288,8 @@ def decide(observation: Observation, policy: Policy) -> Decision:
         waiting = Action.WAIT if observation.waiting_noted else Action.NOTE_WAIT
         return Decision(waiting, required)
     if observation.runtime_bytes > policy.max_runtime:
-        return Decision(Action.SHED if shedding else Action.REFUSE, required)
+        # Shedding deletes archived files only. If the files in use alone are
+        # over the limit it cannot get under it, so it deletes nothing.
+        sheds = shedding and observation.unsheddable_bytes <= policy.max_runtime
+        return Decision(Action.SHED if sheds else Action.REFUSE, required)
     return Decision(Action.FLUSH, required)

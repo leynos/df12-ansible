@@ -1,8 +1,10 @@
-"""The host side of the journald flush recovery: files, commands, clock, log.
+"""The host side of the journald flush recovery: commands, clock, log, paths.
 
 Everything here is a thin wrapper over the operating system, gathered into an
-``Environment`` so the tests can replace it. ``journald_flush_recovery`` holds
-the logic that uses it.
+``Environment`` so the tests can replace it, and the one place that knows the
+argument vectors of the tools the script runs. The files are reached through
+``Paths``, the single point where their locations are injected; the tests give
+it a temporary tree. ``journald_flush_recovery`` holds the logic that uses it.
 """
 
 from __future__ import annotations
@@ -14,10 +16,10 @@ import sys
 import syslog
 import time
 import typing as typ
+from pathlib import Path
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 TAG = "journald-flush-recovery"
 FLUSH_TIMEOUT_SECONDS = 1800.0
@@ -33,6 +35,24 @@ class Paths:
     persistent_dir: Path
     flag: Path
     state_dir: Path
+    machine_id_file: Path = dataclasses.field(
+        default_factory=lambda: Path("/etc/machine-id")
+    )
+
+    def machine_directory(self) -> Path:
+        """Name the default journal's directory under the runtime root.
+
+        journald keeps the default journal in a directory named after the
+        machine ID. Namespace journals sit beside it in directories named
+        ``<machine ID>.<namespace>``, and are no concern of this script.
+
+        Returns
+        -------
+        Path
+            The directory, which may not exist.
+        """
+        identifier = self.machine_id_file.read_text(encoding="utf-8").strip()
+        return self.runtime_root / identifier
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -42,6 +62,67 @@ class Completed:
     returncode: int
     stdout: str = ""
     stderr: str = ""
+
+
+def flush_command() -> list[str]:
+    """Build the command that returns journald to persistent storage.
+
+    Returns
+    -------
+    list[str]
+        The argument vector.
+    """
+    return ["journalctl", "--flush"]
+
+
+def vacuum_command(directory: Path, limit: int) -> list[str]:
+    """Build the command that trims one journal directory to *limit* bytes.
+
+    ``--directory`` keeps ``journalctl`` to that directory: without it the
+    vacuum would also trim the persistent journal.
+
+    Parameters
+    ----------
+    directory : Path
+        The journal directory to trim.
+    limit : int
+        The size to trim it to, in bytes.
+
+    Returns
+    -------
+    list[str]
+        The argument vector.
+    """
+    return ["journalctl", f"--directory={directory}", f"--vacuum-size={limit}B"]
+
+
+def unit_property_command(unit: str, name: str) -> list[str]:
+    """Build the command that reads one property of a unit.
+
+    Parameters
+    ----------
+    unit : str
+        The unit's name.
+    name : str
+        The property.
+
+    Returns
+    -------
+    list[str]
+        The argument vector.
+    """
+    return ["systemctl", "show", unit, f"--property={name}", "--value"]
+
+
+def config_command() -> list[str]:
+    """Build the command that prints journald's effective configuration.
+
+    Returns
+    -------
+    list[str]
+        The argument vector.
+    """
+    return ["systemd-analyze", "cat-config", "systemd/journald.conf"]
 
 
 def run_command(argv: list[str], timeout: float) -> Completed:

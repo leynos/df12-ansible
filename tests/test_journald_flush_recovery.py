@@ -25,6 +25,12 @@ SCRIPT = load_script()
         ("100G", 100 * GIB),
         ("2T", 2 * 1024 * GIB),
         (" 1G ", GIB),
+        ("1.5G", GIB + 512 * MIB),
+        ("0.5M", 512 * 1024),
+        ("1G 512M", GIB + 512 * MIB),
+        ("1G512M", GIB + 512 * MIB),
+        ("2B", 2),
+        ("1.G", GIB),
     ],
 )
 def test_parse_size_reads_journald_sizes(text: str, expected: int) -> None:
@@ -32,11 +38,31 @@ def test_parse_size_reads_journald_sizes(text: str, expected: int) -> None:
     assert SCRIPT.parse_size(text) == expected, f"{text!r} parses to {expected}"
 
 
-@pytest.mark.parametrize("text", ["", "G", "1.5G", "-1G", "ten", "1X"])
+@pytest.mark.parametrize(
+    "text", ["", "  ", "G", "-1G", "ten", "1X", ".5G", "1G!", "1,5G", "1 G X"]
+)
 def test_parse_size_rejects_anything_else(text: str) -> None:
     """A malformed size is an error, not zero."""
     with pytest.raises(ValueError, match="size"):
         SCRIPT.parse_size(text)
+
+
+def test_a_size_setting_that_is_not_a_size_names_the_directive() -> None:
+    """The error says which directive held the value, not just that one failed."""
+    config = "[Journal]\nSystemMaxFileSize=huge\n"
+
+    with pytest.raises(SCRIPT.SizeError, match="SystemMaxFileSize=huge"):
+        SCRIPT.effective_settings(config, filesystem_bytes=GIB)
+
+
+def test_fractional_settings_are_read_as_journald_reads_them() -> None:
+    """A drop-in may use fractions and several terms, as systemd's parser allows."""
+    config = "[Journal]\nSystemKeepFree=1.5G\nSystemMaxFileSize=1G 512M\n"
+
+    settings = SCRIPT.effective_settings(config, filesystem_bytes=GIB)
+
+    assert settings.keep_free == GIB + 512 * MIB, "fractions are accepted"
+    assert settings.file_size == GIB + 512 * MIB, "terms are added"
 
 
 def test_effective_settings_take_the_last_assignment() -> None:
@@ -72,6 +98,21 @@ def test_other_sections_and_comments_are_ignored() -> None:
     assert SCRIPT.effective_settings(config, filesystem_bytes=GIB).storage == "auto", (
         "settings outside [Journal] and commented lines must not apply"
     )
+
+
+def test_shedding_cannot_help_when_the_active_files_alone_are_over_the_limit() -> None:
+    """Shedding deletes archived files only, so it must refuse rather than start."""
+    shed = SCRIPT.Policy(max_runtime=512 * MIB, oversize="shed", backoff=3600.0)
+
+    over = SCRIPT.decide(
+        _observation(runtime_bytes=GIB, unsheddable_bytes=600 * MIB), shed
+    )
+    under = SCRIPT.decide(
+        _observation(runtime_bytes=GIB, unsheddable_bytes=100 * MIB), shed
+    )
+
+    assert over.action.name == "REFUSE", "nothing archived can bring it under"
+    assert under.action.name == "SHED", "archived files can bring it under"
 
 
 def _observation(**changes: object) -> object:
