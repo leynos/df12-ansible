@@ -63,6 +63,39 @@ system_journald_max_files: 100
 # or records a different checksum. The stamp is not a retry input.
 system_journald_apply: true
 
+# journald logs to memory only (/run/log/journal) when it cannot create a new
+# system journal file, and it only looks for the system journal again while
+# its /run/systemd/journal/flushed flag exists, which that fall back deletes.
+# It never goes back to disk by itself, even after space is freed. A timer
+# checks for that state and runs `journalctl --flush` once there is room. It
+# acts only where persistent storage is configured, so a host with volatile
+# storage is left alone, and it stays quiet until it acts. It is on by default
+# because the retention limits above, a large SystemKeepFree in particular,
+# are what make the fall back likely.
+system_journald_flush_recovery: true
+
+# How long to wait after boot, and after each check, before the next. A
+# systemd time span: digits and one of s, min, h or d.
+system_journald_flush_interval: 5min
+
+# journald copies the whole runtime journal in one pass of its event loop and
+# pings its watchdog (WatchdogSec, three minutes by default) only between
+# passes, so a flush that takes longer gets journald killed and restarted. The
+# copy time grows with the number of entries, which RuntimeMaxUse bounds, and
+# in the experiments behind this setting ran at about 100k entries a second on
+# an idle host and several times slower under load. A runtime journal above
+# this size is not flushed whole: see system_journald_flush_oversize.
+system_journald_flush_max_runtime_size: 512M
+
+# What to do with a runtime journal above the limit. `refuse` logs an error and
+# leaves it alone, so an operator decides; `shed` deletes the oldest archived
+# runtime journal files down to the limit, logs how much, and flushes the rest.
+system_journald_flush_oversize: refuse
+
+# Seconds to wait after a failed attempt before the next. A flush that kills
+# journald leaves a core dump, so repeating it every interval would be harmful.
+system_journald_flush_backoff_seconds: 3600
+
 # Pressure Stall Information is compiled into the EL10 kernel but switched off
 # by default, so `/proc/pressure` and every cgroup `*.pressure` file are
 # missing. The role adds `psi=1` to the kernel arguments of every boot entry;

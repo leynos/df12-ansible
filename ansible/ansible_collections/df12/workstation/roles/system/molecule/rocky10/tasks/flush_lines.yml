@@ -1,0 +1,26 @@
+---
+# Reads what the recovery script has logged so far, whichever journal holds it,
+# with the syslog priority of each line: 3 is an error, 5 a notice, 6 info.
+- name: Read every line the flush recovery has logged
+  ansible.builtin.command:
+    argv: [journalctl, --no-pager, -o, json, -t, journald-flush-recovery]
+  register: system_flush_all
+  changed_when: false
+
+- name: Read the journal and the flush state
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, state]
+  register: system_flush_state_raw
+  changed_when: false
+
+- name: Sort the lines by priority and parse the flush state
+  ansible.builtin.set_fact:
+    system_flush_state: "{{ system_flush_state_raw.stdout | from_json }}"
+    system_flush_records: "{{ system_flush_all.stdout_lines | map('from_json') | list }}"
+    system_flush_lines: "{{ system_flush_all.stdout_lines | map('from_json') | map(attribute='MESSAGE') | list }}"
+    system_flush_errors: >-
+      {{ system_flush_all.stdout_lines | map('from_json')
+         | selectattr('PRIORITY', 'eq', '3') | map(attribute='MESSAGE') | list }}
+    system_flush_info: >-
+      {{ system_flush_all.stdout_lines | map('from_json')
+         | selectattr('PRIORITY', 'eq', '6') | map(attribute='MESSAGE') | list }}

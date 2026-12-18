@@ -1,0 +1,234 @@
+---
+# The flush recovery against a real journald. A tmpfs of 80M stands in for the
+# full disk, and the fixture writes until journald logs to /run only.
+# Everything below that changes journald is undone in the `always` section.
+- name: Check that the timer is enabled
+  ansible.builtin.command:
+    argv: [systemctl, is-enabled, df12-journald-flush-recovery.timer]
+  register: system_flush_enabled
+  changed_when: false
+  failed_when: false
+
+- name: Check that the timer is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, df12-journald-flush-recovery.timer]
+  register: system_flush_active
+  changed_when: false
+  failed_when: false
+
+- name: Read the installed service
+  ansible.builtin.command:
+    argv: [systemctl, cat, df12-journald-flush-recovery.service]
+  register: system_flush_unit
+  changed_when: false
+
+- name: Assert the flush recovery timer is installed and running
+  ansible.builtin.assert:
+    that:
+      - system_flush_enabled.rc == 0
+      - system_flush_active.rc == 0
+      - "'ExecStart=/usr/local/libexec/df12-journald-flush-recovery/journald_flush_recovery.py' in system_flush_unit.stdout"
+      - "'SyslogIdentifier=journald-flush-recovery' in system_flush_unit.stdout"
+    fail_msg: "{{ system_flush_active.stdout }} {{ system_flush_unit.stdout }}"
+    quiet: true
+
+- name: Forget the state an earlier run of the cases left behind
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /var/tmp/flush-case-refuse
+    - /var/tmp/flush-case-shed
+    - /var/tmp/flush-case-watchdog
+    - /var/tmp/flush-case-cursors
+
+- name: Install the journald fixture
+  ansible.builtin.copy:
+    src: journald_fixture.py
+    dest: /root/journald_fixture.py
+    mode: "0700"
+
+- name: Record the lines logged before the cases
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Remember how many lines there were
+  ansible.builtin.set_fact:
+    system_flush_baseline: "{{ system_flush_lines | length }}"
+
+- name: Run the service on a healthy journald
+  ansible.builtin.command:
+    argv: [systemctl, start, df12-journald-flush-recovery.service]
+  changed_when: false
+
+- name: Read the lines after the healthy run
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Assert a healthy journald is left alone and the run says nothing
+  ansible.builtin.assert:
+    that:
+      - system_flush_lines | length == system_flush_baseline | int
+      - system_flush_state.flushed
+    fail_msg: "{{ system_flush_lines | to_json }} {{ system_flush_state | to_json }}"
+    quiet: true
+
+- name: Exercise a real journald in the memory-only state
+  block:
+    # The timer shares the flag and the runtime journal with the cases, so it
+    # must not run between their steps. It is started again in `always`.
+    - name: Stop the timer, and the service if it is running
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ item }}"]
+      loop:
+        - df12-journald-flush-recovery.timer
+        - df12-journald-flush-recovery.service
+      changed_when: true
+
+    - name: Confirm the service is inactive
+      ansible.builtin.command:
+        argv: [systemctl, is-active, df12-journald-flush-recovery.service]
+      register: system_flush_idle
+      changed_when: false
+      failed_when: system_flush_idle.rc != 3
+
+    - name: Put the persistent journal on a small tmpfs and trip journald
+      ansible.builtin.command:
+        argv: [python3, /root/journald_fixture.py, "{{ item }}"]
+      loop: [small, trip]
+      changed_when: true
+
+    - name: Read the state journald is in
+      ansible.builtin.include_tasks: flush_lines.yml
+
+    - name: Assert journald logs to memory only, with the disk almost full
+      ansible.builtin.assert:
+        that:
+          - not system_flush_state.flushed
+          - system_flush_state.runtime_bytes > 0
+          - system_flush_state.free_kib < 4096
+        fail_msg: "{{ system_flush_state | to_json }}"
+        quiet: true
+
+    - name: Run the service while there is no room
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.service]
+      changed_when: false
+
+    - name: Run it a second time
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.service]
+      changed_when: false
+
+    - name: Read the lines after waiting twice
+      ansible.builtin.include_tasks: flush_lines.yml
+
+    - name: Assert it waited, said so once, and flushed nothing
+      ansible.builtin.assert:
+        that:
+          - system_flush_lines | length == system_flush_baseline | int + 1
+          - "'waiting for' in system_flush_lines[-1]"
+          - "'SystemKeepFree' in system_flush_lines[-1]"
+          - not system_flush_state.flushed
+          - system_flush_state.runtime_bytes > 0
+        fail_msg: "{{ system_flush_lines | to_json }} {{ system_flush_state | to_json }}"
+        quiet: true
+
+    - name: Record the cursor of every persistent entry before the space is freed
+      ansible.builtin.command:
+        argv: [python3, /root/journald_fixture.py, cursors, /var/tmp/flush-case-cursors]
+      changed_when: true
+
+    - name: Free the space, as removing other data would
+      ansible.builtin.command:
+        argv: [python3, /root/journald_fixture.py, release]
+      changed_when: true
+
+    # journald caches the free space for 30 seconds. A flush straight after the
+    # space is freed makes it vacuum older persistent files to the old limit, so
+    # the service must see the room, wait, and only then flush.
+    - name: Run the service as soon as there is room
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.service]
+      changed_when: false
+
+    - name: Run it again at once
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.service]
+      changed_when: false
+
+    - name: Read the lines after the first sight of the room
+      ansible.builtin.include_tasks: flush_lines.yml
+
+    - name: Assert it noted the room once and flushed nothing
+      ansible.builtin.assert:
+        that:
+          - system_flush_lines | select('search', 'waiting 31 seconds before acting') | list | length == 1
+          - not system_flush_state.flushed
+          - system_flush_state.runtime_bytes > 0
+        fail_msg: "{{ system_flush_lines | to_json }} {{ system_flush_state | to_json }}"
+        quiet: true
+
+    - name: Wait for journald's free-space cache to expire
+      ansible.builtin.command:
+        argv: [sleep, "32"]
+      changed_when: false
+
+    - name: Run the service once the room has outlasted the cache
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.service]
+      changed_when: false
+
+    - name: Read the lines after the flush
+      ansible.builtin.include_tasks: flush_lines.yml
+
+    - name: Count the entries the persistent journal now holds
+      ansible.builtin.command:
+        argv: [journalctl, --directory=/var/log/journal, --no-pager, -o, cat, -t, fixture-trip]
+      register: system_flush_persisted
+      changed_when: false
+
+    - name: Look for each recorded persistent entry afterwards
+      ansible.builtin.command:
+        argv: [python3, /root/journald_fixture.py, missing, /var/tmp/flush-case-cursors]
+      register: system_flush_missing
+      changed_when: false
+
+    - name: Assert the flush returned journald to disk and left a line to find
+      ansible.builtin.assert:
+        that:
+          - system_flush_state.flushed
+          - system_flush_state.runtime_bytes == 0
+          - system_flush_info | length == 1
+          - system_flush_info[0] is search('flushed .* of runtime journal to /var/log/journal')
+          - system_flush_errors | length == 0
+          - system_flush_persisted.stdout_lines | length > 0
+          - (system_flush_missing.stdout | from_json).recorded > 0
+          - (system_flush_missing.stdout | from_json).missing == 0
+        fail_msg: "{{ system_flush_lines | to_json }} {{ system_flush_state | to_json }}"
+        quiet: true
+
+    - name: Refuse an oversize runtime journal, and shed one
+      ansible.builtin.include_tasks: flush_oversize.yml
+
+    - name: Show a flush that outlasts the watchdog
+      ansible.builtin.include_tasks: flush_watchdog.yml
+  always:
+    - name: Put journald back as it was
+      ansible.builtin.command:
+        argv: [python3, /root/journald_fixture.py, restore]
+      changed_when: true
+
+    - name: Start the timer again
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.timer]
+      changed_when: true
+
+    - name: Remove the fixture and its state
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /root/journald_fixture.py
+        - /var/tmp/flush-case-refuse
+        - /var/tmp/flush-case-shed
+        - /var/tmp/flush-case-watchdog
+        - /var/tmp/flush-case-cursors
