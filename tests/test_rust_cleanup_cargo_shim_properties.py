@@ -11,6 +11,7 @@ status is the shim's, and each unleased run leaves exactly one journal line.
 
 from __future__ import annotations
 
+import itertools
 import tempfile
 import typing as typ
 from pathlib import Path
@@ -28,57 +29,95 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 _PROPERTY_SETTINGS = settings(max_examples=40, deadline=None, database=None)
-_BUILDING = ("build", "test", "run", "check", "clippy", "doc", "bench", "nextest")
-_QUIET = ("metadata", "tree", "fmt", "locate-project", "new", "uninstall")
-_VALUE_OPTIONS = ("--color", "-Z", "-C", "--manifest-path", "--target-dir")
+
+# The expected route is fixed by how each command line is built, not by parsing
+# it: the generator knows which word is the subcommand because it put it there.
+# The sets below are the oracle, written from Cargo's documented commands and
+# kept apart from the shim's own case statement.
+_BUILDING = (
+    "build", "b", "test", "t", "run", "r", "check", "c", "clippy", "doc", "bench",
+    "package", "publish", "install", "binstall", "nextest", "llvm-cov", "udeps",
+)  # fmt: skip
+_QUIET = (
+    "metadata", "tree", "fmt", "locate-project", "new", "init", "uninstall",
+    "add", "remove", "update", "fetch", "vendor", "search", "config", "help",
+)  # fmt: skip
+_NAMES = (*_BUILDING, *_QUIET, "x")
+
+
+def _flatten(groups: list[list[str]]) -> list[str]:
+    """Return the words of every group, in order."""
+    return list(itertools.chain.from_iterable(groups))
+
+
 _WORD = st.text(
     alphabet=st.characters(
         blacklist_categories=("Cs", "Cc"), blacklist_characters="\x00"
     ),
     max_size=12,
 )
-_TRAILING = st.lists(_WORD, max_size=5)
 _TOOLCHAIN = st.sampled_from([[], ["+stable"], ["+nightly"]])
-_PREFIX = st.lists(
+# Global options before the subcommand: flags, `--opt=value`, and options whose
+# value is the next word, with values that spell subcommand names on purpose.
+_GLOBAL = st.one_of(
+    st.sampled_from([["-v"], ["-q"], ["--frozen"], ["--locked"], ["--offline"]]),
+    st.sampled_from([["--color=never"], ["--config=a=b"], ["-Zunstable-options"]]),
     st.tuples(
-        st.sampled_from(_VALUE_OPTIONS), st.sampled_from((*_QUIET, *_BUILDING, "x"))
-    ),
-    max_size=2,
+        st.sampled_from([
+            "--color",
+            "--config",
+            "-Z",
+            "-C",
+            "--manifest-path",
+            "--target-dir",
+        ]),
+        st.sampled_from(_NAMES),
+    ).map(list),
 )
+_GLOBALS = st.lists(_GLOBAL, max_size=3).map(_flatten)
+_OPTION = st.sampled_from(
+    [
+        ["--list"], ["--dry-run"], ["--help"], ["-V"], ["--version"], ["--"],
+        ["--target-dir=managed"], ["--target-dir", "managed"], ["--path", "."],
+        ["--manifest-path", "x"], ["build"], ["metadata"],
+        ["--", "--list"], ["--", "--dry-run"],
+    ]
+)  # fmt: skip
+_TRAILING = st.lists(st.one_of(_OPTION, _WORD.map(lambda word: [word])), max_size=5)
+_TRAILING_WORDS = _TRAILING.map(_flatten)
 _REASON = st.text(
     alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"),
     min_size=1,
     max_size=300,
 )
+_NO_BUILD_REQUESTS = {
+    "install": {"--list"},
+    "binstall": {"-h", "--help", "-V", "--version", "--dry-run"},
+}
 
 
-def _command(
-    toolchain: list[str],
-    prefix: list[tuple[str, str]],
-    subcommand: str,
-    trailing: list[str],
-) -> list[str]:
-    """Return a Cargo command line from its parts.
+def _builds(subcommand: str, trailing: list[str]) -> bool:
+    """Say whether a command line can write a build tree, by construction.
 
     Parameters
     ----------
-    toolchain : list[str]
-        Optional ``+toolchain`` word.
-    prefix : list[tuple[str, str]]
-        Global options each followed by their value, which may spell a
-        subcommand name on purpose.
     subcommand : str
-        The real subcommand.
+        The subcommand the generator placed in the command line.
     trailing : list[str]
-        Arguments after the subcommand, kept as separate words.
+        The words the generator put after it.
 
     Returns
     -------
-    list[str]
-        The words Cargo would be given.
+    bool
+        False for commands that never build and for the listing, help,
+        version and dry-run forms of ``install`` and ``binstall``.
     """
-    options = [word for pair in prefix for word in pair]
-    return [*toolchain, *options, subcommand, *trailing]
+    if subcommand in _QUIET:
+        return False
+    before_terminator = (
+        trailing[: trailing.index("--")] if "--" in trailing else trailing
+    )
+    return not set(before_terminator) & _NO_BUILD_REQUESTS.get(subcommand, set())
 
 
 def _with_host(body: cabc.Callable[[ShimHost], None], **host_options: bool) -> None:
@@ -95,87 +134,119 @@ def _with_host(body: cabc.Callable[[ShimHost], None], **host_options: bool) -> N
         body(build_host(Path(directory), **host_options))
 
 
-@given(
-    toolchain=_TOOLCHAIN,
-    prefix=_PREFIX,
-    subcommand=st.sampled_from(_BUILDING),
-    trailing=_TRAILING,
-)
-@_PROPERTY_SETTINGS
-def test_a_building_command_is_resolved_then_leased_with_its_words_intact(
-    toolchain: list[str],
-    prefix: list[tuple[str, str]],
-    subcommand: str,
-    trailing: list[str],
-) -> None:
-    """Resolve first, launch under the lease, and reach Cargo word for word.
+def _assert_route(words: list[str], subcommand: str, trailing: list[str]) -> None:
+    """Run ``words`` through a fresh shim and assert the route it took.
 
     Parameters
     ----------
-    toolchain : list[str]
-        Generated optional toolchain word.
-    prefix : list[tuple[str, str]]
-        Generated global options with values, some spelling subcommand names.
+    words : list[str]
+        The whole Cargo command line.
     subcommand : str
-        Generated building subcommand.
+        The subcommand the generator placed in ``words``.
     trailing : list[str]
-        Generated trailing arguments.
+        The words the generator put after the subcommand.
     """
-    words = _command(toolchain, prefix, subcommand, trailing)
+    proxy_call = format_call("proxy", *words)
 
     def check(host: ShimHost) -> None:
-        """Assert the call order and argument boundaries for ``words``."""
+        """Assert the route and the words the proxy received."""
         result = host.run(*words)
         proxy = str(host.proxy)
         assert result.returncode == 0, result.stderr
-        assert host.calls() == [
-            format_call("launcher", "--print-units", "--", proxy, *words),
-            format_call("launcher", "--", proxy, *words),
-            format_call("proxy", *words),
-        ], f"a leased command must resolve, launch, then run: {words}"
-        assert not journal_kinds(host), "a leased command is never journalled"
+        if _builds(subcommand, trailing):
+            expected = [
+                format_call("launcher", "--print-units", "--", proxy, *words),
+                format_call("launcher", "--", proxy, *words),
+                proxy_call,
+            ]
+        else:
+            expected = [proxy_call]
+        assert host.calls() == expected, f"wrong route for {words}"
+        assert not journal_kinds(host), "a routed command is never journalled"
 
     _with_host(check)
 
 
 @given(
     toolchain=_TOOLCHAIN,
-    prefix=_PREFIX,
-    subcommand=st.sampled_from(_QUIET),
-    trailing=_TRAILING,
+    prefix=_GLOBALS,
+    subcommand=st.sampled_from((*_BUILDING, *_QUIET)),
+    trailing=_TRAILING_WORDS,
 )
-@_PROPERTY_SETTINGS
-def test_a_command_that_writes_no_build_tree_never_touches_the_launcher(
+@settings(max_examples=100, deadline=None, database=None)
+def test_the_launcher_is_reached_exactly_when_the_command_can_build(
     toolchain: list[str],
-    prefix: list[tuple[str, str]],
+    prefix: list[str],
     subcommand: str,
     trailing: list[str],
 ) -> None:
-    """Run Cargo directly, with every word intact, and leave no journal.
+    """Lease every command that can build, and no other, with words intact.
 
     Parameters
     ----------
     toolchain : list[str]
         Generated optional toolchain word.
-    prefix : list[tuple[str, str]]
-        Generated global options with values, some spelling building names.
+    prefix : list[str]
+        Generated global options, with and without values.
     subcommand : str
-        Generated subcommand that writes no managed tree.
+        Generated subcommand, building or not.
     trailing : list[str]
-        Generated trailing arguments.
+        Generated arguments after the subcommand.
     """
-    words = _command(toolchain, prefix, subcommand, trailing)
+    _assert_route([*toolchain, *prefix, subcommand, *trailing], subcommand, trailing)
 
-    def check(host: ShimHost) -> None:
-        """Assert only the proxy ran, with the words as given."""
-        result = host.run(*words)
-        assert result.returncode == 0, result.stderr
-        assert host.calls() == [format_call("proxy", *words)], (
-            f"the launcher must not be called for {words}"
-        )
-        assert not journal_kinds(host), "a direct command is never journalled"
 
-    _with_host(check)
+@given(
+    toolchain=_TOOLCHAIN,
+    option=st.sampled_from([
+        "--color",
+        "--config",
+        "-Z",
+        "-C",
+        "--manifest-path",
+        "--target-dir",
+    ]),
+    value=st.sampled_from(_QUIET),
+    subcommand=st.sampled_from(_BUILDING),
+)
+@_PROPERTY_SETTINGS
+def test_an_option_value_naming_a_quiet_command_cannot_hide_a_build(
+    toolchain: list[str], option: str, value: str, subcommand: str
+) -> None:
+    """Skip the value of a global option when finding the subcommand.
+
+    Parameters
+    ----------
+    toolchain : list[str]
+        Generated optional toolchain word.
+    option : str
+        Generated global option that takes a value in the next word.
+    value : str
+        Generated value spelling a command that writes no build tree.
+    subcommand : str
+        Generated building subcommand that follows the option.
+    """
+    _assert_route([*toolchain, option, value, subcommand], subcommand, [])
+
+
+@given(
+    subcommand=st.sampled_from(sorted(_NO_BUILD_REQUESTS)),
+    trailing=st.lists(_OPTION, max_size=4).map(_flatten),
+)
+@_PROPERTY_SETTINGS
+def test_install_and_binstall_are_direct_only_for_their_no_build_requests(
+    subcommand: str, trailing: list[str]
+) -> None:
+    """Lease install and binstall unless a request before ``--`` builds nothing.
+
+    Parameters
+    ----------
+    subcommand : str
+        Generated ``install`` or ``binstall``.
+    trailing : list[str]
+        Generated options, which may hold a request before or after ``--``.
+    """
+    _assert_route([subcommand, *trailing], subcommand, trailing)
 
 
 @given(

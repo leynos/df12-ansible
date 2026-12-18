@@ -11,103 +11,12 @@ provided yet. The role runs as the invoking user against a home under
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import shutil
 from pathlib import Path
 
 import pytest
-import yaml
-from role_harness import RoleHarness, RoleHarnessConfig
-from rust_cleanup_cargo_shim_support import SHIM_MARKER
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/rust_cleanup"
-FIXTURE_FILES = (
-    "tasks/lease_cargo.yml",
-    "templates/cargo-lease-shim.sh.j2",
-    "defaults/main.yml",
-    "vars/main.yml",
-)
-_STAND_IN = "#!/bin/sh\necho stand-in rustup\n"
-_FIXTURE_MAIN = [
-    {
-        "ansible.builtin.set_fact": {
-            "rust_cleanup_install_is_current": "{{ fixture_install_is_current }}"
-        }
-    },
-    {"ansible.builtin.import_tasks": "lease_cargo.yml"},
-]
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Home:
-    """A temporary home with a stand-in rustup and a role harness.
-
-    Attributes
-    ----------
-    root : pathlib.Path
-        The home directory the role runs against.
-    harness : RoleHarness
-        Harness that runs the fixture role.
-    """
-
-    root: Path
-    harness: RoleHarness
-
-    @property
-    def rustup(self) -> Path:
-        """Default rustup path."""
-        return self.root / ".cargo/bin/rustup"
-
-    @property
-    def cargo(self) -> Path:
-        """Default Cargo entry path."""
-        return self.root / ".cargo/bin/cargo"
-
-    @property
-    def launcher(self) -> Path:
-        """Default launcher path."""
-        return self.root / ".local/bin/rust-cleanup-lease"
-
-    def variables(self, **overrides: object) -> dict[str, object]:
-        """Return the role variables for one run.
-
-        Parameters
-        ----------
-        **overrides
-            Variables that replace the defaults used by these tests.
-
-        Returns
-        -------
-        dict[str, object]
-            Home, switch and install state, plus any overrides.
-        """
-        return {
-            "rust_cleanup_home": str(self.root),
-            "rust_cleanup_lease_cargo": True,
-            "fixture_install_is_current": True,
-            **overrides,
-        }
-
-
-def _write_executable(path: Path, text: str = _STAND_IN) -> None:
-    """Write an executable stand-in script."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o755)
-
-
-def _build_role(collections: Path) -> None:
-    """Copy the production lease files into a disposable collection role."""
-    role = collections / "dev_env_rocky_tests/role_harness/roles/lease_fixture"
-    for name in FIXTURE_FILES:
-        destination = role / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROLE_DIR / name, destination)
-    (role / "tasks/main.yml").write_text(
-        yaml.safe_dump(_FIXTURE_MAIN), encoding="utf-8"
-    )
+from rust_cleanup_lease_cargo_support import Home, build_home, is_shim, write_executable
 
 
 @pytest.fixture
@@ -124,28 +33,7 @@ def home(tmp_path: Path) -> Home:
     Home
         The prepared home and its harness.
     """
-    collections = tmp_path / "ansible_collections"
-    _build_role(collections)
-    root = tmp_path / "home"
-    harness = RoleHarness(
-        tmp_path / "runner",
-        "dev_env_rocky_tests.role_harness.lease_fixture",
-        config=RoleHarnessConfig(collections_path=collections, repo_root=tmp_path),
-    )
-    prepared = Home(root=root, harness=harness)
-    _write_executable(prepared.rustup)
-    _write_executable(prepared.launcher)
-    prepared.cargo.symlink_to("rustup")
-    return prepared
-
-
-def _is_shim(path: Path) -> bool:
-    """Say whether ``path`` is a regular file carrying the shim marker."""
-    return (
-        path.is_file()
-        and not path.is_symlink()
-        and SHIM_MARKER in path.read_text(encoding="utf-8")
-    )
+    return build_home(tmp_path)
 
 
 def test_switching_off_restores_the_default_relative_link(home: Home) -> None:
@@ -159,7 +47,7 @@ def test_switching_off_restores_the_default_relative_link(home: Home) -> None:
     """
     enabled = home.harness.converge(home.variables())
     assert enabled.is_successful(), enabled
-    assert _is_shim(home.cargo), "enabling must install the shim"
+    assert is_shim(home.cargo), "enabling must install the shim"
 
     result = home.harness.converge(home.variables(rust_cleanup_lease_cargo=False))
 
@@ -180,7 +68,7 @@ def test_switching_off_restores_a_link_to_the_configured_rustup(
         rustup, plus the harness that runs the role against it.
     """
     custom = home.root / "opt/rust/bin/rustup"
-    _write_executable(custom)
+    write_executable(custom)
     cargo = home.root / "bin/cargo"
     cargo.parent.mkdir(parents=True)
     cargo.symlink_to(custom)
@@ -214,7 +102,7 @@ def test_a_link_to_another_program_named_rustup_is_not_replaced(
         rustup, plus the harness that runs the role against it.
     """
     wrapper = home.root / "opt/custom/rustup"
-    _write_executable(wrapper)
+    write_executable(wrapper)
     home.cargo.unlink()
     home.cargo.symlink_to(wrapper)
 
@@ -239,7 +127,7 @@ def test_a_copy_of_rustup_is_not_replaced(home: Home) -> None:
     result = home.harness.converge(home.variables())
 
     assert not result.is_successful(), "a copy is not the proxy"
-    assert not _is_shim(home.cargo), "the copy must be untouched"
+    assert not is_shim(home.cargo), "the copy must be untouched"
 
 
 def test_a_hard_link_of_rustup_is_replaced_without_rewriting_rustup(
@@ -260,7 +148,7 @@ def test_a_hard_link_of_rustup_is_replaced_without_rewriting_rustup(
     result = home.harness.converge(home.variables())
 
     assert result.is_successful(), result
-    assert _is_shim(home.cargo), "the shim must replace the hard link"
+    assert is_shim(home.cargo), "the shim must replace the hard link"
     assert home.rustup.read_text(encoding="utf-8") == before, "rustup is unchanged"
     assert home.rustup.stat().st_nlink == 1, "the link count must drop back to one"
 
@@ -283,7 +171,7 @@ def test_a_link_to_rustup_by_another_path_is_accepted(home: Home) -> None:
     result = home.harness.converge(home.variables())
 
     assert result.is_successful(), result
-    assert _is_shim(home.cargo), "the shim must replace the proxy link"
+    assert is_shim(home.cargo), "the shim must replace the proxy link"
 
 
 def test_a_dry_run_before_the_first_install_does_not_demand_the_launcher(
@@ -351,5 +239,5 @@ def test_the_fixture_runs_as_the_invoking_user(home: Home) -> None:
     result = home.harness.converge(home.variables())
 
     assert result.is_successful(), result
-    assert _is_shim(home.cargo), "the shim must be in place"
+    assert is_shim(home.cargo), "the shim must be in place"
     assert os.access(home.cargo, os.X_OK), "the shim must be executable"
