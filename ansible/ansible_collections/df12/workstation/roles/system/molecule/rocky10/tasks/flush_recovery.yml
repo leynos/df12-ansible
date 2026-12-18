@@ -40,6 +40,7 @@
     - /var/tmp/flush-case-refuse
     - /var/tmp/flush-case-shed
     - /var/tmp/flush-case-watchdog
+    - /var/tmp/flush-case-cursors
 
 - name: Install the journald fixture
   ansible.builtin.copy:
@@ -72,6 +73,23 @@
 
 - name: Exercise a real journald in the memory-only state
   block:
+    # The timer shares the flag and the runtime journal with the cases, so it
+    # must not run between their steps. It is started again in `always`.
+    - name: Stop the timer, and the service if it is running
+      ansible.builtin.command:
+        argv: [systemctl, stop, "{{ item }}"]
+      loop:
+        - df12-journald-flush-recovery.timer
+        - df12-journald-flush-recovery.service
+      changed_when: true
+
+    - name: Confirm the service is inactive
+      ansible.builtin.command:
+        argv: [systemctl, is-active, df12-journald-flush-recovery.service]
+      register: system_flush_idle
+      changed_when: false
+      failed_when: system_flush_idle.rc != 3
+
     - name: Put the persistent journal on a small tmpfs and trip journald
       ansible.builtin.command:
         argv: [python3, /root/journald_fixture.py, "{{ item }}"]
@@ -156,6 +174,11 @@
         argv: [python3, /root/journald_fixture.py, restore]
       changed_when: true
 
+    - name: Start the timer again
+      ansible.builtin.command:
+        argv: [systemctl, start, df12-journald-flush-recovery.timer]
+      changed_when: true
+
     - name: Remove the fixture and its state
       ansible.builtin.file:
         path: "{{ item }}"
@@ -165,3 +188,4 @@
         - /var/tmp/flush-case-refuse
         - /var/tmp/flush-case-shed
         - /var/tmp/flush-case-watchdog
+        - /var/tmp/flush-case-cursors

@@ -7,7 +7,7 @@ writes until journald gives up on the disk and logs to ``/run`` only, which is
 what a full disk does to a host. Nothing here mocks journald.
 
 Subcommands: ``small``, ``trip``, ``fill``, ``release``, ``watchdog``,
-``restore`` and ``state``.
+``cursors``, ``missing``, ``restore`` and ``state``.
 """
 
 from __future__ import annotations
@@ -39,6 +39,13 @@ FREE_LEFT_KIB = 1024
 def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     """Run a command and capture its output.
 
+    Parameters
+    ----------
+    *argv : str
+        The command and its arguments; no shell is involved.
+    check : bool
+        Whether a non-zero exit status raises. Defaults to True.
+
     Returns
     -------
     subprocess.CompletedProcess[str]
@@ -61,7 +68,18 @@ def free_kib() -> int:
 
 
 def write_messages(count: int, tag: str) -> None:
-    """Send *count* log messages through ``systemd-cat`` under *tag*."""
+    """Send *count* log messages through ``systemd-cat`` under *tag*.
+
+    Each message is about 300 bytes, so it fills the journal fast. Nothing is
+    returned; the messages land in whichever journal journald is writing to.
+
+    Parameters
+    ----------
+    count : int
+        How many messages to send.
+    tag : str
+        The syslog identifier they carry, which the cases search for.
+    """
     with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
         ["/usr/bin/systemd-cat", "-t", tag], stdin=subprocess.PIPE, text=True
     ) as child:
@@ -112,11 +130,72 @@ def release() -> None:
 
 
 def watchdog(seconds: str) -> None:
-    """Shorten journald's watchdog so a modest flush outlasts it."""
+    """Shorten journald's watchdog so a modest flush outlasts it.
+
+    This writes a drop-in for ``systemd-journald.service``, reloads systemd and
+    restarts journald, which changes the watchdog for the whole container until
+    ``restore`` removes the drop-in.
+
+    Parameters
+    ----------
+    seconds : str
+        The value for ``WatchdogSec``, in seconds.
+    """
     WATCHDOG.parent.mkdir(parents=True, exist_ok=True)
     WATCHDOG.write_text(f"[Service]\nWatchdogSec={seconds}\n", encoding="utf-8")
     sh("systemctl", "daemon-reload")
     sh("systemctl", "restart", "systemd-journald.service")
+
+
+def cursors(path: str) -> None:
+    """Record the cursor of every entry in the persistent journal.
+
+    A cursor identifies one entry, so a later ``missing`` can tell whether any
+    of these entries has gone, which a count of entries cannot.
+
+    Parameters
+    ----------
+    path : str
+        The file to write, one cursor per line.
+    """
+    Path(path).write_text("\n".join(persistent_cursors()) + "\n", encoding="utf-8")
+
+
+def persistent_cursors() -> list[str]:
+    """List the cursor of every entry in the persistent journal.
+
+    Returns
+    -------
+    list[str]
+        The cursors.
+    """
+    done = sh(
+        "journalctl",
+        f"--directory={PERSISTENT}",
+        "--no-pager",
+        "-o",
+        "json",
+        "--output-fields=SYSLOG_IDENTIFIER",
+    )
+    return [json.loads(line)["__CURSOR"] for line in done.stdout.splitlines() if line]
+
+
+def missing(path: str) -> None:
+    """Print how many recorded cursors the persistent journal no longer holds.
+
+    Parameters
+    ----------
+    path : str
+        A file written by ``cursors``.
+    """
+    recorded = [c for c in Path(path).read_text(encoding="utf-8").split() if c]
+    present = set(persistent_cursors())
+    print(
+        json.dumps({
+            "recorded": len(recorded),
+            "missing": sum(1 for c in recorded if c not in present),
+        })
+    )
 
 
 def restore() -> None:
@@ -153,7 +232,18 @@ def state() -> None:
 
 
 def main(argv: list[str]) -> None:
-    """Dispatch the subcommand named by the first argument."""
+    """Dispatch the subcommand named by the first argument.
+
+    Several subcommands change journald's configuration, its storage or its
+    watchdog; ``restore`` undoes all of it, so the scenario runs it last.
+
+    Parameters
+    ----------
+    argv : list[str]
+        The subcommand and its arguments: ``fill COUNT TAG``,
+        ``watchdog SECONDS``, ``cursors PATH``, ``missing PATH``, or one of
+        ``small``, ``trip``, ``release``, ``restore`` and ``state``.
+    """
     commands = {
         "small": small,
         "trip": trip,
@@ -165,6 +255,10 @@ def main(argv: list[str]) -> None:
         write_messages(int(argv[1]), argv[2])
     elif argv[:1] == ["watchdog"]:
         watchdog(argv[1])
+    elif argv[:1] == ["cursors"]:
+        cursors(argv[1])
+    elif argv[:1] == ["missing"]:
+        missing(argv[1])
     elif len(argv) == 1 and argv[0] in commands:
         commands[argv[0]]()
     else:

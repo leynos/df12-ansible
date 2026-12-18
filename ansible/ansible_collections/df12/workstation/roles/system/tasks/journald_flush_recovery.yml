@@ -86,12 +86,14 @@
         - not ansible_check_mode
         - system_journald_flush_service.changed or system_journald_flush_timer.changed
 
+    # Status 4 is a unit with no file. A first check-mode run reaches here
+    # before the unit has been written, so it is an answer, not an error.
     - name: Look up whether the journald flush recovery timer is enabled
       ansible.builtin.command:
         argv: [systemctl, is-enabled, "{{ system_journald_flush_unit_name }}.timer"]
       register: system_journald_flush_enabled
       changed_when: false
-      failed_when: system_journald_flush_enabled.rc not in [0, 1]
+      failed_when: system_journald_flush_enabled.rc not in [0, 1, 4]
       check_mode: false
 
     - name: Look up whether the journald flush recovery timer is running
