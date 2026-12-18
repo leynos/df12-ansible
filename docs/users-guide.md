@@ -1913,14 +1913,19 @@ watchdog, and the timer waits `system_journald_flush_backoff_seconds` before
 trying again, because each kill leaves a core dump. The role does not change
 `WatchdogSec`.
 
-journald caches how much free space the file system has for 30 seconds. If
-space is freed and a flush follows within that time, journald can still apply
-the old, small limit and delete the oldest persistent journal files while it
-copies the runtime journal in. The timer checks every
-`system_journald_flush_interval` (five minutes by default), so this needs space
-to be freed within 30 seconds before a check. To avoid it, free space and let
-the next scheduled check run, and do not run `journalctl --flush` by hand
-straight after freeing space.
+journald caches how much free space the file system has for 30 seconds, and a
+flush vacuums older persistent journal files down to the limit that cache
+implies. A flush straight after space is freed can therefore delete the oldest
+persistent entries although the disk has room. The timer avoids this: the first
+check that finds enough room records the time and logs a `waiting 31 seconds`
+line without flushing, and a later check flushes only if the room has been
+there for at least 31 seconds. A flush therefore follows the freeing of space
+by one timer interval at most, five minutes by default, plus those 31 seconds.
+The wait starts again whenever a check finds the room gone. One case is not
+covered: space that is lost and freed again between two checks, less than 31
+seconds before the later one, looks like old room. A manual
+`journalctl --flush` has no such wait, so after freeing space, leave the flush
+to the timer.
 
 To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
 the role stops the timer and removes the units and script. To flush by hand, run

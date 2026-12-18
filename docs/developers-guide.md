@@ -9245,9 +9245,16 @@ freed can therefore use the old, small limit and delete older persistent
 entries, even though the file system has room. Measured in a container: after
 freeing space and flushing at once, every persistent entry written before the
 fall back was gone; after waiting 31 seconds, none was. The script cannot see
-the cache. The timer's cadence makes the window unlikely, and the Molecule
-fixture waits it out in `release` so its cursor check measures the script, not
-that race.
+the cache, so it waits instead (`SETTLE_SECONDS`, 31). The first run that finds
+room records a `room` stamp and logs a notice (`START_SETTLE`); runs inside the
+window do nothing (`SETTLING`); a run at or after 31 seconds flushes or sheds.
+Any run that finds the room gone, or a healthy host, or a successful flush,
+removes the stamp. A refusal is not delayed, because it changes nothing. The
+Molecule cases run the service as soon as room appears, assert nothing was
+flushed, wait 32 seconds, run it again, and assert that no persistent cursor
+recorded beforehand is missing. The remaining risk is space lost and freed
+again between two runs, less than 31 seconds before the second: the stale stamp
+then looks like old room.
 
 The decision is a pure function of an observation (`decide`), tested without a
 host; `run` gathers the observation through an `Environment` of paths, command
