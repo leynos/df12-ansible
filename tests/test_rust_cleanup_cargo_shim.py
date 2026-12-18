@@ -61,6 +61,8 @@ def _resolves_units_first(host: ShimHost) -> bool:
         ("install", "ripgrep"),
         ("install", "--path", ".", "--target-dir", "managed-target"),
         ("install", "--target-dir=managed-target", "--path", "."),
+        ("binstall", "cargo-nextest"),
+        ("+nightly", "binstall", "--no-confirm", "ripgrep"),
     ],
 )
 def test_building_command_is_leased_before_cargo_starts(
@@ -103,7 +105,9 @@ def test_building_command_is_leased_before_cargo_starts(
         ("--color", "always", "locate-project"),
         ("install", "--list"),
         ("uninstall", "ripgrep"),
-        ("binstall", "cargo-nextest"),
+        ("binstall", "--help"),
+        ("binstall", "-V"),
+        ("binstall", "--dry-run", "ripgrep"),
         ("--manifest-path", "x/Cargo.toml", "tree"),
     ],
 )

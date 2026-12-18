@@ -121,13 +121,28 @@ find_subcommand() {
 
 # `cargo install` compiles into a target directory (`--target-dir`, a
 # configured `build.target-dir` or CARGO_TARGET_DIR), which can be a managed
-# tree, so it is leased like a build. Only `install --list` builds nothing.
-install_lists_only() {
+# tree, so it is leased like a build. `cargo binstall` builds nothing when it
+# finds a prebuilt binary, but it falls back to `cargo install` from source, and
+# it runs that as the toolchain's own Cargo (the `CARGO` variable that Cargo
+# sets for its subcommands), which never passes through this shim. Leasing
+# `binstall` itself keeps that inner build under the lease. A command that only
+# lists, asks for help or a version, or is a dry run builds nothing.
+builds_nothing_by_request() {
+    case $1 in
+        install) request_pattern='--list' ;;
+        binstall) request_pattern='-h --help -V --version --dry-run' ;;
+        *) return 1 ;;
+    esac
+    shift
     for word in "$@"; do
         case $word in
             --) return 1 ;;
-            --list) return 0 ;;
         esac
+        for request in $request_pattern; do
+            if [ "$word" = "$request" ]; then
+                return 0
+            fi
+        done
     done
     return 1
 }
@@ -138,7 +153,7 @@ install_lists_only() {
 writes_no_build_tree() {
     case $1 in
         '' | --version | version | help | metadata | locate-project | config \
-            | search | new | init | uninstall | binstall | login \
+            | search | new | init | uninstall | login \
             | logout | owner | yank | read-manifest | pkgid | verify-project \
             | add | remove | update | fetch | generate-lockfile | tree \
             | vendor | fmt)
@@ -156,7 +171,7 @@ find_subcommand "$@"
 if writes_no_build_tree "$subcommand"; then
     exec_cargo "$@"
 fi
-if [ "$subcommand" = install ] && install_lists_only "$@"; then
+if builds_nothing_by_request "$subcommand" "$@"; then
     exec_cargo "$@"
 fi
 
