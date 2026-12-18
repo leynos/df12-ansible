@@ -2236,9 +2236,11 @@ There is no "latest" download and no remote install script. A failed checksum,
 an unsupported platform or a named toolchain that is not installed stops the
 run before the current executable or the user's settings change, and `rust-src`
 is added to a toolchain only after the executable has been installed. A failure
-after that point, such as a failed `rust-src` addition, leaves the new
-executable in place with the previous settings; the role keeps no copy of the
-old executable, and running it again finishes the job.
+after that point but before the settings edits begin, such as a failed
+`rust-src` addition, leaves the new executable in place with the previous
+settings; the role keeps no copy of the old executable. The settings are written
+by separate tasks, so a failure during them can leave the earlier edits in
+place. Running the role again finishes the job.
 
 The role is new in the 0.2.0 release and changes no host until
 `rust_glancer_provider` is set. The

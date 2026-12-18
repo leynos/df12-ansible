@@ -35,7 +35,9 @@ official rust-analyzer plugin declares them only in the entry), so a plugin
 whose entry cannot be seen is unidentified however its own manifest reads. The
 entry is seen in the marketplace's ``marketplace.json`` or in the
 ``entryDeclarations`` that Claude Code records in ``installed_plugins.json``
-when it installs the plugin. A manifest that is present but cannot be read, and
+when it installs the plugin. A declaration of the wrong shape (servers that
+are not an object, a server that is not an object, an ``extensionToLanguage``
+that is not an object), a manifest that is present but cannot be read, and
 a language server file that is named but missing, also leave the plugin
 unidentified; a file that is simply absent is an empty declaration.
 
@@ -182,25 +184,39 @@ def declares_rust(servers: object, root: Path | None) -> bool:
     Raises
     ------
     ManifestError
-        If the declaration names a file that is missing or unreadable, or has
-        no directory to resolve a path against.
+        If the declaration names a file that is missing or unreadable, has no
+        directory to resolve a path against, or has a shape other than the
+        documented ones: ``lspServers`` that is not an object, a path or a list
+        of those, a server that is not an object, or a server whose
+        ``extensionToLanguage`` is not an object. Every server is checked, so a
+        malformed one is reported even when an earlier one serves ``.rs``.
+        An absent declaration (``None``) is an empty one.
     """
     if isinstance(servers, list):
-        return any([declares_rust(item, root) for item in servers])
+        return any([declares_rust(item, root) for item in servers])  # every item is checked, so a bad one is not skipped
     if isinstance(servers, str):
         if root is None:
             message = f"the language server file {servers!r} has no directory"
             raise ManifestError(message)
         return declares_rust(read_object(root / servers, required=True), root)
-    if not isinstance(servers, dict):
+    if servers is None:
         return False
-    for server in servers.values():
-        mapping = server.get("extensionToLanguage") if isinstance(server, dict) else None
-        if isinstance(mapping, dict) and any(
+    if not isinstance(servers, dict):
+        message = f"a language server declaration is a {type(servers).__name__}"
+        raise ManifestError(message)
+    serves = False
+    for name, server in servers.items():
+        if not isinstance(server, dict):
+            message = f"the language server {name!r} is not an object"
+            raise ManifestError(message)
+        mapping = server.get("extensionToLanguage")
+        if not isinstance(mapping, dict):
+            message = f"the language server {name!r} has no extensionToLanguage object"
+            raise ManifestError(message)
+        serves = serves or any(
             str(extension).lower() == RUST_EXTENSION for extension in mapping
-        ):
-            return True
-    return False
+        )
+    return serves
 
 
 def installed_records(config_dir: Path, plugin_id: str) -> list[dict[str, typ.Any]]:

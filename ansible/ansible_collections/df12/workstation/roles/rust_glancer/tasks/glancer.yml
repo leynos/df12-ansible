@@ -5,8 +5,10 @@
 # executable is downloaded, before any toolchain gets `rust-src`, and Claude
 # Code's settings change last. A failure before the executable is installed
 # therefore leaves the toolchains, the executable and the settings as they were.
-# A later failure (`rust-src`, the marketplace files, the record) leaves the new
-# executable and the previous settings: the role keeps no copy of the old one.
+# A later failure before the settings edits begin (`rust-src`, the marketplace
+# files, the record) leaves the new executable and the previous settings: the
+# role keeps no copy of the old one. The edits are separate tasks, so a failure
+# during them can leave the earlier edits in place.
 - name: Resolve the release target and its audited checksum
   ansible.builtin.import_tasks: platform.yml
 

@@ -44,6 +44,9 @@ REQUIRED_VERIFICATION = (
     # the configuration directory is the user's
     "Assert the existing modes were kept",
     "Assert a directory the role creates is private",
+    # the executable's directory is the user's
+    "Assert the existing executable directory kept its mode",
+    "Assert a directory the role creates is mode 0755",
     # rollback to rust-analyzer, and back
     "Assert rust-analyzer is back, Rust Glancer is off and nothing else moved",
     "Assert the second rollback changes nothing",
@@ -78,6 +81,7 @@ CASE_FILES = (
     "tasks/case_rollback.yml",
     "tasks/case_absent_entries.yml",
     "tasks/case_config_dir_mode.yml",
+    "tasks/case_executable_dir_mode.yml",
     "tasks/case_displacement.yml",
     "tasks/case_pilot_layout.yml",
     "tasks/case_settings_refusals.yml",
@@ -180,6 +184,7 @@ def test_verify_runs_every_case_file() -> None:
             "case_rollback.yml",
             "case_absent_entries.yml",
             "case_config_dir_mode.yml",
+            "case_executable_dir_mode.yml",
             "case_displacement.yml",
             "case_pilot_layout.yml",
             "case_settings_refusals.yml",

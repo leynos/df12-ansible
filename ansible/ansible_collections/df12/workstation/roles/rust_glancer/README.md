@@ -40,10 +40,13 @@ with the toolchains, the executable and the settings as they were. The
 `rust-src` component is added only after the executable is installed, so a
 failed checksum adds nothing to any toolchain.
 
-A failure after the executable is installed, such as a failed `rust-src`
-addition or a failed marketplace publication, leaves the new executable in
-place and the settings as they were. The role keeps no copy of the previous
-executable, so it cannot restore it; running the role again finishes the job.
+A failure after the executable is installed but before the settings edits begin,
+such as a failed `rust-src` addition or a failed marketplace publication,
+leaves the new executable in place and the settings as they were. The role
+keeps no copy of the previous executable, so it cannot restore it. The settings
+are written by separate tasks (the marketplace registration, the Rust Glancer
+plugin, then the plugins it displaces), so a failure during them can leave the
+earlier edits in place. Running the role again finishes the job.
 
 ## Replacing rust-analyzer
 
