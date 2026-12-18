@@ -3724,6 +3724,31 @@ table to tool shells; see site issue 328. For the migration on the next enabled
 run, see the Codex compile-admission
 [migration note](migration-issue-332-codex-shell-environment-policy.md).
 
+### Priority admission
+
+Admission is first-in, first-out unless a host opts in. The admission role's
+`admission_priority` setting is `off` by default; `gating` lets
+procedural-macro and build-script compiles overtake queued work, because other
+crates must wait for them. `admission_priority_max_bypass` (default `4`, from 1
+to 1000) bounds how many times one request may be overtaken before it is
+protected, so ordinary work cannot wait indefinitely. While the switch is `off`
+the role renders neither key and the supervisor configuration is unchanged, so
+a package pin that predates the keys is unaffected. The role refuses an unknown
+switch value or a bound outside the range before it writes the file, and it
+checks the bound while the switch is `off` too. A bound given as text may have
+at most 19 digits, leading zeros included. Both settings are described in
+leynos/buildlimits#109 and leynos/buildlimits#121.
+
+Enable in this order. First run the role with the switch still `off`, so that
+the host has a package that knows the keys. The default `admission_package_rev`
+does; a site that overrides it must first move to a commit that includes
+leynos/buildlimits#121. If the host runs a release that predates
+leynos/buildlimits#14, pause builds before that first run, because its
+supervisor restart terminates running compiles. Only then, at a quiet point, set
+`admission_priority: gating` on one host and run the role again. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+covers the settings, who is affected and how to go back.
+
 ### Retention and archiving
 
 A host with `build_limits_cache_outcomes_max_age_days: 30` and

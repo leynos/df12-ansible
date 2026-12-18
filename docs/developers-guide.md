@@ -4013,16 +4013,20 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`91ee6c99d0769aef1dd38c237bd007c1e9c2f676` from upstream `main`. It still
+`814a6c0b3d0dc3b3630537078680a2f854cf7a96` from upstream `main`. It still
 exposes the retention keys and `build-limits-outcome-archive`, and it also
 classifies Cargo's target-information probe as a toolchain query when it
 carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
 `-C linker`, `-Z threads`, `--cfg`, `--verbose` and `--diagnostic-width`). Such
 probes no longer queue behind compiles; any other argument still needs
-admission. Its only runtime dependency is `opentelemetry-sdk`, which uv
-resolves when the role installs the tool. The `filelock` 4.3.3 advisory bump in
-the package's lockfile reaches only its development tooling, through
-`pip-audit`.
+admission. It also carries priority admission (leynos/buildlimits#121), which
+stays off unless a host opts in, and raises each admitted compile's
+`oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
+the kernel prefers a compile to the supervisor and the cache server. The role
+leaves that score at the package's default. Its only runtime dependency is
+`opentelemetry-sdk`, which uv resolves when the role installs the tool. The
+`filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
+development tooling, through `pip-audit`.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
@@ -4068,6 +4072,49 @@ validation task through a disposable role. Its private event reader is shared
 only with `test_admission_outcome_rollout.py` to identify the exact failed task
 and its remedy. Keep that reader within these admission tests; it is not a
 general `RoleHarness` interface.
+
+#### Priority admission settings
+
+The admission role also renders `admission_priority` (`off` or `gating`) and
+`admission_priority_max_bypass` (1 to 1000, default `4`) into
+`supervisor.toml`, but only while the policy is `gating`. With `off` the file
+is byte-identical to the one an earlier release wrote, so a package pin that
+predates the keys still starts. Gating needs a pin that includes
+leynos/buildlimits#121; an older supervisor stops at start-up with status 2 on
+the unknown keys. The role's default pin includes it; a site that overrides
+`admission_package_rev` must confirm that its commit does too. Enable it in
+stages: provision the new pin with the switch `off`, then set `gating` on one
+host at a quiet point. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+carries the operator steps.
+
+The `admission` role's `rocky10` Molecule scenario covers the gating path with
+the pinned package and a real supervisor in a systemd container, so it does not
+rest on template tests alone. Its `verify.yml` includes `tasks/priority.yml`,
+which first requires the default converge to have rendered no priority keys and
+to have left a ready supervisor. It then runs the role twice more: with
+`admission_priority: gating` and a bound of 7, and with `off` again. Each of
+those runs must start a new supervisor process. After each, the rendered
+`supervisor.toml` must hold `admission_priority = "gating"` and
+`priority_max_bypass = 7` while gating and neither key once off, the unit must
+be active, and `build-limits-status --json` must report healthy and ready. An
+unknown key makes the supervisor exit 2, so a pin that predates the keys fails
+here before it reaches a host. The package's status reports only the queued
+counts by class (`queued_gating`, `queued_ordinary`) and not the active policy,
+so the scenario asserts those two counts are zero and uses the rendered file as
+the evidence of the setting.
+
+`tests/test_admission_priority.py` pins the rendering and the guard. Its
+template tests render `supervisor.toml.j2` with the policy off and on, and
+compare the on-render with the off-render apart from an explicit list of the
+four lines the block adds, so an unrelated added assignment fails. Its guard
+tests run the parsed production task in a disposable role: named boundary cases
+cover the accepted and refused values, and two Hypothesis tests check that the
+bound is accepted exactly from 1 to 1000, as an integer and as decimal text
+with surrounding whitespace or leading zeros. Decimal text is limited to 19
+digits, leading zeros included: the production task explains why the limit
+exists, and named cases pin both sides of it. The bound is checked while the
+policy is `off` too, so a bad value is reported when it is set.
 
 ### Host systemd verifier safety
 
@@ -4531,7 +4578,9 @@ it appears anywhere else under `ansible/`. To adopt a newer release:
 3. If the unit-file contract changed, update the templates and
    `tests/test_buildlimits_unit_contract.py` together. If the supervisor's
    configuration keys changed, update `supervisor.toml.j2`: an unknown key
-   stops the new supervisor's start-up with status 2.
+   stops the new supervisor's start-up with status 2. The priority keys are
+   rendered only while `admission_priority` is `gating`; a pin bump that
+   enables gating must include leynos/buildlimits#121.
 4. If the status or recovery wording the managed agent prompt quotes changed,
    update the "Compile admission" section of
    `ansible/site_files/agent-instructions.md` and the phrase list in the site's
