@@ -34,7 +34,6 @@ KEEP_FREE = "50M"
 FILE_SIZE = "8M"
 SMALL_SIZE = "80M"
 FREE_LEFT_KIB = 1024
-SPACE_CACHE_SECONDS = 31
 
 
 def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -126,16 +125,14 @@ def trip() -> None:
 def release() -> None:
     """Give the persistent file system room again, as freeing disk space would.
 
-    journald caches its view of the file system's free space for 30 seconds. A
-    flush inside that window vacuums archived persistent files down to the old,
-    tiny limit, which deletes older persistent entries. A timer that runs
-    minutes after space was freed never meets that window, so this waits it out
-    to put the cases in the same position.
+    journald caches the file system's free space for 30 seconds, and a flush
+    inside that window vacuums archived persistent files down to the old, tiny
+    limit. Nothing waits here: the recovery script is what must wait it out, and
+    the cases check that it does.
     """
     sh("mount", "-o", "remount,size=4G", str(PERSISTENT))
     for path in PERSISTENT.glob("ballast*"):
         path.unlink()
-    time.sleep(SPACE_CACHE_SECONDS)
 
 
 def watchdog(seconds: str) -> None:

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import typing as typ
 
-from journald_flush_policy import format_size
+from journald_flush_policy import SETTLE_SECONDS, format_size
 
 if typ.TYPE_CHECKING:
+    from journald_flush_apply import FlushResult
     from journald_flush_policy import Decision, Observation, Policy
 
 RAISE_OR_SHED = (
@@ -130,4 +131,70 @@ def waiting(observation: Observation, decision: Decision, directory: object) -> 
         f"(SystemKeepFree {format_size(observation.keep_free)} + runtime "
         f"journal {format_size(observation.runtime_bytes)} + one journal file "
         f"{format_size(observation.file_size)})"
+    )
+
+
+def settling(required: int) -> str:
+    """Say that room has appeared and the script is waiting out journald's cache.
+
+    Parameters
+    ----------
+    required : int
+        The free space the flush needs.
+
+    Returns
+    -------
+    str
+        The notice.
+    """
+    return (
+        f"{format_size(required)} is now free, enough to flush; waiting "
+        f"{SETTLE_SECONDS:.0f} seconds before acting, because journald caches "
+        "the free space for 30 seconds and a flush on the old figure can delete "
+        "older persistent journal files"
+    )
+
+
+def flush_failed(problem: str, observation: Observation) -> str:
+    """Describe a failed flush.
+
+    Parameters
+    ----------
+    problem : str
+        What the flush's outcome check found.
+    observation : Observation
+        The state the flush acted on.
+
+    Returns
+    -------
+    str
+        The failure text.
+    """
+    return f"{problem} (runtime journal was {format_size(observation.runtime_bytes)})"
+
+
+def flushed(
+    observation: Observation, result: FlushResult, where: tuple[object, int]
+) -> str:
+    """Describe a successful flush.
+
+    Parameters
+    ----------
+    observation : Observation
+        The state the flush acted on.
+    result : FlushResult
+        The flush's outcome.
+    where : tuple[object, int]
+        The persistent journal directory and the bytes free on its file system.
+
+    Returns
+    -------
+    str
+        The record line.
+    """
+    directory, free = where
+    return (
+        f"flushed {format_size(observation.runtime_bytes)} of runtime journal to "
+        f"{directory} in {result.elapsed:.1f}s; journald had been logging to "
+        f"memory only; {format_size(free)} free"
     )

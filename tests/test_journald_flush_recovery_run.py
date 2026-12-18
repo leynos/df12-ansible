@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import typing as typ
 
 import pytest
@@ -17,7 +18,7 @@ INFO, NOTICE, ERROR = 6, 5, 3
 
 @pytest.fixture
 def host(tmp_path: Path) -> FakeHost:
-    """Build a host in the memory-only state with room to flush.
+    """Build a host in the memory-only state with room that has settled.
 
     Parameters
     ----------
@@ -31,6 +32,7 @@ def host(tmp_path: Path) -> FakeHost:
     """
     fake = FakeHost(root=tmp_path)
     fake.stick()
+    fake.settle()
     return fake
 
 
@@ -183,8 +185,10 @@ class TestRecoveryRun:
         assert host.lines == [], "the second wait is quiet"
 
         host.free = 500 * GIB
-        assert _run(host) == 0, "room appears"
-        assert host.messages(INFO), "the flush happens once there is room"
+        assert _run(host) == 0, "room appears, and the wait for journald's cache starts"
+        host.now += 31
+        assert _run(host) == 0, "the room has outlasted the cache"
+        assert host.messages(INFO), "the flush happens once the room has settled"
         assert not (host.state / "waiting").exists(), "the note is forgotten"
 
     def test_an_oversize_journal_is_refused_loudly_and_not_flushed(
@@ -229,15 +233,17 @@ class TestRecoveryRun:
         host : FakeHost
             A host with leftover stamps, made healthy by the test.
         """
-        host.state.mkdir()
+        host.state.mkdir(exist_ok=True)
         (host.state / "failed").touch()
         (host.state / "waiting").touch()
+        (host.state / "room").touch()
         host.flag.parent.mkdir(parents=True, exist_ok=True)
         host.flag.touch()
 
         assert _run(host) == 0, "a healthy host is a success"
         assert not (host.state / "failed").exists(), "the failure stamp goes"
         assert not (host.state / "waiting").exists(), "the waiting stamp goes"
+        assert not (host.state / "room").exists(), "the room stamp goes"
 
     def test_the_command_line_builds_the_policy(self, tmp_path: Path) -> None:
         """The unit passes its limits as options, with sizes in journald's grammar.
@@ -269,3 +275,46 @@ class TestRecoveryRun:
             SCRIPT.parse_arguments(["--max-runtime-size", "plenty"])
 
         assert stop.value.code == 2, "argparse reports a usage error"
+
+
+class TestFlushResult:
+    """The flush reports a result value; the caller decides what to record."""
+
+    def test_a_flush_that_worked_is_a_result_and_leaves_no_trace(
+        self, host: FakeHost
+    ) -> None:
+        """Flushing logs nothing and writes no stamp.
+
+        Parameters
+        ----------
+        host : FakeHost
+            A host in the memory-only state with settled room.
+        """
+        apply = importlib.import_module("journald_flush_apply")
+
+        result = apply.flush(host.environment(SCRIPT))
+
+        assert result.worked, f"the flush worked: {result}"
+        assert result.problem is None, "and has no problem"
+        assert host.lines == [], "the caller logs, not the flush"
+        assert not (host.state / "failed").exists(), "and records no failure"
+
+    def test_a_flush_that_failed_names_its_problem_without_recording_it(
+        self, host: FakeHost
+    ) -> None:
+        """The problem is data for the caller, which writes the line and the stamp.
+
+        Parameters
+        ----------
+        host : FakeHost
+            A host whose flush fails.
+        """
+        apply = importlib.import_module("journald_flush_apply")
+        host.flush = lambda _host: Result(returncode=1, stderr="Connection reset")
+
+        result = apply.flush(host.environment(SCRIPT))
+
+        assert not result.worked, "the flush failed"
+        assert "Connection reset" in (result.problem or ""), "the complaint is kept"
+        assert host.lines == [], "the flush logs nothing"
+        assert not (host.state / "failed").exists(), "and starts no back-off"

@@ -7,17 +7,16 @@ and checks the outcome against four signs of success.
 
 from __future__ import annotations
 
-from journald_flush_actions import fail, unit_property
+import dataclasses
+
+from journald_flush_actions import unit_property
 from journald_flush_host import (
     FLUSH_TIMEOUT_SECONDS,
-    INFO,
     Completed,
     Environment,
     flush_command,
 )
-from journald_flush_policy import Observation, format_size
 from journald_flush_runtime import journal_files
-from journald_flush_store import forget
 
 RESTART_POLLS = 10
 JOURNALD = "systemd-journald.service"
@@ -98,38 +97,37 @@ def _flush_problem(
     return "; ".join(problems) or None
 
 
-def flush(environment: Environment, observation: Observation) -> int:
-    """Flush the runtime journal and report what happened.
+@dataclasses.dataclass(frozen=True, slots=True)
+class FlushResult:
+    """What a flush came to."""
+
+    elapsed: float
+    problem: str | None
+
+    @property
+    def worked(self) -> bool:
+        """Whether the flush returned journald to disk."""
+        return self.problem is None
+
+
+def flush(environment: Environment) -> FlushResult:
+    """Flush the runtime journal and judge the outcome.
+
+    The caller reports the result: this logs nothing and writes no stamp.
 
     Parameters
     ----------
     environment : Environment
         The host.
-    observation : Observation
-        The state the flush acts on, for the report.
 
     Returns
     -------
-    int
-        0 on success, 1 on failure.
+    FlushResult
+        How long it took, and what went wrong, if anything.
     """
     invocation = unit_property(environment, JOURNALD, "InvocationID")
     started = environment.now()
     done = environment.runner(flush_command(), FLUSH_TIMEOUT_SECONDS)
     elapsed = environment.now() - started
     after = _invocation_after(environment, invocation, failed=done.returncode != 0)
-    problem = _flush_problem(environment, done, (invocation, after))
-    if problem is not None:
-        return fail(
-            environment,
-            f"{problem} (runtime journal was {format_size(observation.runtime_bytes)})",
-        )
-    forget(environment, "failed", "waiting")
-    free, _ = environment.free_space(environment.paths.persistent_dir)
-    environment.emit(
-        INFO,
-        f"flushed {format_size(observation.runtime_bytes)} of runtime journal to "
-        f"{environment.paths.persistent_dir} in {elapsed:.1f}s; journald had been "
-        f"logging to memory only; {format_size(free)} free",
-    )
-    return 0
+    return FlushResult(elapsed, _flush_problem(environment, done, (invocation, after)))

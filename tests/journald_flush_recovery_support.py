@@ -173,6 +173,17 @@ class FakeHost:
         sparse(self.machine / "system.journal", runtime_bytes)
         self.flag.unlink(missing_ok=True)
 
+    def settle(self, age: float = 60.0) -> None:
+        """Record that room has been there for *age* seconds.
+
+        Parameters
+        ----------
+        age : float
+            How long ago the script first saw enough room, in seconds.
+        """
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "room").write_text(f"{self.now - age}\n", encoding="utf-8")
+
     def add_archived(self, name: str, size: int) -> Path:
         """Add an archived runtime journal file and return its path.
 

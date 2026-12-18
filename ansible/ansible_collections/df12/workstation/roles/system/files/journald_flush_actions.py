@@ -109,6 +109,7 @@ def observe(
     """
     paths = environment.paths
     failed_at = read_stamp(paths.state_dir / "failed")
+    room_at = read_stamp(paths.state_dir / "room")
     free, _ = environment.free_space(paths.persistent_dir)
     return Observation(
         storage=settings.storage,
@@ -121,5 +122,6 @@ def observe(
         boot_flush=boot_flush,
         failure_age=None if failed_at is None else environment.now() - failed_at,
         waiting_noted=(paths.state_dir / "waiting").exists(),
+        room_age=None if room_at is None else environment.now() - room_at,
         unsheddable_bytes=unsheddable_bytes(paths),
     )

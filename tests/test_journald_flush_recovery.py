@@ -128,6 +128,7 @@ def _observation(**changes: object) -> object:
         "boot_flush": "active",
         "failure_age": None,
         "waiting_noted": False,
+        "room_age": 60.0,
     }
     values.update(changes)
     return SCRIPT.Observation(**values)
@@ -182,6 +183,13 @@ def test_auto_storage_with_a_journal_directory_counts_as_persistent() -> None:
 def test_a_failed_boot_flush_does_not_block_recovery() -> None:
     """A boot flush that failed is the very case the timer exists to repair."""
     assert _action(boot_flush="failed") == "FLUSH", "a failed boot flush still recovers"
+
+
+def test_a_flush_waits_for_room_that_has_lasted_longer_than_journalds_cache() -> None:
+    """Room seen for under 31 seconds starts or continues the wait, not a flush."""
+    assert _action(room_age=None) == "START_SETTLE", "first sight starts the wait"
+    assert _action(room_age=30.9) == "SETTLING", "inside the window it waits"
+    assert _action(room_age=31.0) == "FLUSH", "after the window it flushes"
 
 
 def test_the_flush_needs_the_reserve_the_runtime_journal_and_a_file() -> None:

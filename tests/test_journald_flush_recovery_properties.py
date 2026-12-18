@@ -46,6 +46,7 @@ def observations(draw: st.DrawFn) -> object:
         failure_age=draw(st.none() | st.floats(min_value=0, max_value=1e6)),
         waiting_noted=draw(st.booleans()),
         unsheddable_bytes=draw(SIZES),
+        room_age=draw(st.none() | st.floats(min_value=0, max_value=1e4)),
     )
 
 
@@ -77,6 +78,16 @@ def test_a_flush_is_decided_only_with_the_room_it_needs(
         assert (
             decision.required_free >= observation.keep_free + observation.file_size
         ), "the room needed always includes the reserve and one new file"
+
+
+@given(observations(), policies())
+def test_nothing_is_flushed_or_shed_before_the_room_has_settled(
+    observation: Scripted, policy: Scripted
+) -> None:
+    """FLUSH and SHED need room seen for at least journald's 31-second window."""
+    if SCRIPT.decide(observation, policy).action.name in {"FLUSH", "SHED"}:
+        assert observation.room_age is not None, "no record of when room appeared"
+        assert observation.room_age >= SCRIPT.SETTLE_SECONDS, "room not settled"
 
 
 @given(observations(), policies())

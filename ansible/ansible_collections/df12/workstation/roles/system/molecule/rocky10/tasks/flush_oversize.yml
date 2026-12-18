@@ -64,7 +64,7 @@
     quiet: true
 
 - name: Run the script with a limit that shedding can reach, allowed to shed
-  ansible.builtin.include_tasks: flush_script.yml
+  ansible.builtin.include_tasks: flush_settled_script.yml
   vars:
     system_flush_case_state: /var/tmp/flush-case-shed
     system_flush_case_options:

@@ -30,6 +30,10 @@ UNITS = {
 }
 DEFAULT_MAX_FILE_SIZE = 128 * MIB
 DEFAULT_KEEP_FREE_CAP = 4 * GIB
+# journald caches the file system's free space for 30 seconds, and a flush
+# vacuums archived persistent files down to the limit that cache implies. A
+# flush inside that window of space being freed can use the old, small limit.
+SETTLE_SECONDS = 31.0
 SETTLED_BOOT_FLUSH_STATES = frozenset({"active", "failed"})
 
 
@@ -193,6 +197,8 @@ class Action(enum.Enum):
     BACKOFF = "nothing: an earlier attempt failed recently"
     WAIT = "wait for room, already noted"
     NOTE_WAIT = "wait for room, and say so once"
+    START_SETTLE = "room has appeared: record when, and wait for journald's cache"
+    SETTLING = "room is there, but not for longer than journald's cache yet"
     FLUSH = "flush"
     SHED = "shed the oldest archived runtime files, then flush"
     REFUSE = "refuse: the flush could outlast journald's watchdog"
@@ -213,6 +219,7 @@ class Observation:
     failure_age: float | None
     waiting_noted: bool
     unsheddable_bytes: int = 0
+    room_age: float | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -253,8 +260,26 @@ def _is_memory_only(observation: Observation) -> bool:
     )
 
 
+def _after_room(observation: Observation, *, shed: bool) -> Action:
+    """Choose the action once there is room and nothing is refused.
+
+    Returns
+    -------
+    Action
+        Wait for journald's free-space cache to expire, or flush, or shed first.
+    """
+    if observation.room_age is None:
+        return Action.START_SETTLE
+    if observation.room_age < SETTLE_SECONDS:
+        return Action.SETTLING
+    return Action.SHED if shed else Action.FLUSH
+
+
 def decide(observation: Observation, policy: Policy) -> Decision:
     """Choose an action.
+
+    A flush, and a shed before it, wait until the room has been seen for longer
+    than journald's 30-second free-space cache (``SETTLE_SECONDS``).
 
     The room needed is the reserve, the runtime journal as it will be flushed
     and one new journal file. Resuming that high above the point where journald
@@ -287,9 +312,11 @@ def decide(observation: Observation, policy: Policy) -> Decision:
     if observation.free < required:
         waiting = Action.WAIT if observation.waiting_noted else Action.NOTE_WAIT
         return Decision(waiting, required)
-    if observation.runtime_bytes > policy.max_runtime:
+    sheds = shedding and observation.unsheddable_bytes <= policy.max_runtime
+    oversize = observation.runtime_bytes > policy.max_runtime
+    if oversize and not sheds:
         # Shedding deletes archived files only. If the files in use alone are
-        # over the limit it cannot get under it, so it deletes nothing.
-        sheds = shedding and observation.unsheddable_bytes <= policy.max_runtime
-        return Decision(Action.SHED if sheds else Action.REFUSE, required)
-    return Decision(Action.FLUSH, required)
+        # over the limit it cannot get under it, so it deletes nothing. A
+        # refusal changes nothing, so it need not wait for journald's cache.
+        return Decision(Action.REFUSE, required)
+    return Decision(_after_room(observation, shed=oversize), required)

@@ -37,9 +37,18 @@ from pathlib import Path
 
 from journald_flush_actions import fail, observe, query, unit_property
 from journald_flush_apply import flush
-from journald_flush_host import NOTICE, Environment, Paths, config_command
-from journald_flush_messages import refusal, shed_notice, still_oversize, waiting
+from journald_flush_host import INFO, NOTICE, Environment, Paths, config_command
+from journald_flush_messages import (
+    flush_failed,
+    flushed,
+    refusal,
+    settling,
+    shed_notice,
+    still_oversize,
+    waiting,
+)
 from journald_flush_policy import (
+    SETTLE_SECONDS,
     Action,
     Decision,
     Observation,
@@ -55,6 +64,7 @@ from journald_flush_runtime import shed
 from journald_flush_store import StampError, forget, write_stamp
 
 __all__ = [
+    "SETTLE_SECONDS",
     "Action",
     "Decision",
     "Environment",
@@ -100,6 +110,25 @@ def _shed_then_decide(
     return observation, decision
 
 
+def _flush(environment: Environment, observation: Observation) -> int:
+    """Flush, then record the outcome: a back-off on failure, a line on success.
+
+    Returns
+    -------
+    int
+        0 when the flush worked; 1 otherwise.
+    """
+    result = flush(environment)
+    if result.problem is not None:
+        return fail(environment, flush_failed(result.problem, observation))
+    forget(environment, "failed", "waiting", "room")
+    free, _ = environment.free_space(environment.paths.persistent_dir)
+    environment.emit(
+        INFO, flushed(observation, result, (environment.paths.persistent_dir, free))
+    )
+    return 0
+
+
 def _respond(
     environment: Environment,
     observation: Observation,
@@ -114,7 +143,10 @@ def _respond(
         0 when nothing needed doing or the flush worked; 1 otherwise.
     """
     if decision.action is Action.FLUSH:
-        return flush(environment, observation)
+        return _flush(environment, observation)
+    if decision.action is Action.START_SETTLE:
+        environment.emit(NOTICE, settling(decision.required_free))
+        write_stamp(environment, "room")
     if decision.action is Action.REFUSE:
         return fail(environment, refusal(observation, policy))
     if decision.action is Action.NOTE_WAIT:
@@ -123,6 +155,8 @@ def _respond(
             waiting(observation, decision, environment.paths.persistent_dir),
         )
         write_stamp(environment, "waiting")
+    if decision.action in {Action.WAIT, Action.NOTE_WAIT}:
+        forget(environment, "room")
     return 0
 
 
@@ -136,7 +170,7 @@ def _check(environment: Environment, policy: Policy) -> int:
     """
     paths = environment.paths
     if paths.flag.exists():
-        forget(environment, "failed", "waiting")
+        forget(environment, "failed", "waiting", "room")
         return 0
     config = query(environment, config_command())
     if config.returncode != 0:

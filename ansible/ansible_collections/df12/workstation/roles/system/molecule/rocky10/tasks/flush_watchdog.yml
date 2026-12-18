@@ -38,7 +38,7 @@
     system_flush_invocation: "{{ system_flush_state.invocation }}"
 
 - name: Run the script with a limit that lets the flush through
-  ansible.builtin.include_tasks: flush_script.yml
+  ansible.builtin.include_tasks: flush_settled_script.yml
   vars:
     system_flush_case_state: /var/tmp/flush-case-watchdog
     system_flush_case_options: [--max-runtime-size, 8G, --oversize, refuse]

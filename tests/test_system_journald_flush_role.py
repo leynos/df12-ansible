@@ -176,6 +176,8 @@ def test_the_molecule_scenario_drives_a_real_journald_through_each_case() -> Non
             "Assert shedding discarded only runtime files, kept every persistent "
             "entry, logged it, and flushed"
         ),
+        "Assert it noted the room once and flushed nothing",
+        "Assert the first sight of room flushed nothing and said it was waiting",
         "Assert the script reported one of its two outcomes",
         "Assert a flush that fitted within the watchdog left journald healthy",
         "Assert the failure names the restart and the watchdog",

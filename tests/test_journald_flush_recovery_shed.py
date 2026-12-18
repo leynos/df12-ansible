@@ -9,6 +9,7 @@ in a ``FAILED`` line and a back-off, not a traceback.
 from __future__ import annotations
 
 import importlib
+import shutil
 import typing as typ
 
 import pytest
@@ -24,7 +25,7 @@ INFO, NOTICE, ERROR = 6, 5, 3
 
 @pytest.fixture
 def host(tmp_path: Path) -> FakeHost:
-    """Build a host in the memory-only state with room to flush.
+    """Build a host in the memory-only state with room that has settled.
 
     Parameters
     ----------
@@ -38,6 +39,7 @@ def host(tmp_path: Path) -> FakeHost:
     """
     fake = FakeHost(root=tmp_path)
     fake.stick()
+    fake.settle()
     return fake
 
 
@@ -236,7 +238,7 @@ class TestFailureBoundary:
         host : FakeHost
             A host whose failure stamp holds rubbish.
         """
-        host.state.mkdir()
+        host.state.mkdir(exist_ok=True)
         (host.state / "failed").write_text("garbage\n", encoding="utf-8")
 
         assert _run(host) == 1, "a corrupt stamp is a failure"
@@ -290,6 +292,7 @@ class TestFailureBoundary:
             A host whose state directory cannot be created.
         """
         actions = importlib.import_module("journald_flush_actions")
+        shutil.rmtree(host.state)
         host.state.write_text("a file", encoding="utf-8")
 
         status = actions.fail(host.environment(SCRIPT), "the flush broke")
