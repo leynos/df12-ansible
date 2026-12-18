@@ -4061,8 +4061,8 @@ enabled plugin that cannot be identified. A failure after the executable is
 installed but before the settings edits begin leaves the new executable and the
 previous settings, since the role keeps no copy of the old executable. The
 settings edits are separate tasks (register the marketplace, enable Rust
-Glancer, disable the other Rust servers), so a failure during them can leave the
-earlier edits in place.
+Glancer, disable the other Rust servers), so a failure during them can leave
+the earlier edits in place.
 
 ### What Claude Code does with the files
 
@@ -4185,56 +4185,53 @@ renames a temporary file into place, so a running server keeps its old file.
   `tests/conftest.py` adds `rust_glancer_qualification_suite.py` and
   `rust_glancer_displacement_suite.py` to `collect_ignore` unless the
   environment variable `RUST_GLANCER_QUALIFICATION_SUITE` is set, because they
-  need the network, Claude Code and a Rust toolchain. `make
-  test-rust-glancer-qualification` sets it, and nothing else does. The modules
-  they share are not named `test_*.py`, and each is documented here:
-  - `tests/rust_glancer_model_stub.py` is a scripted stand-in for the model
-    API, served on a loopback port. `ToolStep` is one scripted tool call: `tool`
-    and `arguments`, plus `retry_while` (markers), `max_attempts` (the total
+  need the network, Claude Code and a Rust toolchain.
+  `make test-rust-glancer-qualification` sets it, and nothing else does. The
+  modules they share are not named `test_*.py`, and each is documented here:
+  - `tests/rust_glancer_model_stub.py` is a scripted stand-in for the model API,
+    served on a loopback port. `ToolStep` is one scripted tool call: `tool` and
+    `arguments`, plus `retry_while` (markers), `max_attempts` (the total
     attempts, the first included) and `pause_seconds` (the pause before each
     repeat). While the latest result for a call contains any marker, the stub
     repeats the call with a new call id, so a language server that is still
     indexing is waited out within a bound; with no markers a call is never
-    repeated. `StepResult` pairs a step with the text that came back. `ModelStub`
-    takes the steps and an optional `after_result(step, text)` callback, which
-    runs under its lock as each result arrives, and exposes `url` (the value for
-    `ANTHROPIC_BASE_URL`), `results` and `respond(body)`. It answers a main-turn
-    request (one with at least four tools) with the next scripted call, and once
-    the script is done with a text reply, `SCRIPT-COMPLETE`. Any other request
-    gets a plain `ok`.
+    repeated. `StepResult` pairs a step with the text that came back.
+    `ModelStub` takes the steps and an optional `after_result` callback, which
+    runs under its lock as each result arrives with the step and its text, and
+    exposes `url` (the value for `ANTHROPIC_BASE_URL`), `results` and `respond`.
+    It answers a main-turn request (one with at least four tools) with the next
+    scripted call, and once the script is done with a text reply,
+    `SCRIPT-COMPLETE`. Any other request gets a plain `ok`.
   - `tests/rust_glancer_session_support.py` runs one scripted session.
-    `run_session(home, workspace, steps, *, shim_dir=None)` runs a fresh
-    headless `claude` process against a `ModelStub` and returns a `Session`: the
-    return code, standard error, the `results`, the Rust Glancer server
-    processes alive when each result came back, and how many rust-analyzer
-    processes were seen and started. `lookup(arguments)` builds a `ToolStep`
-    for the `LSP` tool that retries on the transient markers up to `MAX_ATTEMPTS`
-    times, `PAUSE_SECONDS` apart. `rust_analyzer_processes(home)` counts
-    rust-analyzer processes whose environment names that home. The module also
-    holds the two lookups, `DEFINITION` and `REFERENCES`, and
+    `run_session` runs a fresh headless `claude` process, given the home, the
+    workspace, the steps and an optional shim directory, against a `ModelStub`,
+    and returns a `Session`: the return code, standard error, the `results`, the
+    Rust Glancer server processes alive when each result came back, and how many
+    rust-analyzer processes were seen and started. `lookup` builds a `ToolStep`
+    for the `LSP` tool that retries on the transient markers up to
+    `MAX_ATTEMPTS` times, `PAUSE_SECONDS` apart. `rust_analyzer_processes`
+    counts rust-analyzer processes whose environment names the given home. The
+    module also holds the two lookups, `DEFINITION` and `REFERENCES`, and
     `EXPECTED_REFERENCES`, the rendering Claude Code gives the references.
-  - `tests/rust_glancer_qualification_support.py` keeps a real run away from
-    the operator's own configuration. `apply_role(...)` runs the role against a
-    throwaway home and returns a `RoleRun` (return code, output and a `changed`
-    count from the recap), `write_workspace(directory)` writes the
-    two-file Cargo package the lookups run against, `claude_environment(home, base_url)` builds
-    an environment whose only credential is a placeholder no service accepts,
-    `prepare_claude_home(home)` marks onboarding done so a headless run starts
-    without a dialogue,
-    `run_claude(...)` runs the real `claude` command, `server_processes(
-    executable)` lists the running Rust Glancer servers as `ServerProcess`
-    values (process ID and the parent's command line) and `tool_path(name)`
-    finds a tool on the path. `TRANSIENT_MARKERS` are the strings that mean the
-    server is still indexing.
+  - `tests/rust_glancer_qualification_support.py` keeps a real run away from the
+    operator's own configuration. `apply_role` runs the role against a throwaway
+    home and returns a `RoleRun` (return code, output and a `changed` count from
+    the recap). `write_workspace` writes the two-file Cargo package the lookups
+    run against. `claude_environment` builds an environment whose only
+    credential is a placeholder no service accepts. `prepare_claude_home` marks
+    onboarding done so a headless run starts without a dialogue. `run_claude`
+    runs the real `claude` command. `server_processes` lists the running Rust
+    Glancer servers as `ServerProcess` values (process ID and the parent's
+    command line), and `tool_path` finds a tool on the path. `TRANSIENT_MARKERS`
+    are the strings that mean the server is still indexing.
   - `tests/rust_glancer_displacement_support.py` builds the user states the
-    displacement suite needs. `install_rust_analyzer(home, marketplace)`
-    installs the real plugin through `claude` under either marketplace name,
-    `install_other_marketplace_plugin(home)` installs a rust-analyzer-like
-    plugin from a marketplace the role has never heard of,
-    `write_shim(directory)` writes a `rust-analyzer` script that records every
-    start, `claude_command(home, *arguments)` runs `claude`,
-    `enabled_plugins(home)` reads the settings and `audit(home,
-    project_settings)` runs the role's helper over them.
+    displacement suite needs. `install_rust_analyzer` installs the real plugin
+    through `claude` under either marketplace name,
+    `install_other_marketplace_plugin` installs a rust-analyzer-like plugin from
+    a marketplace the role has never heard of, `write_shim` writes a
+    `rust-analyzer` script that records every start, `claude_command` runs
+    `claude`, `enabled_plugins` reads the settings and `audit` runs the role's
+    helper over them.
   - `tests/rust_glancer_qualification_suite.py` is the suite itself: fixtures
     for a throwaway `home`, the installed `executable` and one
     `glancer_session`, then tests that a second run of the role changes nothing,

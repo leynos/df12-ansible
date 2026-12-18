@@ -366,8 +366,11 @@ def test_classify_changes_nothing_under_the_configuration_directory(
     settings = write_settings(tmp_path, {"p@m": True, "q@m": True, "r@m": True})
 
     def snapshot() -> dict[str, bytes | None]:
+        """Read every path under the directory; directories map to None."""
         return {
-            str(path.relative_to(tmp_path)): path.read_bytes() if path.is_file() else None
+            str(path.relative_to(tmp_path)): path.read_bytes()
+            if path.is_file()
+            else None
             for path in sorted(tmp_path.rglob("*"))
         }
 
