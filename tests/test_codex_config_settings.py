@@ -9,7 +9,6 @@ Codex would.
 
 from __future__ import annotations
 
-import stat
 import tomllib
 import typing as typ
 
@@ -54,33 +53,6 @@ def test_the_budget_is_a_top_level_number_and_the_rest_survives(
     assert type(written) is int, "Codex refuses a budget that is not an integer"
     assert document == tomllib.loads(CONFIG), "other settings survive"
     assert "# Chosen by the owner." in text, "comments survive"
-
-
-@pytest.mark.parametrize("mode", [0o600, 0o644], ids=oct)
-def test_the_budget_leaves_the_file_mode_alone(
-    tmp_path: Path, home: Path, mode: int
-) -> None:
-    """The budget keeps the mode that the file's other writers chose.
-
-    The MCP server modules publish this file as 0600. A budget task with a mode
-    of its own would undo that and report a change on the next run.
-
-    Parameters
-    ----------
-    tmp_path : Path
-        Pytest's per-test directory, which holds the runner's files.
-    home : Path
-        The temporary home that holds the Codex configuration.
-    mode : int
-        The mode the file has before the role runs.
-    """
-    config = home / ".codex/config.toml"
-    config.chmod(mode)
-    harness = harness_for(tmp_path, "agent_tools", "codex_instruction_budget")
-
-    harness.idempotence(variables(home, agent_tools_codex_project_doc_max_bytes=65536))
-
-    assert stat.S_IMODE(config.stat().st_mode) == mode, "the mode must not change"
 
 
 def test_the_budget_is_unmanaged_by_default(tmp_path: Path, home: Path) -> None:

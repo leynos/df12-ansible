@@ -18,6 +18,15 @@
     mode: '0755'
     remote_src: true
 
+# The Codex config can hold MCP server definitions as well as the variables
+# below, so its directory is owner-only. A run tightens one that already exists
+# and creates a missing one the same way.
+- name: Ensure the Codex config directory is private
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.codex"
+    state: directory
+    mode: '0700'
+
 # Codex reads its tool shells' variables from this table. It refuses to start
 # when one is a number, and `| string` keeps native Jinja types from turning
 # "45" into 45.
@@ -26,7 +35,7 @@
     path: "{{ ansible_env.HOME }}/.codex/config.toml"
     key: "shell_environment_policy.set.{{ item.key }}"
     value: "{{ item.value | string }}"
-    mode: '0644'
+    mode: '0600'
   loop: "{{ sccache_user_env_vars }}"
   when: item.key != 'RUSTC_WRAPPER' or sccache_user_manages_rustc_wrapper | bool
 
@@ -37,6 +46,7 @@
     path: "{{ ansible_env.HOME }}/.codex/config.toml"
     key: env
     state: absent
+    mode: '0600'
 
 - name: Remove obsolete Claude TOML config
   ansible.builtin.file:

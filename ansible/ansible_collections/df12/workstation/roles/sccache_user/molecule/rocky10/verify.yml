@@ -73,6 +73,26 @@
       changed_when: false
       register: sccache_user_claude_env
 
+    - name: Inspect the Codex config directory and file
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ verify_home_dir }}/.codex"
+        - "{{ verify_home_dir }}/.codex/config.toml"
+      register: sccache_user_codex_private_stat
+
+    # The prepare play planted 0755 and 0644; the role must have tightened both.
+    - name: Assert the Codex configuration is owner-only
+      ansible.builtin.assert:
+        that:
+          - sccache_user_codex_private_stat.results[0].stat.mode == '0700'
+          - sccache_user_codex_private_stat.results[1].stat.mode == '0600'
+        fail_msg: >-
+          ~/.codex is {{ sccache_user_codex_private_stat.results[0].stat.mode }}
+          and config.toml is
+          {{ sccache_user_codex_private_stat.results[1].stat.mode }}; expected
+          0700 and 0600
+
     - name: Assert structured agent configuration content
       ansible.builtin.assert:
         that:
