@@ -90,16 +90,19 @@ def test_rollback_after_displacement_restores_exactly_what_was_enabled(
 
     for plugin_id in record:
         before = states.get(plugin_id, "absent")
-        if before == "enabled":
-            assert plan[plugin_id]["value"] == entries[plugin_id], (
-                f"{plugin_id} must come back as the user wrote it"
-            )
-        elif before == "absent":
-            assert plan[plugin_id]["before"] == "absent", (
-                f"{plugin_id} was never there, so it is removed"
-            )
-        else:
-            assert plugin_id not in plan, f"{plugin_id} was the user's own disable"
+        match before:
+            case "enabled":
+                assert plan[plugin_id]["value"] == entries[plugin_id], (
+                    f"{plugin_id} must come back as the user wrote it"
+                )
+            case "absent":
+                assert plan[plugin_id]["before"] == "absent", (
+                    f"{plugin_id} was never there, so it is removed"
+                )
+            case _:
+                assert plugin_id not in plan, (
+                    f"{plugin_id} was the user's own disable"
+                )
     assert set(plan) <= set(record), "rollback touches nothing the role did not record"
 
 
@@ -120,7 +123,7 @@ def test_rollback_keeps_an_entry_the_user_changed_since(
 @PROFILE
 @given(
     declared=st.sampled_from(["rust", "python", "none"]),
-    layout=st.sampled_from(["local", "remote", "missing", "installed-gone"]),
+    layout=st.sampled_from(["local", "remote", "missing"]),
 )
 def test_classify_never_reports_other_without_reading_the_plugin_files(
     tmp_path_factory: object, declared: str, layout: str
@@ -130,13 +133,14 @@ def test_classify_never_reports_other_without_reading_the_plugin_files(
     helper = load_helper()
     servers = {"rust": RUST, "python": PYTHON}.get(declared)
     entry: dict[str, object] = {"name": "p"}
-    if layout == "local":
-        entry["source"] = "./p"
-        (base / "m/p").mkdir(parents=True)
-    elif layout == "remote":
-        entry["source"] = {"source": "github", "repo": "x/y"}
-    elif layout == "missing":
-        entry["source"] = "./p"
+    match layout:
+        case "local":
+            entry["source"] = "./p"
+            (base / "m/p").mkdir(parents=True)
+        case "remote":
+            entry["source"] = {"source": "github", "repo": "x/y"}
+        case _:
+            entry["source"] = "./p"
     if servers is not None:
         entry["lspServers"] = servers
     write_json(

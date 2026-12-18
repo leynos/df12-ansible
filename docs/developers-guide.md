@@ -4126,9 +4126,9 @@ renames a temporary file into place, so a running server keeps its old file.
 
 - `tests/test_rust_glancer_role.py` and `tests/test_rust_glancer_molecule.py`
   are the fast contracts: the off-by-default switch, the argument spec, the
-  pins, the order of the tasks, the
-  structured-only settings edits, and the scenario's verification names, each
-  of which must be an assertion with conditions.
+  pins, the order of the tasks, the structured-only settings edits, and the
+  scenario's verification names, each of which must be an assertion with
+  conditions.
 - `tests/test_rust_glancer_checksum.py` checks the pins and renders the role's
   own task that resolves the checksum, so the pinned digest for the platform is
   the one verified when the consumer supplies none.

@@ -25,17 +25,16 @@ CONSTRAINT = [">=1.0.0"]
 
 def test_states_name_what_each_entry_is() -> None:
     """False is disabled, null is absent, and any other value is enabled."""
-    assert plugin_states({
-        "a@m": True,
-        "b@m": False,
-        "c@m": None,
-        "d@m": CONSTRAINT,
-    }) == {
-        "a@m": "enabled",
-        "b@m": "disabled",
-        "c@m": "absent",
-        "d@m": "enabled",
-    }, "a plugin's state must follow its value"
+    values = {"a@m": True, "b@m": False, "c@m": None, "d@m": CONSTRAINT}
+
+    states = plugin_states(values)
+
+    assert [states[key] for key in values] == [
+        "enabled",
+        "disabled",
+        "absent",
+        "enabled",
+    ], "a plugin's state must follow its value"
 
 
 def test_the_record_keeps_what_the_user_wrote() -> None:
