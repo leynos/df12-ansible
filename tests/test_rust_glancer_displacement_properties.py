@@ -69,7 +69,7 @@ def test_the_record_is_json_and_covers_every_configured_identifier(
 def test_a_second_displacement_changes_nothing(entries: dict[str, object]) -> None:
     """After the role has switched entries off, running it again keeps the record."""
     first = displacement_record(entries, None)
-    switched_off = {**entries, **{key: False for key in first}}
+    switched_off = {**entries, **dict.fromkeys(first, False)}
 
     assert displacement_record(switched_off, first) == first, (
         "recorded states must never be overwritten by the role's own edit"
@@ -83,7 +83,7 @@ def test_rollback_after_displacement_restores_exactly_what_was_enabled(
 ) -> None:
     """Enabled entries return as written, absent ones are removed, none else move."""
     record = displacement_record(entries, None)
-    switched_off = {**entries, **{key: False for key in record}}
+    switched_off = {**entries, **dict.fromkeys(record, False)}
     states = plugin_states(entries)
 
     plan = {item["id"]: item for item in rollback_plan(switched_off, record)}
@@ -110,7 +110,7 @@ def test_rollback_keeps_an_entry_the_user_changed_since(
 ) -> None:
     """An entry that no longer reads false is not restored."""
     record = displacement_record(entries, None)
-    now = {**{key: False for key in record}, changed: True}
+    now = {**dict.fromkeys(record, False), changed: True}
 
     assert changed not in {item["id"] for item in rollback_plan(now, record)}, (
         "a change the user made since must be kept"

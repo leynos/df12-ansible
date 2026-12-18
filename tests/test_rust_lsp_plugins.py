@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import json
 import types
+import typing as typ
 from pathlib import Path
 
 from rust_lsp_plugins_support import PYTHON, RUST, write_json, write_settings
+
+if typ.TYPE_CHECKING:
+    import pytest
 
 
 def test_installed_plugin_declaring_rust_inline_is_found(
