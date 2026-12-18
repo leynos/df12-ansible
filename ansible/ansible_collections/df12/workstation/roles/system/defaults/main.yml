@@ -95,3 +95,10 @@ system_journald_flush_oversize: refuse
 # Seconds to wait after a failed attempt before the next. A flush that kills
 # journald leaves a core dump, so repeating it every interval would be harmful.
 system_journald_flush_backoff_seconds: 3600
+
+# Pressure Stall Information is compiled into the EL10 kernel but switched off
+# by default, so `/proc/pressure` and every cgroup `*.pressure` file are
+# missing. The role adds `psi=1` to the kernel arguments of every boot entry;
+# it never reboots, so the host picks the argument up at its next boot. False
+# removes `psi=1` the same way.
+system_psi_enabled: true

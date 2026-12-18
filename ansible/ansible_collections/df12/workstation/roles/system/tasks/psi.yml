@@ -1,0 +1,41 @@
+---
+# Pressure Stall Information is a boot-time kernel argument, so the step only
+# edits boot configuration (`psi_boot.yml`) and reports whether the running
+# kernel differs. It never reboots: the operator chooses the window.
+#
+# Boot entries are edited through grubby. A host without it, such as a minimal
+# image with no boot loader tooling, is skipped with a warning instead of
+# failing the run: the earlier repairs have already completed and nothing here
+# can be done without grubby. The warning is for hosts that want PSI; a host
+# that opted out has nothing to remove and is skipped quietly.
+
+# `sh -c 'command -v ...'` because `command` is a shell builtin and the command
+# module does not run its argv through a shell. The name arrives as `$1`, so it
+# is never parsed as shell. This only reads, so it also runs in check mode.
+- name: Look for grubby
+  ansible.builtin.command:
+    argv:
+      - /bin/sh
+      - -c
+      - command -v -- "$1"
+      - sh
+      - "{{ system_psi_grubby }}"
+  register: system_psi_grubby_lookup
+  changed_when: false
+  # A missing command is 1 from bash and 127 from dash.
+  failed_when: system_psi_grubby_lookup.rc not in [0, 1, 127]
+  check_mode: false
+
+- name: Manage the PSI kernel argument on a host that has grubby
+  ansible.builtin.include_tasks: psi_boot.yml
+  when: system_psi_grubby_lookup.rc == 0
+
+- name: Warn that the PSI kernel argument was skipped
+  ansible.builtin.debug:
+    msg: >-
+      Skipping the PSI kernel argument: {{ system_psi_grubby }} was not found,
+      and the role edits boot entries only through grubby. Install grubby to
+      have the role manage psi=1.
+  when:
+    - system_psi_grubby_lookup.rc != 0
+    - system_psi_wanted | bool

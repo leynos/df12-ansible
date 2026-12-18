@@ -77,3 +77,17 @@
         content: |
           [env]
           OBSOLETE = "true"
+
+    - name: Ensure Codex fixture directory exists
+      ansible.builtin.file:
+        path: "{{ sccache_user_home_dir }}/.codex"
+        state: directory
+        mode: '0755'
+
+    - name: Ensure the environment table Codex ignores exists before converge
+      ansible.builtin.copy:
+        dest: "{{ sccache_user_home_dir }}/.codex/config.toml"
+        mode: '0644'
+        content: |
+          [env]
+          RUSTC_HEARTBEAT_SECS = 45

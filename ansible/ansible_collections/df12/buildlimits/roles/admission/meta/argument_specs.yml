@@ -90,6 +90,23 @@ argument_specs:
           - Record observation-only cache outcomes when using sccache, or leave
             recording disabled. Recording requires a supported sccache version.
           - An empty value omits the key for a pre-recording package downgrade.
+      admission_priority:
+        type: str
+        choices: ['off', gating]
+        default: 'off'
+        description:
+          - Queue-order policy. off keeps first-in, first-out admission and
+            renders no priority keys; gating lets gating compiles overtake
+            queued work.
+          - Requires a package pin that supports the setting
+            (leynos/buildlimits#121); leave it off for an older pin.
+      admission_priority_max_bypass:
+        type: int
+        default: 4
+        description:
+          - How many times a request may be overtaken before it is protected
+            from further overtaking, from 1 to 1000.
+          - Rendered only while admission_priority is not off.
       admission_cache_outcomes_max_age_days:
         type: int
         default: 30

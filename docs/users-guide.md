@@ -252,6 +252,12 @@ user-systemd environment.
   networked download and installation of the pinned `context_pack` installer.
 - `agent_tools_configure_codex_features` defaults to `true` and gates the
   Codex feature-toggle tasks.
+- `agent_tools_codex_project_doc_max_bytes` sets how many bytes of a project's
+  `AGENTS.md` files Codex reads before it cuts them off
+  (`project_doc_max_bytes`). It defaults to `0`, which leaves the setting
+  alone; Codex's own limit is 32768. Set a larger number, such as `65536`, when
+  Codex reports that it loaded only part of a project's instructions. See the
+  [migration note](migration-0.2.0-codex-project-doc-budget.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
@@ -1599,6 +1605,74 @@ setting out of the role's hands on one host, delete
 `/etc/tmpfiles.d/90-dev-env-thp.conf` and write the mode by hand with
 `echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/defrag`, and keep
 the host out of later `system` role runs.
+
+### Pressure Stall Information
+
+The EL10 6.12 kernel builds Pressure Stall Information (PSI) in but disables it
+by default (`CONFIG_PSI=y`, `CONFIG_PSI_DEFAULT_DISABLED=y`), so on a stock host
+`/proc/pressure` does not exist and no cgroup has `*.pressure` files. Tools
+that read pressure, such as the sysdoctor "Pressure metrics" row, systemd-oomd
+with `ManagedOOMMemoryPressure=` and PSI triggers, then have nothing to read.
+The role adds the kernel argument `psi=1` to every boot entry, so the next boot
+enables PSI.
+
+| Variable             | Default | Meaning                                             |
+| -------------------- | ------- | --------------------------------------------------- |
+| `system_psi_enabled` | `true`  | Add `psi=1` to the boot entries; `false` removes it |
+
+*Table: Pressure Stall Information setting for the `system` role.*
+
+**The role never reboots.** It edits boot configuration only, so a changed run
+leaves the running kernel as it was and the operator chooses the reboot window.
+While the running kernel disagrees with the boot configuration, every run:
+
+- prints a "Reboot required" warning;
+- sets the `system_psi_reboot_required` fact; and
+- keeps the marker file `/run/psi-reboot-required`. `/run` is a tmpfs, so the
+  reboot removes the marker. A host without `grubby` skips the step and so
+  never clears the marker either: one left by an earlier run stays until the
+  next reboot.
+
+The role needs `grubby` to edit boot entries. On a host without it, the role
+skips the whole step instead of failing the run. It prints a warning only when
+`system_psi_enabled` is true; with it false the skip is silent, so silence does
+not mean `psi=1` was removed.
+
+The role updates the boot entries with
+`grubby --update-kernel=ALL --args=psi=1`, but only when an entry lacks the
+argument, so a second run changes nothing. Kernels installed later keep the
+argument through `/etc/kernel/cmdline`, which `kernel-install` reads, and the
+`GRUB_CMDLINE_LINUX` assignment in `/etc/default/grub`. The role edits those
+two files only when they already exist and, for GRUB, only when the assignment
+is one double-quoted value (a single-quoted, unquoted or commented one is left
+unchanged); it never creates them. If `/etc/kernel/cmdline` is absent,
+`kernel-install` derives new entries from the running command line, so they gain
+`psi=1` only after the first reboot. Check mode (`--check`) reads the real
+boot entries, reports the pending change and writes nothing, including the
+marker.
+
+To verify after the reboot:
+
+```bash
+grep -o 'psi=1' /proc/cmdline
+ls /proc/pressure
+# cpu  io  memory
+cat /sys/fs/cgroup/user.slice/memory.pressure
+```
+
+All three `/proc/pressure` files and the cgroup `memory.pressure` file must
+exist. PSI is cheap, and the major distributions that enable it by default
+accept that cost.
+
+To switch it off, set `system_psi_enabled: false` and rerun the playbook. The
+role removes `psi=1` from the same places and reports a pending reboot while
+the running kernel still has it. An operator-set `psi=0` is left alone when
+disabling; enabling replaces it with `psi=1`. To check what the next boot will
+use without rebooting:
+
+```bash
+sudo grubby --info=ALL | grep '^args='
+```
 
 ### Journal retention
 
@@ -3614,15 +3688,15 @@ The `sccache_user` role writes these environment values for Codex and Claude:
 - `SCCACHE_DIR`
 - `SCCACHE_CACHE_SIZE`
 
-Codex's `~/.codex/config.toml` may list `RUSTC_WRAPPER`, `RUSTC_HEARTBEAT_SECS`,
-`SCCACHE_DIR` and `SCCACHE_CACHE_SIZE` under a top-level `[env]` table, but
-Codex CLI does not pass that table to tool shells. A field trace on
-24 October 2026 found that table's `MOLD_JOBS`, `SCCACHE_DIR`,
-`SCCACHE_CACHE_SIZE` and `RUSTC_HEARTBEAT_SECS` values absent from those
-shells; see site issue 328. Compile admission's `RUSTC_WRAPPER`, `RUSTDOC`,
-`BUILD_LIMITS_RUSTUP` and `BUILD_LIMITS_HEARTBEAT_SECS` settings use
-`shell_environment_policy.set` below. Claude receives the sccache values under
-the JSON `env` object in `~/.claude/settings.json`.
+Codex receives them under `shell_environment_policy.set` in
+`~/.codex/config.toml`, which is the table it passes to tool shells. Earlier
+releases wrote them to a top-level `[env]` table. Codex ignores that table and
+warns about it in every session, so the role removes it, including any entries
+added by hand. A value that is still wanted belongs in
+`shell_environment_policy.set`, as text; the
+[migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
+Claude receives the values under the JSON `env` object in
+`~/.claude/settings.json`.
 
 Claude also receives a scoped `PATH` value in `~/.claude/settings.json` so
 stop-hook commands can find user-installed tools without changing Codex or the
@@ -3721,6 +3795,31 @@ trace with Codex CLI 0.153.4 found that Codex does not pass a top-level `[env]`
 table to tool shells; see site issue 328. For the migration on the next enabled
 run, see the Codex compile-admission
 [migration note](migration-issue-332-codex-shell-environment-policy.md).
+
+### Priority admission
+
+Admission is first-in, first-out unless a host opts in. The admission role's
+`admission_priority` setting is `off` by default; `gating` lets
+procedural-macro and build-script compiles overtake queued work, because other
+crates must wait for them. `admission_priority_max_bypass` (default `4`, from 1
+to 1000) bounds how many times one request may be overtaken before it is
+protected, so ordinary work cannot wait indefinitely. While the switch is `off`
+the role renders neither key and the supervisor configuration is unchanged, so
+a package pin that predates the keys is unaffected. The role refuses an unknown
+switch value or a bound outside the range before it writes the file, and it
+checks the bound while the switch is `off` too. A bound given as text may have
+at most 19 digits, leading zeros included. Both settings are described in
+leynos/buildlimits#109 and leynos/buildlimits#121.
+
+Enable in this order. First run the role with the switch still `off`, so that
+the host has a package that knows the keys. The default `admission_package_rev`
+does; a site that overrides it must first move to a commit that includes
+leynos/buildlimits#121. If the host runs a release that predates
+leynos/buildlimits#14, pause builds before that first run, because its
+supervisor restart terminates running compiles. Only then, at a quiet point, set
+`admission_priority: gating` on one host and run the role again. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+covers the settings, who is affected and how to go back.
 
 ### Retention and archiving
 

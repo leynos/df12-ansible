@@ -447,3 +447,30 @@ lock. A cooperative writer that ran between the pre-lock read and acquisition
 could otherwise make an absent-state run report `unchanged` while it removed
 the entry. The sibling lock still serializes the publication itself; this
 change fixes the reported result.
+
+## Addendum — 2026-12-17
+
+The preservation guarantee has a second deliberate exception. The decision and
+consequence above name only the one-time legacy sccache block cleanup; both are
+retained as the accepted text at the time, and this addendum supersedes the
+word "one" in them.
+
+The `sccache_user` role now removes the whole top-level `env` key from
+`~/.codex/config.toml`, including entries an operator or another tool added. It
+does so with an ordinary `toml_file` task and `state: absent`, so the module
+keeps its contract: it removes the key it was given and leaves the rest of the
+document unchanged. The exception is the role's. It names a table that may hold
+entries the role did not write.
+
+Removing only the role's own keys was rejected. Codex ignores the top-level
+`env` key and warns about it in every session, so any entry left there would
+keep the warning and still have no effect. The role writes its own values to
+`shell_environment_policy.set`, which Codex passes to tool shells.
+
+Unlike the legacy block cleanup, this is not a one-time repair. Every run
+removes the key if something has written it again, and reports `changed` only
+then.
+
+The [migration note](../migration-0.2.0-codex-sccache-environment.md) tells
+operators how to list existing entries and move those still wanted before the
+first run.

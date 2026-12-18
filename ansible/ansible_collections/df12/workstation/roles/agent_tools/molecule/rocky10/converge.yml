@@ -41,6 +41,7 @@
     agent_tools_manage_codegraph_daemon: false
     agent_tools_use_codegraph_daemon: true
     agent_tools_configure_codex_features: false
+    agent_tools_codex_project_doc_max_bytes: 65536
     agent_tools_goose_models_enabled: false
     agent_tools_configure_factory_droid_runtime: true
     agent_tools_install_droid: true

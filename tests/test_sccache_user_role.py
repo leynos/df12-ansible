@@ -93,14 +93,15 @@ def test_sccache_user_role_writes_expected_environment_structure() -> None:
     claude_task = extract_task(
         content, "Configure sccache environment in Claude settings"
     )
-    codex_toml = "[env]\n" + "\n".join(
+    codex_toml = "[shell_environment_policy.set]\n" + "\n".join(
         f'{key} = "{value}"' for key, value in EXPECTED_ENV.items()
     )
     expected_claude_env = EXPECTED_ENV | EXPECTED_CLAUDE_EXTRA_ENV
     claude_json = json.dumps({"env": expected_claude_env})
 
-    assert tomllib.loads(codex_toml)["env"] == EXPECTED_ENV, (
-        "expected sccache_user Codex values to form a valid TOML [env] table"
+    codex_policy = tomllib.loads(codex_toml)["shell_environment_policy"]
+    assert codex_policy["set"] == EXPECTED_ENV, (
+        "expected sccache_user Codex values to form a valid TOML table"
     )
     assert json.loads(claude_json)["env"] == expected_claude_env, (
         "expected sccache_user Claude values to form a valid JSON env object"

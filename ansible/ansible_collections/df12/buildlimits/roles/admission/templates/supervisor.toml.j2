@@ -24,6 +24,12 @@ cache_outcomes_max_records = {{ admission_cache_outcomes_max_records | int }}
 cache_outcomes_archive_headroom_bytes = {{ admission_cache_outcomes_archive_headroom_bytes | int }}
 cache_outcomes_archive_preset = {{ admission_cache_outcomes_archive_preset | int }}
 {% endif %}
+{% if admission_priority != 'off' %}
+# Queue order. A request overtaken priority_max_bypass times is protected from
+# further overtaking, so gating work cannot starve the rest indefinitely.
+admission_priority = "{{ admission_priority }}"
+priority_max_bypass = {{ admission_priority_max_bypass | int }}
+{% endif %}
 # recovery_marker is deliberately unset: its default is the same
 # %t/buildlimits/cache-recovery path the cache unit's condition names, so a
 # second copy here could only drift from it.

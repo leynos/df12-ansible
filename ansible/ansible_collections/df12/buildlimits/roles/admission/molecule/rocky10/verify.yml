@@ -47,6 +47,11 @@
           the default role run left the archive timer
           {{ admission_verify_archive_timer_before.stdout | default('unreadable') }}
 
+    # The fast-lane settings: the default rendered no priority keys, then the
+    # real supervisor is started with `gating` and a bound of 7 and with `off`.
+    - name: Exercise the admission priority settings on the real supervisor
+      ansible.builtin.include_tasks: tasks/priority.yml
+
     - name: Enable outcome recording after the staged package install
       ansible.builtin.include_role:
         name: df12.buildlimits.admission
