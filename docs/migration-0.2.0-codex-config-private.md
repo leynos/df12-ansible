@@ -9,8 +9,8 @@ leave the file `0600` and the `~/.codex` directory `0700`.
 
 The change applies on every run, not only when the file is created: a file or
 directory that an earlier release left at `0644` or `0755` is tightened.
-`agent_tools` does this even when none of its settings would change the file.
-A host with no `~/.codex/config.toml` gets none from this change.
+`agent_tools` does this even when none of its settings would change the file. A
+host with no `~/.codex/config.toml` gets none from this change.
 
 ## Who is affected
 
