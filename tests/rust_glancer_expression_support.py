@@ -17,6 +17,9 @@ import jinja2
 from ansible.plugins.filter.core import FilterModule
 from test_yaml_task_utils import find_yaml_task, load_yaml_tasks, task_module
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 ROLE = (
     Path(__file__).resolve().parents[1]
     / "ansible/ansible_collections/df12/workstation/roles/rust_glancer"
@@ -42,7 +45,7 @@ def _environment() -> jinja2.Environment:
 
 
 def render_fact(
-    task_file: str, task_name: str, fact: str, context: dict[str, typ.Any]
+    task_file: str, task_name: str, fact: str, context: cabc.Mapping[str, typ.Any]
 ) -> typ.Any:  # ruff: ignore[any-type] - a fact is whatever the expression builds
     """Render one ``set_fact`` expression from a role task file.
 
@@ -88,7 +91,7 @@ def slurped(document: object) -> dict[str, str]:
     return {"content": base64.b64encode(json.dumps(document).encode()).decode()}
 
 
-def plugin_states(values: dict[str, object]) -> dict[str, str]:
+def plugin_states(values: cabc.Mapping[str, object]) -> dict[str, str]:
     """Work out the state of each plugin entry with the role's own task.
 
     Parameters
@@ -110,7 +113,7 @@ def plugin_states(values: dict[str, object]) -> dict[str, str]:
 
 
 def displacement_record(
-    values: dict[str, object], record: dict[str, object] | None
+    values: cabc.Mapping[str, object], record: cabc.Mapping[str, object] | None
 ) -> dict[str, object]:
     """Work out the record the role keeps after a displacement.
 
@@ -152,7 +155,7 @@ def displacement_record(
 
 
 def rollback_plan(
-    values: dict[str, object], record: dict[str, object]
+    values: cabc.Mapping[str, object], record: cabc.Mapping[str, object]
 ) -> list[dict[str, object]]:
     """Work out what a rollback restores.
 

@@ -8,6 +8,8 @@ generated entries.
 
 from __future__ import annotations
 
+import typing as typ
+
 import pytest
 from rust_glancer_expression_support import (
     ANALYZER_PLUGINS,
@@ -18,6 +20,9 @@ from rust_glancer_expression_support import (
     rollback_plan,
     slurped,
 )
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 OFFICIAL, DIRECTORY = ANALYZER_PLUGINS
 CONSTRAINT = [">=1.0.0"]
@@ -107,7 +112,9 @@ def test_the_glancer_entry_is_never_displaced() -> None:
     assert GLANCER not in record, "the role must not record the plugin it enables"
 
 
-def _enabled_after(values: dict[str, object], record: dict[str, object]) -> list[str]:
+def _enabled_after(
+    values: cabc.Mapping[str, object], record: cabc.Mapping[str, object]
+) -> list[str]:
     """Work out which Rust plugins are enabled once rollback has run."""
     return render_fact(
         "rollback.yml",

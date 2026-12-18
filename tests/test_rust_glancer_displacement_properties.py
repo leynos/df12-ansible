@@ -100,9 +100,7 @@ def test_rollback_after_displacement_restores_exactly_what_was_enabled(
                     f"{plugin_id} was never there, so it is removed"
                 )
             case _:
-                assert plugin_id not in plan, (
-                    f"{plugin_id} was the user's own disable"
-                )
+                assert plugin_id not in plan, f"{plugin_id} was the user's own disable"
     assert set(plan) <= set(record), "rollback touches nothing the role did not record"
 
 
