@@ -6877,8 +6877,11 @@ took 1,835 s), so xdist cannot help on two vCPUs: `-n 2` took 1,910 s. A
 standard-4 run measured 18 to 24 minutes at twice the rate, about 30% more paid
 minutes than the serial standard-2 run, so the move was reverted.
 `PYTEST_XDIST` is empty by default (serial); a runner with more cores can set
-it, for example `PYTEST_XDIST="-n auto"`. The paragraph below is the rule for
-runner sizing.
+it, for example `PYTEST_XDIST="-n auto"`, and the `lint-test` workflow does
+that for its `make test` step, after logging the runner's processor count. On a
+runner with only two cores `-n auto` is `-n 2`, which the figures above show is
+no faster than serial, so the 60-minute ceiling is sized for that case too. The
+paragraph below is the rule for runner sizing.
 
 Two further settings keep that step fast and observable. `pytest.ini` sets
 `--durations=30`, so every CI log carries the slowest-test profile; the recipe
