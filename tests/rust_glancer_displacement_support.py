@@ -9,6 +9,7 @@ never heard of. None of them touches the operator's own configuration.
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs claude and the helper
 import sys
 import typing as typ
@@ -32,7 +33,7 @@ HELPER = (
 )
 SHIM = """\
 #!/bin/sh
-echo started >> "{directory}/starts.log"
+echo started >> {log}
 exec {real} "$@"
 """
 # A rust-analyzer plugin published by a marketplace the role has no special
@@ -57,7 +58,12 @@ def write_shim(directory: Path) -> Path:
     directory.mkdir(parents=True)
     real = tool_path("rust-analyzer") or "true"
     script = directory / "rust-analyzer"
-    script.write_text(SHIM.format(directory=directory, real=real), encoding="utf-8")
+    script.write_text(
+        SHIM.format(
+            log=shlex.quote(str(directory / "starts.log")), real=shlex.quote(real)
+        ),
+        encoding="utf-8",
+    )
     script.chmod(0o755)
     return directory
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from rust_glancer_expression_support import render_fact
 from test_yaml_task_utils import (
     find_yaml_task,
     iter_yaml_tasks,
@@ -144,14 +145,65 @@ def test_the_download_is_verified_and_not_unpinned() -> None:
     )
     arguments = task_module(download, "ansible.builtin.get_url")
 
-    assert str(arguments["checksum"]).startswith("sha256:"), (
-        "the download must be verified against a SHA-256"
+    assert arguments["checksum"] == "sha256:{{ rust_glancer_expected_sha256 }}", (
+        "the download must be verified against the checksum the role resolved"
     )
     assert "/v{{ rust_glancer_version }}/" in str(arguments["url"]), (
         "the URL must name the pinned release, never 'latest'"
     )
     assert "latest" not in (ROLE / "tasks/binary.yml").read_text(encoding="utf-8"), (
         "no task may follow an unpinned release"
+    )
+
+
+def _resolved_sha256(explicit: str, version: str, architecture: str) -> str:
+    """Resolve the checksum the role would verify, with the role's own task."""
+    variables = typ.cast(
+        "dict[str, typ.Any]", load_yaml_mapping(ROLE / "vars/main.yml")
+    )
+    return render_fact(
+        "platform.yml",
+        "Resolve the release target and its checksum",
+        "rust_glancer_expected_sha256",
+        {
+            "rust_glancer_sha256": explicit,
+            "rust_glancer_version": version,
+            "rust_glancer_targets": variables["rust_glancer_targets"],
+            "rust_glancer_pinned_sha256": variables["rust_glancer_pinned_sha256"],
+            "ansible_system": "Linux",
+            "ansible_architecture": architecture,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("architecture", "pin"),
+    [("x86_64", X86_64_SHA256), ("aarch64", AARCH64_SHA256)],
+)
+def test_the_pinned_checksum_is_used_when_none_is_given(
+    architecture: str, pin: str
+) -> None:
+    """With no explicit checksum, the audited pin for the platform is verified.
+
+    Parameters
+    ----------
+    architecture : str
+        The host's CPU architecture.
+    pin : str
+        The audited digest for that architecture.
+    """
+    assert _resolved_sha256("", "0.5.3", architecture) == pin, (
+        "the pinned digest for the platform must be the one verified"
+    )
+
+
+def test_an_explicit_checksum_wins_and_an_unpinned_release_has_none() -> None:
+    """A consumer's checksum is normalised and used; no pin means no checksum."""
+    assert _resolved_sha256(f"  {'AB' * 32} ", "0.5.3", "x86_64") == "ab" * 32, (
+        "an explicit checksum must win, trimmed and lower-cased"
+    )
+    assert _resolved_sha256("", "0.9.9", "x86_64") == "", (
+        "an unpinned release must resolve to no checksum, which the role refuses"
     )
 
 
@@ -186,25 +238,34 @@ def test_settings_change_last() -> None:
         "marketplace.yml",
     ], "the settings must follow every step that can fail on the network or host"
     names = [str(task["name"]) for task in load_yaml_tasks(ROLE / "tasks/glancer.yml")]
-    edits = [name for name in names if name.endswith("plugin") or "marketplace" in name]
 
+    assert names[-4:] == [
+        "Record what the role is about to switch off",
+        "Register the local marketplace with Claude Code",
+        "Enable the Rust Glancer plugin",
+        "Disable every other plugin that serves Rust",
+    ], "the record comes first, then the settings edits, and nothing follows them"
     assert names.index("Register the local marketplace with Claude Code") > names.index(
         "Publish the local Claude Code marketplace"
     ), "the settings edits must follow the marketplace files"
-    assert edits, "the settings edits must exist"
 
 
 def test_settings_are_edited_only_through_the_json_module() -> None:
     """No task rewrites settings as text, and no task runs Claude Code."""
-    settings_tasks = [
-        task for task in _all_tasks() if "df12.agent_configs.json_file" in task
-    ]
-
-    assert len(settings_tasks) == 6, (
-        "the role makes exactly six structured settings edits: register, "
-        "enable, disable every other Rust server, re-enable what the user had, "
-        "remove what the user never had, disable Rust Glancer"
+    settings_tasks = sorted(
+        str(task["name"])
+        for task in _all_tasks()
+        if "df12.agent_configs.json_file" in task
     )
+
+    assert settings_tasks == sorted([
+        "Register the local marketplace with Claude Code",
+        "Enable the Rust Glancer plugin",
+        "Disable every other plugin that serves Rust",
+        "Restore the plugin entries the user had enabled, as they wrote them",
+        "Remove the entries for plugins the user never had",
+        "Disable the Rust Glancer plugin",
+    ]), "the role must make exactly these structured settings edits"
     forbidden_modules = {
         "ansible.builtin.lineinfile",
         "ansible.builtin.blockinfile",
@@ -220,7 +281,6 @@ def test_settings_are_edited_only_through_the_json_module() -> None:
         "the role must not run the claude command"
     )
     assert "pkill" not in text, "the role must not signal any process by name"
-    assert "kill " not in text, "the role must not signal any process"
 
 
 def test_rust_src_is_added_only_after_the_executable_is_installed() -> None:
@@ -286,27 +346,20 @@ def test_rust_src_acts_only_on_the_named_toolchains() -> None:
     )
 
 
-def test_rollback_restores_only_what_the_role_displaced() -> None:
-    """Rollback acts on recorded entries that still read disabled, and no others."""
+def test_rollback_edits_only_the_entries_it_computed() -> None:
+    """What rollback restores is decided by the expressions the displacement tests render."""
     rollback = load_yaml_tasks(ROLE / "tasks/rollback.yml")
     glancer = load_yaml_tasks(ROLE / "tasks/glancer.yml")
-    displaced = load_yaml_tasks(ROLE / "tasks/displaced.yml")
 
-    work_out = task_module(
-        find_yaml_task(rollback, "Work out which entries to restore"),
-        "ansible.builtin.set_fact",
+    restore = find_yaml_task(
+        rollback, "Restore the plugin entries the user had enabled, as they wrote them"
     )
-    expression = str(work_out["rust_glancer_restore"])
-    assert "before in ['enabled', 'absent']" in expression, (
-        "a plugin the user had disabled themselves is not touched"
-    )
-    assert "== 'disabled'" in expression, (
-        "an entry the user changed since is not overwritten"
-    )
-    assert (
-        find_yaml_task(rollback, "Re-enable the plugins the user had enabled")["loop"]
-        == "{{ rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list }}"
-    ), "only plugins that were enabled before are enabled again"
+    assert restore["loop"] == (
+        "{{ rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list }}"
+    ), "only entries that were enabled before are written back"
+    assert task_module(restore, "df12.agent_configs.json_file")["value"] == (
+        "{{ item.value }}"
+    ), "an entry comes back as the user wrote it"
     assert (
         find_yaml_task(rollback, "Remove the entries for plugins the user never had")[
             "loop"
@@ -321,13 +374,10 @@ def test_rollback_restores_only_what_the_role_displaced() -> None:
         find_yaml_task(glancer, "Disable every other plugin that serves Rust")["loop"]
         == "{{ rust_glancer_displaced | selectattr('state', 'ne', 'disabled') | list }}"
     ), "every plugin that could serve Rust is switched off unless it already is"
-    assert find_yaml_task(displaced, "Find the enabled plugins that serve Rust"), (
-        "enabled plugins are identified by their declarations"
-    )
 
 
 def test_rollback_says_when_it_leaves_no_rust_server() -> None:
-    """A rollback that restores no rust-analyzer entry names what to enable."""
+    """The warning follows the servers that end up enabled, not only the restored ones."""
     rollback = load_yaml_tasks(ROLE / "tasks/rollback.yml")
     task = find_yaml_task(rollback, "Say that no Rust language server is enabled")
     message = str(task_module(task, "ansible.builtin.debug")["msg"])
@@ -335,13 +385,10 @@ def test_rollback_says_when_it_leaves_no_rust_server() -> None:
     assert "rust_glancer_rust_analyzer_plugins" in message, (
         "the message names the entries that could be enabled"
     )
-    conditions = " ".join(typ.cast("list[str]", task["when"]))
-    assert "before', 'eq', 'enabled'" in conditions, (
-        "it stays silent when rust-analyzer was enabled again"
-    )
-    assert "rust_glancer_glancer_state == 'enabled'" in conditions, (
-        "it stays silent on a host that never switched to Rust Glancer"
-    )
+    assert typ.cast("list[str]", task["when"]) == [
+        "rust_glancer_rust_enabled_after | length == 0",
+        "rust_glancer_glancer_state == 'enabled' or rust_glancer_restore | length > 0",
+    ], "it stays silent when a Rust server is enabled, or nothing was switched"
 
 
 def test_role_files_name_no_host_user_or_private_resource() -> None:

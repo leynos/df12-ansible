@@ -3981,15 +3981,20 @@ with the reason in `problems`. "All found" means the plugin's marketplace entry
 was seen, in the marketplace or as the `entryDeclarations` Claude Code records
 in `installed_plugins.json`, because the official plugin declares its server
 only in the entry: an installed copy that declares nothing, with no entry on
-disk, is unidentified. A manifest that is present but unreadable, and a named
-language server file that is missing, are unidentified too; an absent optional
-file is an empty declaration. The command exits 1 on a settings file that
-exists but cannot be read, so the audit never reports clean for settings it
-could not read. The three layouts it reads are the ones seen in the real
-marketplaces: servers inline in the marketplace entry
-(`claude-plugins-official`, `strict: false`), inline in the installed
-`plugin.json` (Claude Code's built-in `anthropic-plugin-directory`), and in a
-`.lsp.json` file. `tests/test_rust_lsp_plugins.py` builds each.
+disk, is unidentified. The converse holds as well: an entry alone is not
+enough, because the plugin's own `.lsp.json` or `plugin.json` may declare Rust
+too. The plugin's own files must have been read, from the installed copy or
+from a local marketplace directory its entry names, so an entry with a remote
+source that is not installed, or a local source directory that is absent, is
+unidentified. A manifest that is present but unreadable, and a named language
+server file that is missing, are unidentified too; an absent optional file is
+an empty declaration. The command exits 1 on a settings file that exists but
+cannot be read, so the audit never reports clean for settings it could not
+read. The three layouts it reads are the ones seen in the real marketplaces:
+servers inline in the marketplace entry (`claude-plugins-official`,
+`strict: false`), inline in the installed `plugin.json` (Claude Code's built-in
+`anthropic-plugin-directory`), and in a `.lsp.json` file.
+`tests/test_rust_lsp_plugins.py` builds each.
 
 | Step            | Effect on `enabledPlugins`                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -4025,11 +4030,14 @@ read-only `rust-src` check for the named toolchains, then the download,
 verification, extraction and install of the executable, then `rust-src` itself
 (`rust_src_add.yml`), the marketplace files, the record, and the settings last.
 The configuration directory's mode is set only when the role creates the
-directory, because an existing one is the user's. A failure in any earlier step
+directory, and the executable's directory is created with a mode only when it
+is absent, because an existing one is the user's. A failure before the download
 therefore leaves the executable and the settings as they were; the Molecule
 scenario proves it for a checksum failure, an unsupported architecture, an
 unpinned release, a toolchain that is not installed, a missing `rustup` and an
-enabled plugin that cannot be identified.
+enabled plugin that cannot be identified. A failure after the executable is
+installed leaves the new executable and the previous settings, since the role
+keeps no copy of the old executable.
 
 ### What Claude Code does with the files
 
@@ -4118,20 +4126,33 @@ renames a temporary file into place, so a running server keeps its old file.
 
 - `tests/test_rust_glancer_role.py` and `tests/test_rust_glancer_molecule.py`
   are the fast contracts: the off-by-default switch, the argument spec, the
-  pins, the order of the tasks, the structured-only settings edits, and the
-  scenario's verification names.
+  pins and the checksum the role resolves, the order of the tasks, the
+  structured-only settings edits, and the scenario's verification names, each
+  of which must be an assertion with conditions.
+- `tests/rust_glancer_expression_support.py` renders the role's `set_fact`
+  expressions with Jinja, so `test_rust_glancer_displacement_expressions.py`
+  tests what the record and rollback decide rather than the words they use. The
+  record keeps `enabled`, `disabled` or `absent` for an entry, and
+  `{value: ...}` for an entry enabled with anything but `true`, which rollback
+  writes back as it was. `test_rust_glancer_displacement_properties.py` states
+  the same rules as Hypothesis properties over generated entries: a second
+  displacement changes nothing, a recorded state is never overwritten, rollback
+  restores exactly what was enabled and touches nothing else, and the plugin
+  classifier never reports `other` for a plugin whose own files were not read.
 - `make test-podman` runs `molecule-scenario-rust-glancer-rocky10`. It needs no
   network: `prepare.yml` builds fake release tarballs, a fake `rustup` that
   logs every call, and a settings file with many unrelated keys. `converge.yml`
   installs; the idempotence run proves the second run; `verify.yml` then runs
   the role again, each case in its own `ansible-playbook` process so that its
   exit status, messages and recap are Ansible's own. The cases are first
-  install, an upgrade while an old file is held open, a checksum failure, five
+  install, an upgrade while an old file is held open, a checksum failure, ten
   refusals, rollback and switching forward again, entries the user never had,
-  convergence over the layout a hand-made pilot leaves, and displacement: a
-  user with both rust-analyzer identifiers enabled, a Rust plugin from a third
-  marketplace and a Python one, an unidentified plugin that stops the run, and
-  rollback restoring exactly what was enabled.
+  convergence over the layout a hand-made pilot leaves, refusals over settings
+  that are not JSON, not an object or hold an `enabledPlugins` that is not an
+  object, the audited checksum used and verified when none is supplied, and
+  displacement: a user with both rust-analyzer identifiers enabled, a Rust
+  plugin from a third marketplace and a Python one, an unidentified plugin that
+  stops the run, and rollback restoring exactly what was enabled.
 - `make test-rust-glancer-qualification` is the one thing Molecule cannot do.
   The Molecule image has no Claude Code, no Rust toolchain and, by design, no
   network, and Claude Code is not something CI may fetch. The suite applies the

@@ -22,6 +22,9 @@
     - name: Refusals that change nothing
       ansible.builtin.include_tasks: tasks/case_refusals.yml
 
+    - name: The audited checksum is verified when none is given
+      ansible.builtin.include_tasks: tasks/case_pinned_checksum.yml
+
     - name: Rollback to rust-analyzer and back
       ansible.builtin.include_tasks: tasks/case_rollback.yml
 
@@ -36,3 +39,6 @@
 
     - name: Convergence over the manual pilot layout
       ansible.builtin.include_tasks: tasks/case_pilot_layout.yml
+
+    - name: Settings the role cannot edit are refused untouched
+      ansible.builtin.include_tasks: tasks/case_settings_refusals.yml

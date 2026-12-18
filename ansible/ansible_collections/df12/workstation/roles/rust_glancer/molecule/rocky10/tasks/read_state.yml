@@ -1,6 +1,8 @@
 ---
 # Observes the managed user's files into facts, so a case can compare the
-# state before and after a run. Nothing here changes the host.
+# state before and after a run. Nothing here changes the host. A case that
+# plants a document that is not JSON sets `rust_glancer_fx_read_documents` to
+# false, so only the files' checksums are read.
 - name: Stat the files the role manages
   ansible.builtin.stat:
     path: "{{ item.path }}"
@@ -38,7 +40,9 @@
     - {key: lsp, path: /root/.local/share/rust-glancer/claude-marketplace/plugins/rust-glancer-lsp/.lsp.json}
   loop_control:
     label: "{{ item.key }}"
-  when: rust_glancer_fx_stat[item.key].exists
+  when:
+    - rust_glancer_fx_read_documents | default(true)
+    - rust_glancer_fx_stat[item.key].exists
 
 - name: Decode the documents
   ansible.builtin.set_fact:

@@ -13,6 +13,7 @@
     quiet: true
   loop:
     - {name: rust_glancer_home, value: "{{ rust_glancer_home }}"}
+    - {name: rust_glancer_data_dir, value: "{{ rust_glancer_data_dir }}"}
     - {name: rust_glancer_executable, value: "{{ rust_glancer_executable }}"}
     - {name: rust_glancer_marketplace_dir, value: "{{ rust_glancer_marketplace_dir }}"}
     - {name: rust_glancer_claude_config_dir, value: "{{ rust_glancer_claude_config_dir }}"}

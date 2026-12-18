@@ -55,7 +55,24 @@ RUST_ANALYZER_NAME = "rust-analyzer"
 
 @dataclasses.dataclass(slots=True)
 class Session:
-    """What one scripted Claude Code session produced."""
+    """What one scripted Claude Code session produced.
+
+    Attributes
+    ----------
+    returncode : int
+        The exit status of the ``claude`` process.
+    stderr : str
+        What the process wrote to its standard error.
+    results : list[StepResult]
+        The outcome of each scripted tool call, in order.
+    servers_at_result : list[list[ServerProcess]]
+        For each result, the Rust Glancer server processes alive when the model
+        stub received it.
+    rust_analyzer_seen : int
+        The most rust-analyzer processes seen alive at once for this session.
+    rust_analyzer_starts : int
+        How many times the recording shim was started.
+    """
 
     returncode: int
     stderr: str
@@ -67,6 +84,13 @@ class Session:
 
 def lookup(arguments: dict[str, object]) -> ToolStep:
     """Build an LSP lookup step that waits out cold indexing, within a bound.
+
+    Parameters
+    ----------
+    arguments : dict[str, object]
+        The LSP tool's input: ``operation``, ``filePath`` and the 1-based
+        ``line`` and ``character`` of the symbol, as Claude Code's tool takes
+        them.
 
     Returns
     -------

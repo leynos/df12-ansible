@@ -26,7 +26,10 @@ marketplace's ``.claude-plugin/marketplace.json``). It prints one JSON object:
     For each unidentified plugin, why: which file could not be read, or what
     is missing.
 
-A plugin is "other" only when the evidence is complete. A plugin may declare
+A plugin is "other" only when the evidence is complete: its entry was seen and
+its own files were read, from the installed copy or from a local marketplace
+directory. A plugin from a remote source that is not installed has files nobody
+has read, so it is unidentified. A plugin may declare
 its language servers in its own manifest, in its marketplace entry, or both (the
 official rust-analyzer plugin declares them only in the entry), so a plugin
 whose entry cannot be seen is unidentified however its own manifest reads. The
@@ -55,6 +58,9 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 RUST_EXTENSION = ".rs"
+NO_DECLARATION = (
+    "no declaration of its language servers was found, or its own files were not read"
+)
 PLUGIN_MANIFEST = Path(".claude-plugin/plugin.json")
 LSP_MANIFEST = Path(".lsp.json")
 MARKETPLACE_MANIFEST = Path(".claude-plugin/marketplace.json")
@@ -293,6 +299,28 @@ def marketplace_entry(root: Path, name: str) -> dict[str, typ.Any] | None:
     return None
 
 
+def entry_plugin_root(root: Path, entry: dict[str, typ.Any]) -> Path | None:
+    """Find the plugin directory a marketplace entry names, when it is local.
+
+    Parameters
+    ----------
+    root : Path
+        The marketplace directory.
+    entry : dict[str, Any]
+        The plugin's entry in it.
+
+    Returns
+    -------
+    Path | None
+        The directory the entry's relative ``source`` names, when it exists.
+        None for a remote source, or a directory that is not there: the
+        plugin's own files cannot be read from the marketplace then.
+    """
+    source = entry.get("source")
+    plugin_root = root / source if isinstance(source, str) else None
+    return plugin_root if plugin_root is not None and plugin_root.is_dir() else None
+
+
 def entry_declares_rust(root: Path, entry: dict[str, typ.Any]) -> bool:
     """Say whether a marketplace entry, or the plugin it names, serves Rust.
 
@@ -306,11 +334,10 @@ def entry_declares_rust(root: Path, entry: dict[str, typ.Any]) -> bool:
     Returns
     -------
     bool
-        True when the entry's own servers or the plugin directory's serve
+        True when the entry's own servers or the local plugin directory's serve
         ``.rs``.
     """
-    source = entry.get("source")
-    plugin_root = root / source if isinstance(source, str) else None
+    plugin_root = entry_plugin_root(root, entry)
     return declares_rust(entry.get("lspServers"), plugin_root) or (
         plugin_root is not None and plugin_dir_declares_rust(plugin_root)
     )
@@ -335,8 +362,9 @@ def inspect_plugin(
     bool | None
         True when a declaration serves ``.rs``. False when every declaration
         was found and none does: the plugin's entry was seen, in the
-        marketplace or in Claude Code's record of the install. None when the
-        entry was not seen, however the plugin's own manifest reads.
+        marketplace or in Claude Code's record of the install, and the plugin's
+        own files were read. None when the entry was not seen, or when the
+        plugin's own files were not, however the rest reads.
 
     Raises
     ------
@@ -345,10 +373,12 @@ def inspect_plugin(
     """
     name, _, marketplace = plugin_id.partition("@")
     entry_seen = False
+    files_read = False
     serves = False
     for record in installed_records(config_dir, plugin_id):
         install = record.get("installPath")
         if isinstance(install, str) and Path(install).is_dir():
+            files_read = True
             serves = plugin_dir_declares_rust(Path(install)) or serves
         declarations = record.get("entryDeclarations")
         if isinstance(declarations, dict):
@@ -358,10 +388,11 @@ def inspect_plugin(
         entry = marketplace_entry(root, name)
         if entry is not None:
             entry_seen = True
+            files_read = files_read or entry_plugin_root(root, entry) is not None
             serves = entry_declares_rust(root, entry) or serves
     if serves:
         return True
-    return False if entry_seen else None
+    return False if entry_seen and files_read else None
 
 
 def classify(
@@ -403,7 +434,7 @@ def classify(
         except ManifestError as error:
             verdict, problems[plugin_id] = None, str(error)
         if verdict is None and plugin_id not in problems:
-            problems[plugin_id] = "no declaration of its language servers was found"
+            problems[plugin_id] = NO_DECLARATION
         key = {True: "serving_rust", False: "other", None: "unidentified"}[verdict]
         report[key].append(plugin_id)
     return {**{key: sorted(ids) for key, ids in report.items()}, "problems": problems}

@@ -49,7 +49,7 @@
       {%- set ids = (rust_glancer_rust_analyzer_plugins + rust_glancer_rust_plugins.serving_rust) | unique | list -%}
       {%- set found = [] -%}
       {%- for plugin_id in ids if plugin_id != rust_glancer_plugin_id -%}
-      {%- set _ = found.append({'id': plugin_id, 'state': rust_glancer_plugin_states.get(plugin_id, 'absent')}) -%}
+      {%- set _ = found.append({'id': plugin_id, 'state': rust_glancer_plugin_states.get(plugin_id, 'absent'), 'value': rust_glancer_plugin_values.get(plugin_id)}) -%}
       {%- endfor -%}
       {{ found }}
 
@@ -68,7 +68,8 @@
 
 # An entry already in the record keeps its recorded state: after the first run
 # the entry reads `disabled` because the role made it so, and that is not what
-# the user had.
+# the user had. An entry the user had enabled with something other than `true`
+# is recorded as `{value: <what they wrote>}`, so rollback gives that back.
 - name: Work out the record to keep
   ansible.builtin.set_fact:
     rust_glancer_record_before: >-
@@ -79,6 +80,6 @@
       {%- set merged = {} -%}
       {%- for key, value in kept.items() -%}{%- set _ = merged.update({key: value}) -%}{%- endfor -%}
       {%- for item in rust_glancer_displaced if item.id not in merged -%}
-      {%- set _ = merged.update({item.id: item.state}) -%}
+      {%- set _ = merged.update({item.id: ({'value': item.value} if item.state == 'enabled' and item.value is not sameas true else item.state)}) -%}
       {%- endfor -%}
       {{ merged }}

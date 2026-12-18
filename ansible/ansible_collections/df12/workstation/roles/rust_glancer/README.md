@@ -32,13 +32,18 @@ With `rust_glancer_provider: rust_glancer` the role:
    `true` under `enabledPlugins`, and sets every other plugin that could serve
    Rust to `false` (see below).
 
-The settings change last, so a failure in any earlier step leaves the current
-executable and the current settings as they were. A failed checksum, an
-unsupported platform, a named toolchain that is not installed, a missing
-`rustup`, or an enabled plugin that cannot be identified stops the run with the
-toolchains, the executable and the settings as they were. The `rust-src`
-component is added only after the executable is installed, so a failed checksum
-adds nothing to any toolchain.
+The settings change last. A failure before the executable is installed leaves
+the current executable and the current settings as they were: a failed
+checksum, an unsupported platform, a named toolchain that is not installed, a
+missing `rustup`, or an enabled plugin that cannot be identified stops the run
+with the toolchains, the executable and the settings as they were. The
+`rust-src` component is added only after the executable is installed, so a
+failed checksum adds nothing to any toolchain.
+
+A failure after the executable is installed, such as a failed `rust-src`
+addition or a failed marketplace publication, leaves the new executable in
+place and the settings as they were. The role keeps no copy of the previous
+executable, so it cannot restore it; running the role again finishes the job.
 
 ## Replacing rust-analyzer
 

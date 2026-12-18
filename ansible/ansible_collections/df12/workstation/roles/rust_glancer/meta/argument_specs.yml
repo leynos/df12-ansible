@@ -21,12 +21,16 @@ argument_specs:
         description:
           - Which language server Claude Code loads for Rust files.
           - C(unmanaged) leaves the host as it is.
-          - C(rust_glancer) installs Rust Glancer, enables its plugin and
-            disables the rust-analyzer plugin when the user's settings have it
-            enabled.
-          - C(rust_analyzer) disables the Rust Glancer plugin and re-enables the
-            rust-analyzer plugin when the user's settings carry an entry for it.
-            It removes no file.
+          - C(rust_glancer) installs Rust Glancer, enables its plugin and sets
+            to C(false) every other plugin that serves Rust, which covers the
+            configured rust-analyzer identifiers (written C(false) even when
+            absent) and each enabled plugin the role finds declaring C(.rs).
+            It records what each entry was.
+          - C(rust_analyzer) disables the Rust Glancer plugin and restores the
+            recorded entries that still read C(false), as they were written.
+            An entry the user had disabled stays disabled, one the user never
+            had is removed, and one the user changed since is kept. It removes
+            no file.
       rust_glancer_version:
         type: str
         default: "0.5.3"

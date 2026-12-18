@@ -29,6 +29,7 @@ from documentation_snapshots import (
 from guildmaster_command_doubles import stand_in_daemons
 from role_harness import RoleHarness
 from role_harness.conftest import EXAMPLE_MARKER_ROLE
+from rust_lsp_plugins_support import load_helper
 from systemd_verifier_guard import reject_host_verifier
 
 pytest_plugins = (
@@ -263,3 +264,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     del session
     # Audit hooks run before process creation, even for subprocess.run aliases.
     sys.addaudithook(reject_host_verifier)
+
+
+@pytest.fixture(scope="session")
+def rust_lsp_plugins() -> ModuleType:
+    """Load the Rust Glancer role's plugin helper, which is not a package.
+
+    Returns
+    -------
+    ModuleType
+        The imported helper.
+    """
+    return load_helper()

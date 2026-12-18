@@ -18,7 +18,7 @@ from molecule_scenario_contract import (
     scenario_yaml,
     task_names,
 )
-from test_yaml_task_utils import play_tasks
+from test_yaml_task_utils import iter_yaml_tasks, load_yaml_tasks, play_tasks
 
 ROLE = (
     Path(__file__).resolve().parents[1]
@@ -62,6 +62,9 @@ REQUIRED_VERIFICATION = (
     "Assert the layout was adopted, not rebuilt",
     "Assert the second run reports no change",
     "Assert the check run succeeded and wrote nothing",
+    # settings the role cannot edit, and the audited checksum
+    "Assert the settings were refused and left untouched",
+    "Assert the download was verified against the pinned digest and refused",
     # refusals and the inert default
     "Assert that no refusal asked rustup to add anything",
     "Assert the default provider is inert",
@@ -77,6 +80,9 @@ CASE_FILES = (
     "tasks/case_config_dir_mode.yml",
     "tasks/case_displacement.yml",
     "tasks/case_pilot_layout.yml",
+    "tasks/case_settings_refusals.yml",
+    "tasks/settings_refusal.yml",
+    "tasks/case_pinned_checksum.yml",
 )
 
 
@@ -86,6 +92,18 @@ def _verified_names() -> set[str]:
     for case in CASE_FILES:
         names |= task_names(SCENARIO, case)
     return names
+
+
+def _tasks_named(name: str) -> list[dict[str, object]]:
+    """Return every task of that name in the verify.yml case files."""
+    found: list[dict[str, object]] = []
+    for case in CASE_FILES:
+        found.extend(
+            task
+            for task in iter_yaml_tasks(load_yaml_tasks(SCENARIO / case))
+            if task.get("name") == name
+        )
+    return found
 
 
 def test_scenario_is_registered_once() -> None:
@@ -115,8 +133,34 @@ def test_scenario_needs_no_network_or_systemd() -> None:
 
 @pytest.mark.parametrize("name", REQUIRED_VERIFICATION)
 def test_verification_names_each_promised_outcome(name: str) -> None:
-    """Every promised outcome has a verification task of that name."""
+    """Every promised outcome has a verification task of that name.
+
+    Parameters
+    ----------
+    name : str
+        The name of one outcome the scenario promises to verify.
+    """
     assert name in _verified_names(), f"{name!r} is not verified"
+
+
+@pytest.mark.parametrize(
+    "name", [n for n in REQUIRED_VERIFICATION if n.startswith("Assert")]
+)
+def test_each_assertion_task_asserts_something(name: str) -> None:
+    """A verification task named for an outcome must be an assert with conditions.
+
+    Parameters
+    ----------
+    name : str
+        The name of one verification task the scenario promises.
+    """
+    tasks = _tasks_named(name)
+
+    assert tasks, f"{name!r} is not defined"
+    for task in tasks:
+        arguments = task.get("ansible.builtin.assert")
+        assert isinstance(arguments, dict), f"{name!r} must use ansible.builtin.assert"
+        assert arguments.get("that"), f"{name!r} must state what it asserts"
 
 
 def test_verify_runs_every_case_file() -> None:
@@ -138,6 +182,8 @@ def test_verify_runs_every_case_file() -> None:
             "case_config_dir_mode.yml",
             "case_displacement.yml",
             "case_pilot_layout.yml",
+            "case_settings_refusals.yml",
+            "case_pinned_checksum.yml",
         )
     } == included, "verify.yml must include exactly the case files"
 

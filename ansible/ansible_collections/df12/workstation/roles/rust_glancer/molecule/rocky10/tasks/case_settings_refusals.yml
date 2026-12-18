@@ -1,0 +1,26 @@
+---
+# Settings the role cannot safely edit stop it before it changes anything. The
+# file is the user's, so a refusal must leave it byte for byte as it was.
+- name: Forget what earlier cases recorded
+  ansible.builtin.file:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+    state: absent
+
+- name: Run each refusal over settings the role cannot edit
+  ansible.builtin.include_tasks: settings_refusal.yml
+  loop:
+    - name: settings that are not JSON
+      content: "{ not json\n"
+      expect: is not valid JSON
+    - name: settings that are not an object
+      content: "[1, 2, 3]\n"
+      expect: must hold a JSON object
+    - name: an enabledPlugins that is not an object
+      content: "{\"enabledPlugins\": [\"a@b\"]}\n"
+      expect: enabledPlugins, when present, is an object
+  loop_control:
+    label: "{{ item.name }}"
+
+# Later cases, and a reader of the scenario, expect ordinary settings back.
+- name: Put ordinary settings back
+  ansible.builtin.include_tasks: plant_settings.yml

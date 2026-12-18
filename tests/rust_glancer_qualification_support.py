@@ -268,6 +268,22 @@ def run_claude(
     )
 
 
+def _parent_pid(pid: int) -> int | None:
+    """Read a process's parent from ``/proc/<pid>/stat``.
+
+    The command name is the second field and may hold spaces, so the fields are
+    counted from the closing parenthesis that ends it.
+
+    Returns
+    -------
+    int | None
+        The parent's process ID, or None when the record is gone or malformed.
+    """
+    record = _read_proc(pid, "stat").decode(errors="replace")
+    fields = record.rpartition(")")[2].split()
+    return int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
+
+
 def _read_proc(pid: int, name: str) -> bytes:
     """Read one ``/proc`` file.
 
@@ -312,7 +328,9 @@ def server_processes(executable: Path) -> list[ServerProcess]:
             continue
         arguments = _read_proc(pid, "cmdline").split(b"\0")[1:-1]
         if exe == wanted and arguments == [b"lsp"]:
-            parent = _read_proc(pid, "stat").decode(errors="replace").split()[3]
-            command = _read_proc(int(parent), "cmdline").replace(b"\0", b" ")
+            parent = _parent_pid(pid)
+            if parent is None:
+                continue  # The process exited after its command line was read.
+            command = _read_proc(parent, "cmdline").replace(b"\0", b" ")
             found.append(ServerProcess(pid, command.decode(errors="replace")))
     return found

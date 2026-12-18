@@ -20,26 +20,49 @@
   when: rust_glancer_record_stat.stat.exists
 
 # The record holds what each plugin entry was before the role first switched it
-# off: `enabled`, `disabled` (the user's own choice) or `absent` (the user never
-# had it). An entry is restored only if it still reads `false`, so a change the
-# user made since is kept. A plugin the user never had is removed again rather
-# than enabled, and a plugin the user had disabled stays disabled.
+# off: `enabled`, `{value: ...}` (enabled with something other than `true`, kept
+# as written), `disabled` (the user's own choice) or `absent` (the user never had
+# it). An entry is restored only if it still reads `false`, so a change the user
+# made since is kept. A plugin the user never had is removed again rather than
+# enabled, and a plugin the user had disabled stays disabled.
 - name: Work out which entries to restore
   ansible.builtin.set_fact:
     rust_glancer_restore: >-
       {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
       {%- set found = [] -%}
-      {%- for plugin_id, before in record.items()
-          if before in ['enabled', 'absent'] and rust_glancer_plugin_states.get(plugin_id) == 'disabled' -%}
-      {%- set _ = found.append({'id': plugin_id, 'before': before}) -%}
+      {%- for plugin_id, before in record.items() if rust_glancer_plugin_states.get(plugin_id) == 'disabled' -%}
+      {%- if before is mapping -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'enabled', 'value': before.get('value')}) -%}
+      {%- elif before == 'enabled' -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'enabled', 'value': true}) -%}
+      {%- elif before == 'absent' -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'absent', 'value': none}) -%}
+      {%- endif -%}
       {%- endfor -%}
       {{ found }}
 
-- name: Re-enable the plugins the user had enabled
+# What the user's settings enable after the restoration, among the plugins that
+# could serve Rust: the configured identifiers and everything the role recorded.
+# An entry the owner re-enabled since the role switched it off is one of them,
+# though the restoration leaves it alone.
+- name: Work out which Rust plugins stay enabled
+  ansible.builtin.set_fact:
+    rust_glancer_rust_enabled_after: >-
+      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set restored = rust_glancer_restore | selectattr('before', 'eq', 'enabled') | map(attribute='id') | list -%}
+      {%- set enabled = [] -%}
+      {%- for plugin_id in (rust_glancer_rust_analyzer_plugins + (record.keys() | list)) | unique
+          if plugin_id != rust_glancer_plugin_id
+          and (plugin_id in restored or rust_glancer_plugin_states.get(plugin_id) == 'enabled') -%}
+      {%- set _ = enabled.append(plugin_id) -%}
+      {%- endfor -%}
+      {{ enabled }}
+
+- name: Restore the plugin entries the user had enabled, as they wrote them
   df12.agent_configs.json_file:
     path: "{{ rust_glancer_settings_path }}"
     key: "enabledPlugins.{{ item.id | replace('.', '\\.') }}"
-    value: true
+    value: "{{ item.value }}"
   loop: "{{ rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list }}"
   loop_control:
     label: "{{ item.id }}"
@@ -75,7 +98,7 @@
       with `claude plugin install <plugin>`.
   changed_when: false
   when:
-    - rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list | length == 0
+    - rust_glancer_rust_enabled_after | length == 0
     - rust_glancer_glancer_state == 'enabled' or rust_glancer_restore | length > 0
 
 # The record described a past switch-on. Once it has been applied, the next

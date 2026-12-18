@@ -3,8 +3,10 @@
 # release and checksum are resolved, the settings and the plugins that serve
 # Rust are read, and the toolchains are checked. The checksum is verified as the
 # executable is downloaded, before any toolchain gets `rust-src`, and Claude
-# Code's settings change last, so a failure in any earlier step leaves the
-# toolchains, the current executable and the current settings as they were.
+# Code's settings change last. A failure before the executable is installed
+# therefore leaves the toolchains, the executable and the settings as they were.
+# A later failure (`rust-src`, the marketplace files, the record) leaves the new
+# executable and the previous settings: the role keeps no copy of the old one.
 - name: Resolve the release target and its audited checksum
   ansible.builtin.import_tasks: platform.yml
 

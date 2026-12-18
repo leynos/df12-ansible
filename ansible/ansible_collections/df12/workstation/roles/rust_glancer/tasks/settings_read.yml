@@ -53,6 +53,13 @@
       {%- endfor -%}
       {{ states }}
 
+# The value of every entry as the user wrote it. `enabled` covers more than
+# `true`: Claude Code also reads an array of version constraints as enabled, and
+# rollback must give such an entry back unchanged.
+- name: Record the value of every plugin entry
+  ansible.builtin.set_fact:
+    rust_glancer_plugin_values: "{{ rust_glancer_settings.get('enabledPlugins') or {} }}"
+
 - name: Record the state of the Rust Glancer plugin entry
   ansible.builtin.set_fact:
     rust_glancer_glancer_state: "{{ rust_glancer_plugin_states.get(rust_glancer_plugin_id, 'absent') }}"

@@ -1,4 +1,6 @@
 ---
+# One planted entry is not a boolean: Claude Code reads an array of version
+# constraints as enabled, and rollback must give it back as it was written.
 # Rust Glancer must be the only Rust language server. Every enabled plugin that
 # declares `.rs` is switched off, whichever marketplace it came from, a plugin
 # for another language is left alone, and an enabled plugin the role cannot
@@ -17,7 +19,7 @@
         example-plugin@example-marketplace: true
         rust-analyzer-lsp@claude-plugins-official: true
         rust-analyzer-lsp@anthropic-plugin-directory: true
-        rust-tools@third-party: true
+        rust-tools@third-party: [">=1.0.0"]
         py-tools@third-party: true
         mystery@nowhere: true
     rust_glancer_fx_installed: "{{ rust_glancer_fx_default_installed + rust_glancer_fx_third_party }}"
@@ -93,7 +95,8 @@
     rust_glancer_fx_displacement_record:
       rust-analyzer-lsp@anthropic-plugin-directory: enabled
       rust-analyzer-lsp@claude-plugins-official: enabled
-      rust-tools@third-party: enabled
+      rust-tools@third-party:
+        value: [">=1.0.0"]
 
 - name: Choose Rust Glancer again
   ansible.builtin.include_tasks: run_playbook.yml
@@ -143,4 +146,4 @@
       rust-analyzer-lsp@anthropic-plugin-directory: true
       rust-analyzer-lsp@claude-plugins-official: true
       rust-glancer-lsp@df12-local-lsp: false
-      rust-tools@third-party: true
+      rust-tools@third-party: [">=1.0.0"]

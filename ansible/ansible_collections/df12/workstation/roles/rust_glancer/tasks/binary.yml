@@ -98,11 +98,21 @@
         rust_glancer_staged_version.rc != 0
         or (rust_glancer_staged_version.stdout | trim) != 'rust-glancer ' ~ rust_glancer_version
 
-    - name: Ensure the executable's directory exists
+    # An existing directory is the user's: its mode is the role's to set only
+    # when the role creates it, as for Claude Code's configuration directory.
+    - name: Look for the executable's directory
+      ansible.builtin.stat:
+        path: "{{ rust_glancer_executable | dirname }}"
+        get_checksum: false
+        get_mime: false
+      register: rust_glancer_executable_dir_stat
+
+    - name: Create the executable's directory when it is missing
       ansible.builtin.file:
         path: "{{ rust_glancer_executable | dirname }}"
         state: directory
         mode: '0755'
+      when: not rust_glancer_executable_dir_stat.stat.exists
 
     - name: Install the executable by renaming a copy into place
       ansible.builtin.copy:

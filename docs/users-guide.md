@@ -2147,11 +2147,20 @@ role does not pin needs `rust_glancer_sha256` from an audit of that release.
 There is no "latest" download and no remote install script. A failed checksum,
 an unsupported platform or a named toolchain that is not installed stops the
 run before the current executable or the user's settings change, and `rust-src`
-is added to a toolchain only after the executable has been installed.
+is added to a toolchain only after the executable has been installed. A failure
+after that point, such as a failed `rust-src` addition, leaves the new
+executable in place with the previous settings; the role keeps no copy of the
+old executable, and running it again finishes the job.
+
+The role is new in the 0.2.0 release and changes no host until
+`rust_glancer_provider` is set. The
+[Rust Glancer migration notes](migration-0.2.0-rust-glancer-role.md) cover
+adopting it and rolling it back.
 
 Claude Code's configuration directory is created with mode `0700` only when it
-is missing. An existing directory keeps its mode, and `settings.json` keeps its
-own.
+is missing, and the executable's directory (`~/.local/bin` by default) with mode
+`0755` only when it is missing. An existing directory keeps its mode, and
+`settings.json` keeps its own.
 
 Registration is a settings edit. The role writes a local marketplace under
 `~/.local/share/rust-glancer/claude-marketplace` and edits
@@ -2213,20 +2222,23 @@ likewise affects new sessions only.
 Rolling back edits settings only, and restores what the role changed. The first
 time the role switches a plugin off, it records in
 `~/.local/share/rust-glancer/displaced-plugins.json` whether the user had it
-enabled, disabled or not at all. Rolling back sets the Rust Glancer plugin to
-`false`, then, for each recorded plugin that still reads `false`, enables it
-again if the user had it enabled, removes its entry if the user never had it,
-and leaves it disabled if the user had disabled it. It forgets the record
-afterwards. An entry the user changed since is not overwritten, and a host that
-never ran the role is left alone. When the user had rust-analyzer disabled, or
-never had it, rollback leaves no Rust language server, and the run prints a
-message naming the plugin entries to enable and the settings file to edit. It
-leaves the executable and the marketplace files in place, so choosing Rust
-Glancer again is a settings change. The rust-analyzer binary and other editors
-are never touched. A host where the trial was set up by hand, with
-rust-analyzer already disabled by hand, is adopted as the user's own disabled
-entry, so rollback leaves it disabled; enabling that entry returns such a host
-to rust-analyzer, and `unmanaged` stops the role managing a host.
+enabled, disabled or not at all, and keeps the value of an entry that was
+enabled with something other than `true`, such as an array of version
+constraints. Rolling back sets the Rust Glancer plugin to `false`, then, for
+each recorded plugin that still reads `false`, writes back what the user had if
+they had it enabled, removes its entry if the user never had it, and leaves it
+disabled if the user had disabled it. It forgets the record afterwards. An
+entry the user changed since is not overwritten, and a host that never ran the
+role is left alone. When no rust-analyzer plugin ends up enabled (the user had
+it disabled or never had it, and has not enabled one since), rollback leaves no
+Rust language server, and the run prints a message naming the plugin entries to
+enable and the settings file to edit. It leaves the executable and the
+marketplace files in place, so choosing Rust Glancer again is a settings
+change. The rust-analyzer binary and other editors are never touched. A host
+where the trial was set up by hand, with rust-analyzer already disabled by
+hand, is adopted as the user's own disabled entry, so rollback leaves it
+disabled; enabling that entry returns such a host to rust-analyzer, and
+`unmanaged` stops the role managing a host.
 
 An existing hand-made layout with the same paths and plugin names is adopted:
 the role keeps the installed executable when it already reports the pinned
