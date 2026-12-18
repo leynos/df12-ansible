@@ -34,6 +34,7 @@ KEEP_FREE = "50M"
 FILE_SIZE = "8M"
 SMALL_SIZE = "80M"
 FREE_LEFT_KIB = 1024
+SPACE_CACHE_SECONDS = 31
 
 
 def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -123,10 +124,18 @@ def trip() -> None:
 
 
 def release() -> None:
-    """Give the persistent file system room again, as freeing disk space would."""
+    """Give the persistent file system room again, as freeing disk space would.
+
+    journald caches its view of the file system's free space for 30 seconds. A
+    flush inside that window vacuums archived persistent files down to the old,
+    tiny limit, which deletes older persistent entries. A timer that runs
+    minutes after space was freed never meets that window, so this waits it out
+    to put the cases in the same position.
+    """
     sh("mount", "-o", "remount,size=4G", str(PERSISTENT))
     for path in PERSISTENT.glob("ballast*"):
         path.unlink()
+    time.sleep(SPACE_CACHE_SECONDS)
 
 
 def watchdog(seconds: str) -> None:
@@ -213,11 +222,10 @@ def restore() -> None:
 
 def state() -> None:
     """Print what a verifying task needs to know as one JSON object."""
-    runtime = (
-        sum(p.stat().st_size for p in RUNTIME.rglob("*.journal*"))
-        if RUNTIME.is_dir()
-        else 0
-    )
+    files = list(RUNTIME.rglob("*.journal*")) if RUNTIME.is_dir() else []
+    runtime = sum(p.stat().st_size for p in files)
+    # An archived file has an "@" in its name; only those can be vacuumed.
+    active = sum(p.stat().st_size for p in files if "@" not in p.name)
     invocation = sh(
         "systemctl", "show", "systemd-journald.service", "-p", "InvocationID", "--value"
     )
@@ -225,6 +233,7 @@ def state() -> None:
         json.dumps({
             "flushed": FLAG.exists(),
             "runtime_bytes": runtime,
+            "active_bytes": active,
             "free_kib": free_kib(),
             "invocation": invocation.stdout.strip(),
         })

@@ -50,6 +50,12 @@
   ansible.builtin.set_fact:
     system_flush_invocation_after: "{{ system_flush_state.invocation }}"
 
+# The cases below test this first run's outcome. The second run in the back-off
+# block replaces `system_flush_script`, so the outcome is kept under its own name.
+- name: Remember how the first run ended
+  ansible.builtin.set_fact:
+    system_flush_first_rc: "{{ system_flush_script.rc }}"
+
 - name: Assert the script reported one of its two outcomes
   ansible.builtin.assert:
     that:
@@ -65,7 +71,7 @@
       - system_flush_state.invocation == system_flush_invocation
     fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
     quiet: true
-  when: system_flush_script.rc == 0
+  when: system_flush_first_rc | int == 0
 
 - name: Assert the failure names the restart and the watchdog
   ansible.builtin.assert:
@@ -77,10 +83,10 @@
       - not system_flush_state.flushed
     fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
     quiet: true
-  when: system_flush_script.rc == 1
+  when: system_flush_first_rc | int == 1
 
 - name: Check that a second attempt inside the back-off does not kill journald again
-  when: system_flush_script.rc == 1
+  when: system_flush_first_rc | int == 1
   block:
     # Lines logged earlier can become visible late once journald has restarted,
     # so the back-off is judged by what is stamped after the second attempt began.

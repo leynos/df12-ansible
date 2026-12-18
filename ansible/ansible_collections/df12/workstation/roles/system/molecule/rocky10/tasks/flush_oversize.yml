@@ -44,11 +44,34 @@
     fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
     quiet: true
 
-- name: Run the script with the same limit, allowed to shed
+# Shedding deletes archived files only, so it can bring the journal down to the
+# size of the files journald is writing to, and no further. The limit for this
+# case is therefore set 64 MiB above those, which is still below the total. A
+# limit under the active files is refused outright, and the refusal is covered
+# in the unit tests.
+- name: Read the sizes shedding has to work with
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Choose a limit that shedding can reach
+  ansible.builtin.set_fact:
+    system_flush_shed_limit_mib: "{{ system_flush_state.active_bytes // 1048576 + 64 }}"
+
+- name: Assert the journal is above that limit, with archived files to shed
+  ansible.builtin.assert:
+    that:
+      - system_flush_state.runtime_bytes > system_flush_shed_limit_mib | int * 1048576
+    fail_msg: "{{ system_flush_state | to_json }} {{ system_flush_shed_limit_mib }}"
+    quiet: true
+
+- name: Run the script with a limit that shedding can reach, allowed to shed
   ansible.builtin.include_tasks: flush_script.yml
   vars:
     system_flush_case_state: /var/tmp/flush-case-shed
-    system_flush_case_options: [--max-runtime-size, 64M, --oversize, shed]
+    system_flush_case_options:
+      - --max-runtime-size
+      - "{{ system_flush_shed_limit_mib }}M"
+      - --oversize
+      - shed
 
 - name: Read the lines after shedding
   ansible.builtin.include_tasks: flush_lines.yml
@@ -64,6 +87,7 @@
     that:
       - system_flush_script.rc == 0
       - system_flush_lines | select('search', 'discarded .* of the oldest archived runtime journal') | list | length == 1
+      - system_flush_lines | select('search', 'discarded .* within the limit') | list | length == 1
       - system_flush_info | select('search', 'flushed ') | list | length == 1
       - system_flush_state.flushed
       - system_flush_state.runtime_bytes == 0
