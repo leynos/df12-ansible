@@ -1,0 +1,12 @@
+---
+# Facts rank below extra variables, so a case that passes its own
+# `rust_glancer_sha256` or `rust_glancer_download_base_url` wins over these.
+- name: Read the fixture releases' checksums
+  ansible.builtin.slurp:
+    src: /srv/glancer-mirror/checksums.json
+  register: rust_glancer_fx_checksums
+
+- name: Use the fixture mirror and the checksum of the requested version
+  ansible.builtin.set_fact:
+    rust_glancer_download_base_url: file:///srv/glancer-mirror
+    rust_glancer_sha256: "{{ (rust_glancer_fx_checksums.content | b64decode | from_json).get(rust_glancer_version | default('0.5.3'), '') }}"

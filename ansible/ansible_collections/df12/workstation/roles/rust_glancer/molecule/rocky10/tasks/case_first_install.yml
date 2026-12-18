@@ -1,0 +1,75 @@
+---
+- name: Observe the host after converge and the idempotence run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the executable is installed with the pinned release's version
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_stat.exe.exists
+      - rust_glancer_fx_stat.exe.isreg
+      - rust_glancer_fx_stat.exe.mode == '0755'
+      - rust_glancer_fx_exe_version.stdout == 'rust-glancer 0.5.3'
+    quiet: true
+
+- name: Assert the marketplace and plugin files are what Claude Code reads
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_doc.marketplace.name == 'df12-local-lsp'
+      - rust_glancer_fx_doc.marketplace.plugins | length == 1
+      - rust_glancer_fx_doc.marketplace.plugins[0].name == 'rust-glancer-lsp'
+      - rust_glancer_fx_doc.marketplace.plugins[0].source == './plugins/rust-glancer-lsp'
+      - rust_glancer_fx_doc.plugin.name == 'rust-glancer-lsp'
+      - rust_glancer_fx_doc.plugin.version == '0.5.3'
+      - "rust_glancer_fx_doc.lsp == {'rust-glancer': {'command': '/root/.local/bin/rust-glancer', 'args': ['lsp'], 'extensionToLanguage': {'.rs': 'rust'}}}"
+    quiet: true
+
+- name: Assert the settings register and enable Rust Glancer and keep everything else
+  ansible.builtin.assert:
+    that:
+      - "rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] == {'source': {'source': 'directory', 'path': rust_glancer_fx_marketplace_dir}}"
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@anthropic-plugin-directory'] is sameas false
+      - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
+      - rust_glancer_fx_doc.settings.enabledPlugins | length == 4
+      - rust_glancer_fx_doc.settings | dict2items | rejectattr('key', 'in', ['enabledPlugins', 'extraKnownMarketplaces']) | list | items2dict
+        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list | items2dict
+      - rust_glancer_fx_stat.settings.mode == '0600'
+    quiet: true
+
+- name: Read what the role recorded about the rust-analyzer entries
+  ansible.builtin.slurp:
+    src: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record
+
+- name: Assert every rust-analyzer plugin is off and the record keeps what it was
+  ansible.builtin.assert:
+    that:
+      - >-
+        rust_glancer_fx_record.content | b64decode | from_json ==
+        {'rust-analyzer-lsp@claude-plugins-official': 'enabled',
+         'rust-analyzer-lsp@anthropic-plugin-directory': 'absent'}
+    quiet: true
+
+- name: Read what the fake rustup was asked
+  ansible.builtin.slurp:
+    src: /root/.fake-rustup/calls.log
+  register: rust_glancer_fx_rustup_calls
+
+- name: Look for rust-src in each fake toolchain
+  ansible.builtin.stat:
+    path: "/root/.fake-rustup/toolchains/{{ item }}/components/rust-src"
+  register: rust_glancer_fx_rust_src
+  loop: [named-a, named-b, unnamed-c]
+
+# The role adds rust-src to the one named toolchain that lacks it, once across
+# the converge and idempotence runs, and never so much as names the toolchain
+# it was not given.
+- name: Assert rust-src went to the named toolchains and no others
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_rust_src.results | map(attribute='stat.exists') | list == [true, true, false]
+      - (rust_glancer_fx_rustup_calls.content | b64decode).splitlines() | select('search', 'component add') | list
+        == ['component add rust-src --toolchain named-a']
+      - (rust_glancer_fx_rustup_calls.content | b64decode) is not search('unnamed-c')
+    quiet: true

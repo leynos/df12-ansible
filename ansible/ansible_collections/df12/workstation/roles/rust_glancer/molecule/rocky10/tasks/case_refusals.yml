@@ -1,0 +1,98 @@
+---
+# Each refusal must name its cause and must leave the executable and the
+# settings exactly as they were. The cases share one before-and-after check.
+- name: Observe the host before the refusals
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: Run each refusing case
+  ansible.builtin.include_tasks: refusal.yml
+  loop:
+    - name: an unsupported architecture
+      expect: No Rust Glancer release is pinned for Linux on riscv64
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_version: "0.5.5"
+        ansible_architecture: riscv64
+    - name: a release with no audited checksum
+      expect: This collection pins no SHA-256 for Rust Glancer 0.9.9
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_version: "0.9.9"
+    - name: a named toolchain that is not installed
+      expect: missing-z
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_version: "0.5.5"
+        rust_glancer_rust_toolchains: [named-a, missing-z]
+    - name: a rustup that is not there
+      expect: is not an executable file
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_version: "0.5.5"
+        rust_glancer_rust_toolchains: [named-a]
+        rust_glancer_rustup: /root/no-such-rustup
+    - name: a relative executable path
+      expect: rust_glancer_executable must be an absolute path
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_executable: bin/rust-glancer
+    - name: a relative data directory
+      expect: rust_glancer_data_dir must be an absolute path
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_data_dir: data/rust-glancer
+    - name: a marketplace name with a dot
+      expect: may contain only letters, digits
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_marketplace_name: bad.name
+    - name: a plugin name with an at sign
+      expect: may contain only letters, digits
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_plugin_name: bad@name
+    - name: a rust-analyzer identifier without a marketplace
+      expect: must be '<plugin>@<marketplace>'
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_rust_analyzer_plugins: [no-marketplace]
+    - name: the Rust Glancer plugin listed as unrelated
+      expect: must not appear in
+      vars:
+        rust_glancer_provider: rust_glancer
+        rust_glancer_unrelated_plugins: ["rust-glancer-lsp@df12-local-lsp"]
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read what the fake rustup was asked
+  ansible.builtin.slurp:
+    src: /root/.fake-rustup/calls.log
+  register: rust_glancer_fx_rustup_calls
+
+- name: Assert that no refusal asked rustup to add anything
+  ansible.builtin.assert:
+    that:
+      - (rust_glancer_fx_rustup_calls.content | b64decode).splitlines() | select('search', 'component add') | list | length == 1
+    quiet: true
+
+- name: Run the role with no provider chosen
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars: {}
+
+- name: Observe the host after the refusals and the default run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the default provider is inert
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.settings.checksum == rust_glancer_fx_before.settings.checksum
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

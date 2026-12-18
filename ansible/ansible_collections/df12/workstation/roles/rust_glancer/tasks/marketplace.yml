@@ -1,0 +1,31 @@
+---
+# A local directory marketplace holding one plugin. Claude Code reads a
+# directory marketplace in place on every start, so rewriting these files is how
+# an upgrade reaches new sessions; the version in `plugin.json` follows the
+# release that was installed.
+- name: Create the marketplace directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ rust_glancer_data_dir }}"
+    - "{{ rust_glancer_marketplace_dir }}"
+    - "{{ rust_glancer_marketplace_dir }}/.claude-plugin"
+    - "{{ rust_glancer_plugin_dir }}"
+    - "{{ rust_glancer_plugin_dir }}/.claude-plugin"
+
+- name: Render the marketplace and plugin files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: '0644'
+  loop:
+    - src: marketplace.json.j2
+      dest: "{{ rust_glancer_marketplace_dir }}/.claude-plugin/marketplace.json"
+    - src: plugin.json.j2
+      dest: "{{ rust_glancer_plugin_dir }}/.claude-plugin/plugin.json"
+    - src: lsp.json.j2
+      dest: "{{ rust_glancer_plugin_dir }}/.lsp.json"
+  loop_control:
+    label: "{{ item.dest }}"

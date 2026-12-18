@@ -1,0 +1,137 @@
+---
+# Plants everything the role would otherwise fetch or find on a real host: two
+# fake releases to download, a fake rustup with three toolchains, and a user
+# settings file that already holds plugins and many unrelated keys.
+- name: Prepare Rust Glancer fixtures
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - fixtures.yml
+
+  vars:
+    fixture_mirror: /srv/glancer-mirror
+    fixture_versions:
+      - "0.5.3"
+      - "0.5.4"
+      - "0.5.5"
+    fixture_targets:
+      - x86_64-unknown-linux-gnu
+      - aarch64-unknown-linux-gnu
+
+  tasks:
+    - name: Create the fixture mirror directories
+      ansible.builtin.file:
+        path: "{{ fixture_mirror }}/v{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: "{{ fixture_versions }}"
+
+    # The fake reports its version like the real executable and stays alive as
+    # a server would, so a test can hold the installed file open across an
+    # upgrade.
+    - name: Build one fake release tarball per version
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cat > "${work}/rust-glancer" <<'FAKE'
+          #!/bin/sh
+          case "${1:-}" in
+            --version) echo "rust-glancer {{ item }}" ;;
+            lsp) exec sleep 600 ;;
+            *) echo "unsupported: $*" >&2; exit 2 ;;
+          esac
+          FAKE
+          chmod 0755 "${work}/rust-glancer"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 -C "${work}" -cf - rust-glancer \
+            | gzip -n > "{{ fixture_mirror }}/v{{ item }}/release.tar.gz"
+          rm -rf "${work}"
+        executable: /bin/bash
+        creates: "{{ fixture_mirror }}/v{{ item }}/release.tar.gz"
+      loop: "{{ fixture_versions }}"
+
+    - name: Name the tarball for each release target
+      ansible.builtin.copy:
+        src: "{{ fixture_mirror }}/v{{ item.0 }}/release.tar.gz"
+        dest: "{{ fixture_mirror }}/v{{ item.0 }}/rust-glancer-{{ item.1 }}.tar.gz"
+        remote_src: true
+        mode: '0644'
+      loop: "{{ fixture_versions | product(fixture_targets) | list }}"
+
+    - name: Record each release's SHA-256
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          cd "{{ fixture_mirror }}"
+          {
+            echo '{'
+            first=1
+            for version in {{ fixture_versions | join(' ') }}; do
+              [ "${first}" = 1 ] || echo ','
+              first=0
+              printf '"%s": "%s"' "${version}" "$(sha256sum "v${version}/release.tar.gz" | cut -d' ' -f1)"
+            done
+            echo '}'
+          } > checksums.json
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Create the fake rustup's state
+      ansible.builtin.file:
+        path: "/root/.fake-rustup/toolchains/{{ item.name }}/components"
+        state: directory
+        mode: '0755'
+      loop:
+        - {name: named-a}
+        - {name: named-b}
+        - {name: unnamed-c}
+
+    - name: Give named-b the rust-src component already
+      ansible.builtin.copy:
+        content: ""
+        dest: /root/.fake-rustup/toolchains/named-b/components/rust-src
+        mode: '0644'
+
+    - name: Give every toolchain the components a real one has
+      ansible.builtin.copy:
+        content: ""
+        dest: "/root/.fake-rustup/toolchains/{{ item }}/components/cargo"
+        mode: '0644'
+      loop:
+        - named-a
+        - named-b
+        - unnamed-c
+
+    - name: Ensure the fake rustup's directory exists
+      ansible.builtin.file:
+        path: /root/.cargo/bin
+        state: directory
+        mode: '0755'
+
+    # `which --toolchain T rustc` and `component list|add ... --toolchain T` are
+    # the only calls the role makes. Every call is logged so a test can prove
+    # which toolchains were touched.
+    - name: Install the fake rustup
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/rustup
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          state=/root/.fake-rustup
+          echo "$*" >> "${state}/calls.log"
+          case "$1 $2" in
+            "which --toolchain")
+              [ -d "${state}/toolchains/$3" ] || { echo "error: toolchain '$3' is not installed" >&2; exit 1; }
+              echo "/fake/$3/bin/rustc" ;;
+            "component list")
+              [ -d "${state}/toolchains/$5" ] || { echo "error: toolchain '$5' is not installed" >&2; exit 1; }
+              ls "${state}/toolchains/$5/components" ;;
+            "component add")
+              [ -d "${state}/toolchains/$5" ] || { echo "error: toolchain '$5' is not installed" >&2; exit 1; }
+              : > "${state}/toolchains/$5/components/$3" ;;
+            *) echo "unsupported: $*" >&2; exit 2 ;;
+          esac
+
+    - name: Plant the user's Claude Code settings
+      ansible.builtin.include_tasks: tasks/plant_settings.yml

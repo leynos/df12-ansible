@@ -1,0 +1,75 @@
+---
+# Which language server Claude Code loads for `.rs` files. The role is inert
+# until a consumer chooses a provider, so adding the collection to a playbook
+# changes nothing on its own.
+#
+#   unmanaged     leave the host as it is (the default)
+#   rust_glancer  install Rust Glancer and make it the provider
+#   rust_analyzer roll back: disable the Rust Glancer plugin and restore each
+#                 plugin entry the role switched off to what the user had
+#                 before (enabled again, removed, or left disabled)
+rust_glancer_provider: unmanaged
+
+# Upstream release to install. The audited SHA-256 pins for the releases this
+# collection knows are in `vars/main.yml`; for any other release, or for a
+# mirror whose tarball differs, audit it and set `rust_glancer_sha256`.
+rust_glancer_version: "0.5.3"
+rust_glancer_sha256: ""
+
+# Release tarballs are fetched from
+# `<base>/v<version>/rust-glancer-<target>.tar.gz`. Point the base at an
+# internal mirror (any URL scheme `get_url` accepts) when hosts cannot reach
+# GitHub; the checksum is verified either way.
+rust_glancer_download_base_url: https://github.com/rust-glancer/rust-glancer/releases/download
+
+# The tarball download follows the collection's bounded external-download
+# policy: a request timeout in seconds, and a bounded number of attempts with a
+# pause between them. A checksum mismatch is retried like any failed attempt,
+# which re-fetches the same file, so a wrong pin fails after the bound rather
+# than hanging.
+rust_glancer_download_timeout: 30
+rust_glancer_download_retries: 3
+rust_glancer_download_delay: 5
+
+# The role must render without gathered facts, so `ansible_env` may be
+# undefined here. A mapping miss keeps that case an empty value, which the
+# role then rejects with a message that names this variable.
+rust_glancer_home: "{{ (ansible_env | default({})).get('HOME', '') }}"
+rust_glancer_executable: "{{ rust_glancer_home }}/.local/bin/rust-glancer"
+rust_glancer_data_dir: "{{ rust_glancer_home }}/.local/share/rust-glancer"
+rust_glancer_marketplace_dir: "{{ rust_glancer_data_dir }}/claude-marketplace"
+
+# Claude Code reads user-scope settings from here. Set it when the managed
+# user's Claude Code uses a configuration directory other than `~/.claude`.
+rust_glancer_claude_config_dir: "{{ rust_glancer_home }}/.claude"
+
+# Names for the local marketplace and its single plugin. Claude Code joins them
+# as `<plugin>@<marketplace>` in `enabledPlugins`.
+rust_glancer_marketplace_name: df12-local-lsp
+rust_glancer_plugin_name: rust-glancer-lsp
+
+# Rust Glancer replaces rust-analyzer: when a new Claude Code session opens a
+# Rust file, exactly one language server must serve it, and it must be Glancer.
+# Claude Code starts the first enabled plugin that declares `.rs`, so every such
+# plugin is switched off in the user's settings. These identifiers are always
+# switched off, whether or not the settings mention them: the official
+# rust-analyzer plugin, as the official marketplace and as Claude Code's
+# built-in directory name it. Add any other `<plugin>@<marketplace>` that
+# supplies Rust. Enabled plugins not listed here are identified by their
+# declarations (see `rust_glancer_unrelated_plugins`). Only the plugins' entries
+# in the user's settings are changed; the rust-analyzer executable is never
+# touched.
+rust_glancer_rust_analyzer_plugins:
+  - rust-analyzer-lsp@claude-plugins-official
+  - rust-analyzer-lsp@anthropic-plugin-directory
+
+# Enabled plugins whose declarations the role cannot find (a marketplace that
+# has not been fetched yet, for example) stop the run, because one of them might
+# serve Rust. A plugin known not to serve Rust can be listed here, to let the run proceed.
+rust_glancer_unrelated_plugins: []
+
+# Rustup toolchains that get the `rust-src` component. Name each one; the role
+# never installs a toolchain and never touches one it was not given.
+rust_glancer_rust_toolchains: []
+rust_glancer_rustup: "{{ rust_glancer_home }}/.cargo/bin/rustup"
+rust_glancer_rustup_home: ""

@@ -1,0 +1,109 @@
+---
+# Rollback only edits Claude Code's settings and the role's own record. It
+# leaves the executable, the marketplace files and the marketplace registration
+# in place, so choosing Rust Glancer again is a settings change rather than a
+# download.
+- name: Read Claude Code's user settings
+  ansible.builtin.import_tasks: settings_read.yml
+
+- name: Look for the record of what the role switched off
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_displaced_record_path }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_record_stat
+
+- name: Read the record of what the role switched off
+  ansible.builtin.slurp:
+    src: "{{ rust_glancer_displaced_record_path }}"
+  register: rust_glancer_record_slurp
+  when: rust_glancer_record_stat.stat.exists
+
+# The record holds what each plugin entry was before the role first switched it
+# off: `enabled`, `{value: ...}` (enabled with something other than `true`, kept
+# as written), `disabled` (the user's own choice) or `absent` (the user never had
+# it). An entry is restored only if it still reads `false`, so a change the user
+# made since is kept. A plugin the user never had is removed again rather than
+# enabled, and a plugin the user had disabled stays disabled.
+- name: Work out which entries to restore
+  ansible.builtin.set_fact:
+    rust_glancer_restore: >-
+      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set found = [] -%}
+      {%- for plugin_id, before in record.items() if rust_glancer_plugin_states.get(plugin_id) == 'disabled' -%}
+      {%- if before is mapping -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'enabled', 'value': before.get('value')}) -%}
+      {%- elif before == 'enabled' -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'enabled', 'value': true}) -%}
+      {%- elif before == 'absent' -%}
+      {%- set _ = found.append({'id': plugin_id, 'before': 'absent', 'value': none}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ found }}
+
+# What the user's settings enable after the restoration, among the plugins that
+# could serve Rust: the configured identifiers and everything the role recorded.
+# An entry the owner re-enabled since the role switched it off is one of them,
+# though the restoration leaves it alone.
+- name: Work out which Rust plugins stay enabled
+  ansible.builtin.set_fact:
+    rust_glancer_rust_enabled_after: >-
+      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set restored = rust_glancer_restore | selectattr('before', 'eq', 'enabled') | map(attribute='id') | list -%}
+      {%- set enabled = [] -%}
+      {%- for plugin_id in (rust_glancer_rust_analyzer_plugins + (record.keys() | list)) | unique
+          if plugin_id != rust_glancer_plugin_id
+          and (plugin_id in restored or rust_glancer_plugin_states.get(plugin_id) == 'enabled') -%}
+      {%- set _ = enabled.append(plugin_id) -%}
+      {%- endfor -%}
+      {{ enabled }}
+
+- name: Restore the plugin entries the user had enabled, as they wrote them
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ item.id | replace('.', '\\.') }}"
+    value: "{{ item.value }}"
+  loop: "{{ rust_glancer_restore | selectattr('before', 'eq', 'enabled') | list }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+- name: Remove the entries for plugins the user never had
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ item.id | replace('.', '\\.') }}"
+    state: absent
+  loop: "{{ rust_glancer_restore | selectattr('before', 'eq', 'absent') | list }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+# There is nothing to disable on a host that never enabled Rust Glancer.
+- name: Disable the Rust Glancer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_plugin_id }}"
+    value: false
+  when: rust_glancer_glancer_state == 'enabled'
+
+# Rollback restores the user's own choices, so a user who had rust-analyzer
+# disabled, or never had it, ends with no Rust language server. That is the
+# faithful outcome, but it is easy to miss, so say what to enable.
+- name: Say that no Rust language server is enabled
+  ansible.builtin.debug:
+    msg: >-
+      No Rust language server is enabled for new Claude Code sessions: the
+      user's settings did not have a rust-analyzer plugin enabled before the role
+      first ran, so none was enabled again. To use rust-analyzer, set
+      enabledPlugins.<plugin> to true in {{ rust_glancer_settings_path }} for
+      one of {{ rust_glancer_rust_analyzer_plugins | join(', ') }}, or install it
+      with `claude plugin install <plugin>`.
+  changed_when: false
+  when:
+    - rust_glancer_rust_enabled_after | length == 0
+    - rust_glancer_glancer_state == 'enabled' or rust_glancer_restore | length > 0
+
+# The record described a past switch-on. Once it has been applied, the next
+# switch-on takes a fresh look at what the user has.
+- name: Forget the record
+  ansible.builtin.file:
+    path: "{{ rust_glancer_displaced_record_path }}"
+    state: absent
