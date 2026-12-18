@@ -1858,8 +1858,10 @@ service has finished; and the file system has room for the effective
 `SystemKeepFree` reserve, the whole runtime journal and one more journal file.
 On any other host, including one with volatile storage, the check ends at its
 first test and the run logs nothing. The timer is on by default, because a large
-`SystemKeepFree` is what makes the fall back likely, and the role's other
-journald settings are on by default for the same reason.
+`SystemKeepFree` is what makes the fallback likely, and the role's other
+journald settings are on by default for the same reason. The
+[0.2.0 journald flush recovery migration note](migration-0.2.0-journald-flush-recovery.md)
+lists what changes on an existing host.
 
 | Variable                                 | Default  | Meaning                                       |
 | ---------------------------------------- | -------- | --------------------------------------------- |
@@ -1900,12 +1902,25 @@ bounds. In the container experiments behind these defaults a flush ran at about
 slower, so the role flushes a runtime journal up to `512M` and treats a larger
 one under `system_journald_flush_oversize`. With `refuse`, the timer logs
 `FAILED` and leaves the journal for an operator. With `shed`, it deletes the
-oldest archived runtime journal files down to the limit (never the active file
-and never the persistent journal), logs how much it discarded, and flushes the
-rest. If a flush still kills journald, the `FAILED` line says journald was
-restarted, probably by its watchdog, and the timer waits
-`system_journald_flush_backoff_seconds` before trying again, because each kill
-leaves a core dump. The role does not change `WatchdogSec`.
+oldest archived files of the default runtime journal down to the limit (never
+the active file, a namespace journal or the persistent journal), logs how much
+it discarded and what is left, and flushes the rest only if the journal is then
+within the limit. When the files journald is writing to are already above the
+limit, shedding cannot help, so it deletes nothing and refuses; a vacuum that
+fails or falls short ends in a `FAILED` line without a flush. If a flush still
+kills journald, the `FAILED` line says journald was restarted, probably by its
+watchdog, and the timer waits `system_journald_flush_backoff_seconds` before
+trying again, because each kill leaves a core dump. The role does not change
+`WatchdogSec`.
+
+journald caches how much free space the file system has for 30 seconds. If
+space is freed and a flush follows within that time, journald can still apply
+the old, small limit and delete the oldest persistent journal files while it
+copies the runtime journal in. The timer checks every
+`system_journald_flush_interval` (five minutes by default), so this needs space
+to be freed within 30 seconds before a check. To avoid it, free space and let
+the next scheduled check run, and do not run `journalctl --flush` by hand
+straight after freeing space.
 
 To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
 the role stops the timer and removes the units and script. To flush by hand, run

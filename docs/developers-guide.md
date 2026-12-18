@@ -9166,19 +9166,50 @@ metadata-only directory change must not hide a stale drop-in.
 
 #### Journald flush recovery
 
-`tasks/journald_flush_recovery.yml` installs the recovery script, four modules
-under `files/` (`journald_flush_policy.py` for the pure decision,
-`journald_flush_host.py` for files, commands, clock and log,
-`journald_flush_actions.py` for observing and flushing, and the entry point
-`journald_flush_recovery.py`), in
-`/usr/local/libexec/df12-journald-flush-recovery/`, which Python puts on its
-path because it holds the entry script. They are four files because no linted
-file may exceed 400 lines. The role also installs a oneshot service and a timer
-(templates beside it), and runs the `systemctl` calls through
-`ansible.builtin.command` so a stateful fake `systemctl` can stand in for the
-manager. Validation comes first and emits
-`[system-journald-flush-invalid-setting]`. The unit locations and ownership are
-internal vars, overridable in tests. Setting
+`tasks/journald_flush_recovery.yml` installs the recovery script, eight modules
+under `files/`, in `/usr/local/libexec/df12-journald-flush-recovery/`, which
+Python puts on its path because it holds the entry script. The modules split by
+reason to change, and because no linted file may exceed 400 lines:
+
+- `journald_flush_policy.py`: the pure decision, with the size grammar and the
+  effective settings. It touches no file and runs no command.
+- `journald_flush_host.py`: the `Environment` (command runner, clock, free
+  space, logger, sleep) and `Paths`, the one place file locations are injected,
+  plus every argument vector the script runs.
+- `journald_flush_store.py`: the `failed` and `waiting` stamps. A corrupt stamp
+  raises `StampError` rather than reading as absent.
+- `journald_flush_runtime.py`: the default journal's runtime files, named by
+  machine ID, and shedding. Namespace journals are never counted or touched.
+- `journald_flush_actions.py`: observing (query-only) and recording a failure.
+- `journald_flush_apply.py`: the flush, the restart polling and the check of
+  its outcome.
+- `journald_flush_messages.py`: the operator-facing text, which is the only
+  place naming the role's variables.
+- `journald_flush_recovery.py`: the entry point, `run` and its failure
+  boundary.
+
+Files are read and written with `pathlib` through `Paths`; a test points
+`Paths` at a temporary tree. Only commands, the clock, free space, the log and
+sleeping are replaceable callables. `run` catches `OSError` and `ValueError`
+(which include `StampError` and `SizeError`) and reports them through `fail`,
+so an unreadable machine ID file or a setting that is not a size ends as a
+`FAILED` line and a back-off, not a traceback.
+
+The recovery files are enrolled through the `SYSTEM_JOURNALD_FLUSH_PY` Make
+variable in `Makefile`. That variable feeds `PYTHON_PATHS` (Ruff, Pylint and
+formatting) and the `ty check` arguments of `make typecheck`. It lists the
+`files/journald_flush_*.py` modules and the Molecule fixture
+`molecule/rocky10/files/journald_fixture.py`. A module added to the role's
+`files/` directory, or another fixture, must be added to the variable, and to
+`system_journald_flush_modules` in `vars/main.yml` so the role installs it, or
+it escapes lint and typecheck, or is missing on the host.
+
+The role also installs a oneshot service and a timer (templates beside it), and
+runs the `systemctl` calls through `ansible.builtin.command` so a stateful fake
+`systemctl` can stand in for the manager. The `is-enabled` probe accepts status
+4 (no unit file), which a first check-mode run reaches. Validation comes first
+and emits `[system-journald-flush-invalid-setting]`. The unit locations and
+ownership are internal vars, overridable in tests. Setting
 `system_journald_flush_recovery: false` removes the units and script and stops
 the timer first.
 
@@ -9207,6 +9238,17 @@ confirmed against a real journald in a container:
   (`Watchdog timeout (limit 8s)`), journald restarted and `NRestarts` went up;
   no entry was lost, but the memory-only state persisted.
 
+journald caches the free space of each journal file system for 30 seconds
+(`RECHECK_SPACE_USEC`), and a flush vacuums archived persistent files down to
+the limit that cache implies. A flush inside 30 seconds of the space being
+freed can therefore use the old, small limit and delete older persistent
+entries, even though the file system has room. Measured in a container: after
+freeing space and flushing at once, every persistent entry written before the
+fall back was gone; after waiting 31 seconds, none was. The script cannot see
+the cache. The timer's cadence makes the window unlikely, and the Molecule
+fixture waits it out in `release` so its cursor check measures the script, not
+that race.
+
 The decision is a pure function of an observation (`decide`), tested without a
 host; `run` gathers the observation through an `Environment` of paths, command
 runner, clock and logger. Resume threshold: effective `SystemKeepFree` +
@@ -9214,27 +9256,42 @@ runtime journal as it will be flushed + one `SystemMaxFileSize`. A runtime
 journal above `--max-runtime-size` is refused, or shed through
 `journalctl --directory=<runtime machine directory> --vacuum-size=...`; the
 `--directory` keeps the vacuum off the persistent journal, which a bare
-`--vacuum-size` would also trim. After a flush the script checks the exit
-status, that the flag exists, that no runtime file remains and that journald's
-`InvocationID` is unchanged, waiting up to ten seconds for a restarted journald
-to be active again before comparing. Every failure writes a `failed` stamp, and
-a failure inside the back-off window is silent. Lines go through `syslog(3)`,
-not stdout: a flush that kills journald breaks the service's stdout stream, and
-the failure line is the one a person needs; `/dev/log` survives the restart.
+`--vacuum-size` would also trim. A vacuum removes archived files only (those
+with `@` in the name), so `decide` refuses before deleting anything when the
+active files alone exceed the limit. After shedding, `run` checks the vacuum's
+exit status, measures the journal again, and decides again on the new
+observation; a flush follows only if that is `FLUSH`. Sizes are read with the
+grammar of systemd's `parse_size`: terms of a number, an optional fraction and
+a suffix, added together (`1.5G`, `1G 512M`). After a flush the script checks
+the exit status, that the flag exists, that no runtime file remains and that
+journald's `InvocationID` is unchanged, waiting up to ten seconds for a
+restarted journald to be active again before comparing. Every failure writes a
+`failed` stamp, and a failure inside the back-off window is silent. Lines go
+through `syslog(3)`, not stdout: a flush that kills journald breaks the
+service's stdout stream, and the failure line is the one a person needs;
+`/dev/log` survives the restart.
 
 Tests: `tests/test_journald_flush_recovery.py` (size grammar, effective
-settings, `decide`), `tests/test_journald_flush_recovery_run.py` (`run` with a
-fake host), `tests/test_system_journald_flush_role.py` (defaults, argument
-specs, templates), `tests/test_system_journald_flush_behaviour.py` (the tasks
-through Ansible with a stateful fake `systemctl`). The `system` Molecule
-scenario drives a real journald on its `sssd_absent` instance
+settings, `decide`), `tests/test_journald_flush_recovery_properties.py`
+(Hypothesis invariants of `decide`, `parse_size` and the default reserve),
+`tests/test_journald_flush_recovery_run.py` and
+`tests/test_journald_flush_recovery_shed.py` (`run` with a fake host: the
+flush, shedding, namespaces and the failure boundary),
+`tests/test_system_journald_flush_role.py` (defaults, argument specs,
+templates), `tests/test_system_journald_flush_behaviour.py` (the tasks through
+Ansible with a stateful fake `systemctl`). The `system` Molecule scenario
+drives a real journald on its `sssd_absent` instance
 (`tasks/flush_recovery.yml` and the `flush_*.yml` cases it includes, with
 `files/journald_fixture.py`): a tmpfs stands in for the full disk, the fixture
 writes until journald logs to `/run` only, and the cases cover a healthy host
 (silent), waiting (one `waiting` line), flushing once there is room, an
 oversize journal refused and shed (the persistent journal untouched), and a
 flush that outlasts a four-second watchdog (`FAILED`, journald restarted, back
-off). The fixture undoes every change it makes in an `always` section.
+off, judged for either outcome because a fast host may finish inside the
+watchdog). The cases stop the timer first so it cannot flush the fixture
+between steps, and the shed case checks every persistent cursor survives. The
+fixture undoes every change it makes in an `always` section, which also starts
+the timer again.
 
 `tasks/journald_restart.yml` is the handler entry point: a read-only service
 probe, the activation actions, the named confirmation decision and the final
