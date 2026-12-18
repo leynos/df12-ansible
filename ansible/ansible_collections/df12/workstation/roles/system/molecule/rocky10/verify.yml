@@ -317,3 +317,77 @@
         fail_msg: >-
           systemd-journald was active before convergence but is not active
           after it
+
+    # The container shares the host kernel, so /proc/cmdline says nothing
+    # about the role's boot configuration; only the files the role wrote and
+    # the fake grubby's log are observable here.
+    - name: Read the fake boot entries
+      ansible.builtin.slurp:
+        src: /usr/local/sbin/fake-grubby.entries
+      register: system_psi_entries
+
+    - name: Read the fake grubby call log
+      ansible.builtin.slurp:
+        src: /usr/local/sbin/fake-grubby.log
+      register: system_psi_grubby_log
+
+    - name: Read the sources used for later kernel installs
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/kernel/cmdline
+        - /etc/default/grub
+      register: system_psi_install_sources
+
+    - name: Read the running command line
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /proc/cmdline
+      register: system_psi_running
+
+    - name: Inspect the reboot marker
+      ansible.builtin.stat:
+        path: /run/psi-reboot-required
+      register: system_psi_marker
+
+    - name: Assert the argument was added to every entry and source exactly once
+      ansible.builtin.assert:
+        that:
+          - (system_psi_entries.content | b64decode).splitlines() == ['ro rhgb quiet psi=1'] * 2
+          - >-
+            (system_psi_grubby_log.content | b64decode).splitlines()
+            | select('match', '--update-kernel') | list
+            == ['--update-kernel=ALL --args=psi=1']
+          - (system_psi_install_sources.results[0].content | b64decode) == 'ro rhgb quiet psi=1\n'
+          - >-
+            'GRUB_CMDLINE_LINUX="crashkernel=auto rhgb quiet psi=1"'
+            in (system_psi_install_sources.results[1].content | b64decode)
+        fail_msg: The system role did not add psi=1 once to every boot source
+      when: "'sssd_absent' not in group_names"
+
+    - name: Assert the argument was removed from every entry and source exactly once
+      ansible.builtin.assert:
+        that:
+          - (system_psi_entries.content | b64decode).splitlines() == ['ro rhgb quiet'] * 2
+          - >-
+            (system_psi_grubby_log.content | b64decode).splitlines()
+            | select('match', '--update-kernel') | list
+            == ['--update-kernel=ALL --remove-args=psi=1']
+          - (system_psi_install_sources.results[0].content | b64decode) == 'ro rhgb quiet\n'
+          - >-
+            'GRUB_CMDLINE_LINUX="crashkernel=auto rhgb quiet"'
+            in (system_psi_install_sources.results[1].content | b64decode)
+        fail_msg: The system role did not remove psi=1 once from every boot source
+      when: "'sssd_absent' in group_names"
+
+    # The marker records a difference between the running kernel and the
+    # configured boot, whichever way the host's own kernel was started.
+    - name: Assert the reboot marker follows the running command line
+      ansible.builtin.assert:
+        that:
+          - >-
+            system_psi_marker.stat.exists
+            == (((system_psi_running.results[0].content | b64decode) is search('(^|\s)psi=1(\s|$)'))
+            != ('sssd_absent' not in group_names))
+        fail_msg: The pending reboot marker does not match the running kernel

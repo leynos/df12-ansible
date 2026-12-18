@@ -81,7 +81,14 @@ def test_journald_defaults_match_their_argument_specs() -> None:
 def test_journald_internal_paths_are_overridable_vars() -> None:
     """Tests redirect the managed path and ownership through extra vars."""
     variables = yaml.safe_load(VARS.read_text(encoding="utf-8"))
-    assert variables == EXPECTED_INTERNAL_VARS, (
+    # The role's vars file also holds the PSI handling's internal values; this
+    # test owns only the journald ones.
+    journald_variables = {
+        name: value
+        for name, value in variables.items()
+        if name.startswith("system_journald_")
+    }
+    assert journald_variables == EXPECTED_INTERNAL_VARS, (
         "the internal paths and ownership must stay in vars, not defaults"
     )
     defaults = yaml.safe_load(DEFAULTS.read_text(encoding="utf-8"))

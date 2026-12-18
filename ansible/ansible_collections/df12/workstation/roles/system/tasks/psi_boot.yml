@@ -1,0 +1,101 @@
+---
+# The body of the PSI step: edits boot configuration and reports whether the
+# running kernel differs. `psi.yml` includes it only on a host that has grubby.
+# It never reboots: the operator chooses the window.
+
+# `grubby --info=ALL` only reads, so it also runs in check mode; the decision
+# below must reflect the real boot entries, not an empty check-mode result.
+- name: Read the boot entries' kernel arguments
+  ansible.builtin.command:
+    argv:
+      - "{{ system_psi_grubby }}"
+      - --info=ALL
+  register: system_psi_boot_entries
+  changed_when: false
+  check_mode: false
+
+- name: Read the running kernel command line
+  ansible.builtin.slurp:
+    src: "{{ system_psi_running_cmdline_file }}"
+  register: system_psi_running_cmdline
+
+- name: Work out what the boot entries and the running kernel need
+  vars:
+    # grubby prints one `args="..."` line per boot entry.
+    system_psi_entry_lines: >-
+      {{ system_psi_boot_entries.stdout_lines | select('match', '^args="') | list }}
+  ansible.builtin.set_fact:
+    # Enabling must touch entries lacking the token; disabling, entries with it.
+    system_psi_stale_entries: >-
+      {{ (system_psi_entry_lines | reject('search', system_psi_token_pattern) | list)
+      if system_psi_wanted | bool
+      else (system_psi_entry_lines | select('search', system_psi_token_pattern) | list) }}
+    system_psi_running_has_argument: >-
+      {{ (system_psi_running_cmdline.content | b64decode) is search(system_psi_token_pattern) }}
+
+# The running kernel differs from what the next boot will do.
+- name: Work out whether a reboot is required
+  ansible.builtin.set_fact:
+    system_psi_reboot_required: >-
+      {{ (system_psi_running_has_argument | bool) != (system_psi_wanted | bool) }}
+
+# The command module is skipped in check mode and so reports no change; this
+# makes check mode say what a real run would do.
+- name: Report the kernel-argument change in check mode
+  ansible.builtin.debug:
+    msg: >-
+      {{ system_psi_stale_entries | length }} boot entries would
+      {{ 'gain' if system_psi_wanted | bool else 'lose' }} psi=1.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - system_psi_stale_entries | length > 0
+
+# Entries are updated through grubby so that BLS entries and the legacy grub
+# configuration stay consistent. Disabling removes only `psi=1`, so an
+# operator's own `psi=0` is not silently deleted.
+- name: Update every boot entry
+  ansible.builtin.command:
+    argv: >-
+      {{ [system_psi_grubby, '--update-kernel=ALL', '--args=psi=1']
+      if system_psi_wanted | bool
+      else [system_psi_grubby, '--update-kernel=ALL', '--remove-args=psi=1'] }}
+  changed_when: true
+  when: system_psi_stale_entries | length > 0
+
+# kernel-install and grub2-mkconfig do not read boot entries, so kernels
+# installed later inherit the argument only through these two files.
+- name: Keep the argument in the sources used for later kernel installs
+  ansible.builtin.include_tasks: psi_token_file.yml
+  loop:
+    - path: "{{ system_psi_kernel_cmdline_file }}"
+      kind: cmdline
+    - path: "{{ system_psi_grub_defaults_file }}"
+      kind: grub
+  loop_control:
+    loop_var: system_psi_source
+    label: "{{ system_psi_source.path }}"
+
+- name: Record that a reboot is pending
+  ansible.builtin.copy:
+    dest: "{{ system_psi_reboot_marker }}"
+    content: |
+      psi={{ '1' if system_psi_wanted | bool else 'default' }} takes effect at the next reboot
+    mode: "0644"
+  when: system_psi_reboot_required | bool
+
+- name: Clear the pending reboot marker
+  ansible.builtin.file:
+    path: "{{ system_psi_reboot_marker }}"
+    state: absent
+  when: not system_psi_reboot_required | bool
+
+- name: Warn that a reboot is required for PSI
+  ansible.builtin.debug:
+    msg: >-
+      Reboot required: the running kernel
+      {{ 'lacks' if system_psi_wanted | bool else 'still has' }} psi=1, while the
+      boot configuration {{ 'now has' if system_psi_wanted | bool else 'no longer has' }} it.
+      This role never reboots; reboot in your own window, then check that
+      /proc/pressure/memory exists.
+  when: system_psi_reboot_required | bool
