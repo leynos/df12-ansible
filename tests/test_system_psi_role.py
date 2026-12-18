@@ -86,9 +86,14 @@ def test_main_includes_psi_tasks_after_the_repairs() -> None:
     assert includes[-2:] == ["psi.yml", "journald_flush_recovery.yml"], (
         "the PSI tasks must come after the repairs and just before the flush timer"
     )
-    assert tasks.index(
-        next(t for t in tasks if t.get("ansible.builtin.include_tasks") == "psi.yml")
-    ) == len(tasks) - 2, "no repair may follow the PSI tasks"
+    assert (
+        tasks.index(
+            next(
+                t for t in tasks if t.get("ansible.builtin.include_tasks") == "psi.yml"
+            )
+        )
+        == len(tasks) - 2
+    ), "no repair may follow the PSI tasks"
 
 
 def test_a_host_without_grubby_is_skipped_with_a_warning() -> None:
