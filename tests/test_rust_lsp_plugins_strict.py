@@ -310,7 +310,7 @@ def test_a_malformed_declaration_makes_the_plugin_unidentified(
     name : str
         Which malformed shape to plant in the installed ``plugin.json``.
     """
-    manifest = {"name": "p", **MALFORMED_DECLARATIONS[name]}
+    manifest: dict[str, object] = {"name": "p", **MALFORMED_DECLARATIONS[name]}
     _install(tmp_path, "p@m", manifest, declarations={"strict": True})
     settings = write_settings(tmp_path, {"p@m": True})
 
