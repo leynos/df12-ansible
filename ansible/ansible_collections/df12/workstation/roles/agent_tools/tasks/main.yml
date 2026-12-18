@@ -305,6 +305,9 @@
     - agent_tools_run_runtime_config | bool
     - agent_tools_configure_codex_features | bool
 
+- name: Configure how much of a project's instructions Codex reads
+  ansible.builtin.import_tasks: codex_instruction_budget.yml
+
 - name: Ensure Codex agents directory exists
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.codex/agents"

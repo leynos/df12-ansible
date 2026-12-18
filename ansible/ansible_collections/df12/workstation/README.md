@@ -31,6 +31,7 @@ command-line tools, and they configure the agent tooling that runs on them.
 | `user`             | Create and configure the owner account.                                                             |
 | `user_linger`      | Enable systemd lingering for a user.                                                                |
 | `uv_tools`         | Install uv-managed tools.                                                                           |
+| `vk_watch`         | Let `vk watch` sign in as a GitHub App.                                                             |
 | `weave`            | Enrol Weave's merge driver user-wide.                                                               |
 
 *Table 1: Roles in `df12.workstation`.*

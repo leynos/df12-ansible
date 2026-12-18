@@ -255,8 +255,8 @@ those targets and of any reference to the inventory, the vault, `site/`,
 every list to name a path that exists in the tree. `INV-SITE-COVERED`
 (`tests/site/test_site_gate_coverage.py`) holds each combined list to the
 public list plus the literal private paths in
-`tests/site/site_python_paths.py`, and holds the Molecule scenario set at 28. A
-gate that scans less with `site.mk` than before the split is a failure.
+`tests/site/site_python_paths.py`. A gate that scans less with `site.mk` than
+before the split is a failure.
 
 ### Ansible configuration
 
@@ -578,6 +578,7 @@ the vaulted value onto it, so the public repository needs no vault.
 | `user`           | `user_name`, `user_home`                                                                                                                    | `{{ owner_user }}`, `{{ owner_home }}`                                                                                             |
 | `user`           | `user_authorized_keys`                                                                                                                      | the owner's SSH public keys (formerly `dev_env_authorized_ssh_keys`)                                                               |
 | `user_linger`    | `user_linger_user`                                                                                                                          | `{{ owner_user }}` (formerly the play variable `systemd_user`)                                                                     |
+| `vk_watch`       | `vk_watch_app_id`, `vk_watch_private_key` (secret)                                                                                          | the App's ID in the host's variables, and its vaulted key; the role does nothing without both                                      |
 | `coderabbit_cli` | `coderabbit_cli_user`                                                                                                                       | `{{ owner_user }}`                                                                                                                 |
 | `coderabbit_cli` | `coderabbit_cli_api_key` (secret)                                                                                                           | the host's entry in `coderabbit_api_keys`, empty when absent                                                                       |
 | `node_packages`  | `node_packages_install_droid`                                                                                                               | `dev_env_install_droid` or `dev_env_enable_droid_server`                                                                           |
@@ -587,6 +588,7 @@ the vaulted value onto it, so the public repository needs no vault.
 | `agent_tools`    | `agent_tools_user`, `agent_tools_home`                                                                                                      | `{{ owner_user }}`, `{{ owner_home }}`                                                                                             |
 | `agent_tools`    | `agent_tools_goose_provider_keys`, `agent_tools_firecrawl_api_key`, `agent_tools_deepseek_api_key`, `agent_tools_lody_auth_token` (secrets) | the vault values, mapped in `ansible/group_vars/all/agent_tools.yml`; empty when absent; Firecrawl and DeepSeek then fail the role |
 | `agent_tools`    | `agent_tools_install_droid`, `agent_tools_enable_droid_server`, `agent_tools_enable_lody`                                                   | `dev_env_install_droid`, `dev_env_enable_droid_server`, `dev_env_enable_lody`                                                      |
+| `agent_tools`    | `agent_tools_codex_project_doc_max_bytes`                                                                                                   | the limit the owner's projects need; `0` by default, which leaves Codex's own limit                                                |
 | `agent_tools`    | `agent_tools_skill_repositories`, `agent_tools_deepseek_skill_repositories`                                                                 | the owner's skill repositories (empty by default in the role)                                                                      |
 | `agent_tools`    | `agent_tools_agent_instructions_src`                                                                                                        | `{{ playbook_dir }}/site_files/agent-instructions.md` (no instructions by default)                                                 |
 | `agent_tools`    | `agent_tools_lody_shared_storage_root`                                                                                                      | none (required whenever shared storage is enabled; the site chooses it)                                                            |
@@ -3244,6 +3246,26 @@ comparison alone cannot show because a rebuild of the same source reproduces
 the same bytes. `molecule/rocky10/fixture_archives.yml` keeps serving whichever
 bytes the published archives now hold.
 
+## vk_watch Role
+
+The `vk_watch` role installs a GitHub App's private key and names the App, so
+that `vk watch` can authenticate as it. It acts only when both
+`vk_watch_app_id` and `vk_watch_private_key` are set. Clearing them later
+leaves the installed files in place.
+
+The role pipes the key to `openssl pkey` and refuses a value that `openssl`
+cannot read, before any task that writes to the host. `copy` with `validate` is
+not enough: it replaces a symlinked destination with an empty file before it
+validates. The tasks that handle the key set `no_log`, so a separate assertion
+reports the refusal.
+
+`tests/test_vk_watch_role.py` runs the role through the role harness against a
+temporary home. Its property tests check that no generated damage replaces an
+installed key, and that any positive App ID is written intact. The Rocky 10
+scenario, `make molecule-scenario-vk-watch-rocky10`, covers another account's
+home and checks that Ansible never prints the key. `make test-podman` includes
+it, and `make molecule-cleanup-vk-watch-rocky10` removes its container.
+
 ## ShellCheck Role
 
 The `shellcheck` role installs ShellCheck from a pinned upstream binary release
@@ -4233,16 +4255,20 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`91ee6c99d0769aef1dd38c237bd007c1e9c2f676` from upstream `main`. It still
+`814a6c0b3d0dc3b3630537078680a2f854cf7a96` from upstream `main`. It still
 exposes the retention keys and `build-limits-outcome-archive`, and it also
 classifies Cargo's target-information probe as a toolchain query when it
 carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
 `-C linker`, `-Z threads`, `--cfg`, `--verbose` and `--diagnostic-width`). Such
 probes no longer queue behind compiles; any other argument still needs
-admission. Its only runtime dependency is `opentelemetry-sdk`, which uv
-resolves when the role installs the tool. The `filelock` 4.3.3 advisory bump in
-the package's lockfile reaches only its development tooling, through
-`pip-audit`.
+admission. It also carries priority admission (leynos/buildlimits#121), which
+stays off unless a host opts in, and raises each admitted compile's
+`oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
+the kernel prefers a compile to the supervisor and the cache server. The role
+leaves that score at the package's default. Its only runtime dependency is
+`opentelemetry-sdk`, which uv resolves when the role installs the tool. The
+`filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
+development tooling, through `pip-audit`.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
@@ -4288,6 +4314,49 @@ validation task through a disposable role. Its private event reader is shared
 only with `test_admission_outcome_rollout.py` to identify the exact failed task
 and its remedy. Keep that reader within these admission tests; it is not a
 general `RoleHarness` interface.
+
+#### Priority admission settings
+
+The admission role also renders `admission_priority` (`off` or `gating`) and
+`admission_priority_max_bypass` (1 to 1000, default `4`) into
+`supervisor.toml`, but only while the policy is `gating`. With `off` the file
+is byte-identical to the one an earlier release wrote, so a package pin that
+predates the keys still starts. Gating needs a pin that includes
+leynos/buildlimits#121; an older supervisor stops at start-up with status 2 on
+the unknown keys. The role's default pin includes it; a site that overrides
+`admission_package_rev` must confirm that its commit does too. Enable it in
+stages: provision the new pin with the switch `off`, then set `gating` on one
+host at a quiet point. The
+[0.2.0 migration note](migration-0.2.0-build-limits-priority-admission.md)
+carries the operator steps.
+
+The `admission` role's `rocky10` Molecule scenario covers the gating path with
+the pinned package and a real supervisor in a systemd container, so it does not
+rest on template tests alone. Its `verify.yml` includes `tasks/priority.yml`,
+which first requires the default converge to have rendered no priority keys and
+to have left a ready supervisor. It then runs the role twice more: with
+`admission_priority: gating` and a bound of 7, and with `off` again. Each of
+those runs must start a new supervisor process. After each, the rendered
+`supervisor.toml` must hold `admission_priority = "gating"` and
+`priority_max_bypass = 7` while gating and neither key once off, the unit must
+be active, and `build-limits-status --json` must report healthy and ready. An
+unknown key makes the supervisor exit 2, so a pin that predates the keys fails
+here before it reaches a host. The package's status reports only the queued
+counts by class (`queued_gating`, `queued_ordinary`) and not the active policy,
+so the scenario asserts those two counts are zero and uses the rendered file as
+the evidence of the setting.
+
+`tests/test_admission_priority.py` pins the rendering and the guard. Its
+template tests render `supervisor.toml.j2` with the policy off and on, and
+compare the on-render with the off-render apart from an explicit list of the
+four lines the block adds, so an unrelated added assignment fails. Its guard
+tests run the parsed production task in a disposable role: named boundary cases
+cover the accepted and refused values, and two Hypothesis tests check that the
+bound is accepted exactly from 1 to 1000, as an integer and as decimal text
+with surrounding whitespace or leading zeros. Decimal text is limited to 19
+digits, leading zeros included: the production task explains why the limit
+exists, and named cases pin both sides of it. The bound is checked while the
+policy is `off` too, so a bad value is reported when it is set.
 
 ### Host systemd verifier safety
 
@@ -4751,7 +4820,9 @@ it appears anywhere else under `ansible/`. To adopt a newer release:
 3. If the unit-file contract changed, update the templates and
    `tests/test_buildlimits_unit_contract.py` together. If the supervisor's
    configuration keys changed, update `supervisor.toml.j2`: an unknown key
-   stops the new supervisor's start-up with status 2.
+   stops the new supervisor's start-up with status 2. The priority keys are
+   rendered only while `admission_priority` is `gating`; a pin bump that
+   enables gating must include leynos/buildlimits#121.
 4. If the status or recovery wording the managed agent prompt quotes changed,
    update the "Compile admission" section of
    `ansible/site_files/agent-instructions.md` and the phrase list in the site's
@@ -4802,6 +4873,22 @@ top-level `[env]` table when creating tool shells, so these explicit values
 reach those shells independently of the systemd user environment. See the
 [Codex compile-admission migration note](migration-issue-332-codex-shell-environment-policy.md)
 for the field trace and migration behaviour.
+
+Two Codex settings that the roles write have opposite types, and Codex refuses
+to start on either mistake. `project_doc_max_bytes` must be a number, so the
+`agent_tools` task renders it with `| int` and relies on the collection's
+native Jinja types (`ANSIBLE_JINJA2_NATIVE`). That task sets no file mode,
+because the MCP server modules publish the file as 0600 and a second mode would
+report a change on the next run. Every value under
+`shell_environment_policy.set` must be text, so the `sccache_user` task renders
+each with `| string`, which stops native types turning `"45"` into `45`.
+`sccache_user` also removes the top-level `[env]` table that earlier releases
+wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
+and the 2026-12-17 addendum to
+[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
+has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
+`tests/test_codex_config_settings.py` reads the written file back as Codex
+would.
 
 To move the guildmaster pin, take both checksums from the new release's
 published `SHA256SUMS`, never from bytes just downloaded, and update
@@ -6467,6 +6554,8 @@ work are:
   binary for projects that use Ninja as their build backend;
 - `htop`, installed by the `packages` role to provide an interactive process
   viewer for inspecting CPU, memory, and process state;
+- `openssl`, which the `vk_watch` role requires on the host but does not
+  install;
 - `bubblewrap`, installed by the `packages` role to provide the `bwrap`
   unprivileged namespace sandbox;
 - `ffmpeg-free`, installed by the `packages` role to provide the `ffmpeg` and
@@ -9241,6 +9330,48 @@ converge, and refusal before the directory exists for out-of-range, boolean,
 float and string values. The persistence cases skip only when `sysctl` or the
 `ansible.posix` collection is unavailable. Neither it nor the rootless scenario
 proves live application or a reboot; the users' guide owns both operator checks.
+
+#### PSI kernel argument
+
+`tasks/psi.yml` looks for `grubby` with `/bin/sh -c 'command -v'` (the
+`command` module does not run a shell, so it cannot call the builtin itself)
+and includes `tasks/psi_boot.yml` only when it is found; otherwise it warns, or
+stays quiet when `system_psi_enabled` is false, and the run still succeeds. The
+silent skip does not mean the argument was removed. The reboot marker tasks sit
+inside `psi_boot.yml`, so a host without `grubby` never writes or clears the
+marker: one left earlier persists until a reboot empties `/run`.
+`tasks/psi_boot.yml` reads `grubby --info=ALL` (`check_mode: false`, because it
+only reads) and the running command line, derives the stale boot entries and the
+`system_psi_reboot_required` fact, runs `grubby --update-kernel=ALL` with
+`--args=psi=1` or `--remove-args=psi=1` only when an entry is stale, and then
+includes `psi_token_file.yml` once for `/etc/kernel/cmdline` and once for the
+`GRUB_CMDLINE_LINUX` assignment. A separate `debug` task with
+`changed_when: true` reports the pending change in check mode, because the
+`command` module is skipped there and would otherwise report nothing. The role
+has no reboot task and `tests/test_system_psi_role.py` fails if one is added.
+The marker lives under `/run` so that a reboot clears it.
+
+Jinja inside a YAML folded scalar is not unescaped: write regular expressions
+with single backslashes (`\s`, `\1`), unlike in a double-quoted YAML string.
+
+The internal variables `system_psi_grubby`, `system_psi_running_cmdline_file`,
+`system_psi_kernel_cmdline_file`, `system_psi_grub_defaults_file` and
+`system_psi_reboot_marker` live in `vars/main.yml` so that tests can redirect
+the role. `molecule/rocky10/files/fake-grubby.sh` keeps one `args` line per
+fake boot entry beside itself, applies `--args` and `--remove-args` the way
+grubby does, and logs each call. The scenario installs it as `grubby`; its two
+platforms exercise addition (default) and removal (`sssd_absent` group, with
+`system_psi_enabled: false`). `tests/test_system_psi_behaviour.py` runs the
+same script and the production task files through `RoleHarness` to prove
+addition, removal, a zero-change second converge, check mode, the marker, and
+that absent or unparsable sources are never created or rewritten. Neither
+proves that a real boot enables PSI; the users' guide owns that check.
+
+[ADR 0028](adrs/adr-0028-psi-kernel-argument-through-grubby.md) records the
+real-`grubby` evidence behind the fake's semantics.
+
+PSI costs little: the kernel accounts stalls only on scheduling and reclaim
+paths, and the major distributions enable it by default.
 
 #### Journald retention
 

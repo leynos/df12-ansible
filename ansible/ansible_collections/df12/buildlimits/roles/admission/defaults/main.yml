@@ -8,7 +8,7 @@ admission_home: "{{ ansible_env.HOME }}"
 # a newer release, change this line (see the developers' guide) and run the
 # role; the install reinstalls and the supervisor restarts gracefully.
 admission_package_repository: https://github.com/leynos/buildlimits
-admission_package_rev: 91ee6c99d0769aef1dd38c237bd007c1e9c2f676
+admission_package_rev: 814a6c0b3d0dc3b3630537078680a2f854cf7a96
 # The interpreter of the tool environment; the package needs 3.14 or newer.
 admission_python: "3.14"
 # Present while the supervisor still has to be restarted onto a change; see
@@ -36,6 +36,16 @@ admission_cache_mode: sccache
 admission_cache_recovery: starved
 # Recording is observational and opt-in; the site selects it per host.
 admission_cache_outcomes: 'off'
+
+# Queue-order policy, opt-in. "off" keeps first-in, first-out admission and
+# renders no priority keys, so a pinned package that predates them still reads
+# the file. "gating" lets gating compiles overtake queued work, and requires a
+# package pin that carries leynos/buildlimits#121, as the default above does.
+# The bypass count is how many times one request may be overtaken before it is
+# protected from further overtaking; it is written only while the policy is
+# enabled.
+admission_priority: 'off'
+admission_priority_max_bypass: 4
 
 # Cache-outcome retention policy. These settings describe retained history,
 # not admission: the writer and the archive command read the same keys, and
