@@ -27,6 +27,9 @@
           - procps-ng
           - util-linux
           - sudo
+          # The node_exporter role unpacks a gzip tar release archive.
+          - tar
+          - gzip
         state: present
 
     # An explicit UID and GID: the user manager bootstrap, the Python helpers

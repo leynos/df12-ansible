@@ -34,6 +34,26 @@
         groups: lody
         append: true
 
+# The site playbook installs the loopback-only exporter in its host play, before
+# the engine play; the engine's sampler then publishes into the exporter's
+# textfile directory.
+- name: Install the loopback-only node_exporter
+  hosts: all
+  gather_facts: false
+
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ molecule_support_user_manager_uid }}"
+
+  tasks:
+    - name: Gather root facts
+      ansible.builtin.setup:
+
+    # Molecule fixes the role search path to its own directories, so the
+    # site-local sibling is applied by path, beside the role under test.
+    - name: Apply the node_exporter role
+      ansible.builtin.include_role:
+        name: "{{ [lookup('env', 'MOLECULE_PROJECT_DIRECTORY') | dirname, 'node_exporter'] | path_join }}"
+
 - name: Provision and migrate shared Lody storage
   hosts: all
   gather_facts: false
@@ -170,3 +190,5 @@
         agent_tools_codegraph_liveness_attempts: 2
         agent_tools_codegraph_liveness_retry_delay_seconds: 1
         agent_tools_codegraph_liveness_startup_grace_seconds: 0
+        # The verifier starts every sampler run too.
+        agent_tools_codegraph_telemetry_interval: 1h

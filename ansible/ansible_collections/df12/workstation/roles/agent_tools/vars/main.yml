@@ -44,6 +44,48 @@ agent_tools_codegraph_liveness_dir: /usr/local/libexec/codegraph-liveness
 agent_tools_codegraph_liveness_workspace: /opt/codegraph/liveness-probe
 agent_tools_codegraph_liveness_state_dir: codegraph-liveness
 
+# CodeGraph telemetry. The sampler is a root `oneshot` run by a timer; its
+# installed command and packages sit beside, not inside, the liveness check's,
+# and its counters live in the service's `StateDirectory=`. The textfile it
+# publishes sits in the `node_exporter` role's textfile-collector directory. The
+# sampler follows `node_exporter_textfile_dir`, so overriding it in a consumer's
+# variables moves both; the fallback is that role's default (a contract test
+# compares them) for a host that runs this role without the exporter's
+# variables. The rule file is installed for the future Prometheus and is not
+# evaluated until that exists. See
+# `docs/adrs/adr-0027-codegraph-telemetry-path.md`.
+agent_tools_codegraph_telemetry_service: codegraph-telemetry-sampler.service
+agent_tools_codegraph_telemetry_timer: codegraph-telemetry-sampler.timer
+agent_tools_codegraph_telemetry_dir: /usr/local/libexec/codegraph-telemetry
+agent_tools_codegraph_telemetry_state_dir: codegraph-telemetry
+agent_tools_codegraph_telemetry_textfile_dir: >-
+  {{ node_exporter_textfile_dir | default('/var/lib/node_exporter/textfile_collector') }}
+agent_tools_codegraph_telemetry_textfile: >-
+  {{ agent_tools_codegraph_telemetry_textfile_dir }}/codegraph.prom
+agent_tools_codegraph_telemetry_rules_dir: /etc/prometheus/rules.d
+agent_tools_codegraph_telemetry_rules_file: codegraph.rules.yml
+
+# The shared emitter and decoder, one source tree copied into each consumer's
+# install directory. A contract test requires these lists to match the source
+# directories, so a new module cannot be left out of an installed copy.
+agent_tools_codegraph_telemetry_package_files:
+  - __init__.py
+  - decode.py
+  - emit_cli.py
+  - journal.py
+  - schema.py
+agent_tools_codegraph_sampler_package_files:
+  - __init__.py
+  - cli.py
+  - exposition.py
+  - journal_reader.py
+  - lifecycle.py
+  - lifecycle_metrics.py
+  - report.py
+  - run.py
+  - state.py
+  - unit_properties.py
+
 # Directory holding the staged, root-owned engine executable and its
 # `.engine-version` marker. Keeping the engine outside the owner's Bun tree is
 # what lets another UID execute it.

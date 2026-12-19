@@ -230,6 +230,19 @@ CODEGRAPH_LODY_MANAGER_REFRESH_PY = \
 # root systemd timer, so nothing imports it statically either.
 CODEGRAPH_LIVENESS = ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph-engine-liveness
 CODEGRAPH_LIVENESS_PACKAGE = ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph_liveness
+# The shared telemetry emitter and decoder, the metrics sampler and the
+# provisioning emit command are installed beside the liveness check and the
+# launcher and run as `python3 -I` scripts, so nothing imports them statically
+# either. One source tree is copied into each consumer's install directory.
+CODEGRAPH_TELEMETRY = \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph-telemetry-emit \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph-telemetry-sampler
+CODEGRAPH_TELEMETRY_PACKAGES = \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph_telemetry \
+	ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph_sampler
+# Pinned promtool installer: the `rules-check` target runs it, and it has its own
+# tests under scripts/tests.
+PROMTOOL_PY = scripts/ensure_promtool.py scripts/tests/test_ensure_promtool.py
 # Scenario-owned Python that no installed role ships: the fixture engine and
 # its probes under `files/`, and the container-only module under `library/`
 # that `verify.yml` resolves through the scenario's own module path.
@@ -409,7 +422,7 @@ PUBLIC_BOUNDARY_PY = scripts/public_boundary.py \
 	scripts/tests/test_public_boundary_cli.py \
 	scripts/tests/test_public_boundary_properties.py \
 	scripts/tests/test_public_boundary_rules.py
-PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(SITE_PYTHON_PATHS)
+PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_TELEMETRY) $(CODEGRAPH_TELEMETRY_PACKAGES) $(PROMTOOL_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(SITE_PYTHON_PATHS)
 PYLINT_TARGETS ?= $(PYTHON_PATHS)
 # ``docs/*.md`` stops at the directory boundary, so pair it with a one-level
 # wildcard to reach ``docs/execplans/*.md`` and other nested records.
@@ -558,7 +571,7 @@ TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
 
-.PHONY: help lint ansible-lint fmt fmt-python fmt-markdown \
+.PHONY: help lint ansible-lint fmt fmt-python fmt-markdown rules-check \
         check-fmt lint-uv markdownlint spelling interrogate molecule \
         molecule-toolchain molecule-dependencies nixie test \
         test-podman test-molecule-profiling test-admission-transitions \
@@ -754,7 +767,7 @@ ansible-lint: ## Lint the example playbook and the Molecule scenarios
 	  $(call ansible_lint_scenarios,$(ANSIBLE_LINT_CONFIG),$(WORKSTATION_ROLES_DIR))
 
 typecheck: uv $(SITE_TYPECHECK_PREREQUISITES) ## Run Python typechecking
-	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
+	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_TELEMETRY) $(CODEGRAPH_TELEMETRY_PACKAGES) $(PROMTOOL_PY) $(LODY_DIAGNOSTICS_PY) $(PUBLIC_BOUNDARY_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
 
 markdownlint: $(MDLINT) ## Lint Markdown files
 	$(MDLINT) $(MARKDOWN_PATHS)
@@ -1262,6 +1275,18 @@ nixie: ## Validate Mermaid diagrams
 	$(call ensure_tool,$(NIXIE))
 	$(NIXIE) --no-sandbox
 
+# The alert rules are shipped for the future Prometheus, so nothing at
+# run time would notice a rule that does not parse or that never fires. The
+# pinned promtool (see scripts/ensure_promtool.py) checks the rule file and runs
+# the unit tests that state when each alert fires and when it must not.
+PROMTOOL_DIR ?= $(CURDIR)/.tools/promtool
+CODEGRAPH_RULES = ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph.rules.yml
+CODEGRAPH_RULES_TEST = tests/prometheus/codegraph_rules_test.yml
+rules-check: uv ## Validate and unit-test the Prometheus alert rules with the pinned promtool
+	promtool="$$($(UV_ENV) $(UV_RUN_NO_PROJECT) --python $(PYTHON_VERSION) python scripts/ensure_promtool.py --directory "$(PROMTOOL_DIR)")" && \
+	"$$promtool" check rules $(CODEGRAPH_RULES) && \
+	"$$promtool" test rules $(CODEGRAPH_RULES_TEST)
+
 # Extra pytest arguments for every `make test` session. Most of the suite is
 # one ansible-playbook process per test, so it is CPU bound: on the two-vCPU
 # CI runner serial (1835 s) beat `-n 2` (1910 s), so the default is serial. A
@@ -1283,6 +1308,7 @@ test: uv makeutil $(SITE_TEST_PREREQUISITES) ## Run Python unit and role-contrac
 		--with pytest==9.0.2 --with pytest-xdist \
 		--with hypothesis --with syrupy --with pyyaml \
 		python -m pytest -v $(PYTEST_XDIST) scripts --doctest-modules
+	$(MAKE) rules-check
 
 test-podman: lint-uv ## Run Podman-backed Molecule scenarios via uv-managed Molecule
 	$(MAKE) molecule \

@@ -15,34 +15,29 @@ Run with::
 from __future__ import annotations
 
 import pytest
-from codegraph_liveness_support import FakeHost, engine_state, liveness_module
+from codegraph_liveness_support import (
+    CLI_ARGV,
+    WORKSPACE,
+    FakeHost,
+    engine_state,
+    liveness_module,
+)
+from codegraph_telemetry_support import RecordingSink, telemetry_module
 
 check = liveness_module("check")
 cli = liveness_module("cli")
 exchange = liveness_module("exchange")
 policy = liveness_module("policy")
 systemd = liveness_module("systemd")
+journal = telemetry_module("codegraph_telemetry", "journal")
 
 Kind = check.OutcomeKind
 Skip = check.SkipReason
 Problem = policy.HistoryProblem
 TIMEOUT = exchange.INITIALIZE_TIMEOUT
-WORKSPACE = "/opt/codegraph/liveness-probe"
 RESTARTED = check.Outcome(
     Kind.RESTARTED, failure=TIMEOUT, attempts=3, restarts_in_window=1
 )
-CLI_ARGV = [
-    "--unit=codegraph-engine.service",
-    "--socket=/run/codegraph/cg-engine.sock",
-    f"--workspace={WORKSPACE}",
-    "--timeout=60",
-    "--attempts=3",
-    "--retry-delay=30",
-    "--startup-grace=600",
-    "--max-restarts=3",
-    "--restart-window=3600",
-    "--state=/var/lib/codegraph-liveness/restarts.json",
-]
 
 
 @pytest.mark.parametrize(
@@ -175,7 +170,10 @@ def test_main_journals_the_outcome_and_returns_its_status(
 ) -> None:
     """One run writes exactly its outcome line and exits with its status."""
     host = FakeHost(states=[engine_state()], probes=[TIMEOUT])
-    monkeypatch.setattr(cli, "system_boundaries", lambda _options: host.boundaries())
+    monkeypatch.setattr(cli, "system_emitter", lambda: None)
+    monkeypatch.setattr(
+        cli, "system_boundaries", lambda _options, _emitter: host.boundaries()
+    )
 
     status = cli.main(CLI_ARGV)
 
@@ -184,6 +182,32 @@ def test_main_journals_the_outcome_and_returns_its_status(
         "outcome=restarted reason=initialize-timeout attempts=3 restarts_in_window=1\n"
     ), "main must journal exactly the run's outcome line"
     assert host.restarts == 1, "main must run the decision it journals"
+
+
+def test_main_emits_the_probe_record_beside_the_journal_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The structured record accompanies, and never replaces, the diagnostic."""
+    host = FakeHost(states=[engine_state()], probes=[TIMEOUT])
+    sink = RecordingSink()
+    monkeypatch.setattr(cli, "system_emitter", lambda: journal.Emitter(sink))
+    monkeypatch.setattr(
+        cli, "system_boundaries", lambda _options, _emitter: host.boundaries()
+    )
+
+    cli.main(CLI_ARGV)
+
+    assert capsys.readouterr().out.startswith("outcome=restarted "), (
+        "the operator's journal line is unchanged"
+    )
+    entries = sink.entries()
+    assert [entry["CODEGRAPH_EVENT"] for entry in entries] == ["engine_probe"], (
+        "one probe record is emitted per run"
+    )
+    assert entries[0]["CODEGRAPH_PROBE_FAILURE"] == "initialize_timeout", (
+        "the failure category is the fixed token, not the diagnostic text"
+    )
+    assert sink.is_closed, "the run releases its journal socket"
 
 
 def test_the_rendered_command_line_parses() -> None:

@@ -790,3 +790,34 @@ It is not needed to protect the container manager, because the engine runs
 under the dedicated `codegraph` UID from ADR 016, whose per-user instance quota
 is separate. The cap still bounds the engine's descriptors; it cannot bound
 inotify watches, and site issue 249 remains the watch decision.
+
+## Addendum: 2026-11-30 — Observe the engine's lifecycle
+
+[ADR 0027](adr-0027-codegraph-telemetry-path.md) selects the monitoring path
+that site issue 184 asked for and records the lifecycle metrics, label
+vocabularies and alerts for the resident engine. This addendum records how they
+bear on the decisions above; it changes none of them.
+
+Site issue 184 was written against the user unit `codegraph-daemon.service`.
+Under [ADR 016](adr-0016-codegraph-dedicated-user.md) that unit is retired and
+the signals describe `codegraph-engine.service`. The five signals site issue
+184 required map as follows:
+
+- State transitions: `codegraph_engine_state_transitions_total{transition}`.
+- Starts: `codegraph_engine_starts_total`.
+- Intentional restarts:
+  `codegraph_engine_restarts_total{reason="liveness_check"}` and
+  `reason="provisioning"`; automatic restarts under `Restart=always` are
+  `reason="automatic"`, and anything unattributed is `other`.
+- Runtime probe failures: `codegraph_engine_probe_failures_total{category}`,
+  from the liveness check's fixed failure vocabulary.
+- Restart reasons: the `reason` label above.
+
+The liveness check now emits one native journal record per run and announces
+the restart it is about to issue, beside its unchanged diagnostic line. Its
+decision, exit statuses and restart budget are unchanged, and a telemetry
+failure cannot alter them. The role announces the restart or start it makes in
+the same way.
+
+Alerts, their thresholds and the operator response are in the users' guide.
+They are not evaluated until a Prometheus exists.

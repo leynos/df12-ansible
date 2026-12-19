@@ -1,0 +1,58 @@
+---
+# Loopback-only node_exporter, installed from a pinned upstream release. See
+# docs/adrs/adr-0027-codegraph-telemetry-path.md for why this is a pinned
+# archive rather than the EPEL package and what reads the textfile directory.
+node_exporter_enabled: true
+
+# Pinned upstream release. Update the version and the checksums together from
+# the release's `sha256sums.txt`.
+node_exporter_version: "1.13.1"
+
+# Map Ansible's reported architecture onto the upstream asset suffix.
+# Unsupported architectures resolve to an empty string, which fails the
+# architecture assertion in tasks/main.yml with a clear message.
+node_exporter_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+node_exporter_arch: "{{ node_exporter_arch_map[ansible_architecture] | default('') }}"
+
+# SHA256 checksums for the official linux-<arch>.tar.gz release assets, keyed by
+# resolved architecture.
+node_exporter_checksums:
+  amd64: "sha256:5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+  arm64: "sha256:96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48"
+node_exporter_checksum: "{{ node_exporter_checksums[node_exporter_arch] | default('') }}"
+
+node_exporter_archive_name: >-
+  node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_arch }}
+node_exporter_download_url: >-
+  https://github.com/prometheus/node_exporter/releases/download/v{{ node_exporter_version }}/{{ node_exporter_archive_name }}.tar.gz
+
+# Bound the upstream download: a stalled connection is cut off by the request
+# timeout, and transient failures are retried before the deployment fails.
+node_exporter_download_timeout: 30
+node_exporter_download_retries: 3
+node_exporter_download_delay: 5
+
+# Versioned install directory, so a version bump changes the unit's ExecStart
+# and restarts the exporter, and an old release can be rolled back to.
+node_exporter_install_root: /opt/node_exporter
+
+# Dedicated, login-less account. It must not be `prometheus`: the future
+# Prometheus would share a TSDB account with an exporter it only scrapes.
+node_exporter_user: node_exporter
+node_exporter_group: node_exporter
+
+# The exporter is reachable from this host only. The address is fixed rather
+# than configurable; only the port may change, so a play variable cannot expose
+# the exporter beyond loopback.
+node_exporter_listen_port: 9100
+
+# Directory the textfile collector reads `*.prom` files from. Producers such as
+# the CodeGraph sampler write here as root; the exporter only reads.
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+node_exporter_service: node_exporter.service
+
+# Marker kept while a unit update is applied, so a run that fails between
+# writing the unit and restarting the exporter is finished by the next one.
+node_exporter_pending_marker: /run/node_exporter-update-pending

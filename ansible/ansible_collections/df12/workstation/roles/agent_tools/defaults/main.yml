@@ -222,6 +222,14 @@ agent_tools_codegraph_liveness_startup_grace_seconds: 600
 agent_tools_codegraph_liveness_max_restarts: 3
 agent_tools_codegraph_liveness_restart_window_seconds: 3600
 
+# CodeGraph telemetry sampler. A root timer reads systemd, the journal and
+# `/proc` and publishes Prometheus metrics into node_exporter's textfile
+# directory (ADR 0027). It only observes: it never restarts, stops or
+# reconfigures anything. The interval uses systemd's `s`, `min` or `h` suffix.
+# Setting `enabled` to false stops and disables the timer and keeps the state.
+agent_tools_codegraph_telemetry_enabled: true
+agent_tools_codegraph_telemetry_interval: 1min
+
 # Set the Lody daemon's persistent systemd task cap. This renders TasksMax= in
 # an Ansible-owned drop-in; an empty string leaves the limit unmanaged.
 agent_tools_lody_daemon_tasks_max: 16384

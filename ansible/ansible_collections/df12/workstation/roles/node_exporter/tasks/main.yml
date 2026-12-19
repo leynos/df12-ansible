@@ -1,0 +1,238 @@
+---
+# Install a loopback-only node_exporter with the textfile collector enabled.
+#
+# Nothing here opens a non-loopback listener, installs a secret, or changes a
+# firewall. The unit is hardened and bounded; see ADR 0027.
+
+- name: Assert node_exporter supports the host architecture
+  ansible.builtin.assert:
+    that:
+      - node_exporter_arch | length > 0
+      - node_exporter_checksum | length > 0
+      - (node_exporter_listen_port | string) is regex('[1-9][0-9]{0,4}', match_type='fullmatch')
+      - (node_exporter_listen_port | int) <= 65535
+    fail_msg: >-
+      node_exporter binary releases are not mapped for architecture
+      '{{ ansible_architecture }}', or the listen port
+      '{{ node_exporter_listen_port }}' is not a port number from 1 to 65535. Add the
+      architecture to node_exporter_arch_map and node_exporter_checksums in the
+      node_exporter role defaults.
+    success_msg: >-
+      node_exporter supports architecture '{{ ansible_architecture }}'.
+  when: node_exporter_enabled | bool
+
+- name: Create the node_exporter group
+  ansible.builtin.group:
+    name: "{{ node_exporter_group }}"
+    system: true
+    state: present
+  when: node_exporter_enabled | bool
+
+- name: Create the node_exporter user
+  # No login shell and no home: the account exists only to own the process.
+  ansible.builtin.user:
+    name: "{{ node_exporter_user }}"
+    group: "{{ node_exporter_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+  when: node_exporter_enabled | bool
+
+- name: Create the node_exporter install and textfile directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ node_exporter_install_root }}"
+    - "{{ node_exporter_install_root }}/{{ node_exporter_version }}"
+    - "{{ node_exporter_textfile_dir | dirname }}"
+    - "{{ node_exporter_textfile_dir }}"
+  register: node_exporter_directories
+  when: node_exporter_enabled | bool
+
+- name: Check whether the pinned node_exporter binary is present
+  ansible.builtin.stat:
+    path: "{{ node_exporter_install_root }}/{{ node_exporter_version }}/node_exporter"
+  register: node_exporter_binary
+  when: node_exporter_enabled | bool
+
+- name: Report the resolved node_exporter release source
+  ansible.builtin.debug:
+    msg:
+      - "version: {{ node_exporter_version }}"
+      - "architecture: {{ ansible_architecture }} -> {{ node_exporter_arch }}"
+      - "url: {{ node_exporter_download_url }}"
+      - "checksum: {{ node_exporter_checksum }}"
+    verbosity: 1
+  when: node_exporter_enabled | bool
+
+- name: Install the pinned node_exporter upstream release
+  # Check mode has not created the extraction directory or downloaded the archive.
+  when:
+    - node_exporter_enabled | bool
+    - not ansible_check_mode
+    - not node_exporter_binary.stat.exists
+  block:
+    - name: Download the pinned node_exporter release archive
+      ansible.builtin.get_url:
+        url: "{{ node_exporter_download_url }}"
+        dest: "/tmp/{{ node_exporter_archive_name }}.tar.gz"
+        mode: "0644"
+        checksum: "{{ node_exporter_checksum }}"
+        timeout: "{{ node_exporter_download_timeout }}"
+      register: node_exporter_download
+      until: node_exporter_download is succeeded
+      retries: "{{ node_exporter_download_retries }}"
+      delay: "{{ node_exporter_download_delay }}"
+
+    # Extraction depends explicitly on a successful download, and only the
+    # exporter binary is taken from the archive.
+    - name: Extract the node_exporter binary into the versioned install directory
+      ansible.builtin.unarchive:
+        src: "/tmp/{{ node_exporter_archive_name }}.tar.gz"
+        dest: "{{ node_exporter_install_root }}/{{ node_exporter_version }}"
+        remote_src: true
+        extra_opts:
+          - "--strip-components=1"
+          - "{{ node_exporter_archive_name }}/node_exporter"
+        owner: root
+        group: root
+        mode: "0755"
+      when: node_exporter_download is succeeded
+  rescue:
+    - name: Report node_exporter installation failure context
+      ansible.builtin.debug:
+        msg:
+          - "node_exporter {{ node_exporter_version }} install failed on {{ ansible_architecture }}"
+          - "url: {{ node_exporter_download_url }}"
+          - "checksum: {{ node_exporter_checksum }}"
+
+    - name: Fail with node_exporter installation diagnostics
+      ansible.builtin.fail:
+        msg: >-
+          node_exporter {{ node_exporter_version }} could not be installed from
+          {{ node_exporter_download_url }}; see the preceding diagnostics.
+
+- name: Install the node_exporter system unit
+  # Loopback only, one collector directory, no new privileges and a sandbox that
+  # still lets the default host collectors read /proc and /sys. Netlink stays
+  # allowed because the network collectors need it.
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ node_exporter_service }}"
+    content: |
+      # Managed by the node_exporter role. See
+      # docs/adrs/adr-0027-codegraph-telemetry-path.md.
+      [Unit]
+      Description=Prometheus node exporter (loopback only)
+      After=network.target
+
+      [Service]
+      Type=simple
+      User={{ node_exporter_user }}
+      Group={{ node_exporter_group }}
+      ExecStart={{ node_exporter_install_root }}/{{ node_exporter_version }}/node_exporter \
+        --web.listen-address=127.0.0.1:{{ node_exporter_listen_port }} \
+        --collector.textfile.directory={{ node_exporter_textfile_dir }}
+      Restart=on-failure
+      RestartSec=5
+      NoNewPrivileges=yes
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      ProtectControlGroups=yes
+      ProtectKernelModules=yes
+      ProtectKernelLogs=yes
+      RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+      RestrictNamespaces=yes
+      LockPersonality=yes
+      SystemCallArchitectures=native
+      MemoryMax=256M
+      TasksMax=128
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  register: node_exporter_unit_write
+  when:
+    - node_exporter_enabled | bool
+    - not (ansible_check_mode and node_exporter_directories.changed)
+
+- name: Mark the node_exporter update as pending
+  # The marker outlives a failed reload or restart, so the next run finishes
+  # the update even though the unit file no longer differs. It lives in /run,
+  # which a reboot clears exactly when the update would be applied anyway.
+  ansible.builtin.file:
+    path: "{{ node_exporter_pending_marker }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - node_exporter_enabled | bool
+    - not ansible_check_mode
+    - node_exporter_unit_write.changed | default(false)
+
+- name: Check for a pending node_exporter update
+  ansible.builtin.stat:
+    path: "{{ node_exporter_pending_marker }}"
+  register: node_exporter_pending_update
+  when: node_exporter_enabled | bool
+
+- name: Reload system units for node_exporter
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - node_exporter_enabled | bool
+    - not ansible_check_mode
+    - (node_exporter_unit_write.changed | default(false))
+      or (node_exporter_pending_update.stat.exists | default(false))
+
+- name: Enable and start node_exporter
+  # A changed unit (a new version, port or hardening), or an update an earlier
+  # run left pending, restarts the exporter so it takes effect; otherwise it
+  # only has to be running.
+  ansible.builtin.systemd:
+    name: "{{ node_exporter_service }}"
+    enabled: true
+    state: >-
+      {{ 'restarted'
+         if (node_exporter_unit_write.changed | default(false))
+            or (node_exporter_pending_update.stat.exists | default(false))
+         else 'started' }}
+  when:
+    - node_exporter_enabled | bool
+    - not ansible_check_mode
+
+- name: Clear the pending node_exporter update
+  ansible.builtin.file:
+    path: "{{ node_exporter_pending_marker }}"
+    state: absent
+  when:
+    - node_exporter_enabled | bool
+    - not ansible_check_mode
+
+- name: Check the node_exporter unit file
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ node_exporter_service }}"
+  register: node_exporter_unit_file
+  when: not (node_exporter_enabled | bool)
+
+- name: Stop and disable node_exporter
+  # Disabling keeps the binary, the unit and the textfile directory, so
+  # re-enabling resumes without a download.
+  ansible.builtin.systemd:
+    name: "{{ node_exporter_service }}"
+    enabled: false
+    state: stopped
+  when:
+    - not (node_exporter_enabled | bool)
+    - node_exporter_unit_file.stat.exists
+    - not ansible_check_mode

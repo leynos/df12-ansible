@@ -1,0 +1,43 @@
+#!/usr/bin/python3 -I
+"""Publish CodeGraph engine metrics for node_exporter's textfile collector.
+
+``codegraph-telemetry-sampler.timer`` runs this through
+``codegraph-telemetry-sampler.service``; the role renders every option. See
+:mod:`codegraph_sampler.cli` for its exit statuses. The service runs, on one
+line::
+
+    codegraph-telemetry-sampler --engine-unit codegraph-engine.service
+        --liveness-unit codegraph-engine-liveness.service
+        --state /var/lib/codegraph-telemetry/state.json
+        --textfile /var/lib/node_exporter/textfile_collector/codegraph.prom
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+_MODULE_PARENT = pathlib.Path(__file__).resolve().parent
+if not all(
+    (_MODULE_PARENT / package / "__init__.py").is_file()
+    for package in ("codegraph_sampler", "codegraph_telemetry")
+):
+    print(
+        "[codegraph-telemetry-unavailable] the sampler's modules are missing; "
+        "reapply the agent_tools role. Nothing was published.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+sys.path.insert(0, str(_MODULE_PARENT))
+
+# Isolated mode omits the script directory, so the package import follows the
+# explicit absolute path setup above.
+# pylint: disable=wrong-import-position
+from codegraph_sampler.cli import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    main,
+)
+
+# pylint: enable=wrong-import-position
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

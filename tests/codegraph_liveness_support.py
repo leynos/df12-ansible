@@ -34,6 +34,20 @@ ENGINE_PID = 4242
 # Engine uptime at the first reading, comfortably past any test's grace period.
 SETTLED_UPTIME = 3600.0
 
+WORKSPACE = "/opt/codegraph/liveness-probe"
+CLI_ARGV = [
+    "--unit=codegraph-engine.service",
+    "--socket=/run/codegraph/cg-engine.sock",
+    f"--workspace={WORKSPACE}",
+    "--timeout=60",
+    "--attempts=3",
+    "--retry-delay=30",
+    "--startup-grace=600",
+    "--max-restarts=3",
+    "--restart-window=3600",
+    "--state=/var/lib/codegraph-liveness/restarts.json",
+]
+
 
 def liveness_module(name: str) -> types.ModuleType:
     """Import one module of the installed ``codegraph_liveness`` package.

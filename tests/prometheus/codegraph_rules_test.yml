@@ -1,0 +1,195 @@
+# promtool unit tests for ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph.rules.yml.
+# Run with `make rules-check`.
+rule_files:
+  - ../../ansible/ansible_collections/df12/workstation/roles/agent_tools/files/codegraph.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: engine inactive for ten minutes pages
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_active
+        values: "1 1 0x14"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CodeGraphEngineDown
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: CodeGraphEngineDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The CodeGraph engine has not been active for 10 minutes.
+              description: >-
+                codegraph-engine.service reports ActiveState other than active.
+                Agents have no CodeGraph until it is running again.
+              runbook: docs/users-guide.md#codegraphenginedown
+
+  - name: a brief restart does not page
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_active
+        values: "1 0 0 1 1 1 1 1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CodeGraphEngineDown
+        exp_alerts: []
+
+  - name: a failed probe is reported with its category
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_probe_failures_total{category="initialize_timeout"}
+        values: "0 0 0 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CodeGraphEngineUnresponsive
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              category: initialize_timeout
+            exp_annotations:
+              summary: The CodeGraph engine stopped answering MCP clients.
+              description: >-
+                The liveness check recorded a failed probe
+                (initialize_timeout) and restarted, or tried to restart, the
+                engine within the last 30 minutes.
+              runbook: docs/users-guide.md#codegraphengineunresponsive
+
+  - name: an unrestarted unresponsive engine needs an operator
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_liveness_runs_total{outcome="restart_suppressed"}
+        values: "0 0 0 1 1 1"
+      - series: codegraph_engine_liveness_runs_total{outcome="healthy"}
+        values: "5 6 7 8 9 10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CodeGraphEngineRestartNeedsOperator
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              outcome: restart_suppressed
+            exp_annotations:
+              summary: The CodeGraph engine is unresponsive and was not restarted.
+              description: >-
+                The liveness check reported restart_suppressed. The engine is
+                probably still stuck.
+              runbook: docs/users-guide.md#codegraphenginerestartneedsoperator
+
+  - name: healthy liveness runs raise nothing
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_liveness_runs_total{outcome="healthy"}
+        values: "1 2 3 4 5 6 7 8 9 10"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: CodeGraphEngineRestartNeedsOperator
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: CodeGraphEngineUnresponsive
+        exp_alerts: []
+
+  - name: three automatic restarts in fifteen minutes is a loop, two are not
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_restarts_total{reason="automatic"}
+        values: "0 0 1 1 2 2 3 3 3"
+      - series: codegraph_engine_restarts_total{reason="liveness_check"}
+        values: "0 5 10 15 20 25 30 35 40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CodeGraphEngineRestartLoop
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: CodeGraphEngineRestartLoop
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: automatic
+            exp_annotations:
+              summary: The CodeGraph engine is restarting repeatedly.
+              description: >-
+                systemd restarted codegraph-engine.service automatically three
+                or more times in 15 minutes.
+              runbook: docs/users-guide.md#codegraphenginerestartloop
+
+  - name: an out-of-memory kill is a failure
+    interval: 1m
+    input_series:
+      - series: codegraph_engine_failures_total{result="oom_kill"}
+        values: "0 0 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CodeGraphEngineFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              result: oom_kill
+            exp_annotations:
+              summary: The CodeGraph engine unit failed.
+              description: >-
+                systemd recorded a failure result of oom_kill for
+                codegraph-engine.service within the last 15 minutes.
+              runbook: docs/users-guide.md#codegraphenginefailed
+
+  - name: a sampler that stops running goes stale
+    interval: 1m
+    input_series:
+      - series: codegraph_telemetry_last_run_timestamp_seconds
+        values: "0 60 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120 120"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CodeGraphTelemetryStale
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: CodeGraphTelemetryStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: CodeGraph telemetry has not been refreshed for 10 minutes.
+              description: >-
+                The CodeGraph sampler has not published a textfile recently, so
+                every CodeGraph alert is blind.
+              runbook: docs/users-guide.md#codegraphtelemetrystale
+
+  - name: a missing sampler series also counts as stale
+    interval: 1m
+    input_series:
+      - series: node_textfile_mtime_seconds{file="other.prom"}
+        values: "1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: CodeGraphTelemetryStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: CodeGraph telemetry has not been refreshed for 10 minutes.
+              description: >-
+                The CodeGraph sampler has not published a textfile recently, so
+                every CodeGraph alert is blind.
+              runbook: docs/users-guide.md#codegraphtelemetrystale
+
+  - name: incomplete telemetry is reported only when sustained
+    interval: 1m
+    input_series:
+      - series: codegraph_telemetry_complete
+        values: "1 0 0 1 0x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CodeGraphTelemetryIncomplete
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CodeGraphTelemetryIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: CodeGraph telemetry is incomplete.
+              description: >-
+                The sampler could not measure every section for 15 minutes. See
+                codegraph_telemetry_section_available for the missing one.
+              runbook: docs/users-guide.md#codegraphtelemetryincomplete

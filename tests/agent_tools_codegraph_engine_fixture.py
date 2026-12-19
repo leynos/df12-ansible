@@ -57,6 +57,9 @@ class CodegraphEngineFixture:
         Fixture-owned ``codegraph-engine.service`` unit file.
     liveness_timer : Path
         Fixture-owned ``codegraph-engine-liveness.timer`` unit file.
+    telemetry_timer : Path
+        Telemetry sampler timer path; the fixture never creates it, so the hand-off
+        only observes that it is absent.
     sudoers : Path
         Fixture-owned ``sysdoctor-codegraph`` sudoers policy file.
     meminfo : Path
@@ -71,6 +74,7 @@ class CodegraphEngineFixture:
     roles_path: Path
     engine_unit: Path
     liveness_timer: Path
+    telemetry_timer: Path
     sudoers: Path
     meminfo: Path
     cgroup_memory: Path
@@ -144,6 +148,7 @@ def build_engine_fixture(
         roles_path=root / "roles",
         engine_unit=root / f"etc/systemd/system/{ENGINE_UNIT_NAME}",
         liveness_timer=root / f"etc/systemd/system/{LIVENESS_TIMER_NAME}",
+        telemetry_timer=root / "etc/systemd/system/codegraph-telemetry-sampler.timer",
         sudoers=root / "etc/sudoers.d/sysdoctor-codegraph",
         meminfo=root / "proc/meminfo",
         cgroup_memory=root / "sys/fs/cgroup/memory.max",
@@ -157,6 +162,7 @@ def build_engine_fixture(
         redirects={
             "engine_unit": str(fixture.engine_unit),
             "liveness_timer": str(fixture.liveness_timer),
+            "telemetry_timer": str(fixture.telemetry_timer),
             "sudoers": str(fixture.sudoers),
             "meminfo": str(fixture.meminfo),
             "cgroup_memory": str(fixture.cgroup_memory),
@@ -280,6 +286,7 @@ def _assert_fixture_paths(fixture: CodegraphEngineFixture) -> None:
         fixture.role_directory,
         fixture.engine_unit,
         fixture.liveness_timer,
+        fixture.telemetry_timer,
         fixture.sudoers,
         fixture.meminfo,
         fixture.cgroup_memory,

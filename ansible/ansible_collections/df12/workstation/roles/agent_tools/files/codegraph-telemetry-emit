@@ -1,0 +1,35 @@
+#!/usr/bin/python3 -I
+"""Emit one CodeGraph telemetry record from a provisioning task.
+
+The role installs this beside its ``codegraph_telemetry`` package and runs it
+as root before it restarts the engine, so the sampler can attribute the start
+that follows. See :mod:`codegraph_telemetry.emit_cli`.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+_MODULE_PARENT = pathlib.Path(__file__).resolve().parent
+if not (_MODULE_PARENT / "codegraph_telemetry" / "__init__.py").is_file():
+    # Telemetry is best-effort: a missing package must not fail provisioning.
+    print(
+        "[codegraph-telemetry-unavailable] the emitter's modules are missing; "
+        "reapply the agent_tools role. No record was sent.",
+        file=sys.stderr,
+    )
+    raise SystemExit(0)
+sys.path.insert(0, str(_MODULE_PARENT))
+
+# Isolated mode omits the script directory, so the package import follows the
+# explicit absolute path setup above.
+# pylint: disable=wrong-import-position
+from codegraph_telemetry.emit_cli import (  # ruff: ignore[module-import-not-at-top-of-file] - needed after sys.path setup for isolated mode.
+    main,
+)
+
+# pylint: enable=wrong-import-position
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

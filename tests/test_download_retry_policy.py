@@ -79,6 +79,7 @@ INVENTORIED_ROLES = (
     "agent_tools",
     "bash_completion",
     "infra_tools",
+    "node_exporter",
     "node_packages",
     "packages",
     "rust_crates",
@@ -96,6 +97,7 @@ EXPECTED_DOWNLOADS = frozenset({
     ("bash_completion", "Download the pinned bash-completion RPM"),
     ("infra_tools", "Download and verify the pinned TFLint archive"),
     ("infra_tools", "Download and verify the pinned Conftest archive"),
+    ("node_exporter", "Download the pinned node_exporter release archive"),
     ("node_packages", "Download and verify the pinned bun archive"),
     ("packages", "Download the GitHub CLI signing key"),
     (

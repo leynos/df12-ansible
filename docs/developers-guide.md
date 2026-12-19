@@ -2877,6 +2877,97 @@ result before failing the module at the Ansible boundary. Re-raise all other
 exceptions so unexpected defects surface during testing instead of being
 converted into ordinary Ansible validation failures.
 
+#### CodeGraph telemetry
+
+[ADR 0027](adrs/adr-0027-codegraph-telemetry-path.md) records the path:
+components emit schema-checked native journal records, a root sampler turns
+them and systemd's own records into Prometheus textfile metrics, and a
+loopback-only `node_exporter` serves them. The users' guide documents the
+metric names, label values, alerts and operator response.
+
+Three source trees under
+`ansible/ansible_collections/df12/workstation/roles/agent_tools/files/`
+implement it, all standard-library only and run with `python3 -I`:
+
+- `codegraph_telemetry/` is the shared contract. `schema.py` holds the whole
+  catalogue: the sources allowed to emit each event, the fields each event may
+  carry, and every field's closed vocabulary or numeric range. `journal.py`
+  validates against it and sends one native datagram; `decode.py` re-validates
+  a journal entry on the read side. `emit_cli.py` is the provisioning command's
+  body. Emission is best-effort and never raises, so no caller's decision or
+  exit status depends on it.
+- `codegraph_sampler/` is the consumer. `journal_reader.py` runs one bounded
+  `journalctl` query after the persisted cursor; `lifecycle.py` applies each
+  entry to the persisted counters and decides restart attribution;
+  `lifecycle_metrics.py` and `report.py` build the metric families;
+  `exposition.py` renders and atomically publishes the text; `state.py` is the
+  persistent state; `run.py` orders a run and `cli.py` parses the options.
+- `codegraph_liveness/telemetry.py` maps each liveness `Outcome` onto schema
+  fields. The liveness package stays free of the sampler.
+
+**One source, several installed copies.** `codegraph_telemetry/` is copied from
+the one source tree into each consumer's own root-owned directory by
+`tasks/codegraph_telemetry_package.yml`: beside the sampler, and beside the
+liveness check. Each entry script already puts its own directory on `sys.path`
+for `python3 -I`, so no consumer needs a path of its own and a missing copy
+degrades emission to a no-op instead of failing the caller. The copy is
+mechanical, so the source and the install lists cannot drift: the role variables
+`agent_tools_codegraph_telemetry_package_files` and
+`agent_tools_codegraph_sampler_package_files` must match the directories, and
+`tests/test_agent_tools_codegraph_telemetry_role.py` checks that.
+
+**Adding a signal.** Change the schema first. Add the event or field to
+`schema.py` with its vocabulary, emit it through `Emitter.emit`, count it in
+`lifecycle.py` (or a new module beside it) and build its family in
+`lifecycle_metrics.py`. Then update ADR 0027, the users' guide tables, the
+snapshot in `tests/__snapshots__/test_codegraph_sampler_run.ambr` (run
+`pytest --snapshot-update` and review the diff) and the alert rules. Never
+widen a label's vocabulary with text taken from a path, error message or
+process: `exposition.Family.allowed` refuses any sample whose label value is
+outside its declared set, and the emitter and decoder refuse any field value
+outside the schema.
+
+**Trust.** `lifecycle.apply_entry` believes a record only on journald's own
+sender fields: `_UID` and `_SYSTEMD_UNIT` for telemetry records, `_PID` and
+`UNIT` for systemd's job records. A claimed `CODEGRAPH_SOURCE` is never enough.
+
+**Persistence order.** `run.run` saves the state before it publishes the
+textfile. A crash between the two republishes the totals, where the other order
+could publish totals whose journal entries the next run would count again.
+
+**The sampler's cost.** A run reads at most 2000 journal entries or 8 MiB
+within 20 seconds, spawns two short processes, and is limited by the unit to
+128 MiB, 32 tasks and a quarter of one CPU. It opens no inotify instance.
+
+Tests, all runnable without systemd and run by `make test`:
+
+- `tests/test_codegraph_telemetry_emitter.py` pins the schema, the emitter's
+  size cap and field dropping, the decoder's re-validation and the emit
+  command, with a Hypothesis property that no input yields an oversized or
+  off-schema record.
+- `tests/test_codegraph_sampler_*.py` cover exposition and atomic publication,
+  the bounded journal reader, the persisted state, restart attribution and the
+  trust boundary, `systemctl show` parsing, and whole runs against a scripted
+  host, including incomplete-data reporting. A Syrupy snapshot pins every
+  metric name, type and label set.
+- `tests/test_codegraph_engine_liveness_telemetry.py` pins the liveness
+  records, including that each restart is announced before `systemctl` runs.
+- `tests/test_agent_tools_codegraph_telemetry_role.py` and
+  `tests/test_node_exporter_role.py` pin the role wiring and the exporter's
+  loopback-only, pinned and hardened unit.
+- `tests/prometheus/codegraph_rules_test.yml` holds the `promtool` unit tests
+  for the alert rules. `make rules-check` installs the pinned `promtool` into
+  `.tools/promtool` through `scripts/ensure_promtool.py`, which verifies the
+  release archive's SHA-256 before extracting it, then runs
+  `promtool check rules` and `promtool test rules`. `make test` runs it last.
+  Update the version and digests in the script together.
+
+The `rocky10-codegraph-daemon` Molecule scenario installs the exporter and
+`telemetry.yml` proves the whole path on real systemd: the exporter listens
+only on `127.0.0.1:9100`, the sampler's textfile is served, the liveness
+restart and the role's own start are attributed to their fixed reasons, and
+every label value is a lower-case token.
+
 ## Codex Subagents
 
 `codex_cli_subagent` manages two coordinated Codex surfaces:

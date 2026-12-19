@@ -20,7 +20,16 @@ if typ.TYPE_CHECKING:
 ENGINE_TASK_FILE = "codegraph_engine.yml"
 JOURNAL_ACCESS_TASK_FILE = "codegraph_journal_access.yml"
 LIVENESS_TASK_FILE = "codegraph_liveness.yml"
-REVIEWED_INCLUDES = frozenset({JOURNAL_ACCESS_TASK_FILE, LIVENESS_TASK_FILE})
+# The telemetry sampler is observation only; it is reached after the
+# exclusion guard, so its install tasks cannot run before validation.
+TELEMETRY_TASK_FILE = "codegraph_telemetry.yml"
+TELEMETRY_PACKAGE_TASK_FILE = "codegraph_telemetry_package.yml"
+REVIEWED_INCLUDES = frozenset({
+    JOURNAL_ACCESS_TASK_FILE,
+    LIVENESS_TASK_FILE,
+    TELEMETRY_TASK_FILE,
+    TELEMETRY_PACKAGE_TASK_FILE,
+})
 # Deny by default: only these actions may reach Ansible. Everything else,
 # prefixed or bare, becomes a fail-closed guard. The includes are validated by
 # the reachable-target walk before this allowlist is consulted.
@@ -97,6 +106,7 @@ LIVENESS_TIMER_NAME = "codegraph-engine-liveness.timer"
 ENGINE_UNIT_PATH = "/etc/systemd/system/{{ agent_tools_codegraph_engine_unit }}"
 LIVENESS_TIMER_PATH = "/etc/systemd/system/{{ agent_tools_codegraph_liveness_timer }}"
 SUDOERS_PATH = "/etc/sudoers.d/sysdoctor-codegraph"
+TELEMETRY_TIMER_PATH = "/etc/systemd/system/{{ agent_tools_codegraph_telemetry_timer }}"
 MEMINFO_PATH = "/proc/meminfo"
 CGROUP_MEMORY_PATH = "/sys/fs/cgroup/memory.max"
 _HANDOFF_WHEN = [
@@ -109,6 +119,15 @@ _HANDOFF_WHEN = [
 _TIMER_CONDITION = (
     "not (agent_tools_manage_codegraph_daemon | bool\n"
     "     and agent_tools_codegraph_liveness_enabled | bool)"
+)
+# The telemetry sampler is observation only, so its hand-off just looks for the
+# timer unit; the fixture never installs one, which keeps the service manager
+# untouched in the released-engine runs.
+# The role's folded scalar keeps this line break: the continuation is more
+# indented than the first line, which YAML does not fold.
+_TELEMETRY_CONDITION = (
+    "not (agent_tools_manage_codegraph_daemon | bool\n"
+    "     and agent_tools_codegraph_telemetry_enabled | bool)"
 )
 _TIMER_WHEN = [
     _TIMER_CONDITION,
@@ -193,6 +212,15 @@ PINNED_TASKS = (
         when="not (agent_tools_manage_codegraph_daemon | bool)",
         register=None,
         redirect=("path", "sudoers"),
+    ),
+    PinnedTask(
+        task_file=TELEMETRY_TASK_FILE,
+        name="Check the CodeGraph telemetry sampler timer unit file",
+        action="ansible.builtin.stat",
+        arguments={"path": TELEMETRY_TIMER_PATH},
+        when=_TELEMETRY_CONDITION,
+        register="agent_tools_codegraph_telemetry_timer_file",
+        redirect=("path", "telemetry_timer"),
     ),
     PinnedTask(
         task_file=LIVENESS_TASK_FILE,
