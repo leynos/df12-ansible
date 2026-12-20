@@ -93,6 +93,25 @@ class _ProcessSubject:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class RunCounts:
+    """Optional bounded counts a scheduler run event reports.
+
+    Parameters
+    ----------
+    elapsed_ms:
+        Wall-clock duration in whole milliseconds.
+    queue_depth:
+        Targets not yet admitted.
+    active_high_water:
+        Most scenario processes active at once.
+    """
+
+    elapsed_ms: int | None = None
+    queue_depth: int | None = None
+    active_high_water: int | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _RunServices:
     """Bundle the run configuration with the injected adapters.
 
@@ -112,7 +131,7 @@ class _RunServices:
         event: Event,
         outcome: Outcome,
         *,
-        elapsed_ms: int | None = None,
+        counts: RunCounts | None = None,
     ) -> TelemetryEvent:
         """Build one bounded scheduler run event.
 
@@ -120,14 +139,18 @@ class _RunServices:
         -------
         TelemetryEvent
             Event carrying the run operation, the fixed outcome, the configured
-            worker limit, and an optional elapsed duration.
+            worker limit, and the optional elapsed duration, queue depth and
+            active-worker high-water mark carried by *counts*.
         """
+        counts = counts or RunCounts()
         return TelemetryEvent(
             event=event,
             operation=Operation.RUN,
             outcome=outcome,
-            elapsed_ms=elapsed_ms,
+            elapsed_ms=counts.elapsed_ms,
             worker_limit=self.config.jobs,
+            queue_depth=counts.queue_depth,
+            active_high_water=counts.active_high_water,
         )
 
     def process_subject(
