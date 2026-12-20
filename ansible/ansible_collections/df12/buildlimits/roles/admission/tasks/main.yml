@@ -167,3 +167,8 @@
 - name: Start and verify the supervisor
   ansible.builtin.include_tasks: activate.yml
   when: admission_activate | bool
+
+# The control plane is ranked below the compiles by drop-ins, not by the unit
+# files, so applying the ranking never queues the graceful supervisor restart.
+- name: Rank the control plane below the compiles for the OOM killer
+  ansible.builtin.include_tasks: oom_ranking.yml

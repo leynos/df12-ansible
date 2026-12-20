@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+# Ranks the control plane below the compiles it manages for the OOM killer, so
+# that memory pressure kills a compile first. The value is the user manager's
+# floor by default: an unprivileged owner cannot go lower.
+[Service]
+OOMScoreAdjust={{ admission_control_plane_oom_score_adjust | int }}

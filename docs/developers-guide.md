@@ -4563,6 +4563,32 @@ checks validate the repository change; only a post-provisioning host inspection
 establishes that a host has applied the new unit, and successful reruns of
 previously affected gates establish their own results.
 
+#### OOM ranking of the control plane
+
+`tasks/oom_ranking.yml` scores `buildlimits-supervisor.service` and
+`buildlimits-sccache.service` with `OOMScoreAdjust` from
+`admission_control_plane_oom_score_adjust` (default 100, the user manager's
+floor for an unprivileged owner). The score is set by the drop-in template
+`buildlimits-control-plane-oom.conf.j2`, never in the unit templates:
+`units.yml` dry-runs those, and any change to them records the restart marker
+and queues the graceful supervisor restart, which this setting must not cost.
+`tests/test_buildlimits_oom_ranking.py` pins that split.
+
+A drop-in applies to later starts after a `daemon-reload`. The task also writes
+the value into `/proc/<MainPID>/oom_score_adj` of each running service, so an
+existing process is re-scored without a restart. A value below the manager's
+floor is refused by the kernel and fails the task.
+
+`OOMScoreAdjust` cannot be set on a slice or a transient scope (verified on a
+user manager: the slice key is "unknown" and
+`systemd-run --scope -p OOMScoreAdjust=` is "Unknown assignment"), and
+`start_scope_argv` in the package sends only `PIDs`, `Slice` and `CollectMode`.
+Ranking compile groups is therefore a package change: write `oom_score_adj` for
+the group process before `StartTransientUnit`. The Molecule scenario's
+`tasks/oom_ranking.yml` stands in for that by raising the hog's own score, and
+checks that the hog, capped by `MemoryMax=64M`, dies while both services keep
+their PIDs.
+
 #### Bumping the buildlimits pin
 
 `admission_package_rev` in
