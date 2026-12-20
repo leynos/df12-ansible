@@ -43,9 +43,9 @@
           - shellcheck_binary.stat.exists
           - >-
             shellcheck_path_link.changed
-            == (not (shellcheck_check_before.results
-            | selectattr('item', 'equalto', shellcheck_bin_dir ~ '/shellcheck')
-            | first).stat.exists)
+            == (not (shellcheck_check_before.observations
+            | selectattr('path', 'equalto', (shellcheck_bin_dir | regex_replace('/+$', '')) ~ '/shellcheck')
+            | first).exists)
         fail_msg: >-
           ShellCheck must report the missing PATH link without changing it
       when: ansible_check_mode
