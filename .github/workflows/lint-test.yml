@@ -94,7 +94,7 @@ jobs:
       # makeutil cache and builds nothing from source.
       - name: Install makeutil
         id: makeutil
-        uses: leynos/shared-actions/.github/actions/install-makeutil@ebe2f3105334283441f4c915eb979a0f4b9f2c04
+        uses: leynos/shared-actions/.github/actions/install-makeutil@41696007cd0b232cae8f0b44abb0a93f2a0b8bcf
 
       - name: Verify makeutil
         # Prove the installed binary runs, matches the release the action
@@ -138,7 +138,7 @@ jobs:
             gate-uv-lint-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-py${{ env.PYTHON_VERSION }}-
 
       - name: Install mdtablefix
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@0606ca899ce2995a0c4bc78e660e80832e6e8855
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@41696007cd0b232cae8f0b44abb0a93f2a0b8bcf
         with:
           version: ${{ env.MDTABLEFIX_VERSION }}
 
@@ -198,10 +198,10 @@ jobs:
         run: make lint
 
       - name: Dead-code gate
-        uses: leynos/shared-actions/.github/actions/df12-skylos@88ac795de687eda016db24983f87a25d6db49fdb
+        uses: leynos/shared-actions/.github/actions/df12-skylos@41696007cd0b232cae8f0b44abb0a93f2a0b8bcf
 
       - name: Duplication gate
-        uses: leynos/shared-actions/.github/actions/df12-duplication@88ac795de687eda016db24983f87a25d6db49fdb
+        uses: leynos/shared-actions/.github/actions/df12-duplication@41696007cd0b232cae8f0b44abb0a93f2a0b8bcf
 
       - name: Typecheck Python
         run: make typecheck
