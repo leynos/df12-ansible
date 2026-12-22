@@ -65,9 +65,22 @@ host and changes nothing.
 ### Verify
 
 In a new Claude Code session in a Rust project, confirm that the `LSP` tool
-answers a go-to-definition request, and that
-`python3 -I rust_lsp_plugins.py --config-dir ~/.claude` lists no plugin other
-than `rust-glancer-lsp@df12-local-lsp` under `serving_rust`.
+answers a go-to-definition request. Then run the role's helper over the user,
+project and local settings, lowest precedence first. Run this from the root of
+this repository, with `path/to/repo` standing for the Rust project. In an
+installed collection, the script has the same path from `ansible_collections/`
+onwards:
+
+```sh
+python3 -I ansible/ansible_collections/df12/workstation/roles/rust_glancer/files/rust_lsp_plugins.py \
+  --config-dir ~/.claude \
+  --settings ~/.claude/settings.json \
+  --settings path/to/repo/.claude/settings.json \
+  --settings path/to/repo/.claude/settings.local.json
+```
+
+The `serving_rust` list in its report should hold no plugin other than
+`rust-glancer-lsp@df12-local-lsp`.
 
 ## Further reading
 
