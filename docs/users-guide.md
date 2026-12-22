@@ -286,8 +286,15 @@ build is not journalled, because nothing ran. The cases are:
 - the launcher has run out of file descriptors or lock records, meets an I/O
   error, or meets another error it cannot explain while finding or locking the
   trees;
+- `flock` fails for any reason but another holder, including `ENOSYS` and
+  `EOPNOTSUPP`, which a seccomp filter can report while a cleaner outside it
+  holds the lock;
 - it holds locks that it cannot pass on to Cargo;
 - the output settings keep changing while it locks the trees.
+
+The lease registry is under `$XDG_STATE_HOME/rust-cleanup` and must be on a
+filesystem that supports `flock`. Where it does not, every command that takes
+the lease is refused, on every run, until the registry is moved.
 
 Read the line and fix the cause it names: close processes or raise the
 descriptor limit (`ulimit -n`), check the disk and the

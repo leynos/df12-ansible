@@ -3,7 +3,7 @@
 ## What changed
 
 The `rust_cleanup` role's pinned `rust-cleanup` package moves from commit
-`7879c7d` to commit `ffffffffffffffffffffffffffffffffffffffff`. The role's
+`7879c7d` to commit `7f6a52076ac5e9f31eeca40f63b44789e7afa0f6`. The role's
 variables, timer and config file are unchanged. Two things differ for an
 operator:
 
@@ -84,7 +84,10 @@ now replaces itself with Cargo, so signals and the exit status are Cargo's own.
 The shim relies on its new `--unleased-on-refusal` option to run a build that
 the launcher refuses. A build can still stop with status 2 in the cases under
 [When a build exits 2 under the lease](users-guide.md#when-a-build-exits-2-under-the-lease),
-which also says what to do. Provisioning rewrites the shim, and the cleaner
+which also says what to do. Check before enabling leasing that the state
+directory (`$XDG_STATE_HOME`, by default `~/.local/state`) is on a filesystem
+that supports `flock`: without it, every command that takes the lease is
+refused. Provisioning rewrites the shim, and the cleaner
 service starts to warn when the shim has been replaced. The users' guide section
 [Run Cargo under the build-tree lease](users-guide.md#run-cargo-under-the-build-tree-lease)
 describes the behaviour, the warning and the journal.

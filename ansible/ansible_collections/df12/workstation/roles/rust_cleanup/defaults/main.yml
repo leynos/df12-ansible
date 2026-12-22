@@ -9,11 +9,7 @@ rust_cleanup_timer_interval: 5min
 # adopt a newer release, change both (see the developers' guide) and run the
 # role; the install replaces the tool and the next sweep runs the new code.
 rust_cleanup_package_repository: https://github.com/leynos/rust-cleanup
-# PLACEHOLDER, not a commit: the Cargo shim needs a launcher with
-# --unleased-on-refusal. Set the released commit here, in the argument spec and
-# in tests/test_rust_cleanup_role_install.py before merging. The install fails
-# on this value, so it cannot reach a host unnoticed.
-rust_cleanup_package_rev: ffffffffffffffffffffffffffffffffffffffff
+rust_cleanup_package_rev: 7f6a52076ac5e9f31eeca40f63b44789e7afa0f6
 
 # The role must render without gathered facts, so ``ansible_env`` may be
 # undefined here. Looking the variable up as a mapping miss keeps that case an

@@ -134,8 +134,10 @@ is left as accepted.
 
 The launcher never runs Cargo while a cleaner holds a tree it can name. Where
 it cannot tell whether one does, it exits 2 without starting Cargo, and the
-shim passes that status on. The users' guide sets out those cases and what to
-do:
+shim passes that status on. A failed `flock` that is not contention is one such
+case, `ENOSYS` and `EOPNOTSUPP` included, so the lease registry must be on a
+filesystem that supports `flock`; where it does not, every leased command is
+refused. The users' guide sets out those cases and what to do:
 [When a build exits 2 under the lease](../users-guide.md#when-a-build-exits-2-under-the-lease).
 
 The scheduled sweep also checks the shim's marker line and warns in the user
