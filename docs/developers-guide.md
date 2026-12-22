@@ -6880,10 +6880,11 @@ minutes than the serial standard-2 run, so the move was reverted.
 it, for example `PYTEST_XDIST="-n auto"`, and the `lint-test` workflow does
 that for its `make test` step, after logging the runner's processor count. On a
 runner with only two cores `-n auto` is `-n 2`, which the figures above show is
-no faster than serial, so the 60-minute ceiling is sized for that case too.
-`AGENTS.md` authorizes this for the job's dedicated runner only: on a shared
-developer host, leave `PYTEST_XDIST` unset so that `make test` runs serially.
-The paragraph below is the rule for runner sizing.
+no faster than serial, so the 60-minute ceiling is sized for that case too. The
+sequential-gate rule in `AGENTS.md` concerns concurrent local runs, not the
+workers inside one run: locally, pass an explicit count that the machine's
+cores and memory can carry, such as `PYTEST_XDIST="-n 4"`, and keep `-n auto`
+for a dedicated runner. The paragraph below is the rule for runner sizing.
 
 Two further settings keep that step fast and observable. `pytest.ini` sets
 `--durations=30`, so every CI log carries the slowest-test profile; the recipe

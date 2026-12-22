@@ -349,21 +349,23 @@
   must include `MOLECULE_INSTANCE_SUFFIX`. Let the Makefile generate its
   bounded user/branch/process suffix locally, and set a unique explicit suffix
   in CI or unusual manual runs.
-- Run repository gates sequentially. Do not parallelize formatting, lint,
-  typechecking, pytest, or Ansible-lint. The exceptions are bounded and owned
-  by the repository:
-  - `make test-podman` runs Molecule scenarios through its own scheduler with
-    the bounded `MOLECULE_JOBS` setting.
-  - `make test-admission-transitions` runs its pytest session under xdist with
-    the worker option in `PYTEST_ADMISSION_XDIST` (`-n 2` by default).
-  - The `lint-test` job in CI sets `PYTEST_XDIST="-n auto"` for its `make test`
-    step, because the serial step no longer fitted within the job's 60-minute
-    ceiling. The runner is dedicated to the job, and `-n auto` is bounded by
-    that runner's cores. This authorization does not extend to shared developer
-    hosts, where `PYTEST_XDIST` stays unset and `make test` runs serially.
-
-  Do not add external `make -j` parallelism, run private scenario targets
-  concurrently, or overlap `make test-podman` with another gate.
+- Run repository gates sequentially: do not start several local gate or test
+  runs at the same time on one machine. Development machines have limited
+  resources and may host many agents at once, and nothing bounds the total load
+  if each of them launches concurrent runs, so each agent runs one gate at a
+  time.
+  - The rule does not forbid parallelism inside a single run, which that run's
+    own configuration bounds: `PYTEST_XDIST` for `make test`,
+    `PYTEST_ADMISSION_XDIST` (`-n 2` by default) for
+    `make test-admission-transitions`, and `MOLECULE_JOBS` for
+    `make test-podman`. Nor does it restrict parallelism in CI, including
+    several runners where warranted.
+  - Locally, give an explicit worker count that the machine's cores and memory
+    can carry, for example `PYTEST_XDIST="-n 4"`. Do not use `-n auto`, which
+    takes every core of a shared machine. It suits the CI `lint-test` job,
+    whose runner is dedicated to the job.
+  - Do not add external `make -j` parallelism, run private scenario targets
+    concurrently, or overlap a gate with another gate.
 - Keep the supported driver wiring intact: `MOLECULE_DRIVER` selects the
   installed OCI runtime, `CONTAINER_DRIVER` carries it into scenario
   configuration, and CI pins Podman explicitly.
