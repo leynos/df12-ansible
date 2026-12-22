@@ -4199,6 +4199,8 @@ renames a temporary file into place, so a running server keeps its old file.
     `ModelStub` takes the steps and an optional `after_result` callback, which
     runs under its lock as each result arrives with the step and its text, and
     exposes `url` (the value for `ANTHROPIC_BASE_URL`), `results` and `respond`.
+    `result_text` renders one `tool_result` block as text, with any non-text
+    part as JSON.
     It answers a main-turn request (one with at least four tools) with the next
     scripted call, and once the script is done with a text reply,
     `SCRIPT-COMPLETE`. Any other request gets a plain `ok`.

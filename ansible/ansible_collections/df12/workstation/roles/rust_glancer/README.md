@@ -18,12 +18,12 @@ With `rust_glancer_provider: rust_glancer` the role:
 
 1. resolves the upstream release for the host's operating system and
    architecture, and its audited SHA-256;
-2. adds the `rust-src` component to each toolchain in
-   `rust_glancer_rust_toolchains` that lacks it, and to no other;
-3. downloads the release tarball, verifies its SHA-256, extracts only the
+2. downloads the release tarball, verifies its SHA-256, extracts only the
    `rust-glancer` executable, checks that it reports the pinned version and
    installs it at `~/.local/bin/rust-glancer` (mode `0755`) by renaming a copy
    into place;
+3. adds the `rust-src` component to each toolchain in
+   `rust_glancer_rust_toolchains` that lacks it, and to no other;
 4. writes a local Claude Code marketplace holding one plugin: a
    `marketplace.json`, a `plugin.json` and a `.lsp.json` that starts
    `rust-glancer lsp` for `.rs` files;
