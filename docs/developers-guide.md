@@ -8328,6 +8328,10 @@ boolean `on` key, a missing file, and invalid YAML.
   readings either side of the scenarios, the full set of cache owners and the
   paths each claims, the components and hashed files in every key, and the
   explicit Python and Node setup with their versions resolved.
+- `tests/test_xdist_ci_contract.py` pins the parallel `make test` step: its
+  `PYTEST_XDIST="-n auto"` setting, the forwarding of `PYTEST_XDIST` to every
+  pytest session in the `test` recipe, and the processor count logged before
+  the step runs.
 
 Two readings appear throughout and are not interchangeable. A requirement that
 a command runs judges the whole invocation, because a contract that merely
