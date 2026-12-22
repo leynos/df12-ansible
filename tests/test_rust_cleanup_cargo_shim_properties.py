@@ -16,13 +16,14 @@ import tempfile
 import typing as typ
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from rust_cleanup_cargo_shim_support import (
     ShimHost,
     build_host,
     format_call,
     journal_kinds,
+    log_lines,
 )
 
 if typ.TYPE_CHECKING:
@@ -280,6 +281,7 @@ def test_cargos_exit_status_is_the_shims_exit_status(
     reasons=st.lists(_REASON, min_size=1, max_size=4),
     subcommand=st.sampled_from(_BUILDING),
 )
+@example(reasons=["kind=bypass", "a\u2028b\u2029c"], subcommand="build")
 @_PROPERTY_SETTINGS
 def test_each_unleased_run_leaves_exactly_one_journal_line(
     reasons: list[str], subcommand: str
@@ -299,7 +301,7 @@ def test_each_unleased_run_leaves_exactly_one_journal_line(
         for reason in reasons:
             result = host.run(subcommand, environment={"FAKE_REFUSAL": reason})
             assert result.returncode == 0, result.stderr
-        lines = host.journal.read_text(encoding="utf-8").splitlines()
+        lines = log_lines(host.journal)
         assert len(lines) == len(reasons), (reasons, lines)
         assert journal_kinds(host) == ["refused"] * len(reasons), lines
         assert all(len(line) < 400 for line in lines), "a detail is bounded"

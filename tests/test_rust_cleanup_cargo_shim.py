@@ -199,3 +199,36 @@ def test_status_two_after_launch_is_not_treated_as_a_refusal(
     assert len([line for line in host.calls() if line.startswith("proxy")]) == 0, (
         "the contract does not hold: len([line for line in host.calls() if line.startswith('proxy')]) == 0"
     )
+
+
+def test_a_unicode_line_separator_in_an_argument_is_not_a_log_line_break(
+    host: ShimHost,
+) -> None:
+    """Only a newline ends a stand-in's log line, so such words stay whole.
+
+    Parameters
+    ----------
+    host : ShimHost
+        Fixture: the rendered shim with a stand-in launcher and proxy.
+    """
+    arguments = ("test", "a\u2028b\u2029c")
+
+    host.run(*arguments)
+
+    assert host.calls()[-1] == _proxy_line(*arguments), (
+        "a line separator inside a word must not split the log line"
+    )
+
+
+def test_a_reason_cannot_override_the_recorded_kind(host: ShimHost) -> None:
+    """The journal's own ``kind`` field wins over one spelt in the reason.
+
+    Parameters
+    ----------
+    host : ShimHost
+        Fixture: the rendered shim with a stand-in launcher and proxy.
+    """
+    result = host.run("build", environment={"FAKE_REFUSAL": "kind=bypass"})
+
+    assert result.returncode == 0, result.stderr
+    assert journal_kinds(host) == ["refused"], "the reason overrode the kind"

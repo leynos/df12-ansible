@@ -196,7 +196,7 @@ the cleaner's receipts when rehearsing:
 
 ```bash
 cd "${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup"
-cat unleased-cargo.log* | grep -c ' kind=refused '
+cat unleased-cargo.log* | grep -c '^[^ ]* kind=refused '
 cat unleased-cargo.log* | wc -l
 ```
 

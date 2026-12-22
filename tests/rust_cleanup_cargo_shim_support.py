@@ -82,6 +82,35 @@ _TOOLCHAIN_CARGO_SCRIPT = (
 )
 
 
+def log_lines(path: Path) -> list[str]:
+    """Return the lines of a stand-in log or journal, split on newline only.
+
+    ``str.splitlines`` would also split on U+2028, U+2029 and other separators
+    that can sit inside a word, and universal-newline reading would turn a
+    carriage return into a line break, so neither is used.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        The log to read.
+
+    Returns
+    -------
+    list[str]
+        One entry per newline-terminated line; empty when the file is missing.
+
+    Examples
+    --------
+    >>> import pathlib
+    >>> log_lines(pathlib.Path("no-such-log"))
+    []
+    """
+    if not path.exists():
+        return []
+    text = path.read_bytes().decode("utf-8")
+    return text.removesuffix("\n").split("\n") if text else []
+
+
 def format_call(name: str, *arguments: str, suffix: str = "") -> str:
     """Return the log line a stand-in writes for one call.
 
@@ -150,9 +179,7 @@ class ShimHost:
         list[str]
             One entry per stand-in call, oldest first.
         """
-        if not self.log.exists():
-            return []
-        return self.log.read_text(encoding="utf-8").splitlines()
+        return log_lines(self.log)
 
     def run(
         self, *arguments: str, environment: dict[str, str] | None = None
@@ -262,10 +289,13 @@ def journal_kinds(host: ShimHost) -> list[str]:
     list[str]
         The kinds, one per journalled unleased run.
     """
-    if not host.journal.exists():
-        return []
-    kinds: list[str] = []
-    for line in host.journal.read_text(encoding="utf-8").splitlines():
-        fields = dict(item.split("=", 1) for item in line.split(" ") if "=" in item)
-        kinds.append(fields["kind"])
-    return kinds
+    # The shim writes ``kind`` before the free-text detail, so the first
+    # ``kind=`` field is the shim's own, whatever the reason spells.
+    return [
+        next(
+            field.removeprefix("kind=")
+            for field in line.split(" ")
+            if field.startswith("kind=")
+        )
+        for line in log_lines(host.journal)
+    ]
