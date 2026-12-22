@@ -1920,16 +1920,17 @@ persistent entries although the disk has room. The timer avoids this: the first
 check that finds enough room records the time and logs a `waiting 31 seconds`
 line without flushing, and a later check flushes only if the room has been
 there for at least 31 seconds. A flush therefore follows the freeing of space
-within two timer intervals and two minutes: about twelve minutes at the default
-of five. A check may run just before the space is freed, so only the next one
-records the time and the one after it flushes, and systemd may start each check
-up to a minute late (the timer keeps the default `AccuracySec`). An interval
-shorter than 31 seconds can add up to 31 seconds to that bound, and a back-off
-after a failed attempt delays the flush further. The wait starts again whenever
-a check finds the room gone. One case is not covered: space that is lost and
-freed again between two checks, less than 31 seconds before the later one,
-looks like old room. A manual `journalctl --flush` has no such wait, so after
-freeing space, leave the flush to the timer.
+within two timer intervals and two minutes, plus the time the checks themselves
+take: about twelve minutes at the default of five. A check may run just before
+the space is freed, so only the next one records the time and the one after it
+flushes, and systemd may start each check up to a minute late (the timer keeps
+the default `AccuracySec`). An interval shorter than 31 seconds can add up to
+31 seconds to that bound, and a back-off after a failed attempt delays the
+flush further. The wait starts again whenever a check finds the room gone. One
+case is not covered: space that is lost and freed again between two checks,
+less than 31 seconds before the later one, looks like old room. A manual
+`journalctl --flush` has no such wait, so after freeing space, leave the flush
+to the timer.
 
 To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
 the role stops the timer and removes the units and script. To flush by hand, run
