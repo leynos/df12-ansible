@@ -109,3 +109,23 @@ Enabled user units return with the new manager; transient and manually started
 units outside the configured drain list are terminated with it. Interactive SSH
 sessions are separate scopes and are not ended. The role never changes linger
 state, which remains the `user_linger` role's responsibility.
+
+## Addendum: opt-in priority admission (2026-12-17)
+
+Admission stays first-in, first-out by default. The `admission` role now lets a
+host opt in to a second policy, `gating`, through `admission_priority`. Under
+it, procedural-macro and build-script compiles may overtake queued work,
+because other crates must wait for their output and holding them back leaves
+compile slots idle later in the same build.
+
+Overtaking is bounded for each request. A request that has been overtaken
+`admission_priority_max_bypass` times is protected from any further overtaking,
+so ordinary work cannot starve. The bound is a whole number from 1 to 1000 and
+defaults to `4`, as the package's own does.
+
+The role renders the two keys only while the policy is `gating`, because a
+supervisor that predates them refuses to start on an unknown key. A host must
+therefore run a package pin that includes leynos/buildlimits#121 before it
+turns the policy on. The collection boundary is unchanged: the package owns the
+queue and the classification of compiles, and the role only carries the host's
+choice.

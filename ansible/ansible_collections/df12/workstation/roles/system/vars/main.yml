@@ -16,3 +16,22 @@ system_journald_retry_marker: >-
 # interrupted after the write is retried even when the content now matches.
 system_journald_restart_stamp: >-
   {{ system_journald_dropin_directory }}/.60-dev-env-retention.last-restart
+
+# Pressure Stall Information handling. The paths and the grubby executable are
+# internal so that tests can aim the tasks at a temporary tree and a fake
+# grubby; operators switch the feature with `system_psi_enabled` instead.
+system_psi_wanted: "{{ system_psi_enabled | bool }}"
+system_psi_grubby: grubby
+system_psi_running_cmdline_file: /proc/cmdline
+# kernel-install reads this file for kernels installed later, and the grub
+# defaults feed grub2-mkconfig. Neither is created when absent.
+system_psi_kernel_cmdline_file: /etc/kernel/cmdline
+system_psi_grub_defaults_file: /etc/default/grub
+# /run is a tmpfs, so a reboot clears the marker without any help.
+system_psi_reboot_marker: /run/psi-reboot-required
+# Matches `psi=1` as a whole word inside a plain command line or a grubby
+# `args="..."` line.
+system_psi_token_pattern: '(?:^|[\s"])psi=1(?:[\s"]|$)'
+# Arguments to strip before the token is added back: enabling also replaces a
+# contradicting `psi=0`, disabling removes only the token this role adds.
+system_psi_drop_pattern: "{{ '^psi=(?!1$)' if system_psi_wanted | bool else '^psi=1$' }}"

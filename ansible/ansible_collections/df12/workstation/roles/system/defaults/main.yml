@@ -62,3 +62,10 @@ system_journald_max_files: 100
 # success; the next run retries when the marker is activating, records changed,
 # or records a different checksum. The stamp is not a retry input.
 system_journald_apply: true
+
+# Pressure Stall Information is compiled into the EL10 kernel but switched off
+# by default, so `/proc/pressure` and every cgroup `*.pressure` file are
+# missing. The role adds `psi=1` to the kernel arguments of every boot entry;
+# it never reboots, so the host picks the argument up at its next boot. False
+# removes `psi=1` the same way.
+system_psi_enabled: true

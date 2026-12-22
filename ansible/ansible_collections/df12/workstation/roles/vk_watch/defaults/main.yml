@@ -1,0 +1,10 @@
+---
+# The GitHub App that `vk watch` authenticates as. Zero leaves the host alone.
+vk_watch_app_id: 0
+
+# The App's private key in PEM form. Keep it in your own secrets store;
+# an empty value leaves the host alone, so a run without it changes nothing.
+vk_watch_private_key: ""
+
+# Where `vk` looks for `watch-host.toml` and, beside it, `github-app.pem`.
+vk_watch_config_dir: "{{ ansible_env.HOME }}/.config/vk"

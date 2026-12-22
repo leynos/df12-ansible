@@ -118,3 +118,8 @@
     setype: _default
     selevel: _default
   when: "'sssd-common' in ansible_facts.packages"
+
+# Kept last: it needs grubby and never reboots, so a host without boot entries
+# cannot stop the repairs above.
+- name: Manage the PSI kernel argument
+  ansible.builtin.include_tasks: psi.yml

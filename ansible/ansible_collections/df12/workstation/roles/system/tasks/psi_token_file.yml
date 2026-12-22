@@ -1,0 +1,62 @@
+---
+# Applies the PSI decision to one source of kernel arguments for future
+# installs. `system_psi_source` has `path` and `kind` (`cmdline` for a bare
+# argument list, `grub` for a GRUB_CMDLINE_LINUX assignment). An absent file is
+# left absent: creating it would freeze an argument list that kernel-install
+# otherwise derives per install.
+- name: Inspect the kernel argument source
+  ansible.builtin.stat:
+    path: "{{ system_psi_source.path }}"
+  register: system_psi_source_stat
+
+- name: Read the kernel argument source
+  ansible.builtin.slurp:
+    src: "{{ system_psi_source.path }}"
+  register: system_psi_source_content
+  when: system_psi_source_stat.stat.exists
+
+- name: Work out the source's argument list
+  vars:
+    system_psi_source_text: "{{ system_psi_source_content.content | b64decode }}"
+    # GRUB sources the file as shell, so the last assignment wins.
+    system_psi_grub_lines: >-
+      {{ system_psi_source_text.splitlines() | select('match', '^GRUB_CMDLINE_LINUX=') | list }}
+    system_psi_grub_line: "{{ system_psi_grub_lines | last | default('') }}"
+    system_psi_grub_parsable: >-
+      {{ system_psi_grub_line is match('^GRUB_CMDLINE_LINUX="[^"]*"\s*$') }}
+    system_psi_current_arguments: >-
+      {{ (system_psi_source_text
+      if system_psi_source.kind == 'cmdline'
+      else system_psi_grub_line | regex_replace('^GRUB_CMDLINE_LINUX="(.*)"\s*$', '\1')).split() }}
+  ansible.builtin.set_fact:
+    system_psi_source_applicable: >-
+      {{ system_psi_source_stat.stat.exists
+      and (system_psi_source.kind == 'cmdline' or system_psi_grub_parsable | bool) }}
+    system_psi_source_arguments: >-
+      {{ (system_psi_current_arguments | reject('match', system_psi_drop_pattern) | list)
+      + ([] if (not system_psi_wanted | bool) or 'psi=1' in system_psi_current_arguments else ['psi=1']) }}
+    system_psi_source_current: "{{ system_psi_current_arguments }}"
+  when: system_psi_source_stat.stat.exists
+
+- name: Update the bare kernel command line
+  ansible.builtin.copy:
+    dest: "{{ system_psi_source.path }}"
+    content: "{{ system_psi_source_arguments | join(' ') }}\n"
+    mode: "0644"
+  when:
+    - system_psi_source_stat.stat.exists
+    - system_psi_source.kind == 'cmdline'
+    - system_psi_source_arguments != system_psi_source_current
+
+# `backrefs` makes lineinfile edit an existing assignment and never append one.
+- name: Update the GRUB_CMDLINE_LINUX assignment
+  ansible.builtin.lineinfile:
+    path: "{{ system_psi_source.path }}"
+    regexp: '^GRUB_CMDLINE_LINUX='
+    line: GRUB_CMDLINE_LINUX="{{ system_psi_source_arguments | join(' ') }}"
+    backrefs: true
+  when:
+    - system_psi_source_stat.stat.exists
+    - system_psi_source.kind == 'grub'
+    - system_psi_source_applicable | bool
+    - system_psi_source_arguments != system_psi_source_current

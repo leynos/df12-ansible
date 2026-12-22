@@ -18,14 +18,25 @@
     mode: '0755'
     remote_src: true
 
+# Codex reads its tool shells' variables from this table. It refuses to start
+# when one is a number, and `| string` keeps native Jinja types from turning
+# "45" into 45.
 - name: Configure sccache environment in Codex config
   df12.agent_configs.toml_file:
     path: "{{ ansible_env.HOME }}/.codex/config.toml"
-    key: "env.{{ item.key }}"
-    value: "{{ item.value }}"
+    key: "shell_environment_policy.set.{{ item.key }}"
+    value: "{{ item.value | string }}"
     mode: '0644'
   loop: "{{ sccache_user_env_vars }}"
   when: item.key != 'RUSTC_WRAPPER' or sccache_user_manages_rustc_wrapper | bool
+
+# Earlier releases wrote the values above to this table. Codex never passed it
+# to tool shells, and warns about it in every session.
+- name: Remove the environment table that Codex ignores
+  df12.agent_configs.toml_file:
+    path: "{{ ansible_env.HOME }}/.codex/config.toml"
+    key: env
+    state: absent
 
 - name: Remove obsolete Claude TOML config
   ansible.builtin.file:

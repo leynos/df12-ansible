@@ -1,0 +1,7 @@
+---
+galaxy_info:
+  author: Leynos Project
+  description: Let vk watch authenticate as a GitHub App.
+  license: ISC
+  min_ansible_version: "2.18"
+dependencies: []

@@ -14,6 +14,22 @@
     fail_msg: Recording cache outcomes requires cache_mode sccache.
     quiet: true
 
+# The package rejects the same values at start-up. Checking here stops the run
+# before the role has written the file and restarted the supervisor. The digit
+# match precedes `int` for the reason given below: an overlong string would
+# otherwise convert to zero and be reported as a range failure, or worse.
+- name: Require a supported admission priority configuration
+  ansible.builtin.assert:
+    that:
+      - admission_priority in ['off', 'gating']
+      - admission_priority_max_bypass | string | trim is match('^[0-9]{1,19}$')
+      - admission_priority_max_bypass | int >= 1
+      - admission_priority_max_bypass | int <= 1000
+    fail_msg: >-
+      admission_priority must be off or gating, and
+      admission_priority_max_bypass must be an integer from 1 to 1000.
+    quiet: true
+
 # The package validates the same policy before it mutates retained history, so
 # this guard stops a deployment at the role boundary with the setting named.
 # Bounds and units are the ones the package documents; the byte budget is

@@ -1,0 +1,44 @@
+---
+# One converge with the given policy, followed by the checks for it. The main
+# process id must change: a surviving process would still hold the old settings.
+- name: Read the supervisor's process id before the change
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-supervisor.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_priority_before
+  changed_when: false
+
+- name: Run the role with the policy under test
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+  vars:
+    admission_device: /run/guild-fifo
+    admission_nofile_limit: 65536
+    admission_slots: 2
+    admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+    admission_priority: "{{ admission_verify_priority_step.policy }}"
+    admission_priority_max_bypass: "{{ admission_verify_priority_step.bound }}"
+
+- name: Read the supervisor's process id after the change
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-supervisor.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_priority_after
+  changed_when: false
+
+- name: Require the supervisor to have restarted onto the new settings
+  ansible.builtin.assert:
+    that:
+      - admission_verify_priority_before.stdout != admission_verify_priority_after.stdout
+      - admission_verify_priority_after.stdout | int > 0
+    fail_msg: >-
+      the supervisor kept process {{ admission_verify_priority_before.stdout }}
+      after the policy changed to {{ admission_verify_priority_step.policy }}
+
+- name: Check the rendered file and the running supervisor
+  ansible.builtin.include_tasks: priority_check.yml
+  vars:
+    admission_verify_priority_expected: "{{ admission_verify_priority_step.policy }}"
+    admission_verify_priority_bound: "{{ admission_verify_priority_step.bound }}"

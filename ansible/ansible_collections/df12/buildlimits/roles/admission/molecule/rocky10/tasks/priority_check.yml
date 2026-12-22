@@ -1,0 +1,62 @@
+---
+# `admission_verify_priority_expected` is `off` or `gating`; for `gating`,
+# `admission_verify_priority_bound` is the bound the file must carry.
+- name: Read the rendered supervisor configuration
+  ansible.builtin.slurp:
+    src: "{{ ansible_env.HOME }}/.config/buildlimits/supervisor.toml"
+  register: admission_verify_priority_config
+
+- name: Require the priority keys to match the policy
+  vars:
+    config: "{{ admission_verify_priority_config.content | b64decode }}"
+  ansible.builtin.assert:
+    that:
+      - ("admission_priority" in config) == (admission_verify_priority_expected == 'gating')
+      - ("priority_max_bypass" in config) == (admission_verify_priority_expected == 'gating')
+      - >-
+        admission_verify_priority_expected != 'gating'
+        or ('admission_priority = "gating"' in config
+        and ('priority_max_bypass = ' ~ admission_verify_priority_bound) in config.splitlines())
+    fail_msg: >-
+      expected policy {{ admission_verify_priority_expected }}; config={{ config }}
+
+- name: Read the supervisor's unit state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - --property=ActiveState,SubState,Result,ExecMainStatus
+      - buildlimits-supervisor.service
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_priority_unit
+  changed_when: false
+
+- name: Read the supervisor's status until it is ready
+  ansible.builtin.command:
+    argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_priority_status
+  changed_when: false
+  until: >-
+    admission_verify_priority_status.rc == 0
+    and (admission_verify_priority_status.stdout | from_json).admission.ready
+  retries: 15
+  delay: 2
+
+- name: Require a running, ready, healthy supervisor
+  vars:
+    status: "{{ admission_verify_priority_status.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - "'ActiveState=active' in admission_verify_priority_unit.stdout"
+      - "'ExecMainStatus=2' not in admission_verify_priority_unit.stdout"
+      - status.healthy
+      - status.admission.ready
+      - status.admission.queued_gating == 0
+      - status.admission.queued_ordinary == 0
+    fail_msg: >-
+      supervisor not ready with policy {{ admission_verify_priority_expected }};
+      unit={{ admission_verify_priority_unit.stdout }}; status={{ status }}

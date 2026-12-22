@@ -59,6 +59,9 @@ provisioner:
         # verify asserts the rendered drop-ins rather than the live kernel,
         # which this rootless scenario never writes.
         system_vm_swappiness: 1
+        # Exercises removal: prepare seeds boot entries that already carry
+        # psi=1, and the other group exercises addition.
+        system_psi_enabled: false
         system_journald_max_use: 16G
         system_journald_keep_free: 50G
         system_journald_max_file_size: 512M

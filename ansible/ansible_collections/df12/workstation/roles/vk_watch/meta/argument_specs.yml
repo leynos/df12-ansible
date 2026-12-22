@@ -1,0 +1,24 @@
+---
+argument_specs:
+  main:
+    short_description: Let vk watch authenticate as a GitHub App
+    description:
+      - Installs the App's private key and writes the host configuration that
+        points C(vk watch) at it. It does not install C(vk).
+      - Does nothing unless both the App ID and the key are set.
+    options:
+      vk_watch_app_id:
+        type: int
+        default: 0
+        description: The GitHub App's ID; 0 leaves the host alone.
+      vk_watch_private_key:
+        type: str
+        default: ""
+        no_log: true
+        description:
+          - The App's private key in PEM form; empty leaves the host alone.
+      vk_watch_config_dir:
+        type: path
+        description:
+          - Directory for C(watch-host.toml) and C(github-app.pem); defaults to
+            C(~/.config/vk), where C(vk) looks for them.
