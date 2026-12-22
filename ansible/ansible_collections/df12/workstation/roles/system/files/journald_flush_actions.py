@@ -2,8 +2,8 @@
 
 ``journald_flush_policy`` decides; this module gathers the observation the
 decision needs and records a failure. The flush itself is in
-``journald_flush_apply``. Commands and the clock come from the ``Environment``;
-files are reached through its ``Paths``.
+``journald_flush_apply``. Commands, files and the clock come from the
+``Environment``.
 """
 
 from __future__ import annotations
@@ -107,21 +107,21 @@ def observe(
     Observation
         The state of the host.
     """
-    paths = environment.paths
-    failed_at = read_stamp(paths.state_dir / "failed")
-    room_at = read_stamp(paths.state_dir / "room")
+    paths, files = environment.paths, environment.files
+    failed_at = read_stamp(files, paths.state_dir / "failed")
+    room_at = read_stamp(files, paths.state_dir / "room")
     free, _ = environment.free_space(paths.persistent_dir)
     return Observation(
         storage=settings.storage,
-        journal_dir_exists=paths.persistent_dir.is_dir(),
-        flushed=paths.flag.exists(),
-        runtime_bytes=runtime_bytes(paths),
+        journal_dir_exists=files.is_dir(paths.persistent_dir),
+        flushed=files.exists(paths.flag),
+        runtime_bytes=runtime_bytes(environment),
         free=free,
         keep_free=settings.keep_free,
         file_size=settings.file_size,
         boot_flush=boot_flush,
         failure_age=None if failed_at is None else environment.now() - failed_at,
-        waiting_noted=(paths.state_dir / "waiting").exists(),
+        waiting_noted=files.exists(paths.state_dir / "waiting"),
         room_age=None if room_at is None else environment.now() - room_at,
-        unsheddable_bytes=unsheddable_bytes(paths),
+        unsheddable_bytes=unsheddable_bytes(environment),
     )

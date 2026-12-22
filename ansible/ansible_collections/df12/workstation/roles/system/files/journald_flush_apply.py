@@ -90,9 +90,9 @@ def _flush_problem(
         ).strip() or f"exit status {done.returncode}"
         problems.append(f"journalctl --flush failed: {detail}")
     elif not problems:
-        if not environment.paths.flag.exists():
+        if not environment.files.exists(environment.paths.flag):
             problems.append("journald did not set its flushed flag")
-        if journal_files(environment.paths):
+        if journal_files(environment):
             problems.append("the runtime journal is still in /run")
     return "; ".join(problems) or None
 

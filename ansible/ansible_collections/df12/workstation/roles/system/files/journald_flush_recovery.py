@@ -169,7 +169,7 @@ def _check(environment: Environment, policy: Policy) -> int:
         0 when nothing needed doing or the flush worked; 1 otherwise.
     """
     paths = environment.paths
-    if paths.flag.exists():
+    if environment.files.exists(paths.flag):
         forget(environment, "failed", "waiting", "room")
         return 0
     config = query(environment, config_command())

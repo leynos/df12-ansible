@@ -16,46 +16,65 @@ from journald_flush_host import FLUSH_TIMEOUT_SECONDS, vacuum_command
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from journald_flush_host import Environment, Paths
+    from journald_flush_host import Environment
     from journald_flush_policy import Policy
 
 
-def journal_files(paths: Paths) -> list[Path]:
+def machine_directory(environment: Environment) -> Path:
+    """Name the default journal's directory under the runtime root.
+
+    journald keeps the default journal in a directory named after the machine
+    ID. Namespace journals sit beside it in directories named
+    ``<machine ID>.<namespace>``, and are no concern of this script.
+
+    Parameters
+    ----------
+    environment : Environment
+        The host.
+
+    Returns
+    -------
+    Path
+        The directory, which may not exist.
+    """
+    paths = environment.paths
+    identifier = environment.files.read_text(paths.machine_id_file).strip()
+    return paths.runtime_root / identifier
+
+
+def journal_files(environment: Environment) -> list[Path]:
     """List the default journal's runtime files, active and archived.
 
     Parameters
     ----------
-    paths : Paths
-        The host's locations.
+    environment : Environment
+        The host.
 
     Returns
     -------
     list[Path]
         The files, sorted by name; none when the directory does not exist.
     """
-    directory = paths.machine_directory()
-    if not directory.is_dir():
-        return []
-    return sorted(p for p in directory.glob("*.journal*") if p.is_file())
+    return environment.files.find(machine_directory(environment), "*.journal*")
 
 
-def runtime_bytes(paths: Paths) -> int:
+def runtime_bytes(environment: Environment) -> int:
     """Sum the sizes of the runtime journal files.
 
     Parameters
     ----------
-    paths : Paths
-        The host's locations.
+    environment : Environment
+        The host.
 
     Returns
     -------
     int
         The total size in bytes.
     """
-    return sum(path.stat().st_size for path in journal_files(paths))
+    return sum(environment.files.size(path) for path in journal_files(environment))
 
 
-def unsheddable_bytes(paths: Paths) -> int:
+def unsheddable_bytes(environment: Environment) -> int:
     """Sum the sizes of the runtime files that a vacuum cannot delete.
 
     ``journalctl --vacuum-size`` removes archived files only. An archived file
@@ -63,15 +82,19 @@ def unsheddable_bytes(paths: Paths) -> int:
 
     Parameters
     ----------
-    paths : Paths
-        The host's locations.
+    environment : Environment
+        The host.
 
     Returns
     -------
     int
         The total size of the active files in bytes.
     """
-    return sum(p.stat().st_size for p in journal_files(paths) if "@" not in p.name)
+    return sum(
+        environment.files.size(path)
+        for path in journal_files(environment)
+        if "@" not in path.name
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -103,10 +126,9 @@ def shed(environment: Environment, policy: Policy) -> Shed:
     Shed
         The size before and after, and what went wrong, if the vacuum failed.
     """
-    paths = environment.paths
-    before = runtime_bytes(paths)
+    before = runtime_bytes(environment)
     done = environment.runner(
-        vacuum_command(paths.machine_directory(), policy.max_runtime),
+        vacuum_command(machine_directory(environment), policy.max_runtime),
         FLUSH_TIMEOUT_SECONDS,
     )
     problem = None
@@ -115,4 +137,4 @@ def shed(environment: Environment, policy: Policy) -> Shed:
             done.stderr or done.stdout
         ).strip() or f"exit status {done.returncode}"
         problem = f"journalctl --vacuum-size failed: {detail}"
-    return Shed(before=before, after=runtime_bytes(paths), problem=problem)
+    return Shed(before=before, after=runtime_bytes(environment), problem=problem)

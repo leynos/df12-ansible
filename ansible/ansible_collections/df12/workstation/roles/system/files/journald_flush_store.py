@@ -13,18 +13,20 @@ import typing as typ
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from journald_flush_host import Environment
+    from journald_flush_host import Environment, Files
 
 
 class StampError(ValueError):
     """A stamp file exists but does not hold a time."""
 
 
-def read_stamp(path: Path) -> float | None:
+def read_stamp(files: Files, path: Path) -> float | None:
     """Read the time a stamp file recorded.
 
     Parameters
     ----------
+    files : Files
+        The adapter to read through.
     path : Path
         The stamp file.
 
@@ -40,7 +42,7 @@ def read_stamp(path: Path) -> float | None:
         would silently switch the back-off off.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text = files.read_text(path)
     except FileNotFoundError:
         return None
     try:
@@ -60,9 +62,9 @@ def write_stamp(environment: Environment, name: str) -> None:
     name : str
         The stamp's file name.
     """
-    state = environment.paths.state_dir
-    state.mkdir(parents=True, exist_ok=True)
-    (state / name).write_text(f"{environment.now()}\n", encoding="utf-8")
+    environment.files.write_text(
+        environment.paths.state_dir / name, f"{environment.now()}\n"
+    )
 
 
 def forget(environment: Environment, *names: str) -> None:
@@ -76,4 +78,4 @@ def forget(environment: Environment, *names: str) -> None:
         The stamps' file names.
     """
     for name in names:
-        (environment.paths.state_dir / name).unlink(missing_ok=True)
+        environment.files.remove(environment.paths.state_dir / name)

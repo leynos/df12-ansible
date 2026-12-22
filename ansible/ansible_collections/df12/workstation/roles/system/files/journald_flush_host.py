@@ -1,10 +1,11 @@
-"""The host side of the journald flush recovery: commands, clock, log, paths.
+"""The host side of the journald flush recovery: commands, files, clock, log.
 
 Everything here is a thin wrapper over the operating system, gathered into an
 ``Environment`` so the tests can replace it, and the one place that knows the
-argument vectors of the tools the script runs. The files are reached through
-``Paths``, the single point where their locations are injected; the tests give
-it a temporary tree. ``journald_flush_recovery`` holds the logic that uses it.
+argument vectors of the tools the script runs. ``Paths`` says where the files
+are and ``Files`` is the adapter every file operation goes through, so no other
+module of the script touches the file system itself.
+``journald_flush_recovery`` holds the logic that uses it.
 """
 
 from __future__ import annotations
@@ -38,21 +39,6 @@ class Paths:
     machine_id_file: Path = dataclasses.field(
         default_factory=lambda: Path("/etc/machine-id")
     )
-
-    def machine_directory(self) -> Path:
-        """Name the default journal's directory under the runtime root.
-
-        journald keeps the default journal in a directory named after the
-        machine ID. Namespace journals sit beside it in directories named
-        ``<machine ID>.<namespace>``, and are no concern of this script.
-
-        Returns
-        -------
-        Path
-            The directory, which may not exist.
-        """
-        identifier = self.machine_id_file.read_text(encoding="utf-8").strip()
-        return self.runtime_root / identifier
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -193,11 +179,77 @@ def emit_line(priority: int, text: str) -> None:
         sys.stdout.write(f"{TAG}: {text}\n")
 
 
+def _read_text(path: Path) -> str:
+    """Read a UTF-8 file.
+
+    Returns
+    -------
+    str
+        Its contents.
+    """
+    return path.read_text(encoding="utf-8")
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Replace a UTF-8 file's contents, making its directory if need be."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _remove(path: Path) -> None:
+    """Remove a file; one that is already absent is not an error."""
+    path.unlink(missing_ok=True)
+
+
+def _find_files(directory: Path, pattern: str) -> list[Path]:
+    """List the files in *directory* matching *pattern*, sorted by name.
+
+    Returns
+    -------
+    list[Path]
+        The files; none when the directory is missing.
+    """
+    if not directory.is_dir():
+        return []
+    return sorted(p for p in directory.glob(pattern) if p.is_file())
+
+
+def _file_size(path: Path) -> int:
+    """Return a file's length in bytes.
+
+    Returns
+    -------
+    int
+        The length.
+    """
+    return path.stat().st_size
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Files:
+    """The file operations the script needs, replaceable in tests.
+
+    ``read_text`` and ``write_text`` are UTF-8, and ``write_text`` makes the
+    directory if need be. ``remove`` accepts an absent file. ``find`` lists the
+    files in a directory matching a glob, sorted by name, and none when the
+    directory is missing. Failures raise ``OSError``.
+    """
+
+    exists: cabc.Callable[[Path], bool] = Path.exists
+    is_dir: cabc.Callable[[Path], bool] = Path.is_dir
+    read_text: cabc.Callable[[Path], str] = _read_text
+    write_text: cabc.Callable[[Path, str], None] = _write_text
+    remove: cabc.Callable[[Path], None] = _remove
+    find: cabc.Callable[[Path, str], list[Path]] = _find_files
+    size: cabc.Callable[[Path], int] = _file_size
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Environment:
     """The host's files, tools, clock and log, replaceable in tests."""
 
     paths: Paths
+    files: Files = dataclasses.field(default_factory=Files)
     runner: cabc.Callable[[list[str], float], Completed] = run_command
     free_space: cabc.Callable[[Path], tuple[int, int]] = file_system_space
     now: cabc.Callable[[], float] = time.time

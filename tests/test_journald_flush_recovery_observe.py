@@ -78,8 +78,7 @@ def _observe(host: FakeHost) -> int:
 def _measure(host: FakeHost) -> int:
     """Measure the runtime journal."""
     runtime = importlib.import_module("journald_flush_runtime")
-    environment = typ.cast("typ.Any", host.environment(SCRIPT))
-    return runtime.runtime_bytes(environment.paths)
+    return runtime.runtime_bytes(host.environment(SCRIPT))
 
 
 @pytest.mark.parametrize("query", [_observe, _measure], ids=["observe", "runtime"])

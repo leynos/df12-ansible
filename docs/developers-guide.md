@@ -9173,9 +9173,10 @@ reason to change, and because no linted file may exceed 400 lines:
 
 - `journald_flush_policy.py`: the pure decision, with the size grammar and the
   effective settings. It touches no file and runs no command.
-- `journald_flush_host.py`: the `Environment` (command runner, clock, free
-  space, logger, sleep) and `Paths`, the one place file locations are injected,
-  plus every argument vector the script runs.
+- `journald_flush_host.py`: the `Environment` (file adapter, command runner,
+  clock, free space, logger, sleep), `Files`, the adapter every file operation
+  goes through, and `Paths`, the one place file locations are injected, plus
+  every argument vector the script runs.
 - `journald_flush_store.py`: the `failed` and `waiting` stamps. A corrupt stamp
   raises `StampError` rather than reading as absent.
 - `journald_flush_runtime.py`: the default journal's runtime files, named by
@@ -9188,12 +9189,16 @@ reason to change, and because no linted file may exceed 400 lines:
 - `journald_flush_recovery.py`: the entry point, `run` and its failure
   boundary.
 
-Files are read and written with `pathlib` through `Paths`; a test points
-`Paths` at a temporary tree. Only commands, the clock, free space, the log and
-sleeping are replaceable callables. `run` catches `OSError` and `ValueError`
-(which include `StampError` and `SizeError`) and reports them through `fail`,
-so an unreadable machine ID file or a setting that is not a size ends as a
-`FAILED` line and a back-off, not a traceback.
+`Paths` says where the files are and `Environment.files` does every operation
+on them; no other module calls a file method itself, which
+`tests/test_journald_flush_recovery_files.py` checks. A test points `Paths` at
+a temporary tree, and may replace `Files` to watch or refuse operations.
+`tests/test_journald_flush_recovery_observe.py` checks that the queries write
+nothing by stamping the tree with an old modification time first, which catches
+a same-size or temporary write. `run` catches `OSError` and `ValueError` (which
+include `StampError` and `SizeError`) and reports them through `fail`, so an
+unreadable machine ID file or a setting that is not a size ends as a `FAILED`
+line and a back-off, not a traceback.
 
 The recovery files are enrolled through the `SYSTEM_JOURNALD_FLUSH_PY` Make
 variable in `Makefile`. That variable feeds `PYTHON_PATHS` (Ruff, Pylint and
@@ -9284,10 +9289,12 @@ settings, `decide`), `tests/test_journald_flush_recovery_properties.py`
 `tests/test_journald_flush_recovery_run.py` and
 `tests/test_journald_flush_recovery_shed.py` (`run` with a fake host: the
 flush, shedding, namespaces and the failure boundary),
-`tests/test_system_journald_flush_role.py` (defaults, argument specs,
-templates), `tests/test_system_journald_flush_behaviour.py` (the tasks through
-Ansible with a stateful fake `systemctl`). The `system` Molecule scenario
-drives a real journald on its `sssd_absent` instance
+`tests/test_journald_flush_recovery_observe.py` (the queries write nothing),
+`tests/test_journald_flush_recovery_files.py` (every file operation goes through
+`Environment.files`), `tests/test_system_journald_flush_role.py` (defaults,
+argument specs, templates), `tests/test_system_journald_flush_behaviour.py`
+(the tasks through Ansible with a stateful fake `systemctl`). The `system`
+Molecule scenario drives a real journald on its `sssd_absent` instance
 (`tasks/flush_recovery.yml` and the `flush_*.yml` cases it includes, with
 `files/journald_fixture.py`): a tmpfs stands in for the full disk, the fixture
 writes until journald logs to `/run` only, and the cases cover a healthy host
