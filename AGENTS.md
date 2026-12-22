@@ -349,11 +349,24 @@
   must include `MOLECULE_INSTANCE_SUFFIX`. Let the Makefile generate its
   bounded user/branch/process suffix locally, and set a unique explicit suffix
   in CI or unusual manual runs.
-- Run repository gates sequentially. Do not parallelize formatting, lint,
-  typechecking, pytest, or Ansible-lint. `make test-podman` is the sole
-  exception: its repository-owned scheduler runs Molecule scenarios with the
-  bounded `MOLECULE_JOBS` setting. Do not add external `make -j` parallelism,
-  run private scenario targets concurrently, or overlap it with another gate.
+- Run repository gates sequentially: do not start several local gate or test
+  runs at the same time on one machine. Development machines have limited
+  resources and may host many agents at once, and nothing bounds the total load
+  if each of them launches concurrent runs, so each agent runs one gate at a
+  time.
+  - The rule does not forbid parallelism inside a single run, which that run's
+    own configuration bounds: `PYTEST_XDIST` for `make test`,
+    `PYTEST_ADMISSION_XDIST` (`-n 2` by default) for
+    `make test-admission-transitions`, and `MOLECULE_JOBS` for
+    `make test-podman`. Nor does it restrict parallelism in CI, including
+    several runners where warranted.
+  - Locally, give an explicit worker count that the machine's cores and memory
+    can carry, for example `PYTEST_XDIST="-n 4"`. Do not use `-n auto`, which
+    takes every core of a shared machine. It suits a CI runner dedicated to the
+    job, as `lint-test` expects. If `CI_RUNNER_LABEL` points that job at a
+    runner that is not dedicated, it needs an explicit count.
+  - Do not add external `make -j` parallelism, run private scenario targets
+    concurrently, or overlap a gate with another gate.
 - Keep the supported driver wiring intact: `MOLECULE_DRIVER` selects the
   installed OCI runtime, `CONTAINER_DRIVER` carries it into scenario
   configuration, and CI pins Podman explicitly.
