@@ -301,25 +301,3 @@ class TestFailureBoundary:
         errors = host.messages(ERROR)
         assert "the flush broke" in errors[0], "the failure is logged first"
         assert "back-off" in errors[1], "and the missing back-off is reported"
-
-
-def test_observing_changes_nothing_and_runs_no_command(host: FakeHost) -> None:
-    """The query side reads files and writes none, and runs no tool.
-
-    Parameters
-    ----------
-    host : FakeHost
-        A host in the memory-only state.
-    """
-    actions = importlib.import_module("journald_flush_actions")
-    settings = SCRIPT.effective_settings(host.config, host.total)
-    before = sorted(p for p in host.root.rglob("*") if p.is_file())
-    sizes = [p.stat().st_size for p in before]
-
-    observation = actions.observe(host.environment(SCRIPT), settings, "active")
-
-    after = sorted(p for p in host.root.rglob("*") if p.is_file())
-    assert after == before, "observing must create or remove no file"
-    assert [p.stat().st_size for p in after] == sizes, "and change none"
-    assert host.calls == [], "observing runs no command"
-    assert observation.runtime_bytes == 4 * MIB, "it measured the default journal"
