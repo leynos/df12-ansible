@@ -40,6 +40,12 @@ REQUIRED_VERIFICATION = (
     "Require the dry run to list the eligible tree",
     "Require the sweep to reclaim the eligible tree",
     "Require the sweep to preserve the active tree",
+    "Require the lease shim to replace rustup's proxy without rewriting rustup",
+    "Require Cargo to run under a lease before it starts",
+    "Require a command that writes no build tree to skip the lease",
+    "Require a refused command to run unleased and say so",
+    "Require a second lease run to change nothing",
+    "Require switching the lease off to restore rustup's proxy",
 )
 
 

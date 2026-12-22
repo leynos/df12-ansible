@@ -26,6 +26,38 @@ uses an XDG runtime lock to prevent manual overlap, and records hysteretic
 filesystem pressure state at
 `${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup/state.json`.
 
+## Running Cargo under the build-tree lease
+
+With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy
+(`rust_cleanup_cargo_shim_path`, `~/.cargo/bin/cargo`) with a shell shim that
+runs building commands under `rust-cleanup-lease`, so the cleaner cannot delete
+the tree of a running or queued build. It is off by default. See the users'
+guide for the behaviour, the journal of unleased runs, and the rehearsal
+checks; this section records the mechanics.
+
+- The role checks, before changing anything, that the launcher
+  (`rust_cleanup_lease_launcher`) and rustup (`rust_cleanup_rustup`) exist and
+  that the current entry is rustup's proxy (a symlink or hard link resolving to
+  the file `rust_cleanup_rustup` names, compared by device and inode) or
+  carries the shim's marker line. Anything else is left alone. In check mode on
+  a host whose pinned install is still pending, the launcher requirement is
+  skipped, because the install only reports there.
+- It links `rust_cleanup_cargo_proxy_dir/cargo` to rustup, then renames the
+  rendered shim over the entry. Switching the variable off renames a link to
+  `rust_cleanup_rustup` back over a marked shim (relative `rustup` when it sits
+  beside the entry, absolute otherwise) and removes the private directory.
+- The shim runs `rust-cleanup-lease --print-units` first, without taking a
+  lease, because a launcher refusal and a build that exits with status 2 cannot
+  be told apart once Cargo has started. Status 2 from that call falls back to
+  an unleased, journalled run; success is followed by
+  `exec rust-cleanup-lease --` and the proxy. A refusal that only appears when
+  the lease is acquired (an unavailable registry) is not covered by that
+  pre-check and stops the build with the launcher's message. Telling a launcher
+  refusal from the workload's own status 2 is tracked in
+  `leynos/rust-cleanup#60`.
+- Follow-up: a scheduled check that reports when `rustup self update` has put
+  the plain proxy back.
+
 ## Variables
 
 `rust_cleanup_home` and `rust_cleanup_entrypoint` locate the managed user's
@@ -65,6 +97,16 @@ Turning management off writes and deletes nothing, so a file the operator owns
 stays exactly as it is. The service still resolves the XDG configuration, so
 the built-in defaults apply only when that file holds no effective `scan.roots`
 list; a list written by an earlier managed run keeps overriding them.
+
+Cargo routing is opt-in:
+
+| Variable                       | Default                                      | Meaning                                             |
+| ------------------------------ | -------------------------------------------- | --------------------------------------------------- |
+| `rust_cleanup_lease_cargo`     | `false`                                      | Replace rustup's `cargo` proxy with the lease shim. |
+| `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.           |
+| `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link targets.   |
+| `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                      |
+| `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo`.   |
 
 Operators can customize the retention thresholds in
 `${XDG_CONFIG_HOME:-$HOME/.config}/rust-cleanup/config.toml`; see the

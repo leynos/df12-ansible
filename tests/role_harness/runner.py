@@ -194,6 +194,11 @@ class RoleHarness:
         """
         self._ensure_environment_directories()
         self._write_runner_inputs(role_vars)
+        # ansible-runner stores the command line it is given in env/cmdline and
+        # reads it back when a later run passes none, so a converge after a
+        # check would otherwise still run with --check.
+        if _cmdline is None:
+            (self._private_data_dir / "env" / "cmdline").unlink(missing_ok=True)
         LOGGER.debug(
             "starting role harness run",
             extra={

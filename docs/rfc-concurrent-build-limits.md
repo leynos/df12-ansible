@@ -110,6 +110,13 @@ contracts drive the two adapter entry points.[^3]
 | Per-process Cargo jobs setting | Easy to provision                                                    | Every concurrent Cargo receives its own budget                                                 | Retain project settings, but do not treat them as the shared limit |
 | Cargo or Make PATH shim        | Intercepts ordinary command names                                    | Absolute executables, toolchain paths and subprocess integrations can bypass it                | Prefer Cargo's documented compiler interface                       |
 
+**Addendum, 2026-12-22 (Cargo shim candidate).** The rejection above stands for
+compile admission. The `rust-cleanup` build-tree lease is a separate, opt-in
+decision with a different requirement:
+[ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md)
+replaces rustup's `cargo` entry rather than adding a `PATH` shim, and does not
+change how admission is attached.
+
 Guildmaster implements a FIFO-like node using Character Device in Userspace
 (CUSE), part of FUSE. At revision `463382ba5b47625a9355832cd792a164c54237f9`,
 it creates `/dev/guild` and initializes the pool to online processors plus one.
@@ -518,6 +525,12 @@ are reported as uncovered until explicitly provisioned.
 Do not overwrite rustup proxies, set `CARGO`, change `RUSTFLAGS`, or rewrite
 project configuration. These choices preserve backend selection, cache keys
 apart from wrapper-related effects, release settings and the Cuprum bridge.
+
+**Addendum, 2026-12-22 (rustup proxies).** This rule governs compile admission.
+The `rust-cleanup` build-tree lease is a separate, opt-in decision, off by
+default, which replaces rustup's `cargo` proxy entry with a shim while enabled
+and restores it when disabled; see
+[ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md).
 
 ### Variable contract
 
