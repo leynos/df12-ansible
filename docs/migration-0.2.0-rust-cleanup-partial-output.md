@@ -82,8 +82,10 @@ stale_after = "10m"
 This section applies when `rust_cleanup_lease_cargo` is `true`. The launcher
 now replaces itself with Cargo, so signals and the exit status are Cargo's own.
 The shim relies on its new `--unleased-on-refusal` option to run a build that
-the launcher refuses. Provisioning rewrites the shim, and the cleaner service
-starts to warn when the shim has been replaced. The users' guide section
+the launcher refuses. A build can still stop with status 2 in the cases under
+[When a build exits 2 under the lease](users-guide.md#when-a-build-exits-2-under-the-lease),
+which also says what to do. Provisioning rewrites the shim, and the cleaner
+service starts to warn when the shim has been replaced. The users' guide section
 [Run Cargo under the build-tree lease](users-guide.md#run-cargo-under-the-build-tree-lease)
 describes the behaviour, the warning and the journal.
 

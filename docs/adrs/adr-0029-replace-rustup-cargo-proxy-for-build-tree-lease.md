@@ -24,10 +24,9 @@ With `rust_cleanup_lease_cargo` true, the `rust_cleanup` role replaces rustup's
 private path the shim calls. It recognizes the proxy by device and inode of the
 configured rustup, never by name, and refuses an entry it did not make. Turning
 the variable off restores a link to the configured rustup, only over its own
-shim. The shim leases any command that can build and always runs Cargo: a
-refusal is run unleased and journalled by the launcher, and a launcher that
-cannot be used is bypassed and journalled by the shim. The option defaults to
-off.
+shim. The shim leases any command that can build, runs `--print-units` first,
+and falls back to an unleased, journalled run when the launcher refuses or is
+missing. The option defaults to off.
 
 `PATH` shadowing and Cargo's compiler-wrapper interface are both rejected.
 
@@ -93,8 +92,9 @@ cleaner's own process checks apply.
   leases `binstall` itself, so the inner build runs under the lease;
   `binstall --help`, `--version` and `--dry-run` build nothing and stay direct.
 - The launcher refuses command shapes whose output directory it cannot resolve.
-  Those run unleased with one journal line and a warning. The requirement is
-  that the build is not silently unprotected, not that every shape is protected.
+  The shim runs those unleased with one journal line and a warning. The
+  requirement is that the build is not silently unprotected, not that every
+  shape is protected.
 
 ## Consequences
 
@@ -102,9 +102,8 @@ cleaner's own process checks apply.
   package does not provide an executable launcher. In check mode, while the
   pinned install is still pending, that one case passes.
 - The pinned package must keep the two launcher calls the shim makes
-  (`--help`, naming `--unleased-on-refusal`, and
-  `--unleased-on-refusal <journal> -- <proxy> <words>`); see the developers'
-  guide, "The Cargo lease".
+  (`--print-units -- <proxy> <words>` and `-- <proxy> <words>`) and the
+  status-2 refusal contract; see the developers' guide, "The Cargo lease".
 - An operator who has put their own program at the Cargo entry keeps it: the
   role refuses to replace it instead of overwriting it.
 - Routing is covered by property tests that use an oracle fixed by how each
@@ -116,12 +115,28 @@ cleaner's own process checks apply.
 
 The shim first resolved with `--print-units` and ran Cargo unleased when that
 refused. A refusal that appears only when the lease is taken, such as an
-unusable registry, passed that check and then stopped the build, contrary to
-the shim's promise. Nothing outside the launcher can close that gap once it
-execs Cargo, so the launcher's `--unleased-on-refusal` now does: it records the
-refusal and runs the command, but never while a cleaner holds a tree it can
-name. `--print-units` is replaced by `--help`, which still catches a launcher
-that cannot start or is too old.
+unusable registry, passed that check and then stopped the build. Nothing
+outside the launcher can close that gap once it execs Cargo, so the launcher's
+`--unleased-on-refusal` now does. This addendum supersedes wording above, which
+is left as accepted.
+
+- Under "Decision", "runs `--print-units` first, and falls back to an unleased,
+  journalled run when the launcher refuses or is missing". Now a refusal is run
+  unleased and journalled by the launcher, and a launcher that cannot be used
+  is bypassed and journalled by the shim. `--print-units` is replaced by
+  `--help`, which still catches a launcher that cannot start or is too old.
+- Under "Known gaps", "The shim runs those unleased with one journal line and a
+  warning". The launcher now does that for the command shapes it cannot resolve.
+- Under "Consequences", the two launcher calls are now `--help`, naming
+  `--unleased-on-refusal`, and
+  `--unleased-on-refusal <journal> -- <proxy> <words>`; status 2 is no longer
+  turned into an unleased run by the shim.
+
+The launcher never runs Cargo while a cleaner holds a tree it can name. Where
+it cannot tell whether one does, it exits 2 without starting Cargo, and the
+shim passes that status on. The users' guide sets out those cases and what to
+do:
+[When a build exits 2 under the lease](../users-guide.md#when-a-build-exits-2-under-the-lease).
 
 The scheduled sweep also checks the shim's marker line and warns in the user
 journal when `rustup self update`, or anything else, has replaced it. It does

@@ -54,7 +54,8 @@ checks; this section records the mechanics.
   `rust-cleanup-lease --unleased-on-refusal <journal> --` and the proxy. The
   launcher journals its own refusals and runs Cargo unleased; the shim journals
   a launcher that is missing, does not start, or lacks the option, and runs
-  Cargo itself.
+  Cargo itself. In a few cases the launcher exits 2 instead; see
+  [When a build exits 2 under the lease](../../../../../../docs/users-guide.md#when-a-build-exits-2-under-the-lease).
 - While leasing is on, `rust-cleanup.service` warns in the user journal when
   the entry no longer carries the shim's marker line, for example after
   `rustup self update`:

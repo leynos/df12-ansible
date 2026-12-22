@@ -3955,7 +3955,9 @@ ways, and a new pin must keep both:
   the command, so signals and the exit status are Cargo's own. On a refusal it
   appends `<time> kind=refused pid=<pid> class=<class> detail=<reason>` to the
   journal and execs the command unleased, still waiting for any tree it can
-  name.
+  name. It exits 2 instead when it
+  [cannot tell whether a cleaner holds one](users-guide.md#when-a-build-exits-2-under-the-lease),
+  and the shim passes that status on.
 
 **Boundary.** Four parts, each owning one thing, as decided in
 [ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md):

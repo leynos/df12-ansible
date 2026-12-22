@@ -16,7 +16,10 @@
 # that build and refusing it would stop work that ran before leasing. The
 # launcher does this for its own refusals (--unleased-on-refusal), still
 # waiting for a cleaner that holds a tree; the shim does it when the launcher
-# cannot be used at all.
+# cannot be used at all. The one exception is a launcher that cannot tell
+# whether a cleaner holds a tree: it exits 2 without starting Cargo, and that
+# status is final here. The users' guide, "When a build exits 2 under the
+# lease", says what to do.
 # DF12_CARGO_LEASE_BYPASS=1 asks for that on purpose and is journalled too.
 
 launcher={{ rust_cleanup_lease_launcher | quote }}
@@ -193,7 +196,7 @@ fi
 
 # The launcher execs Cargo, so nothing after that hand-over can run Cargo
 # again. Check first that it starts at all and knows the option: a broken tool
-# environment or an older release must not stop the build.
+# environment or an older release must not by itself stop the build.
 launcher_help=$("$launcher" --help 2>&1)
 status=$?
 if [ "$status" != 0 ]; then

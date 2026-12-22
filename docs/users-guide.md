@@ -182,9 +182,11 @@ How a command is run:
   manifest and no target directory), and refuses when its lease registry is
   unusable, the output settings change while it waits, or it cannot pass the
   lease on. The shim asks it to run Cargo anyway (`--unleased-on-refusal`), so
-  a build always runs. The launcher still waits for a cleaner that holds a tree
-  it can name. The cleaner's existing process and Cargo-lock checks still
-  apply, and the run is never silent: the launcher prints its reason and
+  such a build runs, except in the cases under
+  [When a build exits 2 under the lease](#when-a-build-exits-2-under-the-lease).
+  The launcher still waits for a cleaner that holds a tree it can name. The
+  cleaner's existing process and Cargo-lock checks still apply, and an unleased
+  run is never silent: the launcher prints its reason and
   `starting the workload without a lease (<class>)` on standard error and
   appends one `refused` line to
   `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
@@ -271,6 +273,36 @@ tree. The role no longer has a `rust_cleanup_source_dir` variable; delete any
 override of it from your inventory.
 
 [rust-cleanup-guide]: https://github.com/leynos/rust-cleanup/blob/main/docs/users-guide.md
+
+#### When a build exits 2 under the lease
+
+A missing lease does not stop a build, with one exception. The launcher runs
+Cargo unleased only when it can tell that no cleaner holds the trees it is able
+to name. When it cannot tell, it does not start Cargo: it exits 2 with a line
+on standard error that begins `rust-cleanup-lease: refusing to start:` and
+gives the reason. Cargo itself can also exit 2, so go by that line. A refused
+build is not journalled, because nothing ran. The cases are:
+
+- the launcher has run out of file descriptors or lock records, meets an I/O
+  error, or meets another error it cannot explain while finding or locking the
+  trees;
+- it holds locks that it cannot pass on to Cargo;
+- the output settings keep changing while it locks the trees.
+
+Read the line and fix the cause it names: close processes or raise the
+descriptor limit (`ulimit -n`), check the disk and the
+`$XDG_STATE_HOME/rust-cleanup` directory, or stop whatever keeps rewriting the
+Cargo configuration. Then run the build again.
+
+To get one build through before the cause is fixed, run
+`DF12_CARGO_LEASE_BYPASS=1 cargo build`. That build takes no lock and does not
+wait for the cleaner, so the cleaner may delete the tree while Cargo writes it,
+which is the failure the lease exists to prevent. Check that no sweep is
+running first (`systemctl --user is-active rust-cleanup.service`), and do not
+set the variable in a shell profile or a service unit.
+
+A directory that only `--config` or a Cargo alias redirects cannot be named, so
+the launcher neither locks it nor waits for a cleaner that holds it.
 
 ## Playbook Output
 
