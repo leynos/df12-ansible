@@ -44,10 +44,9 @@ def _proxy_line(*arguments: str) -> str:
     return format_call("proxy", *arguments)
 
 
-def _resolves_units_first(host: ShimHost) -> bool:
-    """Say whether the first stand-in call was the launcher resolving units."""
-    first = host.calls()[0]
-    return first.startswith("launcher argc=") and "[--print-units]" in first
+def _checks_the_launcher_first(host: ShimHost) -> bool:
+    """Say whether the first stand-in call was the launcher health check."""
+    return host.calls()[0] == format_call("launcher", "--help")
 
 
 @pytest.mark.parametrize(
@@ -68,7 +67,7 @@ def _resolves_units_first(host: ShimHost) -> bool:
 def test_building_command_is_leased_before_cargo_starts(
     host: ShimHost, arguments: tuple[str, ...]
 ) -> None:
-    """The launcher resolves, then runs the proxy; Cargo never runs first.
+    """The launcher is checked, then runs the proxy; Cargo never runs first.
 
     Parameters
     ----------
@@ -80,14 +79,7 @@ def test_building_command_is_leased_before_cargo_starts(
     result = host.run(*arguments)
 
     assert result.returncode == 0, result.stderr
-    expected_calls = [
-        format_call("launcher", "--print-units", "--", str(host.proxy), *arguments),
-        format_call("launcher", "--", str(host.proxy), *arguments),
-        _proxy_line(*arguments),
-    ]
-    assert host.calls() == expected_calls, (
-        "the contract does not hold: host.calls() == expected_calls"
-    )
+    assert host.calls() == host.leased_calls(*arguments), "wrong route"
     assert not journal_kinds(host), (
         "the contract does not hold: not journal_kinds(host)"
     )
@@ -174,13 +166,11 @@ def test_option_value_is_not_mistaken_for_the_subcommand(host: ShimHost) -> None
     """
     host.run("--target-dir", "metadata", "build")
 
-    assert _resolves_units_first(host), (
-        "the first call is not the launcher resolving units"
-    )
+    assert _checks_the_launcher_first(host), "the first call is not the launcher check"
 
 
 def test_arguments_with_spaces_reach_the_proxy_intact(host: ShimHost) -> None:
-    """Quoting survives both the resolution call and the real launch.
+    """Quoting survives the hand-over to the launcher and the proxy.
 
     Parameters
     ----------
@@ -210,10 +200,10 @@ def test_cargo_status_passes_through(host: ShimHost) -> None:
     )
 
 
-def test_status_two_after_launch_is_not_treated_as_a_refusal(
+def test_status_two_from_the_launcher_is_not_retried_unleased(
     host: ShimHost,
 ) -> None:
-    """Only the resolution call tells a refusal from a build result.
+    """After the hand-over the status is final; the launcher handles refusals.
 
     Parameters
     ----------
@@ -222,12 +212,10 @@ def test_status_two_after_launch_is_not_treated_as_a_refusal(
     """
     result = host.run("build", environment={"FAKE_RUN_STATUS": "2"})
 
-    assert result.returncode == 2, "the contract does not hold: result.returncode == 2"
-    assert not journal_kinds(host), (
-        "the contract does not hold: not journal_kinds(host)"
-    )
-    assert len([line for line in host.calls() if line.startswith("proxy")]) == 0, (
-        "the contract does not hold: len([line for line in host.calls() if line.startswith('proxy')]) == 0"
+    assert result.returncode == 2, "the launcher's status was not passed on"
+    assert not journal_kinds(host), "the shim must not journal that status"
+    assert not [line for line in host.calls() if line.startswith("proxy")], (
+        "Cargo must not be started behind a refusal"
     )
 
 

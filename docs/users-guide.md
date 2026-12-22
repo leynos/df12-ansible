@@ -170,27 +170,35 @@ How a command is run:
   Waiting for a cleaner that holds the tree is the launcher's own behaviour,
   not a refusal.
 - The launcher refuses command shapes whose output directory it cannot
-  resolve: `--config`, a Cargo `[alias]`, an unsupported wrapper, or no
-  manifest and no target directory. The shim then runs Cargo **without** a
-  lease, so a shape that ran before still runs. The cleaner's existing process
-  and Cargo-lock checks still apply to that build, and the shim never does this
-  silently: it prints
-  `cargo: running without a build-tree lease (<kind>): <reason>` on standard
-  error and appends one line to
+  resolve (`--config`, a Cargo `[alias]`, an unsupported wrapper, or no
+  manifest and no target directory), and refuses when its lease registry is
+  unusable, the output settings change while it waits, or it cannot pass the
+  lease on. The shim asks it to run Cargo anyway (`--unleased-on-refusal`), so
+  a build always runs. The launcher still waits for a cleaner that holds a tree
+  it can name. The cleaner's existing process and Cargo-lock checks still
+  apply, and the run is never silent: the launcher prints its reason and
+  `starting the workload without a lease (<class>)` on standard error and
+  appends one `refused` line to
   `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
-  `~/.local/state/rust-cleanup/unleased-cargo.log`). A missing launcher or
-  proxy is handled the same way, with the kind `launcher-missing` or
-  `proxy-missing`. If the launcher exits with a status other than 2 while
-  resolving the lease units, the shim also runs Cargo without a lease and
-  records the kind `launcher-failed`, with the exit status in the reason.
+  `~/.local/state/rust-cleanup/unleased-cargo.log`).
+- A launcher that is missing, does not start, or is too old to know
+  `--unleased-on-refusal` is handled by the shim itself, and so is a missing
+  proxy. It prints
+  `cargo: running without a build-tree lease (<kind>): <reason>` and records
+  the kind `launcher-missing`, `launcher-failed` or `proxy-missing`. A launcher
+  that starts and then crashes for another reason stops the build with its own
+  error.
 - `DF12_CARGO_LEASE_BYPASS=1` skips the lease on purpose, with the same warning
   and journal line.
 
 The journal holds one line per unleased run
-(`<time> kind=<kind> pid=<pid> detail=<reason>`), no command line, environment
-or path, and is rotated once at 64 KiB. The kinds are `refused`,
-`launcher-failed`, `launcher-missing`, `proxy-missing` and `bypass`. Count the
-runs that fell back to no lease, and then every unleased run, from the
+(`<time> kind=<kind> pid=<pid> detail=<reason>`, with `class=<class>` before
+`detail=` on a `refused` line). It holds no command line or environment; a
+reason can name a path or a Cargo alias. The shim rotates it once at 64 KiB.
+The kinds are `refused`, `launcher-failed`, `launcher-missing`, `proxy-missing`
+and `bypass`. The classes are the launcher's: `unresolved`,
+`registry-unavailable`, `environment-changed` and `descriptor-handoff`. Count
+the runs that fell back to no lease, and then every unleased run, from the
 journal's directory; compare either count with the number of leased builds in
 the cleaner's receipts when rehearsing:
 
@@ -210,13 +218,26 @@ Limits to know about:
 - A build that names Cargo by another path (`rustup run`, a toolchain's own
   `cargo` binary) bypasses the shim, as does a child that Cargo started through
   `$CARGO`; the latter is already inside a leased build.
-- `rustup self update` re-creates rustup's proxies and silently removes the
-  shim. Rerunning the role restores it, and check mode reports the drift as a
-  change. A scheduled drift check is a follow-up.
+- `rustup self update` re-creates rustup's proxies and removes the shim.
+  Rerunning the role restores it, and check mode reports the drift as a change.
+  Until then each scheduled sweep warns in the user journal, as below.
+- Stopping `cargo` does not stop the processes it started, such as a build
+  script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process
   that outlives the build while still holding them, such as a compiler cache
   server started by the build itself, would pin the lease. Rehearse with the
   cache server that production uses before enabling the variable on a host.
+
+While `rust_cleanup_lease_cargo` is true, `rust-cleanup.service` checks before
+each sweep that the Cargo entry still carries the shim's marker line. When it
+does not, the service logs this line at warning priority and sweeps as usual:
+
+```text
+rust-cleanup: WARNING: cargo lease shim replaced at <rust_cleanup_cargo_shim_path>: builds run without a lease; rerun provisioning
+```
+
+Find it with
+`journalctl --user -u rust-cleanup.service -p warning -g 'lease shim replaced'`.
 
 When either unit changes, provisioning reloads the user manager and restarts a
 running timer to rearm it; it starts the timer if it is stopped. Provisioning

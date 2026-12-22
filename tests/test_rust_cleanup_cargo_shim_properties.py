@@ -3,7 +3,7 @@
 Fixed tables cannot cover the space of Cargo command lines, so these tests
 render the real shim and run it against the stand-in launcher and proxy for
 generated ones. The invariants are the ones that keep the lease sound: a
-building command is resolved and leased before Cargo starts, a command that
+building command is leased before Cargo starts, a command that
 writes no build tree never touches the launcher, option values are never taken
 for the subcommand, every argument reaches Cargo as its own word, Cargo's exit
 status is the shim's, and each unleased run leaves exactly one journal line.
@@ -152,14 +152,9 @@ def _assert_route(words: list[str], subcommand: str, trailing: list[str]) -> Non
     def check(host: ShimHost) -> None:
         """Assert the route and the words the proxy received."""
         result = host.run(*words)
-        proxy = str(host.proxy)
         assert result.returncode == 0, result.stderr
         if _builds(subcommand, trailing):
-            expected = [
-                format_call("launcher", "--print-units", "--", proxy, *words),
-                format_call("launcher", "--", proxy, *words),
-                proxy_call,
-            ]
+            expected = host.leased_calls(*words)
         else:
             expected = [proxy_call]
         assert host.calls() == expected, f"wrong route for {words}"
@@ -286,12 +281,12 @@ def test_cargos_exit_status_is_the_shims_exit_status(
 def test_each_unleased_run_leaves_exactly_one_journal_line(
     reasons: list[str], subcommand: str
 ) -> None:
-    """Count one line per refused run, however the reason is spelt.
+    """Count one line per run the shim records, however the reason is spelt.
 
     Parameters
     ----------
     reasons : list[str]
-        Generated refusal texts, which may hold newlines and control characters.
+        Generated launcher failure output, which may hold newlines and controls.
     subcommand : str
         Generated building subcommand.
     """
@@ -299,11 +294,17 @@ def test_each_unleased_run_leaves_exactly_one_journal_line(
     def check(host: ShimHost) -> None:
         """Assert one single-line journal entry per run, without the command."""
         for reason in reasons:
-            result = host.run(subcommand, environment={"FAKE_REFUSAL": reason})
+            result = host.run(
+                subcommand,
+                environment={
+                    "FAKE_HELP_STATUS": "1",
+                    "FAKE_HELP_OUTPUT": reason,
+                },
+            )
             assert result.returncode == 0, result.stderr
         lines = log_lines(host.journal)
         assert len(lines) == len(reasons), (reasons, lines)
-        assert journal_kinds(host) == ["refused"] * len(reasons), lines
+        assert journal_kinds(host) == ["launcher-failed"] * len(reasons), lines
         assert all(len(line) < 400 for line in lines), "a detail is bounded"
 
     _with_host(check)

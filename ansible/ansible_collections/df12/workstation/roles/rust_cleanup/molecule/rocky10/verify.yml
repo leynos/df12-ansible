@@ -475,9 +475,9 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_refused_build.stdout is search('fds=none')
-          - rust_cleanup_fx_refused_build.stderr is search('running without a build-tree lease [(]refused[)]')
+          - rust_cleanup_fx_refused_build.stderr is search('without a lease [(]unresolved[)]')
           - (rust_cleanup_fx_journal.content | b64decode).splitlines() | length == 1
-          - rust_cleanup_fx_journal.content | b64decode is search(' kind=refused ')
+          - rust_cleanup_fx_journal.content | b64decode is search(' kind=refused pid=[0-9]+ class=unresolved ')
         fail_msg: >-
           stdout={{ rust_cleanup_fx_refused_build.stdout }}
           stderr={{ rust_cleanup_fx_refused_build.stderr }}
@@ -496,6 +496,42 @@
           - rust_cleanup_fx_play.stdout is search('changed=0\s')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
+
+    # `rustup self update` puts the proxy back; the sweep's service says so.
+    - name: Put rustup's proxy back over the shim
+      ansible.builtin.shell: |
+        set -eu
+        cp -p /root/.cargo/bin/cargo /tmp/lease-shim.saved
+        ln -sfn rustup /root/.cargo/bin/cargo
+      changed_when: true
+
+    - name: Run the sweep with the shim replaced
+      ansible.builtin.systemd_service:
+        name: rust-cleanup.service
+        state: started
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    - name: Read the warnings of the sweep's service
+      ansible.builtin.command:
+        argv: [journalctl, -b, -p, warning, -o, cat, _SYSTEMD_USER_UNIT=rust-cleanup.service]
+      register: rust_cleanup_fx_drift
+      changed_when: false
+
+    - name: Require the replaced shim to be reported
+      ansible.builtin.assert:
+        that:
+          - >-
+            'rust-cleanup: WARNING: cargo lease shim replaced at /root/.cargo/bin/cargo:
+            builds run without a lease; rerun provisioning' in rust_cleanup_fx_drift.stdout_lines
+        fail_msg: "journal={{ rust_cleanup_fx_drift.stdout }}"
+        quiet: true
+
+    - name: Put the shim back
+      ansible.builtin.command:
+        argv: [mv, -fT, /tmp/lease-shim.saved, /root/.cargo/bin/cargo]
+      changed_when: true
 
     - name: Switch the lease off
       ansible.builtin.include_tasks: tasks/run_playbook.yml

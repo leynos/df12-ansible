@@ -10,10 +10,13 @@
 # not matter. The proxy itself is reached through a symlink named `cargo` that
 # points at rustup; rustup chooses the proxy from that name.
 #
-# An unleased run is never silent. Whenever the lease cannot be taken, the shim
-# says so on standard error, appends one line to the unleased-cargo journal
-# and then runs Cargo anyway, because the cleaner's own process checks still
-# cover that build and refusing it would stop work that ran before leasing.
+# An unleased run is never silent. Whenever the lease cannot be taken, it is
+# said on standard error, one line is appended to the unleased-cargo journal
+# and Cargo runs anyway, because the cleaner's own process checks still cover
+# that build and refusing it would stop work that ran before leasing. The
+# launcher does this for its own refusals (--unleased-on-refusal), still
+# waiting for a cleaner that holds a tree; the shim does it when the launcher
+# cannot be used at all.
 # DF12_CARGO_LEASE_BYPASS=1 asks for that on purpose and is journalled too.
 
 launcher={{ rust_cleanup_lease_launcher | quote }}
@@ -36,20 +39,26 @@ journal_failed() {
     printf 'cargo: could not record this run in %s\n' "$journal" >&2
 }
 
-# One line per unleased run: no command line, no environment, no path. The
-# detail is the launcher's own bounded refusal text.
-record_unleased() {
-    journal_directory=${journal%/*}
-    if ! ( umask 077 && mkdir -p -- "$journal_directory" ) 2>/dev/null; then
-        journal_failed
-        return 0
-    fi
+# Both writers of the journal, this shim and the launcher, append only, so the
+# shim rotates it before either does.
+rotate_journal() {
     if [ -f "$journal" ]; then
         journal_size=$(wc -c <"$journal" 2>/dev/null || echo 0)
         if [ "${journal_size:-0}" -gt "$journal_limit" ]; then
             mv -f -- "$journal" "$journal.1" 2>/dev/null || true
         fi
     fi
+}
+
+# One line per unleased run: no command line and no environment. The detail is
+# bounded text saying why.
+record_unleased() {
+    journal_directory=${journal%/*}
+    if ! ( umask 077 && mkdir -p -- "$journal_directory" ) 2>/dev/null; then
+        journal_failed
+        return 0
+    fi
+    rotate_journal
     journal_detail=$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-200)
     printf '%s kind=%s pid=%s detail=%s\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$$" "$journal_detail" \
@@ -182,19 +191,21 @@ if [ ! -x "$proxy" ]; then
     exec_unleased proxy-missing "no rustup proxy at $proxy" "$@"
 fi
 
-# Resolve the lease units first, without taking a lease or starting Cargo. The
-# launcher answers an unsupported command shape (`--config`, an alias, no
-# manifest) with status 2 and a one-line reason. After the launcher has
-# exec'd Cargo that status could equally be the build's own, so this is the
-# only point where a refusal is told apart from a result.
-refusal=$("$launcher" --print-units -- "$proxy" "$@" 2>&1 >/dev/null)
+# The launcher execs Cargo, so nothing after that hand-over can run Cargo
+# again. Check first that it starts at all and knows the option: a broken tool
+# environment or an older release must not stop the build.
+launcher_help=$("$launcher" --help 2>&1)
 status=$?
-case $status in
-    0) ;;
-    2) exec_unleased refused "${refusal:-no reason given}" "$@" ;;
-    *) exec_unleased launcher-failed "status $status: $refusal" "$@" ;;
+if [ "$status" != 0 ]; then
+    exec_unleased launcher-failed "status $status: $launcher_help" "$@"
+fi
+case $launcher_help in
+    *--unleased-on-refusal*) ;;
+    *) exec_unleased launcher-failed "the launcher has no --unleased-on-refusal" "$@" ;;
 esac
 
-# Waiting for a cleaner that holds a tree is the launcher's own behaviour and
-# not a refusal: Cargo must not touch a tree while it is being deleted.
-exec "$launcher" -- "$proxy" "$@"
+# The launcher journals a refusal and runs Cargo itself. Waiting for a cleaner
+# that holds a tree is not a refusal: Cargo must not touch a tree while it is
+# being deleted.
+rotate_journal
+exec "$launcher" --unleased-on-refusal "$journal" -- "$proxy" "$@"

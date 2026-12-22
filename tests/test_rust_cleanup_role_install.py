@@ -30,7 +30,8 @@ from test_yaml_task_utils import (
     task_module,
 )
 
-PINNED_REVISION = "7879c7dd8530dbf774989de9e8ee6bd2950d29b1"
+# PLACEHOLDER until the release with --unleased-on-refusal is pinned.
+PINNED_REVISION = "f" * 40
 REPOSITORY = "https://github.com/leynos/rust-cleanup"
 TOOL_DIRECTORY = "/home/test/.local/share/uv/tools"
 ENTRYPOINT = "/home/test/.local/bin/rust-cleanup"

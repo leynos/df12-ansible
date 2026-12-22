@@ -269,6 +269,7 @@ def test_units_render_the_reviewed_systemd_contract(
             rust_cleanup_entrypoint=_SNAPSHOT_ENTRYPOINT,
             rust_cleanup_config_path=_SNAPSHOT_CONFIG_PATH,
             rust_cleanup_manage_scan_roots=False,
+            rust_cleanup_lease_cargo=False,
         ),
         "rust-cleanup.timer.j2": render_template(
             "rust-cleanup.timer.j2",
