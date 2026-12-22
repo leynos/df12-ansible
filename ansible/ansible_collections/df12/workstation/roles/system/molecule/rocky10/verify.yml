@@ -391,3 +391,8 @@
             == (((system_psi_running.results[0].content | b64decode) is search('(^|\s)psi=1(\s|$)'))
             != ('sssd_absent' not in group_names))
         fail_msg: The pending reboot marker does not match the running kernel
+
+    # One instance is enough for the real-journald cases, which take minutes.
+    - name: Verify the journald flush recovery against a real journald
+      ansible.builtin.include_tasks: tasks/flush_recovery.yml
+      when: "'sssd_absent' in group_names"

@@ -17,6 +17,26 @@ system_journald_retry_marker: >-
 system_journald_restart_stamp: >-
   {{ system_journald_dropin_directory }}/.60-dev-env-retention.last-restart
 
+# Internal locations of the journald flush recovery units. Tests override them
+# through extra vars to exercise the tasks in a temporary tree.
+system_journald_flush_install_directory: /usr/local/libexec/df12-journald-flush-recovery
+system_journald_flush_script_name: journald_flush_recovery.py
+system_journald_flush_script_path: >-
+  {{ system_journald_flush_install_directory }}/{{ system_journald_flush_script_name }}
+system_journald_flush_modules:
+  - journald_flush_recovery.py
+  - journald_flush_actions.py
+  - journald_flush_apply.py
+  - journald_flush_host.py
+  - journald_flush_messages.py
+  - journald_flush_policy.py
+  - journald_flush_runtime.py
+  - journald_flush_store.py
+system_journald_flush_unit_directory: /etc/systemd/system
+system_journald_flush_unit_name: df12-journald-flush-recovery
+system_journald_flush_owner: root
+system_journald_flush_group: root
+
 # Pressure Stall Information handling. The paths and the grubby executable are
 # internal so that tests can aim the tasks at a temporary tree and a fake
 # grubby; operators switch the feature with `system_psi_enabled` instead.

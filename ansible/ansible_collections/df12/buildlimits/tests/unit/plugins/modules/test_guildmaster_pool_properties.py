@@ -15,7 +15,7 @@ from ansible_collections.df12.buildlimits.plugins.module_utils import (
     guildmaster_pool,
     systemd_show,
 )
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 CAPACITY_PREFIX = "token pool capacity "
@@ -185,6 +185,8 @@ def test_logged_capacity_rejects_near_miss_lines(line: str) -> None:
     assert guildmaster_pool.logged_capacity(f"{line}\n") is None, line
 
 
+# No deadline: each example does file work, so its time tracks machine load.
+@settings(deadline=None)
 @given(
     first=st.text(alphabet="0123456789abcdef", max_size=8),
     final=st.text(alphabet="0123456789abcdef", max_size=8),

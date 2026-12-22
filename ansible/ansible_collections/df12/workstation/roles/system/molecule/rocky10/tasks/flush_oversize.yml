@@ -1,0 +1,97 @@
+---
+# A runtime journal above the limit is refused, or shed down to it. The limit is
+# lowered for these runs only, so the journal the fixture builds is "oversize".
+- name: Start again from a clean journald and trip it
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, "{{ item }}"]
+  loop: [restore, small, trip]
+  changed_when: true
+
+- name: Write enough more to exceed the limit
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, fill, "400000", fixture-big]
+  changed_when: true
+
+- name: Free the space so that only the size stands in the way
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, release]
+  changed_when: true
+
+- name: Record the cursor of every persistent entry before
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, cursors, /var/tmp/flush-case-cursors]
+  changed_when: true
+
+- name: Run the script with a small limit that refuses
+  ansible.builtin.include_tasks: flush_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-refuse
+    system_flush_case_options: [--max-runtime-size, 64M, --oversize, refuse]
+
+- name: Read the lines after the refusal
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Assert the oversize journal was refused loudly and left alone
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 1
+      - system_flush_errors | length == 1
+      - >-
+        system_flush_errors[0] is search(
+        'FAILED: .*exceeds the limit of 64.0 MiB.*watchdog')
+      - not system_flush_state.flushed
+      - system_flush_state.runtime_bytes > 64 * 1024 * 1024
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true
+
+# Shedding deletes archived files only, so it can bring the journal down to the
+# size of the files journald is writing to, and no further. The limit for this
+# case is therefore set 64 MiB above those, which is still below the total. A
+# limit under the active files is refused outright, and the refusal is covered
+# in the unit tests.
+- name: Read the sizes shedding has to work with
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Choose a limit that shedding can reach
+  ansible.builtin.set_fact:
+    system_flush_shed_limit_mib: "{{ system_flush_state.active_bytes // 1048576 + 64 }}"
+
+- name: Assert the journal is above that limit, with archived files to shed
+  ansible.builtin.assert:
+    that:
+      - system_flush_state.runtime_bytes > system_flush_shed_limit_mib | int * 1048576
+    fail_msg: "{{ system_flush_state | to_json }} {{ system_flush_shed_limit_mib }}"
+    quiet: true
+
+- name: Run the script with a limit that shedding can reach, allowed to shed
+  ansible.builtin.include_tasks: flush_settled_script.yml
+  vars:
+    system_flush_case_state: /var/tmp/flush-case-shed
+    system_flush_case_options:
+      - --max-runtime-size
+      - "{{ system_flush_shed_limit_mib }}M"
+      - --oversize
+      - shed
+
+- name: Read the lines after shedding
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Look for each recorded persistent entry afterwards
+  ansible.builtin.command:
+    argv: [python3, /root/journald_fixture.py, missing, /var/tmp/flush-case-cursors]
+  register: system_flush_missing
+  changed_when: false
+
+- name: Assert shedding discarded only runtime files, kept every persistent entry, logged it, and flushed
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 0
+      - system_flush_lines | select('search', 'discarded .* of the oldest archived runtime journal') | list | length == 1
+      - system_flush_lines | select('search', 'discarded .* within the limit') | list | length == 1
+      - system_flush_info | select('search', 'flushed ') | list | length == 1
+      - system_flush_state.flushed
+      - system_flush_state.runtime_bytes == 0
+      - (system_flush_missing.stdout | from_json).recorded > 0
+      - (system_flush_missing.stdout | from_json).missing == 0
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true

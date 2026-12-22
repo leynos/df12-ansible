@@ -766,7 +766,11 @@ change the current playbook commands or generated files. It records which parts
 of this configuration may later become reusable collection roles and which
 parts remain site-local orchestration for the owner's environment.
 
-Codex configuration is written to `~/.codex/config.toml`. Cursor Model Context
+Codex configuration is written to `~/.codex/config.toml`. The file can hold MCP
+server definitions and the environment policy that Codex passes to tool shells,
+so the roles keep it owner-only (`0600`) inside a `0700` `~/.codex`, and
+tighten a file or directory that an earlier release left more open; see the
+[migration note](migration-0.2.0-codex-config-private.md). Cursor Model Context
 Protocol (MCP) configuration is written to `~/.cursor/mcp.json`, and Cursor
 skills are installed under `~/.cursor/skills`. These paths use structured
 Ansible modules so existing configuration survives repeated runs.
@@ -2009,6 +2013,103 @@ journald vacuums archived files. Deleting the drop-in alone does not roll back,
 because the next playbook run re-creates it. To take journald out of the role's
 hands on one host, delete the drop-in, set the limits by hand, and keep that
 host out of later `system` role runs.
+
+### Returning journald to disk after a low-space spell
+
+When the file system holding `/var/log/journal` is too full for journald to
+create a new system journal file, journald logs to memory only, under
+`/run/log/journal`, and deletes its `/run/systemd/journal/flushed` flag. It
+looks for the system journal again only while that flag exists, so it never
+goes back to disk by itself, even after space is freed. A memory journal is
+small and rotates quickly, so a host can lose many hours of logs this way.
+`journalctl --flush` is the supported way back.
+
+The role installs a root-owned timer, `df12-journald-flush-recovery.timer`,
+that runs `journalctl --flush` when all of these hold: persistent storage is
+configured (`Storage=persistent`, or `Storage=auto` with `/var/log/journal`
+present); the flag is absent and a runtime journal exists; the boot-time flush
+service has finished; and the file system has room for the effective
+`SystemKeepFree` reserve, the whole runtime journal and one more journal file.
+On any other host, including one with volatile storage, the check ends at its
+first test and the run logs nothing. The timer is on by default, because a large
+`SystemKeepFree` is what makes the fallback likely, and the role's other
+journald settings are on by default for the same reason. The
+[0.2.0 journald flush recovery migration note](migration-0.2.0-journald-flush-recovery.md)
+lists what changes on an existing host.
+
+| Variable                                 | Default  | Meaning                                       |
+| ---------------------------------------- | -------- | --------------------------------------------- |
+| `system_journald_flush_recovery`         | `true`   | Install the timer; `false` removes it         |
+| `system_journald_flush_interval`         | `5min`   | Delay after boot, and between checks          |
+| `system_journald_flush_max_runtime_size` | `512M`   | The largest runtime journal flushed in one go |
+| `system_journald_flush_oversize`         | `refuse` | `refuse`, or `shed` the oldest archived files |
+| `system_journald_flush_backoff_seconds`  | `3600`   | Wait after a failed attempt before the next   |
+
+*Table: journald flush recovery settings for the `system` role.*
+
+Every line the timer logs carries the identifier `journald-flush-recovery`:
+
+```bash
+journalctl -t journald-flush-recovery
+journalctl -t journald-flush-recovery -p err
+```
+
+A line that starts `flushed` records a flush, with the size flushed, the time
+it took and the space left. A line that starts `waiting` says, once per spell,
+that journald is in memory-only mode and what free space the timer needs; later
+checks stay silent until the state changes. A line that starts `FAILED` is an
+error and leaves the unit failed. The timer does not free disk space, and it
+does not touch any other log sink.
+
+The threshold is far above the point where journald stopped. journald stops
+when free space cannot cover one new journal file; the timer resumes only when
+the reserve, the runtime journal and one file fit. Resuming that high means the
+flush does not push older persistent logs out to make room, and a host that is
+still short of space does not flush, fall back and flush again.
+
+journald copies the whole runtime journal in one pass of its event loop and
+pings its watchdog (`WatchdogSec`, three minutes by default) only between
+passes. A flush that takes longer is killed, and journald restarts. The time
+grows with the number of entries in the runtime journal, which `RuntimeMaxUse`
+bounds. In the container experiments behind these defaults a flush ran at about
+100,000 entries a second on an idle host; a loaded disk is several times
+slower, so the role flushes a runtime journal up to `512M` and treats a larger
+one under `system_journald_flush_oversize`. With `refuse`, the timer logs
+`FAILED` and leaves the journal for an operator. With `shed`, it deletes the
+oldest archived files of the default runtime journal down to the limit (never
+the active file, a namespace journal or the persistent journal), logs how much
+it discarded and what is left, and flushes the rest only if the journal is then
+within the limit. When the files journald is writing to are already above the
+limit, shedding cannot help, so it deletes nothing and refuses; a vacuum that
+fails or falls short ends in a `FAILED` line without a flush. If a flush still
+kills journald, the `FAILED` line says journald was restarted, probably by its
+watchdog, and the timer waits `system_journald_flush_backoff_seconds` before
+trying again, because each kill leaves a core dump. The role does not change
+`WatchdogSec`.
+
+journald caches how much free space the file system has for 30 seconds, and a
+flush vacuums older persistent journal files down to the limit that cache
+implies. A flush straight after space is freed can therefore delete the oldest
+persistent entries although the disk has room. The timer avoids this: the first
+check that finds enough room records the time and logs a `waiting 31 seconds`
+line without flushing, and a later check flushes only if the room has been
+there for at least 31 seconds. A flush therefore follows the freeing of space
+within two timer intervals and two minutes, plus the time the checks themselves
+take: about twelve minutes at the default of five. A check may run just before
+the space is freed, so only the next one records the time and the one after it
+flushes, and systemd may start each check up to a minute late (the timer keeps
+the default `AccuracySec`). An interval shorter than 31 seconds can add up to
+31 seconds to that bound, and a back-off after a failed attempt delays the
+flush further. The wait starts again whenever a check finds the room gone. One
+case is not covered: space that is lost and freed again between two checks,
+less than 31 seconds before the later one, looks like old room. A manual
+`journalctl --flush` has no such wait, so after freeing space, leave the flush
+to the timer.
+
+To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
+the role stops the timer and removes the units and script. To flush by hand, run
+`sudo journalctl --flush`; check the runtime journal's size first with
+`du -sh /run/log/journal`.
 
 Journal retention is not a guarantee for compile-admission metrics. journald
 rate limits and vacuuming can lose records, and the bounded
