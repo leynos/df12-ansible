@@ -7180,8 +7180,16 @@ took 1,835 s), so xdist cannot help on two vCPUs: `-n 2` took 1,910 s. A
 standard-4 run measured 18 to 24 minutes at twice the rate, about 30% more paid
 minutes than the serial standard-2 run, so the move was reverted.
 `PYTEST_XDIST` is empty by default (serial); a runner with more cores can set
-it, for example `PYTEST_XDIST="-n auto"`. The paragraph below is the rule for
-runner sizing.
+it, for example `PYTEST_XDIST="-n auto"`, and the `lint-test` workflow does
+that for its `make test` step, after logging the runner's processor count. On a
+runner with only two cores `-n auto` is `-n 2`, which the figures above show is
+no faster than serial, so the 60-minute ceiling is sized for that case too. The
+sequential-gate rule in `AGENTS.md` concerns concurrent local runs, not the
+workers inside one run: locally, pass an explicit count that the machine's
+cores and memory can carry, such as `PYTEST_XDIST="-n 4"`, and keep `-n auto`
+for a dedicated runner. A `lint-test` runner named by `CI_RUNNER_LABEL` that is
+not dedicated to the job needs an explicit count too. The paragraph below is
+the rule for runner sizing.
 
 Two further settings keep that step fast and observable. `pytest.ini` sets
 `--durations=30`, so every CI log carries the slowest-test profile; the recipe
@@ -8626,6 +8634,10 @@ boolean `on` key, a missing file, and invalid YAML.
   readings either side of the scenarios, the full set of cache owners and the
   paths each claims, the components and hashed files in every key, and the
   explicit Python and Node setup with their versions resolved.
+- `tests/test_xdist_ci_contract.py` pins the parallel `make test` step: its
+  `PYTEST_XDIST="-n auto"` setting, the forwarding of `PYTEST_XDIST` to every
+  pytest session in the `test` recipe, and the processor count logged before
+  the step runs.
 
 Two readings appear throughout and are not interchangeable. A requirement that
 a command runs judges the whole invocation, because a contract that merely
