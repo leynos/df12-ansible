@@ -8,7 +8,7 @@ admission_home: "{{ ansible_env.HOME }}"
 # a newer release, change this line (see the developers' guide) and run the
 # role; the install reinstalls and the supervisor restarts gracefully.
 admission_package_repository: https://github.com/leynos/buildlimits
-admission_package_rev: 814a6c0b3d0dc3b3630537078680a2f854cf7a96
+admission_package_rev: 0c5490aaccd5507548def0f8d5f2af1ca21f8435
 # The interpreter of the tool environment; the package needs 3.14 or newer.
 admission_python: "3.14"
 # Present while the supervisor still has to be restarted onto a change; see
@@ -34,7 +34,8 @@ admission_cache_mode: sccache
 # manual recovers the managed cache only on build-limits-recover; starved also
 # recovers it when a queued request cannot progress.
 admission_cache_recovery: starved
-# Recording is observational and opt-in; the site selects it per host.
+# Recording is opt-in and changes no admission decision; the site selects it per
+# host.
 admission_cache_outcomes: 'off'
 
 # Queue-order policy, opt-in. "off" keeps first-in, first-out admission and

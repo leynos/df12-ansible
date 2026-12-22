@@ -118,7 +118,10 @@ shared lease on a build's output trees for as long as the build runs; the
 cleaner takes the matching exclusive lease before it deletes and skips a leased
 tree. Set `rust_cleanup_lease_cargo: true` to run every managed Cargo build
 under it. It is off by default: the tool guide asks for one rehearsed workload
-before coverage widens.
+before coverage widens. On a host that also uses compile admission, provision a
+`buildlimits` pin that includes leynos/buildlimits#131 first, as the role's
+default does: an older adapter can hand the lease to an sccache server, which
+then keeps the tree from ever being cleaned.
 
 | Variable                       | Default                                      | Meaning                                                     |
 | ------------------------------ | -------------------------------------------- | ----------------------------------------------------------- |
@@ -3915,9 +3918,13 @@ to `direct` also requires `build_limits_cache_outcomes: 'off'`. The
 After activation, check `build-limits-status --json` for an enabled
 `cache_outcomes` section and `build-limits-metrics --since 1d` for outcome
 evidence. An empty outcome history is not a cache hit or a failed deployment:
-the recorder needs eligible quiet windows and a supported live cache server.
-After a later sccache upgrade, an unsupported statistics reading can disable
-recording while compile admission continues. If history stays empty, rerun
+the recorder needs completed cached builds and a supported live cache server. A
+request that cannot be labelled from its own evidence still needs an eligible
+quiet window. The
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+describes the labels, the history format and what a downgrade needs. After a
+later sccache upgrade, an unsupported statistics reading can disable recording
+while compile admission continues. If history stays empty, rerun
 `build-limits-status --json`. An unsupported reading reports
 `cache_outcomes.enabled: false` and
 `cache_outcomes.last_reason: unsupported_version`; plain `build-limits-status`

@@ -4108,7 +4108,7 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`814a6c0b3d0dc3b3630537078680a2f854cf7a96` from upstream `main`. It still
+`0c5490aaccd5507548def0f8d5f2af1ca21f8435` from upstream `main`. It still
 exposes the retention keys and `build-limits-outcome-archive`, and it also
 classifies Cargo's target-information probe as a toolchain query when it
 carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
@@ -4118,7 +4118,13 @@ admission. It also carries priority admission (leynos/buildlimits#121), which
 stays off unless a host opts in, and raises each admitted compile's
 `oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
 the kernel prefers a compile to the supervisor and the cache server. The role
-leaves that score at the package's default. Its only runtime dependency is
+leaves that score at the package's default. It labels each cached request from
+its own evidence while outcome recording is on (leynos/buildlimits#108), asks a
+rustup proxy for its concrete compiler before admission, and keeps
+rust-cleanup's build-tree lease descriptors out of everything the compiler
+adapters start (leynos/buildlimits#131); the
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+carries the operator detail. Its only runtime dependency is
 `opentelemetry-sdk`, which uv resolves when the role installs the tool. The
 `filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
 development tooling, through `pip-audit`.
@@ -4137,12 +4143,13 @@ configured. Activation verifies the running supervisor's `retention.limits`
 against the rendered values before enabling the timer, so a stale process
 cannot pass with the previous policy.
 
-Recording remains observational: it does not alter tokens, queue order or cache
-composition. A deployment must install the recording-capable package and
-compatible journal readers before enabling the host override. For the first
-upgrade from a pre-recording pin, and for every later pin bump, deploy with
-`-e build_limits_cache_outcomes=off -e
-build_limits_cache_outcomes_archive_enabled=false`,
+Recording does not alter tokens or queue order, and the cache key is unchanged.
+With the sccache backend it does run sccache over a generated shell shim in
+place of `rustc`, so that each request reports its own result. A deployment
+must install the recording-capable package and compatible journal readers
+before enabling the host override. For the first upgrade from a pre-recording
+pin, and for every later pin bump, deploy with
+`-e build_limits_cache_outcomes=off -e build_limits_cache_outcomes_archive_enabled=false`,
 verify the new reader and supervisor, then deploy without those overrides at a
 quiet point. The recording-off pass omits every retention key, so a package
 that predates them still parses the TOML. The admission role refuses the opt-in
