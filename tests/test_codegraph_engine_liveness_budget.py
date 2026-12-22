@@ -27,6 +27,7 @@ import typing as typ
 
 from codegraph_liveness_support import FakeHost, engine_state, liveness_module, settings
 from hypothesis import given
+from hypothesis import settings as hypothesis_settings
 from hypothesis import strategies as st
 
 budget = liveness_module("budget")
@@ -226,6 +227,8 @@ def test_recent_restarts_keeps_exactly_the_window(
     )
 
 
+# No deadline: each example does file work, so its time tracks machine load.
+@hypothesis_settings(deadline=None)
 @given(stamps=st.lists(st.floats()))
 def test_a_saved_history_loads_back_or_is_named_damaged(stamps: list[float]) -> None:
     """Property: finite stamps round-trip exactly; a non-finite one damages the file.

@@ -17,7 +17,7 @@ from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.test_guildm
 from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.test_guildmaster_process import (
     write_process,
 )
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 if typ.TYPE_CHECKING:
@@ -154,6 +154,8 @@ def test_an_unattributable_argv_establishes_no_capacity(
         assert observation.argv == (), "a replaced invocation's argv is withheld"
 
 
+# No deadline: each example does file work, so its time tracks machine load.
+@settings(deadline=None)
 @given(
     journal=st.one_of(st.none(), st.integers(1, 64)),
     argv_value=st.integers(1, 64),

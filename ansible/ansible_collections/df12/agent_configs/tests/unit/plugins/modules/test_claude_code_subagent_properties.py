@@ -209,6 +209,8 @@ def test_mcp_server_grant_derivation_preserves_order_and_is_idempotent(
     )
 
 
+# No deadline: each example does file work, so its time tracks machine load.
+@settings(deadline=None)
 @given(
     name=_valid_slug,
     description=_module_safe_text(max_size=80),
