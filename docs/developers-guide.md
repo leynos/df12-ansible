@@ -6884,7 +6884,9 @@ no faster than serial, so the 60-minute ceiling is sized for that case too. The
 sequential-gate rule in `AGENTS.md` concerns concurrent local runs, not the
 workers inside one run: locally, pass an explicit count that the machine's
 cores and memory can carry, such as `PYTEST_XDIST="-n 4"`, and keep `-n auto`
-for a dedicated runner. The paragraph below is the rule for runner sizing.
+for a dedicated runner. A `lint-test` runner named by `CI_RUNNER_LABEL` that is
+not dedicated to the job needs an explicit count too. The paragraph below is
+the rule for runner sizing.
 
 Two further settings keep that step fast and observable. `pytest.ini` sets
 `--durations=30`, so every CI log carries the slowest-test profile; the recipe

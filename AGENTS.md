@@ -362,8 +362,9 @@
     several runners where warranted.
   - Locally, give an explicit worker count that the machine's cores and memory
     can carry, for example `PYTEST_XDIST="-n 4"`. Do not use `-n auto`, which
-    takes every core of a shared machine. It suits the CI `lint-test` job,
-    whose runner is dedicated to the job.
+    takes every core of a shared machine. It suits a CI runner dedicated to the
+    job, as `lint-test` expects. If `CI_RUNNER_LABEL` points that job at a
+    runner that is not dedicated, it needs an explicit count.
   - Do not add external `make -j` parallelism, run private scenario targets
     concurrently, or overlap a gate with another gate.
 - Keep the supported driver wiring intact: `MOLECULE_DRIVER` selects the
