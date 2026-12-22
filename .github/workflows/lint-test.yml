@@ -35,12 +35,18 @@ jobs:
     runs-on: >-
       ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER_LABEL)
       || 'ubuntu-latest' }}
-    # Sized from run history on a 2 vCPU runner: on 4 December 2026 the unit and
-    # role-contract step alone took 29.9 minutes, and the final ansible-lint
-    # step needed about two more, so a 40-minute ceiling cancelled a passing
-    # run. The 60-minute ceiling keeps the 15-minute margin over that total.
-    # The hosted runner has not been timed for this gate; revisit the ceiling
-    # from the first runs.
+    # Sized from run history. On 4 December 2026 the unit and role-contract
+    # step alone took 29.9 minutes and a 40-minute ceiling cancelled a passing
+    # run, so the ceiling went to 60. Serial, that step then grew with the
+    # suite: pull-request runs of this job took 40 to 56 minutes, and on 18
+    # December 2026 the step took 52.5 minutes (4,668 tests, 3,045 s of pytest)
+    # and the ansible-lint step after it was cancelled at 60.5 minutes with
+    # every check that had run passing. The test step now runs under
+    # `PYTEST_XDIST`, so the suite spends its time on every core the runner has;
+    # see the step's comment. The ceiling stays at 60 minutes: the margin has to
+    # cover a runner that offers only two cores, where the step takes about as
+    # long as it did serially. Revisit it from the first runs of the parallel
+    # step, which log the processor count they ran on.
     timeout-minutes: 60
     # Pin the CI tool versions so the gate is reproducible and a new upstream
     # release cannot change formatting/lint behaviour out from under a PR. Bump
@@ -216,7 +222,17 @@ jobs:
             sudo apt-get install -y acl
           fi
 
+      # Nearly every test runs one `ansible-playbook`, so the step is CPU bound
+      # and its time falls with the number of cores. `-n auto` takes the
+      # runner's own count. On a two-core runner it measured no faster than
+      # serial (see docs/developers-guide.md), so the count is logged first and
+      # the ceiling above is sized for that case.
+      - name: Record the runner's processor count
+        run: nproc
+
       - name: Run unit and role-contract tests
+        env:
+          PYTEST_XDIST: "-n auto"
         run: make test
 
       - name: Lint the example playbook and Molecule scenarios
