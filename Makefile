@@ -1265,7 +1265,9 @@ nixie: ## Validate Mermaid diagrams
 # Extra pytest arguments for every `make test` session. Most of the suite is
 # one ansible-playbook process per test, so it is CPU bound: on the two-vCPU
 # CI runner serial (1835 s) beat `-n 2` (1910 s), so the default is serial. A
-# runner with more cores sets it, for example `PYTEST_XDIST="-n auto"`.
+# dedicated runner with more cores sets it, for example
+# `PYTEST_XDIST="-n auto"`; the `lint-test` workflow does. On a shared machine,
+# give an explicit count instead, such as `-n 4`.
 PYTEST_XDIST ?=
 
 test: uv makeutil $(SITE_TEST_PREREQUISITES) ## Run Python unit and role-contract tests (no Podman required)
