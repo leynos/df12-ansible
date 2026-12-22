@@ -288,9 +288,10 @@ def plugin_dir_declares_rust(plugin_root: Path) -> bool:
         True when its ``.lsp.json`` or its ``plugin.json`` serves ``.rs``.
     """
     manifest = read_object(plugin_root / PLUGIN_MANIFEST)
-    return declares_rust(read_object(plugin_root / LSP_MANIFEST), plugin_root) or (
-        declares_rust(manifest.get("lspServers"), plugin_root)
-    )
+    # Both are read before either decides, so a malformed one is not skipped.
+    in_lsp_file = declares_rust(read_object(plugin_root / LSP_MANIFEST), plugin_root)
+    in_manifest = declares_rust(manifest.get("lspServers"), plugin_root)
+    return in_lsp_file or in_manifest
 
 
 def marketplace_entry(root: Path, name: str) -> dict[str, typ.Any] | None:
@@ -354,9 +355,9 @@ def entry_declares_rust(root: Path, entry: dict[str, typ.Any]) -> bool:
         ``.rs``.
     """
     plugin_root = entry_plugin_root(root, entry)
-    return declares_rust(entry.get("lspServers"), plugin_root) or (
-        plugin_root is not None and plugin_dir_declares_rust(plugin_root)
-    )
+    in_entry = declares_rust(entry.get("lspServers"), plugin_root)
+    in_files = plugin_root is not None and plugin_dir_declares_rust(plugin_root)
+    return in_entry or in_files
 
 
 def inspect_plugin(
