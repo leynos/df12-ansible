@@ -7,7 +7,8 @@
 
 # The holder writes its process ID only after it has the file open, so the
 # wait below observes readiness from this run and the upgrade cannot replace the
-# executable before the holder has it.
+# executable before the holder has it. The holder is killed below, so its own
+# lifetime only has to outlast the upgrade on a heavily loaded machine.
 - name: Forget the process ID of an earlier holder
   ansible.builtin.file:
     path: /tmp/glancer-holder.pid
@@ -16,7 +17,7 @@
 - name: Hold the installed executable open, as a running server does
   ansible.builtin.shell:
     cmd: >-
-      nohup sh -c 'exec 3< /root/.local/bin/rust-glancer; echo $$ > /tmp/glancer-holder.pid; exec sleep 300'
+      nohup sh -c 'exec 3< /root/.local/bin/rust-glancer; echo $$ > /tmp/glancer-holder.pid; exec sleep 3600'
       > /dev/null 2>&1 < /dev/null &
   changed_when: true
 
