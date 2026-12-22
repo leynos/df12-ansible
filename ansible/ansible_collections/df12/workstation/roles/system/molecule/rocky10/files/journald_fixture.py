@@ -72,6 +72,9 @@ def write_messages(count: int, tag: str) -> None:
 
     Each message is about 300 bytes, so it fills the journal fast. Nothing is
     returned; the messages land in whichever journal journald is writing to.
+    A ``systemd-cat`` that cannot be launched raises ``OSError``, and writing to
+    one that has closed its input raises ``BrokenPipeError``; a missing input
+    pipe ends the process. Its exit status is not checked.
 
     Parameters
     ----------
@@ -140,7 +143,10 @@ def watchdog(seconds: str) -> None:
 
     This writes a drop-in for ``systemd-journald.service``, reloads systemd and
     restarts journald, which changes the watchdog for the whole container until
-    ``restore`` removes the drop-in.
+    ``restore`` removes the drop-in. A drop-in that cannot be written raises
+    ``OSError``. If ``daemon-reload`` or the restart fails,
+    ``subprocess.CalledProcessError`` is raised and the drop-in stays in place
+    until ``restore`` removes it.
 
     Parameters
     ----------
@@ -242,6 +248,17 @@ def main(argv: list[str]) -> None:
 
     Several subcommands change journald's configuration, its storage or its
     watchdog; ``restore`` undoes all of it, so the scenario runs it last.
+
+    An unknown subcommand, or a known one with the wrong number of words, ends
+    the process with the module's usage text and status 1, except that
+    ``fill``, ``watchdog``, ``cursors`` and ``missing`` check only their first
+    word: a missing argument raises ``IndexError``, extra ones are ignored, and
+    a ``fill`` count that is not a number raises ``ValueError``. A subcommand
+    that fails raises what it met, such as ``subprocess.CalledProcessError`` or
+    ``OSError``, so the process ends with a traceback and a non-zero status;
+    ``trip`` ends with a message and status 1 if journald never falls back.
+    Commands run with ``check=False``, which stop units and unmount, may fail
+    without effect on the status.
 
     Parameters
     ----------
