@@ -13,9 +13,9 @@ before Cargo starts, through the `rust-cleanup-lease` launcher. Something has
 to put the launcher in front of Cargo for interactive shells, editors, agents
 and provisioning alike.
 
-The candidates were to shadow `cargo` on `PATH` with a wrapper, or to replace
-the `cargo` entry in rustup's bin directory, which is itself only a link to
-rustup's proxy binary.
+The candidates were to shadow `cargo` on `PATH` with a wrapper, to hook Cargo's
+compiler-wrapper interface, or to replace the `cargo` entry in rustup's bin
+directory, which is itself only a link to rustup's proxy binary.
 
 ## Decision
 
@@ -28,7 +28,7 @@ shim. The shim leases any command that can build, runs `--print-units` first,
 and falls back to an unleased, journalled run when the launcher refuses or is
 missing. The option defaults to off.
 
-`PATH` shadowing is rejected.
+`PATH` shadowing and Cargo's compiler-wrapper interface are both rejected.
 
 ## Why not shadow it on `PATH`
 
@@ -53,11 +53,35 @@ decision is different in two respects:
   come first or last. A shadow can be bypassed by reordering `PATH`; the
   replacement can only be bypassed by naming a toolchain binary.
 
+## Why not Cargo's compiler-wrapper interface
+
+Cargo runs `RUSTC_WRAPPER` once for each compiler invocation, after it has
+started. That is too late and too narrow for this lease:
+
+- Cargo reads and writes the target directory before the first compiler runs
+  and between compiler runs, so a lease held per invocation leaves gaps in
+  which the cleaner could take the tree.
+- Running build scripts and test binaries writes there without passing through
+  the wrapper, and `rustdoc` is configured separately.
+- The wrapper setting holds one program, and compile admission, where enabled,
+  already uses it.
+
+## How bypass is handled
+
+A caller that reaches Cargo through rustup's entry cannot avoid the shim by
+reordering `PATH`. What remains is a caller that runs a different executable,
+or a command the shim cannot lease. The cases the shim sees are never silent:
+each build it runs unleased prints a warning and adds one journal line,
+including the deliberate `DF12_CARGO_LEASE_BYPASS=1`. A caller that runs
+another Cargo, such as a toolchain's own, is not seen at all and is not
+journalled. For those builds the lease gives no protection, and only the
+cleaner's own process checks apply.
+
 ## Known gaps
 
 - A caller that runs a toolchain's own `cargo` (`rustup which cargo`, or the
-  `CARGO` variable Cargo sets for its subcommands) skips the shim. Setting
-  `DF12_CARGO_LEASE_BYPASS=1` is the deliberate form, and it is journalled.
+  `CARGO` variable Cargo sets for its subcommands) skips the shim, and nothing
+  records it.
 - `cargo binstall` builds nothing when it finds a prebuilt binary. Its
   source-build fallback runs `cargo install` as `$CARGO`, the toolchain's own
   Cargo. Checked against cargo-binstall 1.22.0 with `strace -f -e execve`: the

@@ -3933,7 +3933,8 @@ ways, and a new pin must keep both:
   for a cleaner that holds the tree, and execs the command. Its exit status is
   the build's.
 
-**Boundary.** Four parts, each owning one thing:
+**Boundary.** Four parts, each owning one thing, as decided in
+[ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md):
 
 | Part                                    | Owns                                                               |
 | --------------------------------------- | ------------------------------------------------------------------ |
@@ -3953,9 +3954,9 @@ dry run); it never inspects output directories, which stay the launcher's
 concern. `binstall` is leased because its source-build fallback runs
 `cargo install` as `$CARGO`, the toolchain's own Cargo, which bypasses the shim.
 
-[ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md)
-records why the role replaces rustup's `cargo` entry instead of shadowing it on
-`PATH`, how that differs from the rejected `PATH` shim in the
+The ADR records why the role replaces rustup's `cargo` entry instead of
+shadowing it on `PATH` or hooking Cargo's compiler wrapper, how that differs
+from the rejected `PATH` shim in the
 [concurrent build limits RFC](rfc-concurrent-build-limits.md), and the known
 gaps (callers that run a toolchain's own Cargo, and unresolvable command
 shapes).
