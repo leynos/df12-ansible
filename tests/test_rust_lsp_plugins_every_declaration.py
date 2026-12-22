@@ -57,17 +57,11 @@ def test_both_files_of_a_plugin_directory_are_checked(
     write_json(install / ".claude-plugin/plugin.json", {"lspServers": second})
     write_json(
         tmp_path / "plugins/installed_plugins.json",
-        {
-            "plugins": {
-                "p@m": [{"installPath": str(install), "entryDeclarations": {}}]
-            }
-        },
+        {"plugins": {"p@m": [{"installPath": str(install), "entryDeclarations": {}}]}},
     )
     settings = write_settings(tmp_path, {"p@m": True})
 
-    _assert_unidentified(
-        rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-    )
+    _assert_unidentified(rust_lsp_plugins.classify(tmp_path, [settings], frozenset()))
 
 
 @ORDERS
@@ -105,6 +99,4 @@ def test_a_marketplace_entry_and_its_plugin_directory_are_checked(
         },
     )
 
-    _assert_unidentified(
-        rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-    )
+    _assert_unidentified(rust_lsp_plugins.classify(tmp_path, [settings], frozenset()))
