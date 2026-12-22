@@ -134,6 +134,36 @@ def test_command_that_writes_no_build_tree_skips_the_launcher(
     )
 
 
+# Every word the shim sends straight to Cargo, listed here rather than read from
+# the template, so that dropping one from the shim fails its case.
+_NO_BUILD_WORDS = (
+    "--version", "version", "help", "metadata", "locate-project", "config",
+    "search", "new", "init", "uninstall", "login", "logout", "owner", "yank",
+    "read-manifest", "pkgid", "verify-project", "add", "remove", "update",
+    "fetch", "generate-lockfile", "tree", "vendor", "fmt",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("word", _NO_BUILD_WORDS)
+def test_every_no_build_word_goes_straight_to_cargo(host: ShimHost, word: str) -> None:
+    """Each word runs only the proxy, with its arguments intact and no journal.
+
+    Parameters
+    ----------
+    host : ShimHost
+        Fixture: the rendered shim with a stand-in launcher and proxy.
+    word : str
+        Subcommand word that writes no build tree.
+    """
+    arguments = (word, "--flag", "two words")
+
+    result = host.run(*arguments)
+
+    assert result.returncode == 0, result.stderr
+    assert host.calls() == [_proxy_line(*arguments)], "only the proxy may run"
+    assert not journal_kinds(host), "a direct command is never journalled"
+
+
 def test_option_value_is_not_mistaken_for_the_subcommand(host: ShimHost) -> None:
     """The value of a global option is skipped when finding the subcommand.
 
