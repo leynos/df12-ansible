@@ -119,7 +119,12 @@
     selevel: _default
   when: "'sssd-common' in ansible_facts.packages"
 
-# Kept last: it needs grubby and never reboots, so a host without boot entries
-# cannot stop the repairs above.
+# Kept after the repairs above: it needs grubby and never reboots, so a host
+# without boot entries cannot stop them.
 - name: Manage the PSI kernel argument
   ansible.builtin.include_tasks: psi.yml
+
+# Last, because it is only a safety net for the journald limits above and needs
+# nothing else from this role.
+- name: Install the journald flush recovery timer
+  ansible.builtin.include_tasks: journald_flush_recovery.yml

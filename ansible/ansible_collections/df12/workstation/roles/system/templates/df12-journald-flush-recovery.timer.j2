@@ -1,0 +1,10 @@
+# Managed by the dev-env-rocky system role; change the role variables instead.
+[Unit]
+Description=Check whether journald has fallen back to memory every {{ system_journald_flush_interval }}
+
+[Timer]
+OnBootSec={{ system_journald_flush_interval }}
+OnUnitInactiveSec={{ system_journald_flush_interval }}
+
+[Install]
+WantedBy=timers.target
