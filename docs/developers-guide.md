@@ -3863,7 +3863,9 @@ The tool's source, tests and architecture notes live in its own repository;
 this repository keeps the role, its rendered units, its tests and its Molecule
 scenario. Operator behaviour is in the
 [users' guide](users-guide.md#rust-cache-cleanup) and the
-[migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md).
+[migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md), with later
+changes in the
+[partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md).
 
 ### The pin
 

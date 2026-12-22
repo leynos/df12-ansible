@@ -102,6 +102,13 @@ file and invocation lock that the tool guide describes, so a manual
 the same sweep by hand with `rust-cleanup --dry-run --verbose`; the tool guide
 explains the report.
 
+At the pinned commit, a sweep can also delete partially cleaned Cargo output in
+a directory that Git ignores. The
+[partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md)
+gives the conditions, how to change the retention ages, and the new settings
+and state files. Deleting a build tree descends into a filesystem mounted
+inside it, so mount nothing inside a build output directory.
+
 The timer's first deadline and recurring interval both use
 `rust_cleanup_timer_interval`, which defaults to `5min`: the unit sets
 `OnActiveSec` and `OnUnitActiveSec` to that value. Persistent catch-up applies
@@ -168,7 +175,8 @@ How a command is run:
   takes the shared lease before Cargo starts, so before any compiler wrapper
   queues for admission, and holds it through compilation and supervised tests.
   Waiting for a cleaner that holds the tree is the launcher's own behaviour,
-  not a refusal.
+  not a refusal. The launcher then becomes Cargo, so a signal sent to `cargo`
+  reaches Cargo and the exit status is Cargo's own.
 - The launcher refuses command shapes whose output directory it cannot
   resolve (`--config`, a Cargo `[alias]`, an unsupported wrapper, or no
   manifest and no target directory), and refuses when its lease registry is

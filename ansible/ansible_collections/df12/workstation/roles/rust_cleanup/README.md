@@ -26,6 +26,10 @@ uses an XDG runtime lock to prevent manual overlap, and records hysteretic
 filesystem pressure state at
 `${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup/state.json`.
 
+At the pinned commit, some partially cleaned build output is also deleted. See
+the
+[partial-output migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-partial-output.md).
+
 ## Running Cargo under the build-tree lease
 
 With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy
