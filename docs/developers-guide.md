@@ -9312,10 +9312,12 @@ settings, `decide`), `tests/test_journald_flush_recovery_properties.py`
 flush, shedding, namespaces and the failure boundary),
 `tests/test_journald_flush_recovery_observe.py` (the queries write nothing),
 `tests/test_journald_flush_recovery_files.py` (every file operation goes through
-`Environment.files`), `tests/test_system_journald_flush_role.py` (defaults,
-argument specs, templates), `tests/test_system_journald_flush_behaviour.py`
-(the tasks through Ansible with a stateful fake `systemctl`). The `system`
-Molecule scenario drives a real journald on its `sssd_absent` instance
+`Environment.files`), `tests/test_journald_flush_fixture.py` (the Molecule
+fixture uses up the room while journald writes),
+`tests/test_system_journald_flush_role.py` (defaults, argument specs,
+templates), `tests/test_system_journald_flush_behaviour.py` (the tasks through
+Ansible with a stateful fake `systemctl`). The `system` Molecule scenario
+drives a real journald on its `sssd_absent` instance
 (`tasks/flush_recovery.yml` and the `flush_*.yml` cases it includes, with
 `files/journald_fixture.py`): a tmpfs stands in for the full disk, the fixture
 writes until journald logs to `/run` only, and the cases cover a healthy host

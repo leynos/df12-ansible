@@ -34,6 +34,7 @@ KEEP_FREE = "50M"
 FILE_SIZE = "8M"
 SMALL_SIZE = "80M"
 FREE_LEFT_KIB = 1024
+ALLOCATION_ATTEMPTS = 100
 
 
 def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -50,10 +51,20 @@ def sh(*argv: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     -------
     subprocess.CompletedProcess[str]
         The finished command.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        If a checked command fails. Its error output is attached as a note, so
+        the traceback shows the reason.
     """
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
-        argv, capture_output=True, text=True, check=check
-    )
+    try:
+        return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+            argv, capture_output=True, text=True, check=check
+        )
+    except subprocess.CalledProcessError as error:
+        error.add_note(f"stderr: {error.stderr.strip()}")
+        raise
 
 
 def free_kib() -> int:
@@ -111,13 +122,41 @@ def small() -> None:
     sh("journalctl", "--flush")
 
 
+def use_up_room(name: str) -> None:
+    """Allocate ballast until only ``FREE_LEFT_KIB`` is free.
+
+    journald writes while this runs, so the free space may have changed by the
+    time a measurement is used, in either direction. A failed allocation is
+    removed, and after every attempt the space is measured again.
+
+    Parameters
+    ----------
+    name : str
+        The start of the ballast files' names, which ``release`` removes.
+
+    If there is still room to take after ``ALLOCATION_ATTEMPTS``, the process
+    ends with what ``fallocate`` last said.
+    """
+    complaint = ""
+    for attempt in range(ALLOCATION_ATTEMPTS):
+        excess = free_kib() - FREE_LEFT_KIB
+        if excess <= 0:
+            return
+        ballast = PERSISTENT / f"{name}-{attempt}"
+        done = sh("fallocate", "-l", f"{excess}K", str(ballast), check=False)
+        if done.returncode != 0:
+            complaint = done.stderr.strip()
+            ballast.unlink(missing_ok=True)
+    sys.exit(f"the free space never held still: {complaint}")
+
+
 def trip() -> None:
     """Use up the room for a new file, then write until journald gives up on disk."""
     sh("fallocate", "-l", "40M", str(BALLAST))
     write_messages(30000, "fixture-pre")
-    leave = free_kib() - FREE_LEFT_KIB
-    sh("fallocate", "-l", f"{leave}K", str(PERSISTENT / "ballast2"))
-    for _ in range(8):
+    for round_number in range(8):
+        # Again each round: journald may have vacuumed and made room since.
+        use_up_room(f"ballast{round_number}")
         write_messages(100000, "fixture-trip")
         time.sleep(1)
         if not FLAG.exists():
@@ -256,7 +295,8 @@ def main(argv: list[str]) -> None:
     a ``fill`` count that is not a number raises ``ValueError``. A subcommand
     that fails raises what it met, such as ``subprocess.CalledProcessError`` or
     ``OSError``, so the process ends with a traceback and a non-zero status;
-    ``trip`` ends with a message and status 1 if journald never falls back.
+    ``trip`` ends with a message and status 1 if journald never falls back, or
+    if the free space never holds still long enough to be used up.
     Commands run with ``check=False``, which stop units and unmount, may fail
     without effect on the status.
 
