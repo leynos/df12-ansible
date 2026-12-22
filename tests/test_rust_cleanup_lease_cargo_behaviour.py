@@ -36,6 +36,54 @@ def home(tmp_path: Path) -> Home:
     return build_home(tmp_path)
 
 
+def test_leasing_switched_off_leaves_a_fresh_host_untouched(home: Home) -> None:
+    """With the switch off, rustup's link stays and nothing is reported.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a temporary home with rustup, a launcher and Cargo linked to
+        rustup, plus the harness that runs the role against it.
+    """
+    before = home.cargo.lstat()
+
+    result = home.harness.converge(home.variables(rust_cleanup_lease_cargo=False))
+
+    assert result.is_successful(), result
+    assert result.changed_count == 0, "a host that never leased must not change"
+    assert home.cargo.readlink() == Path("rustup"), "the link must be the same"
+    assert home.cargo.lstat().st_ino == before.st_ino, "the link was rewritten"
+    assert not is_shim(home.cargo), "no shim may be written"
+    assert not (home.root / ".local/libexec/rust-cleanup/rustup-proxy").exists(), (
+        "no private proxy link is needed without the shim"
+    )
+
+
+def test_a_dry_run_reports_the_restore_and_keeps_the_shim(home: Home) -> None:
+    """Check mode says the proxy would come back and leaves the shim in place.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a temporary home with rustup, a launcher and Cargo linked to
+        rustup, plus the harness that runs the role against it.
+    """
+    enabled = home.harness.converge(home.variables())
+    assert enabled.is_successful(), enabled
+    shim = home.cargo.read_bytes()
+
+    result = home.harness.check(home.variables(rust_cleanup_lease_cargo=False))
+
+    assert result.is_successful(), result
+    # Two reports: the restore, and the removal of the private proxy directory.
+    assert result.changed_count == 2, "the restore must be reported"
+    assert is_shim(home.cargo), "a dry run must leave the shim in place"
+    assert home.cargo.read_bytes() == shim, "a dry run must not rewrite it"
+    assert not home.cargo.with_name("cargo.restore").is_symlink(), (
+        "a dry run must not stage the restore"
+    )
+
+
 def test_switching_off_restores_the_default_relative_link(home: Home) -> None:
     """The default layout gets back the relative link rustup itself makes.
 
