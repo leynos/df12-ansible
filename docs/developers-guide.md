@@ -9261,6 +9261,15 @@ recorded beforehand is missing. The remaining risk is space lost and freed
 again between two runs, less than 31 seconds before the second: the stale stamp
 then looks like old room.
 
+The wait bounds the delay after space is freed. The timer sets
+`OnUnitInactiveSec` to the interval *I* and keeps the default `AccuracySec` of
+one minute, with no `RandomizedDelaySec`, so one run follows the last by at
+most *I* + 1 minute. The run that records the stamp is at most that long after
+the space is freed, and the run that flushes at most that long after the stamp:
+2*I* + 2 minutes in all, about twelve minutes at `5min`, plus the time the runs
+take. When *I* is under 31 seconds the next run may be too early, and the bound
+is 31 seconds longer. A back-off is outside the bound.
+
 The decision is a pure function of an observation (`decide`), tested without a
 host; `run` gathers the observation through an `Environment` of paths, command
 runner, clock and logger. Resume threshold: effective `SystemKeepFree` +

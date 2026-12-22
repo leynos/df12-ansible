@@ -56,7 +56,11 @@ _Table 2: Settings of the journald flush recovery._
 The timer does not flush the moment room appears. journald caches the free
 space for 30 seconds, and a flush on the old figure can delete older persistent
 entries, so the first check to find room only records the time. A later check
-at least 31 seconds on flushes if the room is still there.
+at least 31 seconds on flushes if the room is still there. A flush therefore
+follows the freeing of space within two timer intervals and two minutes, about
+twelve minutes at the default `5min`, unless a back-off is running. The two
+minutes are systemd's default timer accuracy of one minute on each check. An
+interval shorter than 31 seconds can add up to 31 seconds to that bound.
 
 A second run changes nothing. A changed limit reloads systemd; a changed
 interval also restarts the timer.
