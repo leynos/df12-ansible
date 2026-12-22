@@ -259,6 +259,7 @@ def test_codex_subagent_rejects_invalid_present_args(
     ).filter(lambda value: not value.strip())
 )
 @settings(
+    deadline=None,  # each example does file work
     max_examples=50,
     suppress_health_check=[
         HealthCheck.filter_too_much,

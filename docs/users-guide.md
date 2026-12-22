@@ -705,7 +705,11 @@ change the current playbook commands or generated files. It records which parts
 of this configuration may later become reusable collection roles and which
 parts remain site-local orchestration for the owner's environment.
 
-Codex configuration is written to `~/.codex/config.toml`. Cursor Model Context
+Codex configuration is written to `~/.codex/config.toml`. The file can hold MCP
+server definitions and the environment policy that Codex passes to tool shells,
+so the roles keep it owner-only (`0600`) inside a `0700` `~/.codex`, and
+tighten a file or directory that an earlier release left more open; see the
+[migration note](migration-0.2.0-codex-config-private.md). Cursor Model Context
 Protocol (MCP) configuration is written to `~/.cursor/mcp.json`, and Cursor
 skills are installed under `~/.cursor/skills`. These paths use structured
 Ansible modules so existing configuration survives repeated runs.

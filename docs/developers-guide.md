@@ -4741,7 +4741,19 @@ and the 2026-12-17 addendum to
 [ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
 has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
-would.
+would. The `toml_file` tasks that write `~/.codex/config.toml` pass
+`mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,
+and the environment settings in `sccache_user`. The MCP server and subagent
+tasks pass no mode. Their modules, `codex_cli_mcp` and `codex_cli_subagent`,
+replace the file with a new one that only its owner can read whenever they
+change it. The `~/.codex` directory tasks use `0700`, and `agent_tools` ends
+its Codex writers with `codex_config_private.yml`, which tightens a file that
+no setting changed. A `toml_file` task with no mode would keep an existing
+file's mode, which is how a `0644` file survived.
+`tests/test_codex_config_private.py` runs these tasks against a home that holds
+`0644` and `0640` files, and the `agent_tools` and `sccache_user` Molecule
+scenarios plant one and assert `0600` after converge; see the
+[migration note](migration-0.2.0-codex-config-private.md).
 
 To move the guildmaster pin, take both checksums from the new release's
 published `SHA256SUMS`, never from bytes just downloaded, and update

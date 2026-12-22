@@ -23,6 +23,11 @@ if typ.TYPE_CHECKING:
 
     from hypothesis.strategies import DrawFn
 
+# No deadline: these examples do file work, so their time tracks machine load.
+FILE_WORK = settings(
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
 TIMESTAMP_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
@@ -141,10 +146,7 @@ def test_elapsed_ms_returns_non_negative_duration(
     failures_before_success=st.integers(min_value=0, max_value=4),
     max_attempts=st.integers(min_value=1, max_value=5),
 )
-@settings(
-    max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-)
+@settings(FILE_WORK, max_examples=25)
 def test_download_file_retries_until_success_or_exhaustion(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -223,10 +225,7 @@ def retry_budgets(draw: DrawFn) -> tuple[str, int]:
 
 
 @given(retry_budget=retry_budgets())
-@settings(
-    max_examples=40,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-)
+@settings(FILE_WORK, max_examples=40)
 def test_download_file_spends_exactly_the_parsed_retry_budget(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -283,10 +282,7 @@ def test_download_file_spends_exactly_the_parsed_retry_budget(
 
 
 @given(retry_budget=retry_budgets())
-@settings(
-    max_examples=20,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-)
+@settings(FILE_WORK, max_examples=20)
 def test_failed_download_without_a_written_byte_leaves_no_destination(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
