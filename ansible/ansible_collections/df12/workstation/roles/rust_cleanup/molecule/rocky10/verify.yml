@@ -322,3 +322,201 @@
           - rust_cleanup_fx_play.stdout is search('changed=0\s')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
+
+    # -- Cargo under the build-tree lease -------------------------------------
+    #
+    # rustup is a stand-in: invoked as `cargo` it reports its arguments and the
+    # lease descriptors it inherited, which is what a leased build would hold.
+    # The launcher is the pinned package's real one, so a build here takes a
+    # real lease.
+
+    - name: Create the directory rustup would install into
+      ansible.builtin.file:
+        path: /root/.cargo/bin
+        state: directory
+        mode: '0755'
+
+    - name: Plant a stand-in rustup that acts as the Cargo proxy
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/rustup
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          case ${0##*/} in
+              cargo) printf 'proxy-cargo args=%s fds=%s\n' "$*" "${RUST_CLEANUP_LEASE_FDS:-none}" ;;
+              *) echo rustup ;;
+          esac
+
+    - name: Plant rustup's proxy as a hard link, as older installs have it
+      ansible.builtin.file:
+        src: /root/.cargo/bin/rustup
+        dest: /root/.cargo/bin/cargo
+        state: hard
+        force: true
+        mode: '0755'
+
+    - name: Create the directories a build and its lease registry use
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: [/tmp/lease-workspace, /tmp/lease-state]
+
+    - name: Create a workspace to build in
+      ansible.builtin.copy:
+        dest: /tmp/lease-workspace/Cargo.toml
+        mode: '0644'
+        content: |
+          [package]
+          name = "lease-fixture"
+          version = "0.0.0"
+          edition = "2021"
+
+    - name: Route Cargo through the lease
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: lease-cargo.yml
+
+    - name: Inspect the shim and rustup
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop: [/root/.cargo/bin/cargo, /root/.cargo/bin/rustup]
+      register: rust_cleanup_fx_lease_files
+
+    - name: Require the lease shim to replace rustup's proxy without rewriting rustup
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_lease_files.results[0].stat.isreg
+          - rust_cleanup_fx_lease_files.results[0].stat.size > 1000
+          - rust_cleanup_fx_lease_files.results[1].stat.size < 1000
+          - rust_cleanup_fx_lease_files.results[1].stat.nlink == 1
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_lease_files.results | to_json }}"
+        quiet: true
+
+    - name: Build through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, build]
+        chdir: /tmp/lease-workspace
+      environment: &rust_cleanup_fx_lease_environment
+        HOME: /root
+        XDG_STATE_HOME: /tmp/lease-state
+        PATH: /root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+      register: rust_cleanup_fx_leased_build
+      changed_when: false
+
+    - name: Require Cargo to run under a lease before it starts
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_leased_build.stdout is search('proxy-cargo args=build fds=[0-9]')
+          - rust_cleanup_fx_leased_build.stderr == ''
+        fail_msg: "stdout={{ rust_cleanup_fx_leased_build.stdout }} stderr={{ rust_cleanup_fx_leased_build.stderr }}"
+        quiet: true
+
+    - name: Ask Cargo for its version through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, --version]
+        chdir: /tmp
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_unleased_version
+      changed_when: false
+
+    - name: Require a command that writes no build tree to skip the lease
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_unleased_version.stdout is search('fds=none')
+          - rust_cleanup_fx_unleased_version.stderr == ''
+        fail_msg: "stdout={{ rust_cleanup_fx_unleased_version.stdout }} stderr={{ rust_cleanup_fx_unleased_version.stderr }}"
+        quiet: true
+
+    - name: Install into a named target directory through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, install, --path, ., --target-dir, /tmp/lease-workspace/target]
+        chdir: /tmp/lease-workspace
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_leased_install
+      changed_when: false
+
+    - name: List installed crates through the shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, install, --list]
+        chdir: /tmp/lease-workspace
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_install_list
+      changed_when: false
+
+    - name: Require an install to be leased and a listing not to be
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_leased_install.stdout is search('proxy-cargo args=install .* fds=[0-9]')
+          - rust_cleanup_fx_leased_install.stderr == ''
+          - rust_cleanup_fx_install_list.stdout is search('proxy-cargo args=install --list fds=none')
+          - rust_cleanup_fx_install_list.stderr == ''
+        fail_msg: >-
+          install stdout={{ rust_cleanup_fx_leased_install.stdout }}
+          list stdout={{ rust_cleanup_fx_install_list.stdout }}
+        quiet: true
+
+    - name: Build with a command shape the launcher refuses
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, build, --config, build.jobs=1]
+        chdir: /tmp/lease-workspace
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_refused_build
+      changed_when: false
+
+    - name: Read the unleased-cargo journal
+      ansible.builtin.slurp:
+        src: /tmp/lease-state/rust-cleanup/unleased-cargo.log
+      register: rust_cleanup_fx_journal
+
+    - name: Require a refused command to run unleased and say so
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_refused_build.stdout is search('fds=none')
+          - rust_cleanup_fx_refused_build.stderr is search('running without a build-tree lease [(]refused[)]')
+          - (rust_cleanup_fx_journal.content | b64decode).splitlines() | length == 1
+          - rust_cleanup_fx_journal.content | b64decode is search(' kind=refused ')
+        fail_msg: >-
+          stdout={{ rust_cleanup_fx_refused_build.stdout }}
+          stderr={{ rust_cleanup_fx_refused_build.stderr }}
+          journal={{ rust_cleanup_fx_journal.content | b64decode }}
+        quiet: true
+
+    - name: Route Cargo through the lease again
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: lease-cargo.yml
+
+    - name: Require a second lease run to change nothing
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_play.stdout is search('changed=0\s')
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
+        quiet: true
+
+    - name: Switch the lease off
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: lease-cargo-off.yml
+
+    - name: Inspect the restored proxy and the private directory
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - /root/.cargo/bin/cargo
+        - /root/.local/libexec/rust-cleanup/rustup-proxy
+      register: rust_cleanup_fx_restored
+
+    - name: Require switching the lease off to restore rustup's proxy
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_restored.results[0].stat.islnk
+          - rust_cleanup_fx_restored.results[0].stat.lnk_target == 'rustup'
+          - not rust_cleanup_fx_restored.results[1].stat.exists
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_restored.results | to_json }}"
+        quiet: true

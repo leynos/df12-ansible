@@ -1,0 +1,162 @@
+---
+# The recovery is a timer that runs a script, so everything here is either a
+# file to place or a systemctl call. Validation comes first: the script rejects
+# a bad size at run time, long after the unit was written.
+- name: Validate the journald flush recovery settings
+  ansible.builtin.assert:
+    that:
+      - system_journald_flush_recovery is boolean
+      - system_journald_flush_interval is string
+      - system_journald_flush_interval is match('\A[1-9][0-9]{0,3}(s|min|h|d)\Z')
+      - system_journald_flush_max_runtime_size is string
+      - system_journald_flush_max_runtime_size is match('\A[1-9][0-9]{0,4}[KMGT]\Z')
+      - (system_journald_flush_max_runtime_size | human_to_bytes) >= 64 * 1024 * 1024
+      - system_journald_flush_oversize in ['refuse', 'shed']
+      - system_journald_flush_backoff_seconds is integer
+      - system_journald_flush_backoff_seconds is not boolean
+      - system_journald_flush_backoff_seconds >= 60
+      - system_journald_flush_backoff_seconds <= 86400
+    fail_msg: >-
+      [system-journald-flush-invalid-setting] the flush recovery settings must
+      be: system_journald_flush_interval a number of s, min, h or d such as
+      5min; system_journald_flush_max_runtime_size at least 64M, with a K, M, G
+      or T suffix; system_journald_flush_oversize refuse or shed; and
+      system_journald_flush_backoff_seconds a typed integer from 60 to 86400.
+      Got {{ system_journald_flush_interval }},
+      {{ system_journald_flush_max_runtime_size }},
+      {{ system_journald_flush_oversize }} and
+      {{ system_journald_flush_backoff_seconds }}.
+    quiet: true
+
+- name: Install the journald flush recovery timer
+  when: system_journald_flush_recovery | bool
+  block:
+    # The script is four modules, because no linted file may exceed 400 lines.
+    # Python puts the entry script's own directory first on its path, so the
+    # modules are imported by bare name from the directory beside it.
+    - name: Create the directory for the journald flush recovery script
+      ansible.builtin.file:
+        path: "{{ system_journald_flush_install_directory }}"
+        state: directory
+        owner: "{{ system_journald_flush_owner }}"
+        group: "{{ system_journald_flush_group }}"
+        mode: "0755"
+
+    - name: Install the journald flush recovery script
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ system_journald_flush_install_directory }}/{{ item }}"
+        owner: "{{ system_journald_flush_owner }}"
+        group: "{{ system_journald_flush_group }}"
+        mode: "{{ '0755' if item == system_journald_flush_script_name else '0644' }}"
+      loop: "{{ system_journald_flush_modules }}"
+
+    - name: Create the systemd unit directory
+      ansible.builtin.file:
+        path: "{{ system_journald_flush_unit_directory }}"
+        state: directory
+        owner: "{{ system_journald_flush_owner }}"
+        group: "{{ system_journald_flush_group }}"
+        mode: "0755"
+
+    - name: Install the journald flush recovery service
+      ansible.builtin.template:
+        src: df12-journald-flush-recovery.service.j2
+        dest: "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.service"
+        owner: "{{ system_journald_flush_owner }}"
+        group: "{{ system_journald_flush_group }}"
+        mode: "0644"
+      register: system_journald_flush_service
+
+    - name: Install the journald flush recovery timer unit
+      ansible.builtin.template:
+        src: df12-journald-flush-recovery.timer.j2
+        dest: "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.timer"
+        owner: "{{ system_journald_flush_owner }}"
+        group: "{{ system_journald_flush_group }}"
+        mode: "0644"
+      register: system_journald_flush_timer
+
+    # systemd keeps the previous unit text until told to read the files again.
+    - name: Reload systemd for the journald flush recovery units
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - system_journald_flush_service.changed or system_journald_flush_timer.changed
+
+    # Status 4 is a unit with no file. A first check-mode run reaches here
+    # before the unit has been written, so it is an answer, not an error.
+    - name: Look up whether the journald flush recovery timer is enabled
+      ansible.builtin.command:
+        argv: [systemctl, is-enabled, "{{ system_journald_flush_unit_name }}.timer"]
+      register: system_journald_flush_enabled
+      changed_when: false
+      failed_when: system_journald_flush_enabled.rc not in [0, 1, 4]
+      check_mode: false
+
+    - name: Look up whether the journald flush recovery timer is running
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ system_journald_flush_unit_name }}.timer"]
+      register: system_journald_flush_active
+      changed_when: false
+      failed_when: system_journald_flush_active.rc not in [0, 3, 4]
+      check_mode: false
+
+    - name: Enable and start the journald flush recovery timer
+      ansible.builtin.command:
+        argv: [systemctl, enable, --now, "{{ system_journald_flush_unit_name }}.timer"]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - system_journald_flush_enabled.rc != 0 or system_journald_flush_active.rc != 0
+
+    # A running timer keeps the schedule it started with. A timer enabled just
+    # now started with the new text, so it is not restarted again.
+    - name: Restart the journald flush recovery timer under its new schedule
+      ansible.builtin.command:
+        argv: [systemctl, restart, "{{ system_journald_flush_unit_name }}.timer"]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - system_journald_flush_timer.changed
+        - system_journald_flush_enabled.rc == 0
+        - system_journald_flush_active.rc == 0
+
+- name: Remove the journald flush recovery timer
+  when: not (system_journald_flush_recovery | bool)
+  block:
+    - name: Look for the journald flush recovery timer unit
+      ansible.builtin.stat:
+        path: "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.timer"
+        get_checksum: false
+        get_mime: false
+      register: system_journald_flush_leftover
+
+    # The timer goes first so it cannot start the service while the files go.
+    - name: Stop and disable the journald flush recovery timer
+      ansible.builtin.command:
+        argv: [systemctl, disable, --now, "{{ system_journald_flush_unit_name }}.timer"]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - system_journald_flush_leftover.stat.exists
+
+    - name: Remove the journald flush recovery units and script directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      register: system_journald_flush_removed
+      loop:
+        - "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.timer"
+        - "{{ system_journald_flush_unit_directory }}/{{ system_journald_flush_unit_name }}.service"
+        - "{{ system_journald_flush_install_directory }}"
+
+    - name: Reload systemd after the journald flush recovery units went
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - system_journald_flush_removed.changed

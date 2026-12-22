@@ -18,6 +18,7 @@ role contract can assert what the managed configuration file ends up holding.
 
 from __future__ import annotations
 
+import shlex
 import typing as typ
 from pathlib import Path
 
@@ -84,6 +85,9 @@ _CORE_FILTERS = FilterModule().filters()
 _ENVIRONMENT.filters["regex_escape"] = regex_escape
 _ENVIRONMENT.filters["basename"] = _CORE_FILTERS["basename"]
 _ENVIRONMENT.filters["dirname"] = _CORE_FILTERS["dirname"]
+# The shim template quotes host paths for the shell with Ansible's ``quote``
+# filter, which is ``shlex.quote``.
+_ENVIRONMENT.filters["quote"] = shlex.quote
 _ENVIRONMENT.tests["search"] = search
 _ENVIRONMENT.tests["match"] = match
 

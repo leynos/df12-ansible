@@ -14,6 +14,10 @@
 - name: Configure rust-cleanup scan roots
   ansible.builtin.import_tasks: config.yml
 
+# After the pinned install, which provides the launcher the shim runs.
+- name: Route Cargo through the build-tree lease launcher
+  ansible.builtin.import_tasks: lease_cargo.yml
+
 - name: Get user id for rust-cleanup systemd commands
   ansible.builtin.command:
     argv:

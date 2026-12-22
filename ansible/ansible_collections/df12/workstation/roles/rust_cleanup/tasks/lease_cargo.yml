@@ -1,0 +1,179 @@
+---
+# Runs Cargo under rust-cleanup-lease by taking over rustup's ``cargo`` proxy.
+# The same tasks converge both ways: with ``rust_cleanup_lease_cargo`` true they
+# install the shim, and with it false they put rustup's proxy back, but only
+# when the file there is the shim this role wrote. A file that is neither the
+# proxy nor the shim is left exactly as it is.
+- name: Inspect the Cargo entry the shim takes over
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_cargo_shim_path }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_cargo_entry
+
+# A regular file here may be a hard link of the rustup binary, which is large, so
+# grep for the marker line instead of reading the file into the play.
+- name: Look for the shim marker in the Cargo entry
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -q
+      - -x
+      - -F
+      - -e
+      - "{{ rust_cleanup_cargo_shim_marker }}"
+      - --
+      - "{{ rust_cleanup_cargo_shim_path }}"
+  register: rust_cleanup_cargo_marker
+  check_mode: false
+  changed_when: false
+  failed_when: rust_cleanup_cargo_marker.rc not in [0, 1]
+  when: rust_cleanup_cargo_entry.stat.isreg | default(false)
+
+# Both entries are followed to the file they name, so a symlink, a hard link or
+# a chain of links to the configured rustup all compare equal, and a link to any
+# other program does not, whatever that program is called.
+- name: Inspect what the Cargo entry resolves to
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_cargo_shim_path }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_cargo_target
+
+- name: Inspect the rustup binary
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_rustup }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_rustup_stat
+
+- name: Inspect the lease launcher
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_lease_launcher }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_launcher_stat
+
+# A managed shim is recognised by its marker line, so a rerun can tell its own
+# file from an operator's.
+- name: Decide what the Cargo entry is
+  ansible.builtin.set_fact:
+    rust_cleanup_cargo_entry_is_shim: >-
+      {{
+        rust_cleanup_cargo_entry.stat.isreg | default(false)
+        and rust_cleanup_cargo_marker.rc | default(1) == 0
+      }}
+    # The same device and inode are the same file; an inode number alone could
+    # match a different file on another filesystem.
+    rust_cleanup_cargo_entry_is_proxy: >-
+      {{
+        rust_cleanup_rustup_stat.stat.exists | default(false)
+        and rust_cleanup_cargo_target.stat.exists | default(false)
+        and rust_cleanup_cargo_target.stat.dev | default(-1)
+        == rust_cleanup_rustup_stat.stat.dev | default(-2)
+        and rust_cleanup_cargo_target.stat.inode | default(-1)
+        == rust_cleanup_rustup_stat.stat.inode | default(-2)
+      }}
+
+# A dry run on a host that has never had the pinned package has no launcher yet:
+# the install above only reports in check mode. That one case is not an error;
+# a real run, and a dry run on a host whose install is current, still need it.
+- name: Decide whether the lease launcher is usable
+  ansible.builtin.set_fact:
+    rust_cleanup_launcher_is_available: >-
+      {{
+        (rust_cleanup_launcher_stat.stat.exists and rust_cleanup_launcher_stat.stat.xusr | default(false))
+        or (ansible_check_mode and not rust_cleanup_install_is_current | bool)
+      }}
+
+# Everything is checked before anything changes: a refused install leaves
+# rustup's proxy in place and the build working as it was.
+- name: Require what the Cargo shim stands on
+  ansible.builtin.assert:
+    that:
+      - rust_cleanup_launcher_is_available | bool
+      - rust_cleanup_rustup_stat.stat.exists
+      - rust_cleanup_cargo_entry_is_shim | bool or rust_cleanup_cargo_entry_is_proxy | bool
+    fail_msg: >-
+      Cannot route Cargo through the build-tree lease. It needs an executable
+      {{ rust_cleanup_lease_launcher }} (installed with the pinned
+      rust-cleanup package), rustup at {{ rust_cleanup_rustup }}, and either
+      rustup's own proxy or this role's shim at {{ rust_cleanup_cargo_shim_path }}.
+      Run the rustup role first, and move aside any other file at that path.
+    quiet: true
+  when: rust_cleanup_lease_cargo | bool
+
+- name: Ensure the rustup proxy directory exists
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_cargo_proxy_dir }}"
+    state: directory
+    mode: '0755'
+  when: rust_cleanup_lease_cargo | bool
+
+# The link is written before the shim so the shim never points at nothing.
+- name: Link rustup's Cargo proxy where the shim can reach it
+  ansible.builtin.file:
+    src: "{{ rust_cleanup_rustup }}"
+    dest: "{{ rust_cleanup_cargo_proxy }}"
+    state: link
+    force: true
+  when: rust_cleanup_lease_cargo | bool
+
+# The template module writes a temporary file and renames it over the entry,
+# so a proxy that is a hard link of rustup is replaced by name and rustup itself
+# is not rewritten.
+- name: Install the Cargo lease shim
+  ansible.builtin.template:
+    src: cargo-lease-shim.sh.j2
+    dest: "{{ rust_cleanup_cargo_shim_path }}"
+    mode: '0755'
+  when: rust_cleanup_lease_cargo | bool
+
+# Restoring is a rename too, so there is no moment without a ``cargo``.
+- name: Stage rustup's Cargo proxy for the restore
+  ansible.builtin.file:
+    src: >-
+      {{ rust_cleanup_rustup | basename
+      if (rust_cleanup_rustup | dirname) == (rust_cleanup_cargo_shim_path | dirname)
+      else rust_cleanup_rustup }}
+    dest: "{{ rust_cleanup_cargo_shim_path }}.restore"
+    state: link
+    force: true
+  when:
+    - not (rust_cleanup_lease_cargo | bool)
+    - rust_cleanup_cargo_entry_is_shim | bool
+    - not ansible_check_mode
+
+- name: Restore rustup's Cargo proxy
+  ansible.builtin.command:
+    argv:
+      - mv
+      - -T
+      - --
+      - "{{ rust_cleanup_cargo_shim_path }}.restore"
+      - "{{ rust_cleanup_cargo_shim_path }}"
+  changed_when: true
+  when:
+    - not (rust_cleanup_lease_cargo | bool)
+    - rust_cleanup_cargo_entry_is_shim | bool
+    - not ansible_check_mode
+
+- name: Report the Cargo proxy restore in check mode
+  ansible.builtin.debug:
+    msg: Would restore rustup's Cargo proxy over the lease shim.
+  changed_when: true
+  when:
+    - not (rust_cleanup_lease_cargo | bool)
+    - rust_cleanup_cargo_entry_is_shim | bool
+    - ansible_check_mode
+
+# The directory holds only the link the role made.
+- name: Remove the private rustup proxy directory
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_cargo_proxy_dir }}"
+    state: absent
+  when: not (rust_cleanup_lease_cargo | bool)

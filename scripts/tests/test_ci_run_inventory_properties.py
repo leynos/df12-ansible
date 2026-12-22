@@ -85,7 +85,8 @@ def _model(records: list[Record]) -> tuple[str, ...] | None:
 
 
 @given(st.lists(RECORDS, max_size=30))
-@settings(max_examples=150)
+# No deadline: each example does file work, so its time tracks machine load.
+@settings(max_examples=150, deadline=None)
 def test_the_inventory_matches_an_independent_model(records: list[Record]) -> None:
     """Interleaved runs, restarts and retries must not change the schedule read.
 

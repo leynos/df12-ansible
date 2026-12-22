@@ -11,3 +11,13 @@ rust_cleanup_uv: "{{ rust_cleanup_home }}/.local/bin/uv"
 # Where the earlier role staged a copy of the package from this repository. The
 # role no longer reads it; it only removes what an older run left behind.
 rust_cleanup_legacy_source_dir: "{{ rust_cleanup_home }}/.local/src/rust-cleanup"
+
+# The first line after the interpreter line of the shim the role writes. The
+# role only replaces or removes a ``cargo`` that is rustup's proxy or carries
+# this line, so it never overwrites a file it did not write.
+rust_cleanup_cargo_shim_marker: "# rust-cleanup-lease cargo shim: managed by Ansible, do not edit"
+
+# A symlink named ``cargo`` that points at rustup. rustup picks the proxy from
+# the name it was invoked as, so the shim can still reach the real proxy after
+# it has taken over ``~/.cargo/bin/cargo``.
+rust_cleanup_cargo_proxy: "{{ rust_cleanup_cargo_proxy_dir }}/cargo"

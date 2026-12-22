@@ -1,13 +1,13 @@
 ---
 # Codex refuses to start when this setting is text, so it needs the native
-# Jinja types that the collection already requires. It sets no mode: the MCP
-# server modules publish this file as 0600, so a mode here would undo theirs and
-# report a change on the next run.
+# Jinja types that the collection already requires. The file is owner-only, as
+# the other writers leave it, and this task tightens one that is not.
 - name: Set the Codex project instruction budget
   df12.agent_configs.toml_file:
     path: "{{ ansible_env.HOME }}/.codex/config.toml"
     key: project_doc_max_bytes
     value: "{{ agent_tools_codex_project_doc_max_bytes | int }}"
+    mode: '0600'
   when:
     - agent_tools_run_runtime_config | bool
     - agent_tools_codex_project_doc_max_bytes | int > 0

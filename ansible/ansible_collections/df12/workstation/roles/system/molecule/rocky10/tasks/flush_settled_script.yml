@@ -1,0 +1,30 @@
+---
+# Runs the script the way the timer does once room appears: the first run sees
+# the room and must flush nothing, because journald caches the free space for 30
+# seconds and a flush on the old figure can delete older persistent entries. The
+# second run, after the cache has expired, does the work. The result of the second
+# run is left in `system_flush_script`. Expects `system_flush_case_state` and
+# `system_flush_case_options`.
+- name: Run the script as soon as there is room
+  ansible.builtin.include_tasks: flush_script.yml
+
+- name: Read the state after the first sight of the room
+  ansible.builtin.include_tasks: flush_lines.yml
+
+- name: Assert the first sight of room flushed nothing and said it was waiting
+  ansible.builtin.assert:
+    that:
+      - system_flush_script.rc == 0
+      - not system_flush_state.flushed
+      - system_flush_state.runtime_bytes > 0
+      - system_flush_lines | select('search', 'waiting 31 seconds before acting') | list | length == 1
+    fail_msg: "{{ system_flush_script | to_json }} {{ system_flush_lines | to_json }}"
+    quiet: true
+
+- name: Wait for journald's free-space cache to expire
+  ansible.builtin.command:
+    argv: [sleep, "32"]
+  changed_when: false
+
+- name: Run the script now that the room has outlasted the cache
+  ansible.builtin.include_tasks: flush_script.yml

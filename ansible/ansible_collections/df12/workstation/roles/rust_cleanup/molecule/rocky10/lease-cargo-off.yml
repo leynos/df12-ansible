@@ -1,0 +1,13 @@
+---
+# Run by verify.yml with `rust_cleanup_lease_cargo: false`, on a host whose rustup is
+# a stand-in, so the verifier can assert the real recap of the Cargo shim.
+- name: Run rust_cleanup with Cargo left on rustup's proxy
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        rust_cleanup_lease_cargo: false

@@ -72,3 +72,33 @@ argument_specs:
         description:
           - Root expressions written when management is enabled. A written
             list replaces the built-in defaults rather than extending them.
+      rust_cleanup_lease_cargo:
+        type: bool
+        default: false
+        description:
+          - Run Cargo under C(rust-cleanup-lease) by replacing rustup's
+            C(cargo) proxy with a shim, so a running or queued build holds the
+            shared build-tree lease before Cargo starts and before any
+            compiler wrapper waits for admission.
+          - Opt-in, because the lease guide asks for one rehearsed workload
+            before coverage widens. When false the role restores rustup's proxy
+            if, and only if, the file there is the shim it wrote.
+      rust_cleanup_lease_launcher:
+        type: path
+        description: >-
+          The C(rust-cleanup-lease) command that the pinned package installs
+          beside C(rust-cleanup).
+      rust_cleanup_rustup:
+        type: path
+        description: >-
+          The rustup binary. The role links a private C(cargo) proxy to it and
+          requires it before it changes anything.
+      rust_cleanup_cargo_shim_path:
+        type: path
+        description: >-
+          Where rustup keeps its C(cargo) proxy and where the shim takes over.
+      rust_cleanup_cargo_proxy_dir:
+        type: path
+        description: >-
+          Directory holding the role's private link named C(cargo) that points
+          at rustup, through which the shim reaches the real proxy.

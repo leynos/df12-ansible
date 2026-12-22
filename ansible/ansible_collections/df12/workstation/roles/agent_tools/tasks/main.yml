@@ -107,12 +107,14 @@
 # Codex reads its skills from the shared ~/.agents/skills root (see the
 # agent_tools_agents catalogue), so ~/.codex is no longer created as a side
 # effect of the skills-directory loop above. Create it explicitly before
-# dropping the Codex agent instructions in.
+# dropping the Codex agent instructions in. It is owner-only because the
+# config.toml inside can hold MCP server definitions and the environment
+# policy handed to tool shells.
 - name: Ensure Codex config directory exists
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.codex"
     state: directory
-    mode: '0755'
+    mode: '0700'
 
 - name: Install Codex agent instructions
   ansible.builtin.copy:
@@ -300,13 +302,18 @@
     path: "{{ ansible_env.HOME }}/.codex/config.toml"
     key: features.goals
     value: true
-    mode: '0644'
+    mode: '0600'
   when:
     - agent_tools_run_runtime_config | bool
     - agent_tools_configure_codex_features | bool
 
 - name: Configure how much of a project's instructions Codex reads
   ansible.builtin.import_tasks: codex_instruction_budget.yml
+
+# Last of the config.toml writers above, so a file that none of them had a
+# reason to change is still made private.
+- name: Keep the Codex config file private
+  ansible.builtin.import_tasks: codex_config_private.yml
 
 - name: Ensure Codex agents directory exists
   ansible.builtin.file:

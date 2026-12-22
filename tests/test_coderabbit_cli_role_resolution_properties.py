@@ -130,7 +130,9 @@ def test_install_dir_resolves_under_the_owner_home(
 
 
 @given(owner_name=SAFE_OWNER_NAMES)
+# No deadline: each example does file work, so its time tracks machine load.
 @settings(
+    deadline=None,
     max_examples=40,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )

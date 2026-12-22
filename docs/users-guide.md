@@ -109,6 +109,115 @@ only to `OnCalendar` timers. A user-manager restart removes the service's
 monotonic activation base, so the old timer could remain elapsed without a
 future deadline.
 
+### Run Cargo under the build-tree lease
+
+A build that waits behind compile admission leaves its target directory idle,
+and the cleaner's inactivity cutoff cannot tell that tree from an abandoned
+one. The pinned package therefore ships `rust-cleanup-lease`, which holds a
+shared lease on a build's output trees for as long as the build runs; the
+cleaner takes the matching exclusive lease before it deletes and skips a leased
+tree. Set `rust_cleanup_lease_cargo: true` to run every managed Cargo build
+under it. It is off by default: the tool guide asks for one rehearsed workload
+before coverage widens.
+
+| Variable                       | Default                                      | Meaning                                                     |
+| ------------------------------ | -------------------------------------------- | ----------------------------------------------------------- |
+| `rust_cleanup_lease_cargo`     | `false`                                      | Replace rustup's `cargo` proxy with the lease shim.         |
+| `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.                   |
+| `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link points at.         |
+| `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                              |
+| `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo` to rustup. |
+
+The shim is `~/.cargo/bin/cargo` itself, so `PATH` order cannot bypass it:
+agent sessions often put `~/.cargo/bin` ahead of `~/.local/bin`. It runs
+rustup's proxy through a private symlink named `cargo` that points at rustup;
+rustup picks the proxy from that name, so toolchain selection
+(`cargo +nightly`) and the other proxies behave as before. The role writes the
+shim by renaming it into place, so a `cargo` that is a hard link of rustup is
+replaced by name and rustup itself is never rewritten. It checks, before
+changing anything, that the launcher and rustup exist and that the current
+`cargo` is rustup's proxy or its own shim. The proxy is a symlink or hard link
+that resolves to the very file `rust_cleanup_rustup` names (same device and
+inode); a link to some other program, even one called `rustup`, is not. The
+role refuses to touch any other file there and stops with a message saying so.
+Setting the variable back to `false` restores rustup's proxy, again only over
+the shim it wrote, as a link to `rust_cleanup_rustup`: the relative link
+`rustup` when rustup sits beside the entry, an absolute link otherwise.
+
+Left unset, nothing changes: the variable is `false`, so an upgrade neither
+touches `cargo` nor writes the shim. A host that does not use rustup, or whose
+`cargo` is some other program, is left alone and the role stops with the
+message above if the variable is turned on there. In check mode on a host that
+has never had the pinned package, the launcher does not exist yet, so the dry
+run does not require it; a real run and a dry run on a host with the package
+installed both do.
+
+How a command is run:
+
+- Commands that cannot write a managed tree (`--version`, `metadata`,
+  `install --list`, `uninstall`, `binstall --help`, `new`, `tree`, `fmt` and
+  similar) go straight to rustup's proxy, so editors and provisioning never pay
+  for the launcher. `cargo install` otherwise compiles into a target directory
+  (`--target-dir`, `build.target-dir` or `CARGO_TARGET_DIR`), so it is leased
+  like a build; run outside a project with no target directory, it falls back
+  to an unleased, journalled run. `cargo binstall` is leased for the same
+  reason: when no prebuilt binary exists it runs `cargo install` from source as
+  the toolchain's own Cargo, which does not pass through the shim, so only a
+  lease taken on `binstall` itself covers that build.
+- Every other command, including third-party subcommands such as `nextest`,
+  takes the shared lease before Cargo starts, so before any compiler wrapper
+  queues for admission, and holds it through compilation and supervised tests.
+  Waiting for a cleaner that holds the tree is the launcher's own behaviour,
+  not a refusal.
+- The launcher refuses command shapes whose output directory it cannot
+  resolve: `--config`, a Cargo `[alias]`, an unsupported wrapper, or no
+  manifest and no target directory. The shim then runs Cargo **without** a
+  lease, so a shape that ran before still runs. The cleaner's existing process
+  and Cargo-lock checks still apply to that build, and the shim never does this
+  silently: it prints
+  `cargo: running without a build-tree lease (<kind>): <reason>` on standard
+  error and appends one line to
+  `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
+  `~/.local/state/rust-cleanup/unleased-cargo.log`). A missing launcher or
+  proxy is handled the same way, with the kind `launcher-missing` or
+  `proxy-missing`. If the launcher exits with a status other than 2 while
+  resolving the lease units, the shim also runs Cargo without a lease and
+  records the kind `launcher-failed`, with the exit status in the reason.
+- `DF12_CARGO_LEASE_BYPASS=1` skips the lease on purpose, with the same warning
+  and journal line.
+
+The journal holds one line per unleased run
+(`<time> kind=<kind> pid=<pid> detail=<reason>`), no command line, environment
+or path, and is rotated once at 64 KiB. The kinds are `refused`,
+`launcher-failed`, `launcher-missing`, `proxy-missing` and `bypass`. Count the
+runs that fell back to no lease, and then every unleased run, from the
+journal's directory; compare either count with the number of leased builds in
+the cleaner's receipts when rehearsing:
+
+```bash
+cd "${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup"
+cat unleased-cargo.log* | grep -c '^[^ ]* kind=refused '
+cat unleased-cargo.log* | wc -l
+```
+
+If the journal cannot be written (an unwritable state directory, for example),
+the shim still runs Cargo and prints
+`cargo: could not record this run in <journal path>` on standard error, so a
+run that is missing from the count is visible.
+
+Limits to know about:
+
+- A build that names Cargo by another path (`rustup run`, a toolchain's own
+  `cargo` binary) bypasses the shim, as does a child that Cargo started through
+  `$CARGO`; the latter is already inside a leased build.
+- `rustup self update` re-creates rustup's proxies and silently removes the
+  shim. Rerunning the role restores it, and check mode reports the drift as a
+  change. A scheduled drift check is a follow-up.
+- The lease descriptors are inherited by everything the build starts. A process
+  that outlives the build while still holding them, such as a compiler cache
+  server started by the build itself, would pin the lease. Rehearse with the
+  cache server that production uses before enabling the variable on a host.
+
 When either unit changes, provisioning reloads the user manager and restarts a
 running timer to rearm it; it starts the timer if it is stopped. Provisioning
 with unchanged units preserves the existing schedule, and check mode makes no
@@ -596,7 +705,11 @@ change the current playbook commands or generated files. It records which parts
 of this configuration may later become reusable collection roles and which
 parts remain site-local orchestration for the owner's environment.
 
-Codex configuration is written to `~/.codex/config.toml`. Cursor Model Context
+Codex configuration is written to `~/.codex/config.toml`. The file can hold MCP
+server definitions and the environment policy that Codex passes to tool shells,
+so the roles keep it owner-only (`0600`) inside a `0700` `~/.codex`, and
+tighten a file or directory that an earlier release left more open; see the
+[migration note](migration-0.2.0-codex-config-private.md). Cursor Model Context
 Protocol (MCP) configuration is written to `~/.cursor/mcp.json`, and Cursor
 skills are installed under `~/.cursor/skills`. These paths use structured
 Ansible modules so existing configuration survives repeated runs.
@@ -1839,6 +1952,103 @@ journald vacuums archived files. Deleting the drop-in alone does not roll back,
 because the next playbook run re-creates it. To take journald out of the role's
 hands on one host, delete the drop-in, set the limits by hand, and keep that
 host out of later `system` role runs.
+
+### Returning journald to disk after a low-space spell
+
+When the file system holding `/var/log/journal` is too full for journald to
+create a new system journal file, journald logs to memory only, under
+`/run/log/journal`, and deletes its `/run/systemd/journal/flushed` flag. It
+looks for the system journal again only while that flag exists, so it never
+goes back to disk by itself, even after space is freed. A memory journal is
+small and rotates quickly, so a host can lose many hours of logs this way.
+`journalctl --flush` is the supported way back.
+
+The role installs a root-owned timer, `df12-journald-flush-recovery.timer`,
+that runs `journalctl --flush` when all of these hold: persistent storage is
+configured (`Storage=persistent`, or `Storage=auto` with `/var/log/journal`
+present); the flag is absent and a runtime journal exists; the boot-time flush
+service has finished; and the file system has room for the effective
+`SystemKeepFree` reserve, the whole runtime journal and one more journal file.
+On any other host, including one with volatile storage, the check ends at its
+first test and the run logs nothing. The timer is on by default, because a large
+`SystemKeepFree` is what makes the fallback likely, and the role's other
+journald settings are on by default for the same reason. The
+[0.2.0 journald flush recovery migration note](migration-0.2.0-journald-flush-recovery.md)
+lists what changes on an existing host.
+
+| Variable                                 | Default  | Meaning                                       |
+| ---------------------------------------- | -------- | --------------------------------------------- |
+| `system_journald_flush_recovery`         | `true`   | Install the timer; `false` removes it         |
+| `system_journald_flush_interval`         | `5min`   | Delay after boot, and between checks          |
+| `system_journald_flush_max_runtime_size` | `512M`   | The largest runtime journal flushed in one go |
+| `system_journald_flush_oversize`         | `refuse` | `refuse`, or `shed` the oldest archived files |
+| `system_journald_flush_backoff_seconds`  | `3600`   | Wait after a failed attempt before the next   |
+
+*Table: journald flush recovery settings for the `system` role.*
+
+Every line the timer logs carries the identifier `journald-flush-recovery`:
+
+```bash
+journalctl -t journald-flush-recovery
+journalctl -t journald-flush-recovery -p err
+```
+
+A line that starts `flushed` records a flush, with the size flushed, the time
+it took and the space left. A line that starts `waiting` says, once per spell,
+that journald is in memory-only mode and what free space the timer needs; later
+checks stay silent until the state changes. A line that starts `FAILED` is an
+error and leaves the unit failed. The timer does not free disk space, and it
+does not touch any other log sink.
+
+The threshold is far above the point where journald stopped. journald stops
+when free space cannot cover one new journal file; the timer resumes only when
+the reserve, the runtime journal and one file fit. Resuming that high means the
+flush does not push older persistent logs out to make room, and a host that is
+still short of space does not flush, fall back and flush again.
+
+journald copies the whole runtime journal in one pass of its event loop and
+pings its watchdog (`WatchdogSec`, three minutes by default) only between
+passes. A flush that takes longer is killed, and journald restarts. The time
+grows with the number of entries in the runtime journal, which `RuntimeMaxUse`
+bounds. In the container experiments behind these defaults a flush ran at about
+100,000 entries a second on an idle host; a loaded disk is several times
+slower, so the role flushes a runtime journal up to `512M` and treats a larger
+one under `system_journald_flush_oversize`. With `refuse`, the timer logs
+`FAILED` and leaves the journal for an operator. With `shed`, it deletes the
+oldest archived files of the default runtime journal down to the limit (never
+the active file, a namespace journal or the persistent journal), logs how much
+it discarded and what is left, and flushes the rest only if the journal is then
+within the limit. When the files journald is writing to are already above the
+limit, shedding cannot help, so it deletes nothing and refuses; a vacuum that
+fails or falls short ends in a `FAILED` line without a flush. If a flush still
+kills journald, the `FAILED` line says journald was restarted, probably by its
+watchdog, and the timer waits `system_journald_flush_backoff_seconds` before
+trying again, because each kill leaves a core dump. The role does not change
+`WatchdogSec`.
+
+journald caches how much free space the file system has for 30 seconds, and a
+flush vacuums older persistent journal files down to the limit that cache
+implies. A flush straight after space is freed can therefore delete the oldest
+persistent entries although the disk has room. The timer avoids this: the first
+check that finds enough room records the time and logs a `waiting 31 seconds`
+line without flushing, and a later check flushes only if the room has been
+there for at least 31 seconds. A flush therefore follows the freeing of space
+within two timer intervals and two minutes, plus the time the checks themselves
+take: about twelve minutes at the default of five. A check may run just before
+the space is freed, so only the next one records the time and the one after it
+flushes, and systemd may start each check up to a minute late (the timer keeps
+the default `AccuracySec`). An interval shorter than 31 seconds can add up to
+31 seconds to that bound, and a back-off after a failed attempt delays the
+flush further. The wait starts again whenever a check finds the room gone. One
+case is not covered: space that is lost and freed again between two checks,
+less than 31 seconds before the later one, looks like old room. A manual
+`journalctl --flush` has no such wait, so after freeing space, leave the flush
+to the timer.
+
+To opt out, set `system_journald_flush_recovery: false` and rerun the playbook;
+the role stops the timer and removes the units and script. To flush by hand, run
+`sudo journalctl --flush`; check the runtime journal's size first with
+`du -sh /run/log/journal`.
 
 Journal retention is not a guarantee for compile-admission metrics. journald
 rate limits and vacuuming can lose records, and the bounded

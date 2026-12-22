@@ -74,14 +74,26 @@ def test_psi_is_enabled_by_default() -> None:
     assert spec["default"] is True, "the spec default must match the defaults file"
 
 
-def test_main_includes_psi_tasks_last() -> None:
-    """The kernel-argument work runs after the existing repairs, unchanged."""
+def test_main_includes_psi_tasks_after_the_repairs() -> None:
+    """The kernel-argument work follows the repairs; only the timer comes later."""
     tasks = load_yaml_tasks(MAIN_TASKS)
-    include = tasks[-1]
+    includes = [
+        task["ansible.builtin.include_tasks"]
+        for task in tasks
+        if "ansible.builtin.include_tasks" in task
+    ]
 
-    assert include.get("ansible.builtin.include_tasks") == "psi.yml", (
-        "the last role task must include the PSI tasks"
+    assert includes[-2:] == ["psi.yml", "journald_flush_recovery.yml"], (
+        "the PSI tasks must come after the repairs and just before the flush timer"
     )
+    assert (
+        tasks.index(
+            next(
+                t for t in tasks if t.get("ansible.builtin.include_tasks") == "psi.yml"
+            )
+        )
+        == len(tasks) - 2
+    ), "no repair may follow the PSI tasks"
 
 
 def test_a_host_without_grubby_is_skipped_with_a_warning() -> None:
