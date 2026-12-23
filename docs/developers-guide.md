@@ -4101,6 +4101,15 @@ adapters, configuration and package tests are documented with the code, in the
 [buildlimits developer's guide](https://github.com/leynos/buildlimits/blob/main/docs/developers-guide.md).
 This repository records only how the package is provisioned, below.
 
+The provisioned host must supply one runtime layout. The supervisor's sockets
+live in `$XDG_RUNTIME_DIR/buildlimits`, which only the owner may enter. While
+outcomes are recorded in sccache mode, the package also keeps compiler shims in
+its `shims` subdirectory and per-request markers in its `markers` subdirectory.
+sccache executes the shims, so the runtime directory must allow programs to run
+from it. The
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+gives the operator steps.
+
 The admission role renders `admission_cache_outcomes` and the five retention
 settings into `supervisor.toml`. The site-facing `build_limits_cache_outcomes*`
 settings pass through `build_limits_user_cache_outcomes*`. The role defaults

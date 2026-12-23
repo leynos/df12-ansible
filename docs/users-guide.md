@@ -3883,6 +3883,14 @@ guide covers provisioning it. Both flags default to `false`:
 *Table: compile-admission switches; a site's recording opt-in and retention
 policy are in host variables.*
 
+On every host, whether or not outcomes are recorded, a compile through a rustup
+proxy now has one extra step before it asks for admission: `build-limits-rustc`
+runs `rustc --print sysroot` to find the toolchain's own compiler. The package
+measured about 31 ms for that call and limits it to 10 seconds. A lookup that
+fails does not fail the build; the request goes on through the proxy and, where
+outcomes are recorded, loses its own label. Do not compare build timings from
+before and after this pin directly.
+
 The managed sccache 0.14.0 supports RFC 0002 W1 outcome recording. This records
 bounded, private observations without changing admission order or token
 accounting. The first rollout from the older package pin needs two passes at a
@@ -3932,6 +3940,28 @@ includes `last reason unsupported_version`. A `reason: recorder_disabled`
 instead describes a failed recorder shell and does not identify an unsupported
 version. Check the live sccache server version against the recorder's supported
 versions before treating empty history as normal.
+
+While a host records outcomes in sccache mode, sccache runs a generated shell
+shim in place of `rustc`. The supervisor writes the shims under
+`$XDG_RUNTIME_DIR/buildlimits/shims` and a marker file for each running cached
+compile under `$XDG_RUNTIME_DIR/buildlimits/markers`. The runtime directory
+must allow programs to run from it; otherwise requests fall back to the counter
+window and are not labelled from their own evidence.
+
+- `build-limits-status` adds `N labelled of M outcomes` to its recording line:
+  the outcomes since the supervisor started that are known to be a hit or a
+  miss, out of all outcomes.
+- The same line adds `window fallbacks: <reason> <count>` for requests left to
+  the counter window. A failed rustup lookup appears here, for example as
+  `proxy_unanswered`. A host that does not record outcomes reports no such
+  count.
+- `build-limits-metrics` adds `labelled`, the number of hit or miss outcomes in
+  the chosen window, and `label_rate`, their share of the window's outcomes.
+
+History is written in format version 6 while recording is on. Version 5 and
+older history stays readable. See the
+[migration note](migration-0.2.0-build-limits-request-labels.md) before going
+back to an older pin.
 
 Codex receives `RUSTC_WRAPPER`, `RUSTDOC`, `BUILD_LIMITS_RUSTUP` and
 `BUILD_LIMITS_HEARTBEAT_SECS` through `shell_environment_policy.set`, which

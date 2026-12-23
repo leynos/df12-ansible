@@ -245,6 +245,30 @@ behaviour, since neither proves the detached work is gone. This addendum does
 not attribute the historical incident to a specific sccache mechanism, and the
 2026-10-04 evidence boundary stands.
 
+## Addendum — 2026-12-23
+
+The accepted decision to keep sccache in the admitted path remains, as do its
+token accounting rules. This addendum records what changes with the
+`buildlimits` pin `0c5490a`. Where outcomes are recorded, it supersedes the
+composition `sccache <compiler> <arguments>` given above.
+
+- With `cache_outcomes = "record"` in sccache mode, the supervisor composes
+  `sccache <shim> <arguments>` for a cached request with a concrete `rustc`.
+  The shim is a generated POSIX `sh` script that notes each compiler call in a
+  per-request marker and then becomes the real compiler, so that each request
+  can be labelled from its own evidence (leynos/buildlimits#108). A request
+  that cannot be wrapped keeps the composition above and is left to the counter
+  window.
+- The compiler adapter resolves a rustup proxy to the toolchain's compiler
+  before it asks for admission, because sccache would bypass a shim over a
+  proxy. It does this in every mode.
+- The outcome history moves to format version 6. Versions 1 to 5 stay
+  readable.
+
+The package's
+[ADR 014](https://github.com/leynos/buildlimits/blob/0c5490aaccd5507548def0f8d5f2af1ca21f8435/docs/adrs/adr-0014-per-request-cache-outcome-labels.md)
+holds the design and its evidence.
+
 [cache-drain]: rfc-concurrent-build-limits.md#managed-cache-drain-and-restart
 [sccache-server]: https://github.com/mozilla/sccache/blob/v0.14.0/src/server.rs
 [sccache-command]: https://github.com/mozilla/sccache/blob/v0.14.0/src/mock_command.rs
