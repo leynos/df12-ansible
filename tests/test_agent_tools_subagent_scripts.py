@@ -119,7 +119,7 @@ def test_manifest_without_scripts_installs_nothing(
     assert host.script_names() == set(), "no script may be installed"
 
 
-def test_missing_source_fails_before_any_write(host: ScriptsHost) -> None:
+def test_missing_source_fails_before_any_script_write(host: ScriptsHost) -> None:
     """The failure names the script and the checkout, and nothing is written."""
     host.write_manifest([*MANIFEST_SCRIPTS, {"name": "fixture-missing"}])
 
@@ -134,7 +134,7 @@ def test_missing_source_fails_before_any_write(host: ScriptsHost) -> None:
 @pytest.mark.parametrize(
     "name", ["fixture-retired", "fixture-script"], ids=["absent", "present"]
 )
-def test_destination_directory_fails_before_any_write(
+def test_destination_directory_fails_before_any_script_write(
     host: ScriptsHost, name: str
 ) -> None:
     """A directory holding a script's name is refused, and left as it was."""
@@ -153,7 +153,7 @@ def test_destination_directory_fails_before_any_write(
     )
 
 
-def test_directory_source_fails_before_any_write(host: ScriptsHost) -> None:
+def test_directory_source_fails_before_any_script_write(host: ScriptsHost) -> None:
     """A source must be a file, and the refusal names it and the checkout."""
     host.write_manifest([*MANIFEST_SCRIPTS, {"name": "fixture-dir"}])
     (host.checkout / "agents/scripts/fixture-dir").mkdir()
@@ -167,7 +167,7 @@ def test_directory_source_fails_before_any_write(host: ScriptsHost) -> None:
 
 
 @pytest.mark.parametrize("link", ["leaf", "parent"])
-def test_source_outside_the_checkout_fails_before_any_write(
+def test_source_outside_the_checkout_fails_before_any_script_write(
     host: ScriptsHost, link: str
 ) -> None:
     """A link may not publish a file from outside the checkout."""
@@ -276,7 +276,7 @@ def test_null_scripts_list_is_refused(host: ScriptsHost) -> None:
         ),
     ],
 )
-def test_invalid_declarations_fail_before_any_write(
+def test_invalid_declarations_fail_before_any_script_write(
     host: ScriptsHost, scripts: object
 ) -> None:
     """A malformed list stops the play before the bin directory exists."""
@@ -321,7 +321,7 @@ def test_runtime_config_switch_governs_the_scripts(host: ScriptsHost) -> None:
 
 
 def test_scripts_are_checked_first_installed_early_and_retired_last() -> None:
-    """The check precedes writes; removal follows every agent render loop.
+    """The checks precede ``~/.local/bin`` writes; removal follows every agent render loop.
 
     This guards the role's wiring contract: the behavioural tests run only the
     script tasks, so nothing else holds them in place around the render loops.
@@ -350,6 +350,6 @@ def test_scripts_are_checked_first_installed_early_and_retired_last() -> None:
     assert checks == sorted(checks), "each check relies on the one before it"
     assert checks[-1] < position(
         "Ensure ~/.local/bin directory exists for helper executables"
-    ), "every check must precede the role's writes"
+    ), "every check must precede the writes to ~/.local/bin"
     assert checks[-1] < install < min(renders), "install before any agent is rendered"
     assert retire > max(renders), "remove after all agents are rendered"

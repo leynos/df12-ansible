@@ -1,4 +1,11 @@
-"""Shared deterministic Git fixtures and repository verification support."""
+"""Shared deterministic Git fixtures and repository verification support.
+
+It also declares the subagent manifest and the subagent scripts that the
+scenario's helper checkout holds (``SUBAGENT_MANIFEST`` and
+``SUBAGENT_SCRIPTS``). ``prepare.yml`` copies the module to the instance, where
+``fixture_git_repositories.py``, ``fixture_git_runner.py`` and
+``verify_skill_git_fixtures.py`` import it.
+"""
 
 from __future__ import annotations
 

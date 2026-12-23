@@ -1,4 +1,17 @@
-"""Run the ``agent_tools`` subagent-script tasks against a temporary home."""
+"""Run the ``agent_tools`` subagent-script tasks against a temporary home.
+
+The subagent-script tests share this module so that they exercise the role's own
+tasks rather than copies of them. ``make_host`` builds a ``ScriptsHost``: a home
+directory and the helper checkout that the role reads. ``ScriptsHost.run`` runs
+the tasks through ``ansible_runner`` and returns a ``ScriptsRun`` with the
+changes, failures and reports. ``run_captured`` runs an installed script, and
+``select_tasks`` takes the named tasks from ``conftest.AGENT_TOOLS_TASKS``,
+refusing a name that is missing or repeated.
+
+``test_agent_tools_subagent_scripts.py`` and
+``test_agent_tools_subagent_scripts_check_mode.py`` run the role through it, and
+``test_agent_tools_subagent_scripts_harness.py`` tests ``select_tasks``.
+"""
 
 from __future__ import annotations
 

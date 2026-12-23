@@ -3054,8 +3054,12 @@ run that skips them reports it.
 `tests/test_agent_tools_subagent_scripts_properties.py` evaluates the check
 file's assertion expressions over generated inputs.
 `tests/test_agent_tools_subagent_scripts.py` runs the role's own tasks against
-a temporary home, and the `rocky10` Molecule scenario covers installation,
-removal, idempotence and a missing source.
+a temporary home, and `tests/test_agent_tools_subagent_scripts_check_mode.py`
+runs them as a dry run. Both use the harness described under
+[Test Utilities](#test-utilities), whose task selection
+`tests/test_agent_tools_subagent_scripts_harness.py` covers. The `rocky10`
+Molecule scenario covers installation, removal, idempotence and a missing
+source.
 
 ## Firecrawl MCP
 
@@ -5286,6 +5290,19 @@ rather than replacing the set.
 ## Test Utilities
 
 Shared helper modules reduce duplication across role regression tests.
+
+### `tests/agent_tools_subagent_scripts_harness.py`
+
+Runs the `agent_tools` role's subagent-script tasks against a temporary home:
+
+- `make_host(root)` — builds a `ScriptsHost`, a home directory and the helper
+  checkout the role reads. Its `run()` runs the tasks through ansible-runner
+  and returns a `ScriptsRun` with the changes, failures and reports.
+- `run_captured(script)` — runs an installed script and returns its output.
+- `select_tasks(tasks, names)` — takes the named tasks in file order and raises
+  `ValueError` for a name that is missing or repeated. The tests run only these
+  tasks, so add a new script task's name to `TASK_NAMES`, and rename it there
+  when the role's task is renamed.
 
 ### `tests/ansible_test_utils.py`
 
