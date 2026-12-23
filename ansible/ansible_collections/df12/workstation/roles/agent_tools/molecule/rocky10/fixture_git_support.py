@@ -47,7 +47,23 @@ HELPER_EXECUTABLES = (
     "mdformat-all",
     "notdeadyet",
 )
+# Sources are staged without execute bits, so the installed modes are the
+# role's own.
+SUBAGENT_SCRIPTS: dict[str, bytes] = {
+    "fixture-lib": b"fixture_message() { echo library-loaded; }\n",
+    "fixture-script": (
+        b"#!/usr/bin/env bash\n"
+        b'. "$(dirname "${BASH_SOURCE[0]}")/fixture-lib"\n'
+        b"fixture_message\n"
+    ),
+}
 SUBAGENT_MANIFEST = b"""\
+agent_tools_subagent_scripts:
+  - name: fixture-lib
+    kind: library
+  - name: fixture-script
+  - name: fixture-retired
+    state: absent
 agent_tools_subagents:
   - name: mcp-probe
     description: Probe derived Claude MCP tool grants in Molecule.

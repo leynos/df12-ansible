@@ -15,6 +15,7 @@ from fixture_git_support import (
     HELPER_EXECUTABLES,
     REGULAR_FILE_MODE,
     SUBAGENT_MANIFEST,
+    SUBAGENT_SCRIPTS,
     CalledProcessError,
     expected_pack_files,
     fixture_git_environment,
@@ -69,12 +70,12 @@ def _write_skill_pack(repository: Path, root: str, name: str) -> bool:
 
 
 def _write_helper_runtime(repository: Path) -> bool:
-    """Stage helper binaries and the subagent manifest consumed by the role.
+    """Stage helper binaries, subagent scripts and the manifest for the role.
 
     Returns
     -------
     bool
-        Whether any helper or manifest bytes or modes changed.
+        Whether any helper, script or manifest bytes or modes changed.
     """
     changed = False
     for name in HELPER_EXECUTABLES:
@@ -83,6 +84,15 @@ def _write_helper_runtime(repository: Path) -> bool:
                 repository / name,
                 b"#!/bin/sh\nexit 0\n",
                 EXECUTABLE_MODE,
+            )
+            or changed
+        )
+    for name, content in SUBAGENT_SCRIPTS.items():
+        changed = (
+            _write_file(
+                repository / "agents" / "scripts" / name,
+                content,
+                REGULAR_FILE_MODE,
             )
             or changed
         )

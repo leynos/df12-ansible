@@ -171,7 +171,8 @@ argument_specs:
         default: true
         description:
           - Whether the role writes agent runtime configuration, meaning MCP
-            servers, subagents, hooks and context directories.
+            servers, subagents and the scripts their manifest declares, hooks
+            and context directories.
       agent_tools_configure_codex_features:
         type: bool
         default: true

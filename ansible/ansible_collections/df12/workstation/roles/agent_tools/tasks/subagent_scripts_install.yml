@@ -1,0 +1,19 @@
+---
+# Install the present subagent scripts for the owner of the agent configuration,
+# before any agent that calls them is rendered. Libraries sit beside the
+# executables, which find them through their own directory.
+
+- name: Install the declared subagent scripts
+  ansible.builtin.copy:
+    src: "{{ agent_tools_repos.agent_helper }}/agents/scripts/{{ item.name }}"
+    dest: "{{ ansible_env.HOME }}/.local/bin/{{ item.name }}"
+    owner: "{{ agent_tools_user }}"
+    group: "{{ agent_tools_user }}"
+    mode: "{{ '0644' if item.kind | default('executable') == 'library' else '0755' }}"
+    remote_src: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - item.state | default('present') == 'present'
+    - not ansible_check_mode or agent_tools_local_bin.stat.isdir | default(false)

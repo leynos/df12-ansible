@@ -40,6 +40,28 @@
     path: "{{ agent_tools_repos.agent_helper }}"
   register: agent_tools_agent_helper_repo
 
+# The neutral subagent manifest lives in the public agent-helper-scripts
+# repository (agents/subagents.yml) so the definitions are publicly
+# visible. The included tasks read it from the managed host's checkout
+# with slurp (include_vars would resolve the path on the controller) and
+# fail with a clear message when the checkout is absent. It is loaded here,
+# ahead of the role's writes, so that a manifest naming a script the checkout
+# does not hold stops the run before anything changes.
+- name: Load agent_tools subagent manifest
+  ansible.builtin.include_tasks: subagent_manifest.yml
+  when: agent_tools_run_runtime_config | bool
+
+- name: Check the manifest's subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_check.yml
+  when: agent_tools_run_runtime_config | bool
+
+# A dry run cannot create ~/.local/bin, and `copy` with `remote_src` fails when
+# the destination directory is missing, so the copies below are skipped then.
+- name: Check for the helper executables directory
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+  register: agent_tools_local_bin
+
 - name: Ensure ~/.local/bin directory exists for helper executables
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.local/bin"
@@ -60,7 +82,13 @@
     - markdownlint
     - mdformat-all
     - notdeadyet
-  when: agent_tools_agent_helper_repo.stat.isdir | default(false)
+  when:
+    - agent_tools_agent_helper_repo.stat.isdir | default(false)
+    - not ansible_check_mode or agent_tools_local_bin.stat.isdir | default(false)
+
+- name: Install the manifest's subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_install.yml
+  when: agent_tools_run_runtime_config | bool
 
 # Stat the Cursor skills directory before the ensure-loop runs. Cursor's
 # `enabled` guard in agent_tools_agents inspects this stat to decide whether
@@ -405,15 +433,6 @@
   no_log: true
   when:
     - agent_tools_run_runtime_config | bool
-
-# The neutral subagent manifest lives in the public agent-helper-scripts
-# repository (agents/subagents.yml) so the definitions are publicly
-# visible. The included tasks read it from the managed host's checkout
-# with slurp (include_vars would resolve the path on the controller) and
-# fail with a clear message when the checkout is absent.
-- name: Load agent_tools subagent manifest
-  ansible.builtin.include_tasks: subagent_manifest.yml
-  when: agent_tools_run_runtime_config | bool
 
 - name: Configure Codex CLI subagents
   vars:
@@ -825,6 +844,12 @@
   when:
     - agent_tools_run_runtime_config | bool
     - not (result.skipped | default(false))
+
+# The last agent render loop is above, so no rendered agent still calls a
+# script the manifest has retired.
+- name: Remove retired subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_retire.yml
+  when: agent_tools_run_runtime_config | bool
 
 - name: Install Factory Droid agent instructions
   ansible.builtin.copy:

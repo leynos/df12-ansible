@@ -1,0 +1,105 @@
+---
+# Check the scripts that the subagent manifest declares, before the role writes.
+#
+# `agent_tools_subagent_scripts` is an optional top-level key of
+# agents/subagents.yml. Each entry names a file under agents/scripts in the same
+# checkout as the manifest, so an agent and the scripts it calls always match.
+# A missing key or an empty list declares no scripts; anything malformed fails.
+
+- name: Collect the declared subagent scripts
+  ansible.builtin.set_fact:
+    agent_tools_subagent_scripts_declared: >-
+      {{ agent_tools_loaded_subagents.agent_tools_subagent_scripts
+         if 'agent_tools_subagent_scripts' in agent_tools_loaded_subagents
+         else [] }}
+
+- name: Assert the declared subagent scripts are a list
+  ansible.builtin.assert:
+    that:
+      - agent_tools_subagent_scripts_declared is sequence
+      - agent_tools_subagent_scripts_declared is not string
+      - agent_tools_subagent_scripts_declared is not mapping
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml must be a list.
+    quiet: true
+
+# A name becomes a file name in the owner's ~/.local/bin, so the pattern also
+# keeps every entry inside that directory.
+- name: Assert each declared subagent script is well formed
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | difference(['name', 'kind', 'state']) | length == 0
+      - item.name is defined
+      - item.name is string
+      - item.name is regex('[a-z][a-z0-9-]*', match_type='fullmatch')
+      - item.kind | default('executable') in ['executable', 'library']
+      - item.state | default('present') in ['present', 'absent']
+    fail_msg: >-
+      Invalid entry {{ item }} in agent_tools_subagent_scripts of
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml. An entry has a
+      name matching ^[a-z][a-z0-9-]*$, an optional kind (executable or library)
+      and an optional state (present or absent), and no other field.
+    quiet: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+
+- name: Assert the declared subagent script names are unique
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_subagent_scripts_declared | map(attribute='name') | unique
+        | length == agent_tools_subagent_scripts_declared | length
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names a script
+      more than once.
+    quiet: true
+
+# A directory at a script's path would swallow a copy, and removing it would
+# delete whatever it holds, so it is refused.
+- name: Check the subagent script destinations
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.local/bin/{{ item.name }}"
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: agent_tools_subagent_script_destinations
+
+- name: Assert no subagent script destination is a directory
+  ansible.builtin.assert:
+    that:
+      - not (result.stat.isdir | default(false))
+    fail_msg: >-
+      Cannot manage the subagent script {{ result.item.name }}:
+      {{ ansible_env.HOME }}/.local/bin/{{ result.item.name }} is a directory.
+    quiet: true
+  loop: "{{ agent_tools_subagent_script_destinations.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result.item.name }}"
+
+- name: Check the subagent script sources
+  ansible.builtin.stat:
+    path: "{{ agent_tools_repos.agent_helper }}/agents/scripts/{{ item.name }}"
+    follow: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.state | default('present') == 'present'
+  register: agent_tools_subagent_script_sources
+
+- name: Assert every subagent script source is in the helper checkout
+  ansible.builtin.assert:
+    that:
+      - result.stat.isreg | default(false)
+    fail_msg: >-
+      Cannot install the subagent script {{ result.item.name }}:
+      agents/scripts/{{ result.item.name }} is not a file in the checkout
+      {{ agent_tools_repos.agent_helper }} on the managed host.
+    quiet: true
+  loop: "{{ agent_tools_subagent_script_sources.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result.item.name }}"
+  when: not (result.skipped | default(false))

@@ -3017,6 +3017,33 @@ diagnostic for each droid: its name, whether the module changed it, and the
 managed path. Keep the instructions body out of this optional diagnostic so
 increased-verbosity output does not disclose deployed prompts.
 
+## Subagent scripts
+
+The optional `agent_tools_subagent_scripts` manifest key is described in the
+[users' guide](users-guide.md#subagent-scripts). Its schema is shared with the
+installer in agent-helper-scripts, which serves hosts that Ansible does not
+manage, so change the two together.
+
+The role splits the work into three task files, each included under
+`agent_tools_run_runtime_config`:
+
+- `subagent_scripts_check.yml` validates the list, refuses a directory at a
+  destination and checks every present source. It runs straight after the
+  manifest load, which is placed ahead of the role's writes for this reason.
+- `subagent_scripts_install.yml` copies the present scripts from the managed
+  host's checkout (`remote_src: true`), before the first agent render loop.
+- `subagent_scripts_retire.yml` removes the `absent` names after the last render
+  loop, so a failed render leaves the old scripts in place. A new render loop
+  must go above this include.
+
+A dry run on a host without the checkout cannot read the manifest, because
+check mode does not clone. `subagent_manifest.yml` then supplies an empty one,
+only when `agent_tools_clone_remote_repos` is true; a real run still fails.
+
+`tests/test_agent_tools_subagent_scripts.py` runs the role's own tasks against
+a temporary home, and the `rocky10` Molecule scenario covers installation,
+removal, idempotence and a missing source.
+
 ## Firecrawl MCP
 
 The Firecrawl MCP integration is split across two roles:
