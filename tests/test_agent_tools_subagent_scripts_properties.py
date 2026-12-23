@@ -19,7 +19,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_yaml_task_utils import find_yaml_task, load_yaml_tasks, task_module
 
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
 CHECK_TASKS: typ.Final = AGENT_TOOLS_TASKS.parent / "subagent_scripts_check.yml"
+CONTAINMENT_TASKS: typ.Final = (
+    AGENT_TOOLS_TASKS.parent / "subagent_scripts_containment.yml"
+)
 NAME: typ.Final = re.compile(r"[a-z][a-z0-9-]*")
 NAMES: typ.Final = st.one_of(
     st.from_regex(NAME, fullmatch=True),
@@ -28,9 +34,11 @@ NAMES: typ.Final = st.one_of(
 )
 
 
-def _holds(task_name: str, variables: dict[str, object]) -> bool:
+def _holds(
+    task_name: str, variables: dict[str, object], tasks: Path = CHECK_TASKS
+) -> bool:
     """Evaluate a named assert task's conditions as the role would."""
-    task = find_yaml_task(load_yaml_tasks(CHECK_TASKS), task_name)
+    task = find_yaml_task(load_yaml_tasks(tasks), task_name)
     loader = DataLoader()
     templar = Templar(loader=loader, variables=variables)
     arguments = task_module(task, "ansible.builtin.assert")
@@ -107,6 +115,7 @@ def test_a_resolved_source_must_lie_below_the_resolved_root(
     holds = _holds(
         "Assert every subagent script source lies inside the helper checkout",
         {"result": {"stdout_lines": [root_path, source_path]}},
+        CONTAINMENT_TASKS,
     )
 
     assert holds is below, f"wrong verdict: {source_path} under {root_path}"

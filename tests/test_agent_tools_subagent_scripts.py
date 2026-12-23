@@ -109,17 +109,26 @@ def test_missing_source_fails_before_any_write(host: ScriptsHost) -> None:
     assert not host.bin_dir.exists(), "nothing may be written before the check"
 
 
-def test_destination_directory_fails_before_any_write(host: ScriptsHost) -> None:
-    """A directory holding a script's name is refused, never removed."""
+@pytest.mark.parametrize(
+    "name", ["fixture-retired", "fixture-script"], ids=["absent", "present"]
+)
+def test_destination_directory_fails_before_any_write(
+    host: ScriptsHost, name: str
+) -> None:
+    """A directory holding a script's name is refused, and left as it was."""
     host.write_manifest(MANIFEST_SCRIPTS)
-    (host.bin_dir / "fixture-retired" / "data").mkdir(parents=True)
+    (host.bin_dir / name / "data").mkdir(parents=True)
 
     run = host.run()
 
     assert run.rc != 0, "a directory at a script's path must fail the play"
-    assert "fixture-retired" in run.failures, run.failures
-    assert (host.bin_dir / "fixture-retired" / "data").is_dir(), "data was removed"
-    assert not (host.bin_dir / "fixture-script").exists(), "a script was written"
+    assert name in run.failures, run.failures
+    assert [path.name for path in (host.bin_dir / name).iterdir()] == ["data"], (
+        "the directory must be neither removed nor copied into"
+    )
+    assert {path.name for path in host.bin_dir.iterdir()} == {name}, (
+        "nothing may be written beside it"
+    )
 
 
 def test_directory_source_fails_before_any_write(host: ScriptsHost) -> None:
@@ -258,54 +267,6 @@ def test_invalid_declarations_fail_before_any_write(
     assert not host.bin_dir.exists(), "nothing may be written before validation"
 
 
-def test_check_mode_without_bin_directory_writes_nothing(host: ScriptsHost) -> None:
-    """A dry run succeeds on a home that has no ``~/.local/bin`` yet."""
-    host.write_manifest(MANIFEST_SCRIPTS)
-
-    run = host.run(check=True)
-
-    assert run.rc == 0, run.failures
-    assert not host.bin_dir.exists(), "check mode must not write"
-
-
-@pytest.mark.parametrize("linked", [False, True], ids=["directory", "linked"])
-def test_check_mode_with_bin_directory_reports_without_writing(
-    host: ScriptsHost, linked: bool
-) -> None:
-    """A dry run reports each pending script and removal, and performs neither."""
-    host.write_manifest(MANIFEST_SCRIPTS)
-    if linked:
-        (host.home / "bin").mkdir(parents=True)
-        host.bin_dir.parent.mkdir()
-        host.bin_dir.symlink_to(host.home / "bin")
-    else:
-        host.bin_dir.mkdir(parents=True)
-    (host.bin_dir / "fixture-retired").write_text("stale\n", encoding="utf-8")
-
-    run = host.run(check=True)
-
-    assert run.rc == 0, run.failures
-    assert run.changed_by("Install the declared subagent scripts") == {
-        "fixture-lib",
-        "fixture-script",
-    }, "each pending script must be reported"
-    assert run.changed_by("Remove the absent subagent scripts") == {
-        "fixture-retired"
-    }, "the pending removal must be reported"
-    assert {path.name for path in host.bin_dir.iterdir()} == {"fixture-retired"}, (
-        "check mode must not write or remove"
-    )
-
-
-def test_check_mode_before_first_clone_succeeds(host: ScriptsHost) -> None:
-    """A dry run succeeds when the role would still have to clone the checkout."""
-    run = host.run(check=True)
-
-    assert run.rc == 0, run.failures
-    assert "subagent manifest is not read" in run.reports, run.reports
-    assert not host.bin_dir.exists(), "check mode must not write"
-
-
 @pytest.mark.parametrize(
     ("check", "clone"),
     [
@@ -350,7 +311,11 @@ def test_scripts_are_checked_first_installed_early_and_retired_last() -> None:
         """Return the index of the named task in ``main.yml``."""
         return names.index(find_yaml_task(tasks, name)["name"])
 
-    check = position("Check the manifest's subagent scripts")
+    checks = [
+        position("Check the manifest's subagent scripts"),
+        position("Check the subagent script paths"),
+        position("Check the subagent script sources stay in the checkout"),
+    ]
     install = position("Install the manifest's subagent scripts")
     retire = position("Remove retired subagent scripts")
     renders = [
@@ -360,8 +325,9 @@ def test_scripts_are_checked_first_installed_early_and_retired_last() -> None:
         position("Configure Factory Droid subagents"),
     ]
 
-    assert check < position(
+    assert checks == sorted(checks), "each check relies on the one before it"
+    assert checks[-1] < position(
         "Ensure ~/.local/bin directory exists for helper executables"
-    ), "the check must precede the role's writes"
-    assert check < install < min(renders), "install before any agent is rendered"
+    ), "every check must precede the role's writes"
+    assert checks[-1] < install < min(renders), "install before any agent is rendered"
     assert retire > max(renders), "remove after all agents are rendered"

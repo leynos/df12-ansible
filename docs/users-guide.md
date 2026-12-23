@@ -842,9 +842,9 @@ without the key, or with an empty list, declares no scripts.
 
 `agent_tools_run_runtime_config` governs the scripts as it does the manifest.
 In check mode the role writes nothing; while `~/.local/bin` does not exist, it
-skips the script and helper copies instead of reporting them. A dry run made
-before the role has cloned the checkout reports that the subagent manifest is
-not read. See the [migration note](migration-0.2.0-agent-subagent-scripts.md).
+skips the script and helper copies and says so. A dry run made before the role
+has cloned the checkout reports that the subagent manifest is not read. See the
+[migration note](migration-0.2.0-agent-subagent-scripts.md).
 
 ### Codex Subagents
 

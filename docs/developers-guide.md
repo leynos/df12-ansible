@@ -3024,13 +3024,17 @@ The optional `agent_tools_subagent_scripts` manifest key is described in the
 installer in agent-helper-scripts, which serves hosts that Ansible does not
 manage, so change the two together.
 
-The role splits the work into three task files, each included under
+The role splits the work into five task files, each included under
 `agent_tools_run_runtime_config`:
 
-- `subagent_scripts_check.yml` validates the list, refuses a directory or, for
-  a present script, a link to one at a destination, and checks that every
-  present source resolves to a file inside the checkout. It runs straight after
-  the manifest load, which is placed ahead of the role's writes for this reason.
+- `subagent_scripts_check.yml` validates the declared list.
+- `subagent_scripts_paths.yml` refuses a directory or, for a present script, a
+  link to one at a destination, and checks that every present source is a file.
+- `subagent_scripts_containment.yml` checks that every present source resolves
+  inside the checkout.
+
+  The three checks run in that order straight after the manifest load, which is
+  placed ahead of the role's writes for this reason.
 - `subagent_scripts_install.yml` copies the present scripts from the managed
   host's checkout (`remote_src: true`), before the first agent render loop.
 - `subagent_scripts_retire.yml` removes the `absent` names after the last render
@@ -3042,7 +3046,8 @@ dry-run policy. `agent_tools_subagent_manifest_deferred` marks a dry run on a
 host without the checkout, which cannot read the manifest because check mode
 does not clone: `main.yml` then reports this and supplies an empty manifest,
 only when `agent_tools_clone_remote_repos` is true; a real run still fails.
-`agent_tools_local_bin_available` says whether the copies can run.
+`agent_tools_local_bin_available` says whether the copies can run, and a dry
+run that skips them reports it.
 
 `tests/test_agent_tools_subagent_scripts_properties.py` evaluates the check
 file's assertion expressions over generated inputs.

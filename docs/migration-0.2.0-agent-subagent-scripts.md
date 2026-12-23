@@ -11,7 +11,7 @@ or malformed manifest therefore stops the run earlier than before.
 
 A dry run no longer fails on a host that the role has not yet cloned
 `agent-helper-scripts` to. It reports that the subagent manifest is not read.
-It skips the helper copies while `~/.local/bin` does not exist.
+It skips the helper copies while `~/.local/bin` does not exist, and says so.
 
 ## Who is affected
 

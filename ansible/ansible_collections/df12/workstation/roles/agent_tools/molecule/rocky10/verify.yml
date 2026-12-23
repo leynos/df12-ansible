@@ -505,6 +505,11 @@
             name: df12.workstation.agent_tools
             tasks_from: subagent_scripts_check.yml
 
+        - name: Check the script paths of that manifest
+          ansible.builtin.include_role:
+            name: df12.workstation.agent_tools
+            tasks_from: subagent_scripts_paths.yml
+
         - name: Fail when the missing script was accepted
           ansible.builtin.fail:
             msg: The missing script source was accepted

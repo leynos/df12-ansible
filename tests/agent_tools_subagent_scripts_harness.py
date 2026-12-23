@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import dataclasses as dc
 import getpass
 import stat
@@ -32,6 +33,9 @@ TASK_NAMES: typ.Final = frozenset({
     "Record whether the helper executables directory is usable",
     "Load agent_tools subagent manifest",
     "Check the manifest's subagent scripts",
+    "Check the subagent script paths",
+    "Check the subagent script sources stay in the checkout",
+    "Report the skipped copies",
     "Check for the helper executables directory",
     "Ensure ~/.local/bin directory exists for helper executables",
     "Install agent-helper-scripts helper executables",
@@ -204,6 +208,37 @@ def run_captured(script: Path) -> str:
     return completed.stdout
 
 
+def select_tasks(
+    tasks: cabc.Iterable[dict[str, object]], names: cabc.Set[str] = TASK_NAMES
+) -> list[dict[str, object]]:
+    """Take the named tasks, each of which must appear exactly once.
+
+    Parameters
+    ----------
+    tasks : collections.abc.Iterable[dict[str, object]]
+        The tasks of a task file, in order.
+    names : collections.abc.Set[str], optional
+        The task names to take.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        The named tasks, in file order.
+
+    Raises
+    ------
+    ValueError
+        If a name is missing or appears more than once, so that a renamed task
+        cannot leave the tests unnoticed.
+    """
+    selected = [task for task in tasks if task.get("name") in names]
+    found = collections.Counter(task["name"] for task in selected)
+    if wrong := sorted(name for name in names if found[name] != 1):
+        message = f"tasks not found exactly once: {', '.join(wrong)}"
+        raise ValueError(message)
+    return selected
+
+
 def _role_tasks() -> list[dict[str, object]]:
     """Take the script tasks from ``main.yml``, with absolute include paths.
 
@@ -212,15 +247,12 @@ def _role_tasks() -> list[dict[str, object]]:
     list[dict[str, object]]
         The tasks, in role order.
     """
-    tasks: list[dict[str, object]] = []
-    for task in load_yaml_tasks(AGENT_TOOLS_TASKS):
-        if task.get("name") not in TASK_NAMES:
-            continue
+    tasks = select_tasks(load_yaml_tasks(AGENT_TOOLS_TASKS))
+    for index, task in enumerate(tasks):
         included = task.get("ansible.builtin.include_tasks")
         if included is not None:
             path = AGENT_TOOLS_TASKS.parent / str(included)
-            task = {**task, "ansible.builtin.include_tasks": str(path)}
-        tasks.append(task)
+            tasks[index] = {**task, "ansible.builtin.include_tasks": str(path)}
     return tasks
 
 
