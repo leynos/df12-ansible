@@ -175,23 +175,28 @@ def proxy_order(build: Build, status: str, fifo: str, tokens: int) -> dict[str, 
     link.unlink(missing_ok=True)
     link.symlink_to(proxy.name)
     holder = _take_tokens(fifo, tokens)
+    returned = False
     try:
-        compiling = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed fixture argv, no shell.
+        with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed fixture argv, no shell.
             _compile_argv(build._replace(rustc=str(link)), "proxied")
-        )
-        deadline = time.monotonic() + DEADLINE_SECONDS
-        while _queued(status) < 1 and compiling.poll() is None:
-            if time.monotonic() > deadline:
-                break
-            time.sleep(0.2)
-        observed: dict[str, object] = {
-            "queued": _queued(status),
-            "calls_while_queued": log.read_text(encoding="utf-8").splitlines(),
-        }
+        ) as compiling:
+            deadline = time.monotonic() + DEADLINE_SECONDS
+            while _queued(status) < 1 and compiling.poll() is None:
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.2)
+            observed: dict[str, object] = {
+                "queued": _queued(status),
+                "calls_while_queued": log.read_text(encoding="utf-8").splitlines(),
+            }
+            os.write(holder, b"+" * tokens)
+            returned = True
+            observed["returncode"] = compiling.wait(timeout=DEADLINE_SECONDS)
     finally:
-        os.write(holder, b"+" * tokens)
+        # A failed observation must still leave the pool as it was found.
+        if not returned:
+            os.write(holder, b"+" * tokens)
         os.close(holder)
-    observed["returncode"] = compiling.wait(timeout=DEADLINE_SECONDS)
     return observed
 
 

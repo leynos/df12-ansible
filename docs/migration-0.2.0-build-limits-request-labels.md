@@ -60,18 +60,18 @@ anything writes version 6.
 
 The older pin differs in three ways that matter here: its adapter passes
 rust-cleanup's lease descriptors on to what it starts, it cannot write to
-version 6 history, and the role does not opt it in to recording in the same pass
-that installs it. Take these steps in order, with the host's usual provisioning
-command after each change of variables.
+version 6 history, and the role does not opt it in to recording in the same
+pass that installs it. Take these steps in order, with the host's usual
+provisioning command after each change of variables.
 
 1. On a host with `rust_cleanup_lease_cargo` on, turn it off and provision
    while this pin is still installed.
 2. In one pass, set `admission_package_rev` to
-   `814a6c0b3d0dc3b3630537078680a2f854cf7a96`, set `admission_cache_outcomes`
-   to `off`, and set `admission_cache_outcomes_archive_enabled` to `false`.
-   The role refuses the older pin while recording stays on, because it opts in
-   only a package that an earlier run installed. It also refuses an enabled
-   archive timer while recording is off.
+   `814a6c0b3d0dc3b3630537078680a2f854cf7a96`, set `admission_cache_outcomes` to
+   `off`, and set `admission_cache_outcomes_archive_enabled` to `false`. The
+   role refuses the older pin while recording stays on, because it opts in only
+   a package that an earlier run installed. It also refuses an enabled archive
+   timer while recording is off.
 3. To record again on the older pin, first move the history that this pin
    wrote out of the way. The older package cannot read it: at startup it
    renames a version 6 active file to `.bad` if no such backup exists, and
