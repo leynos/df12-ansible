@@ -1,0 +1,278 @@
+---
+# What the default pin changed in the adapter, the supervisor and the history
+# format, on a real sccache and real rustup proxies, followed by the migration
+# note's way back to the previous pin and the upgrade again. It starts with
+# recording on at the pinned commit and leaves it that way.
+- name: Name the request-label fixtures
+  ansible.builtin.set_fact:
+    admission_verify_previous_rev: 814a6c0b3d0dc3b3630537078680a2f854cf7a96
+    admission_verify_work: "{{ ansible_env.HOME }}/request-labels"
+    admission_verify_state: "{{ ansible_env.HOME }}/.local/state/buildlimits"
+    admission_verify_proxy_rustc: "{{ ansible_env.HOME }}/.cargo/bin/rustc"
+    admission_verify_runtime: "/run/user/{{ admission_verify_uid.stdout }}/buildlimits"
+    admission_verify_checks:
+      - /usr/bin/python3
+      - /usr/local/lib/buildlimits-fixture/adapter_checks.py
+    admission_verify_recording:
+      admission_cache_outcomes: record
+      admission_cache_outcomes_max_age_days: 30
+      admission_cache_outcomes_max_bytes: 15000000000
+      admission_cache_outcomes_max_records: 0
+      admission_cache_outcomes_archive_enabled: true
+    admission_verify_not_recording:
+      admission_cache_outcomes: 'off'
+      admission_cache_outcomes_archive_enabled: false
+
+- name: Run the request-label exercises
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  vars:
+    admission_device: /run/guild-fifo
+    admission_nofile_limit: 65536
+    admission_slots: 2
+    admission_sccache: /usr/local/lib/buildlimits-fixture/sccache
+  block:
+    - name: Configure the real sccache at the pinned commit
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: "{{ admission_verify_recording }}"
+
+    - name: Run a toolchain query with a build-tree lease descriptor open
+      ansible.builtin.command:
+        argv: >-
+          {{ admission_verify_checks
+             + ['lease-fds', admission_verify_bin ~ '/build-limits-rustc',
+                admission_verify_work] }}
+      register: admission_verify_lease
+      changed_when: false
+
+    - name: Require the adapter to keep the lease from its child
+      vars:
+        seen: "{{ admission_verify_lease.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - seen.control.descriptor_open
+          - not seen.leased.descriptor_open
+          - seen.leased.variable is none
+        fail_msg: "lease descriptors reached the child: {{ seen }}"
+
+    - name: Queue a compile through a rustup-style proxy behind an empty pool
+      ansible.builtin.command:
+        argv: >-
+          {{ admission_verify_checks
+             + ['proxy-order', admission_verify_bin ~ '/build-limits-rustc',
+                admission_verify_bin ~ '/build-limits-status', admission_device,
+                '2', admission_verify_proxy_rustc, admission_verify_work] }}
+      register: admission_verify_order
+      changed_when: false
+
+    - name: Require the proxy to have been resolved before admission
+      vars:
+        seen: "{{ admission_verify_order.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - seen.queued >= 1
+          - "'rustc --print sysroot' in seen.calls_while_queued"
+          - seen.returncode == 0
+        fail_msg: "proxy compile: {{ seen }}"
+
+    # The way back, as the migration note orders it. Each refusal is the
+    # role's own, so the note cannot drift from what the role accepts.
+    - name: Try the previous pin with recording still on
+      block:
+        - name: Provision the previous pin while recording
+          ansible.builtin.include_role:
+            name: df12.buildlimits.admission
+            apply:
+              vars: >-
+                {{ admission_verify_recording
+                   | combine({'admission_package_rev': admission_verify_previous_rev}) }}
+
+        - name: Record that the role accepted a recording downgrade
+          ansible.builtin.fail:
+            msg: the role installed the previous pin with recording on
+      rescue:
+        - name: Require the staged-opt-in assertion to have refused it
+          ansible.builtin.assert:
+            that:
+              - >-
+                'Require a staged recording-capable package before opting in'
+                in ansible_failed_task.name
+            fail_msg: "refused by {{ ansible_failed_task.name }}"
+
+    - name: Try the previous pin with only recording off
+      block:
+        - name: Provision the previous pin with the archive timer still wanted
+          ansible.builtin.include_role:
+            name: df12.buildlimits.admission
+            apply:
+              vars: >-
+                {{ admission_verify_recording
+                   | combine({'admission_cache_outcomes': 'off',
+                              'admission_package_rev': admission_verify_previous_rev}) }}
+
+        - name: Record that the role accepted an archive timer without recording
+          ansible.builtin.fail:
+            msg: the role accepted an enabled archive timer with recording off
+      rescue:
+        - name: Require the archive timer assertion to have refused it
+          ansible.builtin.assert:
+            that:
+              - >-
+                'Require a supported archive timer configuration'
+                in ansible_failed_task.name
+            fail_msg: "refused by {{ ansible_failed_task.name }}"
+
+    - name: Provision the previous pin with recording and the timer off
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: >-
+            {{ admission_verify_not_recording
+               | combine({'admission_package_rev': admission_verify_previous_rev}) }}
+
+    - name: Create a directory for the history set aside
+      ansible.builtin.file:
+        path: "{{ admission_verify_work }}/set-aside"
+        state: directory
+        mode: '0700'
+
+    - name: Move the whole outcome history aside
+      ansible.builtin.shell:
+        cmd: >-
+          mv -- {{ admission_verify_state | quote }}/cache-outcomes.*
+          {{ (admission_verify_work ~ '/set-aside') | quote }}/
+      changed_when: true
+
+    - name: Enable recording again on the previous pin
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: >-
+            {{ admission_verify_recording
+               | combine({'admission_package_rev': admission_verify_previous_rev}) }}
+
+    - name: Record version 5 history with the previous pin
+      ansible.builtin.command:
+        argv: >-
+          {{ admission_verify_checks
+             + ['record', admission_verify_bin ~ '/build-limits-rustc',
+                admission_verify_proxy_rustc,
+                admission_verify_state ~ '/cache-outcomes.jsonl', 'any',
+                admission_verify_work] }}
+      register: admission_verify_old_history
+      changed_when: true
+
+    # The upgrade, in the two passes the role requires.
+    - name: Upgrade to the pinned commit with recording off
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: "{{ admission_verify_not_recording }}"
+
+    - name: Enable recording on the pinned commit
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: "{{ admission_verify_recording }}"
+
+    - name: Compile through the real rustup proxy until a request is labelled
+      ansible.builtin.command:
+        argv: >-
+          {{ admission_verify_checks
+             + ['record', admission_verify_bin ~ '/build-limits-rustc',
+                admission_verify_proxy_rustc,
+                admission_verify_state ~ '/cache-outcomes.jsonl', 'request',
+                admission_verify_work] }}
+      register: admission_verify_new_history
+      changed_when: true
+
+    - name: Require the new store to be version 6 and the old one version 5
+      vars:
+        before: "{{ admission_verify_old_history.stdout | from_json }}"
+        after: "{{ admission_verify_new_history.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - before.versions == [5]
+          - after.versions == [6]
+        fail_msg: "header versions before={{ before.versions }}, after={{ after.versions }}"
+
+    - name: Read the history, sealed segments included
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_bin }}/build-limits-outcome-archive"
+          - inspect
+          - --config
+          - "{{ ansible_env.HOME }}/.config/buildlimits/supervisor.toml"
+          - --store
+          - "{{ admission_verify_state }}/cache-outcomes.jsonl"
+          - --json
+      register: admission_verify_history_report
+      changed_when: false
+
+    - name: Replay the whole history with the pinned reader
+      ansible.builtin.command:
+        argv:
+          - "{{ admission_verify_bin }}/build-limits-cache-replay"
+          - h2
+          - --history
+          - --store
+          - "{{ admission_verify_state }}/cache-outcomes.jsonl"
+      register: admission_verify_replay
+      changed_when: false
+
+    - name: Require the version 5 rows to remain readable
+      vars:
+        report: "{{ admission_verify_history_report.stdout | from_json }}"
+        old_rows: "{{ (admission_verify_old_history.stdout | from_json).rows }}"
+        new_rows: "{{ (admission_verify_new_history.stdout | from_json).rows }}"
+      ansible.builtin.assert:
+        that:
+          - report.status == 'ok'
+          - report.failures | length == 0
+          - report.corrupt_sidecars | length == 0
+          - report.retained_records | int >= (old_rows | length) + (new_rows | length)
+        fail_msg: >-
+          history report={{ report }};
+          replay={{ admission_verify_replay.stdout }}
+
+    - name: Find the compiler shims
+      ansible.builtin.find:
+        paths: ["{{ admission_verify_runtime }}/shims"]
+        patterns: [rustc]
+        recurse: true
+        file_type: file
+      register: admission_verify_shims
+
+    - name: Read the compiler shims
+      ansible.builtin.slurp:
+        src: "{{ item.path }}"
+      loop: "{{ admission_verify_shims.files }}"
+      register: admission_verify_shim_text
+
+    # The owner-only runtime directory is what keeps the shims private.
+    - name: Read the runtime and marker directories
+      ansible.builtin.stat:
+        path: "{{ admission_verify_runtime }}{{ item }}"
+      loop: ['', /markers]
+      register: admission_verify_label_directories
+
+    - name: Require a private shim for the toolchain compiler behind the proxy
+      vars:
+        scripts: "{{ admission_verify_shim_text.results | map(attribute='content') | map('b64decode') | list }}"
+      ansible.builtin.assert:
+        that:
+          - >-
+            scripts | select('search', '(?m)^real=' ~ ansible_env.HOME
+            ~ '/[.]rustup/toolchains/[^ ]+/bin/rustc$') | list | length >= 1
+          - admission_verify_label_directories.results | map(attribute='stat.mode') | unique == ['0700']
+        fail_msg: "shims under {{ admission_verify_runtime }}: {{ scripts }}"
+
+    - name: Restore the stand-in cache for the rest of the scenario
+      ansible.builtin.include_role:
+        name: df12.buildlimits.admission
+        apply:
+          vars: "{{ admission_verify_recording }}"
+      vars:
+        admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
