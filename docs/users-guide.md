@@ -825,15 +825,16 @@ checkout as the manifest (`agent_tools_repos.agent_helper`) and copies it to
 the owner's `~/.local/bin/<name>`, mode `0755` for an executable and `0644` for
 a library. Libraries sit beside the executables that load them. Scripts are
 installed before any agent is rendered, and `absent` names are removed after
-all agents are rendered. Other files in `~/.local/bin` are left alone. A script
-that shares its name with one of the role's other helpers replaces or removes
-that helper, so keep the names distinct.
+all agents are rendered. Other files in `~/.local/bin` are left alone.
 
 The checks run after the role has created `agent_tools_git_root` and updated
 its repository checkouts, because the manifest is in one of them, and before it
 changes any other file. The role stops there when:
 
 - the list is malformed, including a key with no value;
+- a script, present or absent, has the name of an executable that the role
+  installs in `~/.local/bin` or runs from there, such as `get-pr`, `claude` or
+  `codegraph-mcp`;
 - a present script has no source file, or its source resolves through links to
   anything but a regular file inside the checkout;
 - a directory occupies a script's path; or

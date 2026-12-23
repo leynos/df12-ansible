@@ -9,8 +9,9 @@
 # checkout as the manifest, so an agent and the scripts it calls always match.
 # A missing key or an empty list declares no scripts; anything malformed fails.
 #
-# Inputs: agent_tools_loaded_subagents and agent_tools_repos.agent_helper (for
-# messages).
+# Inputs: agent_tools_loaded_subagents, agent_tools_repos.agent_helper (for
+# messages), agent_tools_helper_executables, agent_tools_reserved_executables,
+# agent_tools_codegraph_launcher_path and agent_tools_playwright_wrapper_path.
 # Sets: agent_tools_subagent_scripts_declared.
 
 - name: Collect the declared subagent scripts
@@ -62,3 +63,24 @@
       {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names a script
       more than once.
     quiet: true
+
+# Two owners of one file would overwrite each other on every run, and an
+# `absent` entry would remove the role's executable.
+- name: Assert no subagent script takes the name of an executable the role uses
+  ansible.builtin.assert:
+    that:
+      - item.name not in agent_tools_helper_executables
+      - item.name not in agent_tools_reserved_executables
+      - >-
+        ansible_env.HOME ~ '/.local/bin/' ~ item.name not in
+        [agent_tools_codegraph_launcher_path,
+         agent_tools_playwright_wrapper_path]
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names
+      {{ item.name }}, which this role already uses in ~/.local/bin. Give the
+      script another name.
+    quiet: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"

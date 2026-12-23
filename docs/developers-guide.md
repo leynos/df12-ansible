@@ -3027,7 +3027,10 @@ manage, so change the two together.
 The role splits the work into five task files, each included under
 `agent_tools_run_runtime_config`:
 
-- `subagent_scripts_check.yml` validates the declared list.
+- `subagent_scripts_check.yml` validates the declared list and refuses the name
+  of an executable the role uses in `~/.local/bin`. When the role gains one,
+  add it to `agent_tools_helper_executables` or
+  `agent_tools_reserved_executables` in `vars/main.yml`.
 - `subagent_scripts_paths.yml` refuses a directory or, for a present script, a
   link to one at a destination, and checks that every present source is a file.
 - `subagent_scripts_containment.yml` checks that every present source resolves

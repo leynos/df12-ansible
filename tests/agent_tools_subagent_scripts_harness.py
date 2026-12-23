@@ -182,6 +182,7 @@ class ScriptsHost:
                 "agent_tools_repos": {"agent_helper": str(self.checkout)},
                 "agent_tools_clone_remote_repos": clone,
                 "agent_tools_run_runtime_config": runtime_config,
+                **_bin_names(),
             },
             envvars={
                 "ANSIBLE_HOME": str(self.root / ".ansible"),
@@ -250,6 +251,33 @@ def select_tasks(
         message = f"tasks not found exactly once: {', '.join(wrong)}"
         raise ValueError(message)
     return selected
+
+
+def _bin_names() -> dict[str, object]:
+    """Return the role's own values for the executables in ``~/.local/bin``.
+
+    Returns
+    -------
+    dict[str, object]
+        The names from ``vars`` and the launcher paths from ``defaults``.
+    """
+    role = AGENT_TOOLS_TASKS.parents[1]
+    names = {
+        "defaults/main.yml": (
+            "agent_tools_codegraph_launcher_path",
+            "agent_tools_playwright_wrapper_path",
+        ),
+        "vars/main.yml": (
+            "agent_tools_helper_executables",
+            "agent_tools_reserved_executables",
+        ),
+    }
+    return {
+        key: values[key]
+        for path, keys in names.items()
+        for values in [yaml.safe_load((role / path).read_text(encoding="utf-8"))]
+        for key in keys
+    }
 
 
 def _role_tasks() -> list[dict[str, object]]:
