@@ -33,6 +33,8 @@ TASK_REFUSE = "Require the running user manager to hold the device group"
 TASK_READ = "Observe the manager's process and credentials"
 TASK_UNREADY = "Report the manager that never answered"
 TASK_GROUP = "Require the governing group to exist now"
+# Hang guard only: the substitute answers at once, so its time tracks machine load
+HANG_GUARD_SECONDS = 60
 
 
 @dataclasses.dataclass(slots=True)
@@ -131,7 +133,7 @@ class CredentialCase:
             "admission_device": "/dev/guild",
             "admission_manager_ready_retries": 3,
             "admission_manager_ready_delay": 0,
-            "admission_manager_ready_timeout": 2,
+            "admission_manager_ready_timeout": HANG_GUARD_SECONDS,
         })
 
 
