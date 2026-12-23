@@ -2593,7 +2593,10 @@ Any plugin in the `serving_rust` list of its report, other than
 `rust-glancer-lsp@df12-local-lsp`, is a second Rust server. Remove the entry
 from the repository's file, or set it to `false` there. A plugin listed under
 `unidentified` could not be read in full (`problems` says why), so it may also
-serve Rust. A settings file that exists but is not valid JSON makes the command
+serve Rust. Claude Code records one installation per scope and project, so this
+includes a plugin with any recorded installation whose copy is missing, unless
+it belongs to a project whose directory has been deleted; reinstall or update
+the plugin. A settings file that exists but is not valid JSON makes the command
 exit 1 with no report; a missing one is read as empty.
 
 Name the toolchains that should get the `rust-src` component in

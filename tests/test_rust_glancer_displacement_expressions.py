@@ -78,7 +78,15 @@ def test_a_recorded_state_is_never_overwritten() -> None:
 def test_rollback_restores_the_value_the_user_wrote(
     before: object, value: object
 ) -> None:
-    """An enabled entry comes back as written, not as a bare true."""
+    """An enabled entry comes back as written, not as a bare true.
+
+    Parameters
+    ----------
+    before : object
+        What the record holds for the entry.
+    value : object
+        What the settings entry held.
+    """
     plan = rollback_plan({OFFICIAL: False}, {OFFICIAL: before})
 
     assert plan == [{"id": OFFICIAL, "before": "enabled", "value": value}], (

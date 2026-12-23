@@ -8,20 +8,52 @@
 #
 # This file only reads, and glancer.yml runs it before anything changes, so an
 # enabled plugin that cannot be identified stops the run with the host untouched.
+# The helper is two files, and `script` transfers only one, so both are copied
+# into a private temporary directory that is removed whether or not the helper
+# succeeds. None of this changes the host, so it also runs in check mode and
+# never reports a change.
 - name: Find the enabled plugins that serve Rust
-  ansible.builtin.script:
-    executable: python3
-    cmd: >-
-      rust_lsp_plugins.py
-      --config-dir {{ rust_glancer_claude_config_dir | quote }}
-      --settings {{ rust_glancer_settings_path | quote }}
-      --ignore {{ rust_glancer_plugin_id | quote }}
-      {% for plugin_id in rust_glancer_rust_analyzer_plugins + rust_glancer_unrelated_plugins %}
-      --ignore {{ plugin_id | quote }}
-      {% endfor %}
-  register: rust_glancer_rust_plugins_raw
-  changed_when: false
-  check_mode: false
+  block:
+    - name: Make a directory for the plugin helper
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: rust-lsp-plugins.
+      register: rust_glancer_helper_dir
+      changed_when: false
+      check_mode: false
+
+    - name: Copy the plugin helper
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ rust_glancer_helper_dir.path }}/{{ item }}"
+        mode: '0600'
+      loop:
+        - rust_lsp_plugins.py
+        - rust_lsp_declarations.py
+      changed_when: false
+      check_mode: false
+
+    - name: Run the plugin helper
+      ansible.builtin.command:
+        cmd: >-
+          python3 {{ (rust_glancer_helper_dir.path ~ '/rust_lsp_plugins.py') | quote }}
+          --config-dir {{ rust_glancer_claude_config_dir | quote }}
+          --settings {{ rust_glancer_settings_path | quote }}
+          --ignore {{ rust_glancer_plugin_id | quote }}
+          {% for plugin_id in rust_glancer_rust_analyzer_plugins + rust_glancer_unrelated_plugins %}
+          --ignore {{ plugin_id | quote }}
+          {% endfor %}
+      register: rust_glancer_rust_plugins_raw
+      changed_when: false
+      check_mode: false
+  always:
+    - name: Remove the plugin helper
+      ansible.builtin.file:
+        path: "{{ rust_glancer_helper_dir.path }}"
+        state: absent
+      when: rust_glancer_helper_dir.path is defined
+      changed_when: false
+      check_mode: false
 
 - name: Parse the report of Rust-serving plugins
   ansible.builtin.set_fact:

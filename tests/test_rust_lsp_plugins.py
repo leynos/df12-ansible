@@ -22,7 +22,15 @@ if typ.TYPE_CHECKING:
 def test_installed_plugin_declaring_rust_inline_is_found(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """The built-in directory's layout: servers inline in plugin.json."""
+    """The built-in directory's layout: servers inline in plugin.json.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     install = tmp_path / "plugins/cache/dir/rust/1"
     write_json(
         install / ".claude-plugin/plugin.json", {"name": "rust", "lspServers": RUST}
@@ -44,7 +52,15 @@ def test_installed_plugin_declaring_rust_inline_is_found(
 def test_marketplace_entry_declaring_rust_inline_is_found(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """The official marketplace's layout: servers inline in the marketplace entry."""
+    """The official marketplace's layout: servers inline in the marketplace entry.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     market = tmp_path / "plugins/marketplaces/official"
     write_json(
         market / ".claude-plugin/marketplace.json",
@@ -71,7 +87,15 @@ def test_marketplace_entry_declaring_rust_inline_is_found(
 def test_directory_marketplace_with_a_lsp_json_file_is_found(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """A directory marketplace named in settings, with the server in .lsp.json."""
+    """A directory marketplace named in settings, with the server in .lsp.json.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     market = tmp_path / "elsewhere"
     write_json(
         market / ".claude-plugin/marketplace.json",
@@ -94,7 +118,15 @@ def test_directory_marketplace_with_a_lsp_json_file_is_found(
 def test_extension_match_ignores_case_and_other_languages(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """``.RS`` counts as Rust, and a plugin for another language does not."""
+    """``.RS`` counts as Rust, and a plugin for another language does not.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     market = tmp_path / "m"
     write_json(
         market / ".claude-plugin/marketplace.json",
@@ -133,7 +165,15 @@ def test_extension_match_ignores_case_and_other_languages(
 def test_a_plugin_with_no_findable_declaration_is_unidentified(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Nothing on disk means nothing can be said, which is not the same as no."""
+    """Nothing on disk means nothing can be said, which is not the same as no.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     settings = write_settings(tmp_path, {"mystery@nowhere": True})
 
     report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
@@ -149,7 +189,15 @@ def test_a_plugin_with_no_findable_declaration_is_unidentified(
 def test_disabled_ignored_and_builtin_plugins_are_not_reported(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Only enabled, non-ignored, non-built-in plugins are classified."""
+    """Only enabled, non-ignored, non-built-in plugins are classified.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     settings = write_settings(
         tmp_path,
         {
@@ -173,7 +221,15 @@ def test_disabled_ignored_and_builtin_plugins_are_not_reported(
 def test_a_later_settings_file_overrides_an_earlier_one(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Project settings can switch a user-disabled plugin back on."""
+    """Project settings can switch a user-disabled plugin back on.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     user = write_settings(tmp_path, {"mystery@nowhere": False})
     project = write_json(
         tmp_path / "repo/.claude/settings.json",
@@ -193,7 +249,17 @@ def test_the_command_prints_one_json_report(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The command line prints the report as a single JSON line and exits 0."""
+    """The command line prints the report as a single JSON line and exits 0.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    capsys : pytest.CaptureFixture[str]
+        Captures the command's output.
+    """
     write_settings(tmp_path, {"mystery@nowhere": True})
 
     status = rust_lsp_plugins.main(["--config-dir", str(tmp_path)])

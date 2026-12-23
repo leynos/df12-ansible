@@ -12,36 +12,29 @@ import types
 from pathlib import Path
 
 import pytest
-from rust_lsp_plugins_support import PYTHON, RUST, write_json, write_settings
-
-
-def _install(
-    config: Path,
-    plugin_id: str,
-    manifest: dict[str, object] | None,
-    declarations: dict[str, object] | None = None,
-) -> Path:
-    """Record an installed plugin the way Claude Code does, and return its copy."""
-    name, _, marketplace = plugin_id.partition("@")
-    install = config / "plugins/cache" / marketplace / name / "1.0.0"
-    install.mkdir(parents=True)
-    if manifest is not None:
-        write_json(install / ".claude-plugin/plugin.json", manifest)
-    record: dict[str, object] = {"installPath": str(install)}
-    if declarations is not None:
-        record["entryDeclarations"] = declarations
-    path = config / "plugins/installed_plugins.json"
-    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    existing.setdefault("plugins", {})[plugin_id] = [record]
-    write_json(path, existing)
-    return install
+from rust_lsp_plugins_support import (
+    PYTHON,
+    RUST,
+    directory_marketplace,
+    install_plugin,
+    write_json,
+    write_settings,
+)
 
 
 def test_an_installed_copy_without_a_declaration_and_no_marketplace_entry_is_unidentified(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """The official plugin declares its server only in the marketplace entry."""
-    _install(tmp_path, "later@market", {"name": "later"})
+    """The official plugin declares its server only in the marketplace entry.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
+    install_plugin(tmp_path, "later@market", {"name": "later"})
     settings = write_settings(tmp_path, {"later@market": True})
 
     report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
@@ -55,8 +48,18 @@ def test_an_installed_copy_without_a_declaration_and_no_marketplace_entry_is_uni
 def test_a_recorded_entry_that_declares_nothing_lets_an_installed_copy_be_other(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Claude Code's own record of the entry stands in for a missing marketplace."""
-    _install(tmp_path, "tool@dir", {"name": "tool"}, declarations={"strict": True})
+    """Claude Code's own record of the entry stands in for a missing marketplace.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
+    install_plugin(
+        tmp_path, "tool@dir", {"name": "tool"}, declarations={"strict": True}
+    )
     settings = write_settings(tmp_path, {"tool@dir": True})
 
     report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
@@ -69,8 +72,16 @@ def test_a_recorded_entry_that_declares_nothing_lets_an_installed_copy_be_other(
 def test_a_recorded_entry_declaring_rust_is_found_without_the_marketplace(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """The entry's declarations are kept in installed_plugins.json."""
-    _install(
+    """The entry's declarations are kept in installed_plugins.json.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
+    install_plugin(
         tmp_path, "later@market", {"name": "later"}, declarations={"lspServers": RUST}
     )
     settings = write_settings(tmp_path, {"later@market": True})
@@ -83,8 +94,16 @@ def test_a_recorded_entry_declaring_rust_is_found_without_the_marketplace(
 def test_other_language_servers_in_the_copy_do_not_settle_a_missing_entry(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """A copy declaring Python servers says nothing about the entry's Rust ones."""
-    _install(tmp_path, "mixed@market", {"name": "mixed", "lspServers": PYTHON})
+    """A copy declaring Python servers says nothing about the entry's Rust ones.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
+    install_plugin(tmp_path, "mixed@market", {"name": "mixed", "lspServers": PYTHON})
     settings = write_settings(tmp_path, {"mixed@market": True})
 
     assert rust_lsp_plugins.classify(tmp_path, [settings], frozenset())[
@@ -101,7 +120,17 @@ def test_other_language_servers_in_the_copy_do_not_settle_a_missing_entry(
 def test_an_unreadable_declaration_makes_the_plugin_unidentified(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path, damage: str
 ) -> None:
-    """A manifest that cannot be read is not evidence that a plugin serves no Rust."""
+    """A manifest that cannot be read is not evidence that a plugin serves no Rust.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    damage : str
+        Which file to spoil.
+    """
     market = tmp_path / "m"
     entry: dict[str, object] = {"name": "p", "source": "./p"}
     if damage == "missing_server_file":
@@ -137,20 +166,17 @@ def test_an_unreadable_declaration_makes_the_plugin_unidentified(
 def test_an_absent_optional_file_is_not_a_problem(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """A plugin with no .lsp.json and a known entry is simply not a Rust server."""
-    market = tmp_path / "m"
-    write_json(
-        market / ".claude-plugin/marketplace.json",
-        {"name": "m", "plugins": [{"name": "p", "source": "./p"}]},
-    )
-    (market / "p").mkdir()
-    settings = write_settings(
-        tmp_path,
-        {"p@m": True},
-        extraKnownMarketplaces={
-            "m": {"source": {"source": "directory", "path": str(market)}}
-        },
-    )
+    """A plugin with no .lsp.json and a known entry is simply not a Rust server.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
+    settings = directory_marketplace(tmp_path, {"source": "./p"})
+    (tmp_path / "m/p").mkdir()
 
     assert rust_lsp_plugins.classify(tmp_path, [settings], frozenset())["other"] == [
         "p@m"
@@ -164,7 +190,19 @@ def test_the_command_rejects_malformed_user_settings(
     capsys: pytest.CaptureFixture[str],
     content: str,
 ) -> None:
-    """A clean audit must never come from settings that could not be read."""
+    """A clean audit must never come from settings that could not be read.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    capsys : pytest.CaptureFixture[str]
+        Captures the command's output.
+    content : str
+        The text of the settings file.
+    """
     path = tmp_path / "settings.json"
     path.write_text(content, encoding="utf-8")
 
@@ -186,7 +224,17 @@ def test_the_command_treats_absent_settings_as_empty(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A repository without a settings file enables nothing."""
+    """A repository without a settings file enables nothing.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    capsys : pytest.CaptureFixture[str]
+        Captures the command's output.
+    """
     status = rust_lsp_plugins.main([
         "--config-dir",
         str(tmp_path),
@@ -197,22 +245,6 @@ def test_the_command_treats_absent_settings_as_empty(
     assert status == 0, "an absent settings file is not an error"
     assert json.loads(capsys.readouterr().out)["serving_rust"] == [], (
         "an absent settings file enables nothing"
-    )
-
-
-def _directory_marketplace(tmp_path: Path, entry: dict[str, object]) -> Path:
-    """Declare a directory marketplace ``m`` holding *entry* and enable ``p@m``."""
-    market = tmp_path / "m"
-    write_json(
-        market / ".claude-plugin/marketplace.json",
-        {"name": "m", "plugins": [{"name": "p", **entry}]},
-    )
-    return write_settings(
-        tmp_path,
-        {"p@m": True},
-        extraKnownMarketplaces={
-            "m": {"source": {"source": "directory", "path": str(market)}}
-        },
     )
 
 
@@ -229,8 +261,18 @@ def _directory_marketplace(tmp_path: Path, entry: dict[str, object]) -> Path:
 def test_an_entry_whose_plugin_files_were_never_read_is_unidentified(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path, entry: dict[str, object]
 ) -> None:
-    """The entry alone does not say what the plugin's own files declare."""
-    settings = _directory_marketplace(tmp_path, entry)
+    """The entry alone does not say what the plugin's own files declare.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    entry : dict[str, object]
+        The fields of the marketplace entry.
+    """
+    settings = directory_marketplace(tmp_path, entry)
 
     report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
 
@@ -244,7 +286,15 @@ def test_an_entry_whose_plugin_files_were_never_read_is_unidentified(
 def test_a_recorded_entry_without_a_readable_copy_is_unidentified(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Claude Code's record of the entry is not the plugin's own files."""
+    """Claude Code's record of the entry is not the plugin's own files.
+
+    Parameters
+    ----------
+    rust_lsp_plugins : types.ModuleType
+        The helper.
+    tmp_path : Path
+        A scratch directory.
+    """
     write_json(
         tmp_path / "plugins/installed_plugins.json",
         {
@@ -270,112 +320,18 @@ def test_a_recorded_entry_without_a_readable_copy_is_unidentified(
 def test_an_entry_with_a_read_local_directory_declaring_nothing_is_other(
     rust_lsp_plugins: types.ModuleType, tmp_path: Path
 ) -> None:
-    """Every declaration was read, and none serves Rust."""
-    settings = _directory_marketplace(tmp_path, {"source": "./p"})
-    (tmp_path / "m/p").mkdir()
-
-    report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-
-    assert report["other"] == ["p@m"], "a fully read plugin with no Rust is other"
-
-
-MALFORMED_DECLARATIONS = {
-    "lspServers-number": {"lspServers": 5},
-    "lspServers-bool": {"lspServers": True},
-    "server-entry-string": {"lspServers": {"srv": "rust-analyzer"}},
-    "server-entry-list": {"lspServers": {"srv": []}},
-    "extensionToLanguage-list": {
-        "lspServers": {"srv": {"command": "srv", "extensionToLanguage": [".rs"]}}
-    },
-    "extensionToLanguage-string": {
-        "lspServers": {"srv": {"command": "srv", "extensionToLanguage": ".rs"}}
-    },
-    "extensionToLanguage-missing": {"lspServers": {"srv": {"command": "srv"}}},
-    "list-item-number": {"lspServers": [RUST, 7]},
-}
-
-
-@pytest.mark.parametrize("name", sorted(MALFORMED_DECLARATIONS))
-def test_a_malformed_declaration_makes_the_plugin_unidentified(
-    rust_lsp_plugins: types.ModuleType, tmp_path: Path, name: str
-) -> None:
-    """A declaration of the wrong shape is not evidence that a plugin serves no Rust.
+    """Every declaration was read, and none serves Rust.
 
     Parameters
     ----------
     rust_lsp_plugins : types.ModuleType
         The helper.
     tmp_path : Path
-        A scratch configuration directory.
-    name : str
-        Which malformed shape to plant in the installed ``plugin.json``.
+        A scratch directory.
     """
-    manifest: dict[str, object] = {"name": "p", **MALFORMED_DECLARATIONS[name]}
-    _install(tmp_path, "p@m", manifest, declarations={"strict": True})
-    settings = write_settings(tmp_path, {"p@m": True})
+    settings = directory_marketplace(tmp_path, {"source": "./p"})
+    (tmp_path / "m/p").mkdir()
 
     report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
 
-    assert report["unidentified"] == ["p@m"], f"{name} must leave it unidentified"
-    assert report["other"] == [], f"{name} must not be reported as serving no Rust"
-    assert "p@m" in report["problems"], "the report must say why"
-
-
-def test_a_malformed_entry_declaration_makes_the_plugin_unidentified(
-    rust_lsp_plugins: types.ModuleType, tmp_path: Path
-) -> None:
-    """The marketplace entry's own declaration is checked as strictly."""
-    market = tmp_path / "m"
-    write_json(
-        market / ".claude-plugin/marketplace.json",
-        {"name": "m", "plugins": [{"name": "p", "source": "./p", "lspServers": 5}]},
-    )
-    (market / "p").mkdir()
-    settings = write_settings(
-        tmp_path,
-        {"p@m": True},
-        extraKnownMarketplaces={
-            "m": {"source": {"source": "directory", "path": str(market)}}
-        },
-    )
-
-    report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-
-    assert report["unidentified"] == ["p@m"], "a bad entry declaration is a problem"
-
-
-def test_a_well_formed_declaration_for_another_language_is_still_other(
-    rust_lsp_plugins: types.ModuleType, tmp_path: Path
-) -> None:
-    """Strictness about shape must not turn ordinary plugins into problems."""
-    _install(tmp_path, "p@m", {"name": "p", "lspServers": PYTHON}, declarations={})
-    settings = write_settings(tmp_path, {"p@m": True})
-
-    report = rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-
-    assert report["other"] == ["p@m"], "a valid Python server is other"
-
-
-def test_classify_changes_nothing_under_the_configuration_directory(
-    rust_lsp_plugins: types.ModuleType, tmp_path: Path
-) -> None:
-    """The audit only reads: every file is byte-identical afterwards."""
-    _install(tmp_path, "p@m", {"name": "p", "lspServers": PYTHON}, declarations={})
-    _install(tmp_path, "q@m", {"name": "q", "lspServers": 5})
-    _install(tmp_path, "r@m", {"name": "r", "lspServers": RUST}, declarations={})
-    settings = write_settings(tmp_path, {"p@m": True, "q@m": True, "r@m": True})
-
-    def snapshot() -> dict[str, bytes | None]:
-        """Read every path under the directory; directories map to None."""
-        return {
-            str(path.relative_to(tmp_path)): path.read_bytes()
-            if path.is_file()
-            else None
-            for path in sorted(tmp_path.rglob("*"))
-        }
-
-    before = snapshot()
-
-    rust_lsp_plugins.classify(tmp_path, [settings], frozenset())
-
-    assert snapshot() == before, "classify must not create, change or remove a file"
+    assert report["other"] == ["p@m"], "a fully read plugin with no Rust is other"

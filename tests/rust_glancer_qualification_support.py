@@ -70,7 +70,15 @@ PLAYBOOK = """\
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ServerProcess:
-    """A running Rust Glancer language server found in the process table."""
+    """A running Rust Glancer language server found in the process table.
+
+    Attributes
+    ----------
+    pid : int
+        The server's process ID.
+    parent_command : str
+        The command line of the process that started it.
+    """
 
     pid: int
     parent_command: str
@@ -78,7 +86,15 @@ class ServerProcess:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class RoleRun:
-    """The outcome of one ansible-playbook run of the role."""
+    """The outcome of one ansible-playbook run of the role.
+
+    Attributes
+    ----------
+    returncode : int
+        The exit status of ``ansible-playbook``.
+    output : str
+        Its standard output followed by its standard error.
+    """
 
     returncode: int
     output: str
@@ -93,6 +109,11 @@ class RoleRun:
 def tool_path(name: str) -> str | None:
     """Find *name* on ``PATH``.
 
+    Parameters
+    ----------
+    name : str
+        The command to look for.
+
     Returns
     -------
     str | None
@@ -102,7 +123,7 @@ def tool_path(name: str) -> str | None:
 
 
 def _require_tool(name: str) -> str:
-    """Resolve *name* on ``PATH`` or fail the run with a clear message.
+    """Resolve *name* on ``PATH``, or raise ``FileNotFoundError``.
 
     Returns
     -------
@@ -185,6 +206,11 @@ def apply_role(
 def write_workspace(directory: Path) -> Path:
     """Write the two-file Cargo package the lookups run against.
 
+    Parameters
+    ----------
+    directory : Path
+        Where to create the package.
+
     Returns
     -------
     Path
@@ -203,6 +229,13 @@ def claude_environment(home: Path, base_url: str) -> dict[str, str]:
     The operator's environment is not inherited: it could carry credentials, a
     configuration directory or a plugin directory that would change what the run
     proves.
+
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+    base_url : str
+        The address of the stand-in model API.
 
     Returns
     -------
@@ -228,7 +261,13 @@ def claude_environment(home: Path, base_url: str) -> dict[str, str]:
 
 
 def prepare_claude_home(home: Path) -> None:
-    """Mark onboarding done, so a headless run starts without a dialogue."""
+    """Mark onboarding done, so a headless run starts without a dialogue.
+
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+    """
     (home / ".claude.json").write_text(
         json.dumps({"hasCompletedOnboarding": True, "theme": "dark"}),
         encoding="utf-8",
@@ -242,6 +281,15 @@ def run_claude(
 
     No plugin-directory flag and no settings flag is passed: the process must
     find the language server only through the home directory's own settings.
+
+    Parameters
+    ----------
+    workspace : Path
+        The directory the lookups run in.
+    environment : cabc.Mapping[str, str]
+        The whole environment of the process.
+    prompt : str
+        The prompt passed to ``claude -p``.
 
     Returns
     -------
@@ -285,7 +333,7 @@ def _parent_pid(pid: int) -> int | None:
 
 
 def _read_proc(pid: int, name: str) -> bytes:
-    """Read one ``/proc`` file.
+    """Read one ``/proc`` file, or nothing when the process has gone.
 
     Returns
     -------
@@ -296,6 +344,28 @@ def _read_proc(pid: int, name: str) -> bytes:
         return (Path("/proc") / str(pid) / name).read_bytes()
     except OSError:
         return b""
+
+
+def _server_process(entry: Path, wanted: Path) -> ServerProcess | None:
+    """Describe the ``/proc`` entry when it is a running ``wanted lsp``.
+
+    Returns
+    -------
+    ServerProcess | None
+        The server, or None for any other process.
+    """
+    pid = int(entry.name)
+    try:
+        exe = (entry / "exe").resolve()
+    except OSError:
+        return None
+    if exe != wanted or _read_proc(pid, "cmdline").split(b"\0")[1:-1] != [b"lsp"]:
+        return None
+    parent = _parent_pid(pid)
+    if parent is None:
+        return None  # The process exited after its command line was read.
+    command = _read_proc(parent, "cmdline").replace(b"\0", b" ")
+    return ServerProcess(pid, command.decode(errors="replace"))
 
 
 def server_processes(executable: Path) -> list[ServerProcess]:
@@ -317,20 +387,9 @@ def server_processes(executable: Path) -> list[ServerProcess]:
         The matching processes.
     """
     wanted = executable.resolve()
-    found: list[ServerProcess] = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        pid = int(entry.name)
-        try:
-            exe = (entry / "exe").resolve()
-        except OSError:
-            continue
-        arguments = _read_proc(pid, "cmdline").split(b"\0")[1:-1]
-        if exe == wanted and arguments == [b"lsp"]:
-            parent = _parent_pid(pid)
-            if parent is None:
-                continue  # The process exited after its command line was read.
-            command = _read_proc(parent, "cmdline").replace(b"\0", b" ")
-            found.append(ServerProcess(pid, command.decode(errors="replace")))
-    return found
+    matches = (
+        _server_process(entry, wanted)
+        for entry in Path("/proc").iterdir()
+        if entry.name.isdigit()
+    )
+    return [server for server in matches if server is not None]

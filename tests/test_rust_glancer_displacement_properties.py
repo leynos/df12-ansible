@@ -56,7 +56,13 @@ ENTRIES = st.dictionaries(PLUGIN_IDS, VALUES, max_size=6)
 def test_the_record_is_json_and_covers_every_configured_identifier(
     entries: dict[str, object],
 ) -> None:
-    """The record can be written, and names the identifiers the role switches off."""
+    """The record can be written, and names the identifiers the role switches off.
+
+    Parameters
+    ----------
+    entries : dict[str, object]
+        The ``enabledPlugins`` map the user starts with.
+    """
     record = displacement_record(entries, None)
 
     assert json.loads(json.dumps(record)) == record, "the record must survive JSON"
@@ -67,7 +73,13 @@ def test_the_record_is_json_and_covers_every_configured_identifier(
 @PROFILE
 @given(entries=ENTRIES)
 def test_a_second_displacement_changes_nothing(entries: dict[str, object]) -> None:
-    """After the role has switched entries off, running it again keeps the record."""
+    """After the role has switched entries off, running it again keeps the record.
+
+    Parameters
+    ----------
+    entries : dict[str, object]
+        The ``enabledPlugins`` map the user starts with.
+    """
     first = displacement_record(entries, None)
     switched_off = {**entries, **dict.fromkeys(first, False)}
 
@@ -81,7 +93,13 @@ def test_a_second_displacement_changes_nothing(entries: dict[str, object]) -> No
 def test_rollback_after_displacement_restores_exactly_what_was_enabled(
     entries: dict[str, object],
 ) -> None:
-    """Enabled entries return as written, absent ones are removed, none else move."""
+    """Enabled entries return as written, absent ones are removed, none else move.
+
+    Parameters
+    ----------
+    entries : dict[str, object]
+        The ``enabledPlugins`` map the user starts with.
+    """
     record = displacement_record(entries, None)
     switched_off = {**entries, **dict.fromkeys(record, False)}
     states = plugin_states(entries)
@@ -109,7 +127,15 @@ def test_rollback_after_displacement_restores_exactly_what_was_enabled(
 def test_rollback_keeps_an_entry_the_user_changed_since(
     entries: dict[str, object], changed: str
 ) -> None:
-    """An entry that no longer reads false is not restored."""
+    """An entry that no longer reads false is not restored.
+
+    Parameters
+    ----------
+    entries : dict[str, object]
+        The ``enabledPlugins`` map the user starts with.
+    changed : str
+        The identifier the user has changed since.
+    """
     record = displacement_record(entries, None)
     now = {**dict.fromkeys(record, False), changed: True}
 
@@ -126,7 +152,17 @@ def test_rollback_keeps_an_entry_the_user_changed_since(
 def test_classify_never_reports_other_without_reading_the_plugin_files(
     tmp_path_factory: object, declared: str, layout: str
 ) -> None:
-    """A plugin is other only when its entry and its own files were both read."""
+    """A plugin is other only when its entry and its own files were both read.
+
+    Parameters
+    ----------
+    tmp_path_factory : object
+        Pytest's factory, so each generated case has its own directory.
+    declared : str
+        Which language the plugin declares, if any.
+    layout : str
+        Where the plugin's own files are.
+    """
     base = typ.cast("typ.Any", tmp_path_factory).mktemp("classify")
     helper = load_helper()
     servers = {"rust": RUST, "python": PYTHON}.get(declared)

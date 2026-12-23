@@ -112,15 +112,14 @@ def _tool_results(body: dict[str, typ.Any]) -> dict[str, str]:
     dict[str, str]
         The latest result text for every call that has one.
     """
-    results: dict[str, str] = {}
-    for message in body.get("messages", []):
-        content = message.get("content")
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                results[str(block["tool_use_id"])] = result_text(block)
-    return results
+    contents = (message.get("content") for message in body.get("messages", []))
+    return {
+        str(block["tool_use_id"]): result_text(block)
+        for content in contents
+        if isinstance(content, list)
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "tool_result"
+    }
 
 
 def _sse(events: cabc.Iterable[tuple[str, dict[str, typ.Any]]]) -> bytes:

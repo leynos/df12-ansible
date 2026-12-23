@@ -655,8 +655,9 @@ fails outside a container, and a scenario calls it only through the
 
 Roles install tools that have no DNF package from pinned upstream releases.
 Every such download — `shellcheck`, `bash_completion`, `rustup`, `uv_tools`,
-`node_packages`, `infra_tools`, and the `agent_tools` context_pack installer —
-uses `ansible.builtin.get_url` under one bounded policy:
+`node_packages`, `infra_tools`, `rust_glancer`, and the `agent_tools`
+context_pack installer — uses `ansible.builtin.get_url` under one bounded
+policy:
 
 - the task registers its result, so downstream tasks and the failure
   diagnostics can read it;
@@ -4143,6 +4144,25 @@ servers inline in the marketplace entry (`claude-plugins-official`,
 `anthropic-plugin-directory`), and in a `.lsp.json` file.
 `tests/test_rust_lsp_plugins.py` builds each.
 
+The helper is two files because of the repository's 400-line module ceiling:
+`rust_lsp_plugins.py` holds the verdicts, the report and the command line, and
+`rust_lsp_declarations.py` reads Claude Code's files. `script` transfers one
+file, so `displaced.yml` copies both into a temporary directory, runs the
+helper there and removes the directory in an `always` section.
+
+A plugin is `other` only if every installation a session could load was read.
+`installed_plugins.json` holds one record per scope and project. With Claude
+Code 2.1.357, in a throwaway home: a session took one record, the first in the
+list that applied to its directory (the user record everywhere, a project
+record in that project), and when that record's copy was missing it reported
+the plugin as not cached instead of using another record.
+`claude plugin update` replaced the record of its scope, leaving the old
+version's directory but no record. The record of a deleted project stayed. The
+helper therefore does not depend on the order: it requires every record to be
+readable, apart from project and local records whose `projectPath` is not a
+directory, which no session can load and which it ignores altogether.
+`tests/test_rust_lsp_plugins_installs.py` states these cases.
+
 | Step            | Effect on `enabledPlugins`                                                                                                                 |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | enable          | Rust Glancer written `true`                                                                                                                |
@@ -4292,6 +4312,13 @@ renames a temporary file into place, so a running server keeps its old file.
   displacement changes nothing, a recorded state is never overwritten, rollback
   restores exactly what was enabled and touches nothing else, and the plugin
   classifier never reports `other` for a plugin whose own files were not read.
+- `tests/rust_lsp_plugins_support.py` is shared by the helper's tests. `HELPER`
+  is the path of `files/rust_lsp_plugins.py`; `load_helper()` imports it by
+  that path with bytecode writes disabled, so no cache lands in the shipped
+  role. `RUST` and `PYTHON` are server declarations for each language,
+  `write_json()` and `write_settings()` write the files Claude Code keeps, and
+  `install_plugin()` records an installed plugin. `tests/conftest.py` exposes
+  the loaded module as the session-scoped `rust_lsp_plugins` fixture.
 - `make test-podman` runs `molecule-scenario-rust-glancer-rocky10`. It needs no
   network: `prepare.yml` builds fake release tarballs, a fake `rustup` that
   logs every call, and a settings file with many unrelated keys. `converge.yml`

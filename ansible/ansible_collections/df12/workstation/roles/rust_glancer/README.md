@@ -102,15 +102,19 @@ python3 -I files/rust_lsp_plugins.py --config-dir ~/.claude \
   --settings path/to/repo/.claude/settings.local.json
 ```
 
-The `serving_rust` list in the report is the enabled plugins that serve Rust,
-and a Rust plugin that is listed there after the role has run is one the
-repository switched back on. Run it from the role's directory, or give the
-script's full path. A missing settings file is read as empty. A settings file
-that exists but is not valid JSON, or whose `enabledPlugins` is not an object,
-makes the command exit 1 with a message naming the file and print no report, so
-a clean report is never the result of settings that could not be read. A plugin
-whose manifest cannot be read, or whose marketplace entry cannot be seen, is
-listed under `unidentified`, with the reason in `problems`.
+The `serving_rust` list in the report is the enabled plugins that serve Rust.
+After the role has run, any plugin listed there other than
+`rust-glancer-lsp@df12-local-lsp` (or the identifier your marketplace and
+plugin names make) is one the repository switched back on. Run it from the
+role's directory, or give the script's full path. A missing settings file is
+read as empty. A settings file that exists but is not valid JSON, or whose
+`enabledPlugins` is not an object, makes the command exit 1 with a message
+naming the file and print no report, so a clean report is never the result of
+settings that could not be read. A plugin whose manifest cannot be read, whose
+marketplace entry cannot be seen, or with a recorded installation whose copy is
+missing, is listed under `unidentified`, with the reason in `problems`.
+Reinstall or update such a plugin in Claude Code. The record of a project whose
+directory has been deleted is disregarded.
 
 The role never runs `claude`, never restarts a daemon or a Claude Code session,
 never installs a Rust toolchain, and never writes Claude Code's own state files

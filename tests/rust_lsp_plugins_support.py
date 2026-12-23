@@ -43,6 +43,8 @@ def load_helper() -> types.ModuleType:
         message = f"cannot import {HELPER}"
         raise ImportError(message)
     module = importlib.util.module_from_spec(spec)
+    # Dataclasses look their module up by name while the class is being built.
+    sys.modules[spec.name] = module
     # A bytecode cache would land inside the role directory, which is shipped.
     previous = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
@@ -91,3 +93,71 @@ def write_settings(config: Path, plugins: dict[str, object], **extra: object) ->
         The settings file.
     """
     return write_json(config / "settings.json", {"enabledPlugins": plugins, **extra})
+
+
+def install_plugin(
+    config: Path,
+    plugin_id: str,
+    manifest: dict[str, object] | None,
+    declarations: dict[str, object] | None = None,
+) -> Path:
+    """Record an installed plugin the way Claude Code does.
+
+    Parameters
+    ----------
+    config : Path
+        Claude Code's configuration directory.
+    plugin_id : str
+        The ``plugin@marketplace`` identifier.
+    manifest : dict[str, object] | None
+        The installed ``plugin.json``, or None for a copy without one.
+    declarations : dict[str, object] | None
+        The recorded ``entryDeclarations``, or None to record none.
+
+    Returns
+    -------
+    Path
+        The installed copy.
+    """
+    name, _, marketplace = plugin_id.partition("@")
+    install = config / "plugins/cache" / marketplace / name / "1.0.0"
+    install.mkdir(parents=True)
+    if manifest is not None:
+        write_json(install / ".claude-plugin/plugin.json", manifest)
+    record: dict[str, object] = {"installPath": str(install)}
+    if declarations is not None:
+        record["entryDeclarations"] = declarations
+    path = config / "plugins/installed_plugins.json"
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    existing.setdefault("plugins", {})[plugin_id] = [record]
+    write_json(path, existing)
+    return install
+
+
+def directory_marketplace(root: Path, entry: dict[str, object]) -> Path:
+    """Declare a directory marketplace ``m`` holding *entry* and enable ``p@m``.
+
+    Parameters
+    ----------
+    root : Path
+        Claude Code's configuration directory; the marketplace is ``root/m``.
+    entry : dict[str, object]
+        The fields of plugin ``p``'s entry, beside its name.
+
+    Returns
+    -------
+    Path
+        The settings file.
+    """
+    market = root / "m"
+    write_json(
+        market / ".claude-plugin/marketplace.json",
+        {"name": "m", "plugins": [{"name": "p", **entry}]},
+    )
+    return write_settings(
+        root,
+        {"p@m": True},
+        extraKnownMarketplaces={
+            "m": {"source": {"source": "directory", "path": str(market)}}
+        },
+    )

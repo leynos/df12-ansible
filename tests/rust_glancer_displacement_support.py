@@ -71,6 +71,13 @@ def write_shim(directory: Path) -> Path:
 def claude_command(home: Path, *arguments: str) -> None:
     """Run a ``claude plugin ...`` subcommand against the throwaway home.
 
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+    *arguments : str
+        The arguments after ``claude``.
+
     Raises
     ------
     RuntimeError
@@ -124,6 +131,11 @@ def install_rust_analyzer(home: Path, marketplace: str) -> str:
 def install_other_marketplace_plugin(home: Path) -> str:
     """Enable a rust-analyzer-like plugin from an unknown directory marketplace.
 
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+
     Returns
     -------
     str
@@ -170,6 +182,11 @@ def install_other_marketplace_plugin(home: Path) -> str:
 def enabled_plugins(home: Path) -> dict[str, object]:
     """Read ``enabledPlugins`` from the home's user settings.
 
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+
     Returns
     -------
     dict[str, object]
@@ -186,6 +203,14 @@ def audit(home: Path, project_settings: list[Path]) -> dict[str, list[str]]:
 
     This is the command the users' guide gives for finding a repository that
     switches a Rust plugin back on.
+
+    Parameters
+    ----------
+    home : Path
+        The throwaway home directory.
+    project_settings : list[Path]
+        A repository's settings files, lowest precedence first. The helper
+        receives the user settings file before them.
 
     Returns
     -------
