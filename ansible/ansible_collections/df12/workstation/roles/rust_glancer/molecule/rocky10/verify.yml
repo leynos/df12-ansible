@@ -45,3 +45,17 @@
 
     - name: Settings the role cannot edit are refused untouched
       ansible.builtin.include_tasks: tasks/case_settings_refusals.yml
+
+    # Every case above ran the plugin helper from a temporary copy.
+    - name: Look for a plugin helper left behind
+      ansible.builtin.find:
+        paths: /tmp
+        patterns: rust-lsp-plugins.*
+        file_type: directory
+      register: rust_glancer_helper_leftovers
+
+    - name: Assert the plugin helper left nothing behind
+      ansible.builtin.assert:
+        that:
+          - rust_glancer_helper_leftovers.matched == 0
+        fail_msg: A temporary copy of the plugin helper was not removed

@@ -230,10 +230,7 @@ def _declared_directory(settings_file: Path, marketplace: str) -> object:
     object
         The declared path, or None when the file declares no directory.
 
-    Raises
-    ------
-    ManifestError
-        If the settings file cannot be read.
+    A file that cannot be read lets ``ManifestError`` through.
     """
     declared = read_object(settings_file).get("extraKnownMarketplaces")
     entry = declared.get(marketplace) if isinstance(declared, dict) else None
@@ -267,9 +264,7 @@ def marketplace_roots(
     record = known.get(marketplace)
     if isinstance(record, dict):
         candidates.append(record.get("installLocation"))
-    candidates.extend(
-        _declared_directory(path, marketplace) for path in settings_files
-    )
+    candidates.extend(_declared_directory(path, marketplace) for path in settings_files)
     candidates.append(config_dir / "plugins/marketplaces" / marketplace)
     return [Path(str(c)) for c in candidates if c and Path(str(c)).is_dir()]
 

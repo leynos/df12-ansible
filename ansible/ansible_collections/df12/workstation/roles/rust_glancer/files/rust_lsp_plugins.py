@@ -166,11 +166,7 @@ def enabled_plugins(settings_files: cabc.Iterable[Path]) -> list[str]:
     list[str]
         Plugin identifiers that end up enabled, in first-seen order.
 
-    Raises
-    ------
-    ManifestError
-        If a settings file cannot be read or its ``enabledPlugins`` is not an
-        object.
+    A file that cannot be read lets ``ManifestError`` through.
     """
     state: dict[str, object] = {}
     for path in settings_files:
@@ -250,11 +246,9 @@ def inspect_plugin(
         entry was not seen, or when the plugin's own files were not, however
         the rest reads.
 
-    Raises
-    ------
-    ManifestError
-        If a declaration is present but cannot be read, or if no declaration
-        serves ``.rs`` and a loadable installation's copy is missing.
+    ``ManifestError`` comes through when a declaration is present but cannot be
+    read, or when no declaration serves ``.rs`` and a loadable installation's
+    copy is missing.
     """
     name, _, marketplace = plugin_id.partition("@")
     evidence = Evidence()
