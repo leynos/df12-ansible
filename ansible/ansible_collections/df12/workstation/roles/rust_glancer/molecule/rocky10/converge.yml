@@ -1,0 +1,22 @@
+---
+# First install. The fixture helper points the role at the fake mirror and
+# supplies the checksum of the fake tarball, which differs from upstream's; the
+# role's pinned checksums are checked by the contract tests instead.
+- name: Converge rust_glancer
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  vars:
+    rust_glancer_provider: rust_glancer
+    rust_glancer_rust_toolchains:
+      - named-a
+      - named-b
+
+  pre_tasks:
+    - name: Point the role at the fixture mirror
+      ansible.builtin.include_tasks: tasks/fixture_vars.yml
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

@@ -1,0 +1,55 @@
+---
+# Everything here runs before the first change. Each message names the
+# variable to set, because a consumer meets these through their own inventory.
+- name: Require absolute paths for the managed user's files
+  ansible.builtin.assert:
+    that:
+      - item.value is string
+      - item.value is match('^/')
+    fail_msg: >-
+      {{ item.name }} must be an absolute path, and is '{{ item.value }}'. When
+      it is empty the managed user's home could not be read from the gathered
+      environment; gather the env facts or set rust_glancer_home.
+    quiet: true
+  loop:
+    - {name: rust_glancer_home, value: "{{ rust_glancer_home }}"}
+    - {name: rust_glancer_data_dir, value: "{{ rust_glancer_data_dir }}"}
+    - {name: rust_glancer_executable, value: "{{ rust_glancer_executable }}"}
+    - {name: rust_glancer_marketplace_dir, value: "{{ rust_glancer_marketplace_dir }}"}
+    - {name: rust_glancer_claude_config_dir, value: "{{ rust_glancer_claude_config_dir }}"}
+  loop_control:
+    label: "{{ item.name }}"
+
+# Claude Code addresses a plugin as `<plugin>@<marketplace>`, and the settings
+# editor addresses nested keys with dots, so a dot or an '@' in a name would
+# change which key is written.
+- name: Require plain names for the marketplace and plugins
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_marketplace_name is match('^[A-Za-z0-9_-]+$')
+      - rust_glancer_plugin_name is match('^[A-Za-z0-9_-]+$')
+    fail_msg: >-
+      rust_glancer_marketplace_name and rust_glancer_plugin_name may contain
+      only letters, digits, '-' and '_'.
+    quiet: true
+
+- name: Require plugin identifiers of the form plugin@marketplace
+  ansible.builtin.assert:
+    that:
+      - item is match('^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$')
+    fail_msg: >-
+      '{{ item }}' in rust_glancer_rust_analyzer_plugins or
+      rust_glancer_unrelated_plugins must be '<plugin>@<marketplace>'.
+    quiet: true
+  loop: "{{ rust_glancer_rust_analyzer_plugins + rust_glancer_unrelated_plugins }}"
+
+- name: Keep the Rust Glancer plugin out of the displaced lists
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_plugin_id not in rust_glancer_rust_analyzer_plugins
+      - rust_glancer_plugin_id not in rust_glancer_unrelated_plugins
+    fail_msg: >-
+      The Rust Glancer plugin ({{ rust_glancer_plugin_id }}) must not appear in
+      rust_glancer_rust_analyzer_plugins or rust_glancer_unrelated_plugins, or
+      the role would disable the plugin it just enabled.
+    quiet: true

@@ -1,0 +1,96 @@
+---
+# Order is the safety property. Everything before the install only reads: the
+# release and checksum are resolved, the settings and the plugins that serve
+# Rust are read, and the toolchains are checked. The checksum is verified as the
+# executable is downloaded, before any toolchain gets `rust-src`, and Claude
+# Code's settings change last. A failure before the executable is installed
+# therefore leaves the toolchains, the executable and the settings as they were.
+# A later failure before the settings edits begin (`rust-src`, the marketplace
+# files, the record) leaves the new executable and the previous settings: the
+# role keeps no copy of the old one. The edits are separate tasks, so a failure
+# during them can leave the earlier edits in place.
+- name: Resolve the release target and its audited checksum
+  ansible.builtin.import_tasks: platform.yml
+
+# Reading comes first and changes nothing, so a settings file that is not JSON,
+# or an enabled plugin that cannot be identified, stops the run before the
+# toolchains, the executable or the settings are touched.
+- name: Read Claude Code's user settings
+  ansible.builtin.import_tasks: settings_read.yml
+
+- name: Find every plugin that serves Rust
+  ansible.builtin.import_tasks: displaced.yml
+
+- name: Ensure rust-src for the named toolchains
+  ansible.builtin.import_tasks: rust_src.yml
+  when: rust_glancer_rust_toolchains | length > 0
+
+- name: Install the Rust Glancer executable
+  ansible.builtin.import_tasks: binary.yml
+
+- name: Add rust-src to the named toolchains that lack it
+  ansible.builtin.import_tasks: rust_src_add.yml
+  when: rust_glancer_rust_toolchains | length > 0
+
+- name: Publish the local Claude Code marketplace
+  ansible.builtin.import_tasks: marketplace.yml
+
+# The directory belongs to the user: its mode is the role's to set only when the
+# role creates it. An existing directory keeps whatever mode its owner chose.
+- name: Look for Claude Code's configuration directory
+  ansible.builtin.stat:
+    path: "{{ rust_glancer_claude_config_dir }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_glancer_config_dir_stat
+
+- name: Create Claude Code's configuration directory when it is missing
+  ansible.builtin.file:
+    path: "{{ rust_glancer_claude_config_dir }}"
+    state: directory
+    mode: '0700'
+  when: not rust_glancer_config_dir_stat.stat.exists
+
+# What each plugin entry is before the role switches it off, kept so rollback
+# can restore that and no more. An entry already in the record keeps its
+# recorded state: after the first run the entry reads `disabled` because the
+# role made it so, and that is not what the user had.
+- name: Record what the role is about to switch off
+  ansible.builtin.copy:
+    dest: "{{ rust_glancer_displaced_record_path }}"
+    content: "{{ rust_glancer_record_after | to_nice_json(indent=2, sort_keys=True) }}\n"
+    mode: '0600'
+  when: rust_glancer_record_after != rust_glancer_record_before
+
+# Settings are the whole registration. Claude Code reads a directory
+# marketplace in place and records its own state files from these entries on
+# its first run, so the role never runs the `claude` command or writes
+# Claude's internal state.
+- name: Register the local marketplace with Claude Code
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "extraKnownMarketplaces.{{ rust_glancer_marketplace_name }}"
+    value:
+      source:
+        source: directory
+        path: "{{ rust_glancer_marketplace_dir }}"
+
+- name: Enable the Rust Glancer plugin
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ rust_glancer_plugin_id }}"
+    value: true
+
+# Glancer is enabled first, so a failure never leaves neither server. Every
+# other plugin that serves Rust is then written `false` (see displaced.yml),
+# including the known rust-analyzer identifiers the settings do not mention: an
+# explicit entry is clearer than an absent one, and the record keeps what rollback
+# must restore.
+- name: Disable every other plugin that serves Rust
+  df12.agent_configs.json_file:
+    path: "{{ rust_glancer_settings_path }}"
+    key: "enabledPlugins.{{ item.id | replace('.', '\\.') }}"
+    value: false
+  loop: "{{ rust_glancer_displaced | selectattr('state', 'ne', 'disabled') | list }}"
+  loop_control:
+    label: "{{ item.id }}"

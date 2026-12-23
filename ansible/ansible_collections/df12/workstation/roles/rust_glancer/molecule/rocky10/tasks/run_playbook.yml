@@ -1,0 +1,31 @@
+---
+# Runs apply.yml against this host with the real entry point, so the result is
+# Ansible's own: its exit status, its messages and its recap. The caller sets
+# `rust_glancer_fx_vars` (a mapping of extra variables) and optionally
+# `rust_glancer_fx_check`, and reads `rust_glancer_fx_play`.
+- name: Run apply.yml against this host
+  ansible.builtin.shell:
+    cmd: >-
+      {{ ansible_playbook_python | quote }} -m ansible.cli.playbook
+      {% for inventory_source in ansible_inventory_sources %}
+      -i {{ inventory_source | quote }}
+      {% endfor %}
+      --limit {{ inventory_hostname | quote }}
+      {{ '--check' if rust_glancer_fx_check | default(false) else '' }}
+      --extra-vars {{ (rust_glancer_fx_vars | default({})) | to_json | quote }}
+      {{ (playbook_dir ~ '/apply.yml') | quote }} 2>&1
+  environment:
+    ANSIBLE_NOCOLOR: '1'
+    ANSIBLE_FORCE_COLOR: '0'
+    ANSIBLE_STDOUT_CALLBACK: default
+  register: rust_glancer_fx_play
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  failed_when: false
+
+- name: Read the run's recap
+  ansible.builtin.set_fact:
+    rust_glancer_fx_changed: >-
+      {{ (rust_glancer_fx_play.stdout | regex_search('changed=([0-9]+)', '\1') | first) | int
+         if rust_glancer_fx_play.stdout is search('changed=[0-9]+') else -1 }}

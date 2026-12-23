@@ -1,0 +1,50 @@
+---
+# Each case is a task file. The first runs against the state converge and the
+# idempotence run left; the others run the role again, through a separate
+# Ansible process, and compare the host before and after.
+- name: Verify rust_glancer
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - fixtures.yml
+
+  tasks:
+    - name: First install
+      ansible.builtin.include_tasks: tasks/case_first_install.yml
+
+    - name: Upgrade replaces the executable without disturbing an open one
+      ansible.builtin.include_tasks: tasks/case_upgrade.yml
+
+    - name: Checksum failure leaves the host as it was
+      ansible.builtin.include_tasks: tasks/case_checksum_failure.yml
+
+    - name: Refusals that change nothing
+      ansible.builtin.include_tasks: tasks/case_refusals.yml
+
+    - name: The audited checksum is verified when none is given
+      ansible.builtin.include_tasks: tasks/case_pinned_checksum.yml
+
+    - name: Rollback to rust-analyzer and back
+      ansible.builtin.include_tasks: tasks/case_rollback.yml
+
+    - name: Plugin entries the user never had
+      ansible.builtin.include_tasks: tasks/case_absent_entries.yml
+
+    - name: Claude Code's configuration directory keeps the user's mode
+      ansible.builtin.include_tasks: tasks/case_config_dir_mode.yml
+
+    - name: The executable's directory keeps the user's mode
+      ansible.builtin.include_tasks: tasks/case_executable_dir_mode.yml
+
+    - name: Every plugin that serves Rust is displaced
+      ansible.builtin.include_tasks: tasks/case_displacement.yml
+
+    - name: Convergence over the manual pilot layout
+      ansible.builtin.include_tasks: tasks/case_pilot_layout.yml
+
+    - name: Settings the role cannot edit are refused untouched
+      ansible.builtin.include_tasks: tasks/case_settings_refusals.yml
+
+    - name: The plugin helper's temporary copy is removed
+      ansible.builtin.include_tasks: tasks/case_helper_removed.yml

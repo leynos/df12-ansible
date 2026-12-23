@@ -1,0 +1,85 @@
+---
+# A language server that is running holds the old file open. Installing by
+# rename gives the new release a new file and leaves the old one readable
+# through the open descriptor; an in-place write would change it underneath.
+- name: Observe the host before the upgrade
+  ansible.builtin.include_tasks: read_state.yml
+
+# The holder writes its process ID only after it has the file open, so the
+# wait below observes readiness from this run and the upgrade cannot replace the
+# executable before the holder has it. The holder is killed below, so its own
+# lifetime only has to outlast the upgrade on a heavily loaded machine.
+- name: Forget the process ID of an earlier holder
+  ansible.builtin.file:
+    path: /tmp/glancer-holder.pid
+    state: absent
+
+- name: Hold the installed executable open, as a running server does
+  ansible.builtin.shell:
+    cmd: >-
+      nohup sh -c 'exec 3< /root/.local/bin/rust-glancer; echo $$ > /tmp/glancer-holder.pid; exec sleep 3600'
+      > /dev/null 2>&1 < /dev/null &
+  changed_when: true
+
+- name: Wait for the holder to record its process
+  ansible.builtin.wait_for:
+    path: /tmp/glancer-holder.pid
+    state: present
+    timeout: 10
+
+- name: Remember the executable that is open
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: Upgrade to the next release
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Observe the host after the upgrade
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Read the file the holder still has open, and whether it is alive
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      pid="$(cat /tmp/glancer-holder.pid)"
+      kill -0 "${pid}"
+      cat "/proc/${pid}/fd/3" | grep -c 'rust-glancer 0.5.3'
+    executable: /bin/bash
+  register: rust_glancer_fx_held
+  changed_when: false
+
+- name: Assert the upgrade installed a new file and left the open one intact
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int > 0
+      - rust_glancer_fx_exe_version.stdout == 'rust-glancer 0.5.4'
+      - rust_glancer_fx_stat.exe.inode != rust_glancer_fx_before.exe.inode
+      - rust_glancer_fx_doc.plugin.version == '0.5.4'
+      - rust_glancer_fx_held.stdout | trim == '1'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Stop the holder
+  ansible.builtin.shell:
+    cmd: kill "$(cat /tmp/glancer-holder.pid)"
+  changed_when: true
+
+- name: Run the same upgrade again
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Assert the second run changes nothing
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

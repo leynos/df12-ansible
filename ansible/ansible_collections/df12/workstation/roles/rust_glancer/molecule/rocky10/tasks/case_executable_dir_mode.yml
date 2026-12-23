@@ -1,0 +1,76 @@
+---
+# The executable's directory belongs to its user, like Claude Code's own. The
+# role gives a directory it creates mode 0755, but leaves an existing one with
+# the mode its owner chose. Each case removes the executable first, so the role
+# has to install and cannot skip the step that handles the directory.
+- name: Give the existing executable directory the owner's own mode
+  ansible.builtin.file:
+    path: /root/.local/bin
+    state: directory
+    mode: '0700'
+
+- name: Remove the executable so that the role must install it
+  ansible.builtin.file:
+    path: /root/.local/bin/rust-glancer
+    state: absent
+
+- name: Switch to Rust Glancer over the existing directory
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Stat the directory and the executable
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: rust_glancer_fx_bin_modes
+  loop:
+    - /root/.local/bin
+    - /root/.local/bin/rust-glancer
+
+- name: Assert the existing executable directory kept its mode
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_bin_modes.results[1].stat.exists
+      - rust_glancer_fx_bin_modes.results[1].stat.mode == '0755'
+      - rust_glancer_fx_bin_modes.results[0].stat.mode == '0700'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Set the executable directory aside, so that the role finds it absent
+  ansible.builtin.command:
+    argv: [mv, /root/.local/bin, /root/.local/bin.kept]
+  changed_when: true
+
+- name: Switch to Rust Glancer with no executable directory
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Stat the directory the role created
+  ansible.builtin.stat:
+    path: /root/.local/bin
+  register: rust_glancer_fx_bin_created
+
+- name: Remove the directory the role created
+  ansible.builtin.file:
+    path: /root/.local/bin
+    state: absent
+
+- name: Put the original directory back
+  ansible.builtin.command:
+    argv: [mv, /root/.local/bin.kept, /root/.local/bin]
+  changed_when: true
+
+- name: Assert a directory the role creates is mode 0755
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_bin_created.stat.exists
+      - rust_glancer_fx_bin_created.stat.mode == '0755'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

@@ -1,0 +1,33 @@
+---
+# What Claude Code records when plugins are installed: an install directory with
+# the plugin's manifest, and an entry in installed_plugins.json that points at
+# it. The role reads these to find out which enabled plugins serve Rust.
+- name: Create the install directories
+  ansible.builtin.file:
+    path: "/root/.claude/plugins/cache/{{ item.market }}/{{ item.name }}/1.0.0/.claude-plugin"
+    state: directory
+    mode: '0755'
+  loop: "{{ rust_glancer_fx_installed | default(rust_glancer_fx_default_installed) }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+- name: Write each plugin's manifest
+  ansible.builtin.copy:
+    dest: "/root/.claude/plugins/cache/{{ item.market }}/{{ item.name }}/1.0.0/.claude-plugin/plugin.json"
+    mode: '0644'
+    content: "{{ item.manifest | to_nice_json }}\n"
+  loop: "{{ rust_glancer_fx_installed | default(rust_glancer_fx_default_installed) }}"
+  loop_control:
+    label: "{{ item.id }}"
+
+- name: Write Claude Code's record of the installed plugins
+  ansible.builtin.copy:
+    dest: /root/.claude/plugins/installed_plugins.json
+    mode: '0644'
+    content: >-
+      {%- set records = {} -%}
+      {%- for item in rust_glancer_fx_installed | default(rust_glancer_fx_default_installed) -%}
+      {%- set _ = records.update({item.id: [{'scope': 'user', 'version': '1.0.0', 'entryDeclarations': {'strict': true},
+          'installPath': '/root/.claude/plugins/cache/' ~ item.market ~ '/' ~ item.name ~ '/1.0.0'}]}) -%}
+      {%- endfor -%}
+      {{ {'version': 2, 'plugins': records} | to_nice_json }}

@@ -1,0 +1,20 @@
+---
+galaxy_info:
+  author: Leynos Project
+  role_name: rust_glancer
+  description: >
+    Installs the Rust Glancer language server for Claude Code through a local
+    plugin marketplace, as a reversible alternative to the rust-analyzer
+    plugin.
+  license: ISC
+  min_ansible_version: "2.18"
+  platforms:
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags:
+    - development
+    - rust
+
+dependencies: []

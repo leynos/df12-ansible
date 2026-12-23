@@ -1,0 +1,67 @@
+---
+# The scenario needs no network: the role downloads its release tarball from a
+# directory that `prepare.yml` fills with a fake executable, and the toolchain
+# commands are fakes that record what they were asked to do. Claude Code is not
+# in the container; the settings the role writes are asserted directly, and the
+# separate qualification test runs a real Claude Code process against them.
+dependency:
+  name: galaxy
+  options:
+    collections-path: ~/.ansible/collections
+
+driver:
+  name: ${CONTAINER_DRIVER:-podman}
+
+prerun: false
+
+platforms:
+  - name: rust-glancer-rocky10-${MOLECULE_INSTANCE_SUFFIX}
+    image: quay.io/rockylinux/rockylinux:10
+    pre_build_image: true
+    command: /usr/bin/sleep infinity
+    extra_opts:
+      - --tmpfs=/tmp:rw
+
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ../..
+      gathering: smart
+      fact_caching: jsonfile
+      fact_caching_connection: >-
+        /tmp/rust-glancer-molecule-facts-${MOLECULE_INSTANCE_SUFFIX}-${MOLECULE_SCENARIO_NAME}
+      # Retains a per-task duration for every task in the scenario's log;
+      # see docs/developers-guide.md, "Profiling Molecule scenarios".
+      callbacks_enabled: ansible.posix.profile_tasks
+      fact_caching_timeout: 3600
+  env:
+    ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+    ANSIBLE_LIBRARY: >-
+      ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/packaging/plugins/modules:${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/modules
+    ANSIBLE_MODULE_UTILS: ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/module_utils
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+
+verifier:
+  name: ansible
+
+lint: |
+  set -e
+  ANSIBLE_ROLES_PATH=../.. ansible-playbook --syntax-check "${MOLECULE_SCENARIO_DIRECTORY}/converge.yml"
+  ANSIBLE_ROLES_PATH=../.. ansible-playbook --syntax-check "${MOLECULE_SCENARIO_DIRECTORY}/verify.yml"

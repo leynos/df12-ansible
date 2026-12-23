@@ -29,6 +29,7 @@ from documentation_snapshots import (
 from guildmaster_command_doubles import stand_in_daemons
 from role_harness import RoleHarness
 from role_harness.conftest import EXAMPLE_MARKER_ROLE
+from rust_lsp_plugins_support import load_helper
 from systemd_verifier_guard import reject_host_verifier
 
 pytest_plugins = (
@@ -44,6 +45,15 @@ pytest_plugins = (
 collect_ignore: list[str] = []
 if not os.environ.get("ADMISSION_TRANSITION_SUITE"):
     collect_ignore.append("admission_transition_suite.py")
+
+# The Rust Glancer qualification suite downloads a release and runs a real
+# Claude Code process, so it needs the network, Claude Code and a toolchain. It
+# is selected only by `make test-rust-glancer-qualification`.
+if not os.environ.get("RUST_GLANCER_QUALIFICATION_SUITE"):
+    collect_ignore.extend([
+        "rust_glancer_qualification_suite.py",
+        "rust_glancer_displacement_suite.py",
+    ])
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 WORKSTATION_ROLES: Path = (
@@ -254,3 +264,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     del session
     # Audit hooks run before process creation, even for subprocess.run aliases.
     sys.addaudithook(reject_host_verifier)
+
+
+@pytest.fixture(scope="session")
+def rust_lsp_plugins() -> ModuleType:
+    """Load the Rust Glancer role's plugin helper, which is not a package.
+
+    Returns
+    -------
+    ModuleType
+        The imported helper.
+    """
+    return load_helper()
