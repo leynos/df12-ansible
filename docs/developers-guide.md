@@ -3942,6 +3942,16 @@ install is still pending, the launcher cannot exist yet and the assertion is
 skipped; a real run and a dry run on an installed host stay strict. The role
 does not install or version the launcher itself: moving the pin moves it.
 
+**Requirement with compile admission.** On a host that also uses compile
+admission, the pinned `buildlimits` package must include
+leynos/buildlimits#131, which closes the lease descriptors in everything the
+compiler adapters start. An older adapter can hand the lease to an sccache
+server, which then keeps the tree from ever being cleaned. The admission role's
+default pin satisfies this; the `rust_cleanup` role does not check it, so a
+site that overrides the pin must. The users' guide gives the operator steps
+under
+[Run Cargo under the build-tree lease](users-guide.md#run-cargo-under-the-build-tree-lease).
+
 **Launcher interface the shim depends on.** The shim calls the launcher two
 ways, and a new pin must keep both:
 
@@ -4160,9 +4170,11 @@ the kernel prefers a compile to the supervisor and the cache server. The role
 leaves that score at the package's default. While outcome recording is on, it
 labels a cached request from its own evidence where it can get it, and falls
 back to the counter window where it cannot (leynos/buildlimits#108). It asks a
-rustup proxy for its concrete compiler before admission, and keeps
+rustup proxy for its concrete compiler before admission. It also keeps
 rust-cleanup's build-tree lease descriptors out of everything the compiler
-adapters start (leynos/buildlimits#131); the
+adapters start (leynos/buildlimits#131). A host that sets
+`rust_cleanup_lease_cargo: true` requires that fix, so do not move the pin to a
+revision without it. The
 [per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
 carries the operator detail. Its only runtime dependency is
 `opentelemetry-sdk`, which uv resolves when the role installs the tool. The

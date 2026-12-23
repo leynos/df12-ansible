@@ -143,3 +143,16 @@ refused. The users' guide sets out those cases and what to do:
 The scheduled sweep also checks the shim's marker line and warns in the user
 journal when `rustup self update`, or anything else, has replaced it. It does
 not repair the entry: replacing `cargo` stays a provisioning decision.
+
+## Addendum: 2026-12-23 (the lease depends on the compile-admission pin)
+
+On a host that also uses compile admission, the lease now depends on a
+`buildlimits` package that includes leynos/buildlimits#131. That fix closes the
+lease descriptors in everything the compiler adapters start. Without it, an
+adapter that starts an sccache server can hand it the lease, and the server
+then keeps the tree from ever being cleaned.
+
+The admission role's default pin satisfies the dependency from
+`0c5490aaccd5507548def0f8d5f2af1ca21f8435`. The `rust_cleanup` role does not
+check it, because it can run on hosts without compile admission; a site that
+overrides the pin has to keep the fix. The decision above is unchanged.

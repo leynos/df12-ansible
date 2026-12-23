@@ -4037,11 +4037,12 @@ window and are not labelled from their own evidence.
 
 - `build-limits-status` adds `N labelled of M outcomes` to its recording line:
   the outcomes since the supervisor started that are known to be a hit or a
-  miss, out of all outcomes.
+  miss, out of all outcomes. The clause appears once at least one outcome is
+  labelled.
 - The same line adds `window fallbacks: <reason> <count>` for requests left to
   the counter window. A failed rustup lookup appears here, for example as
-  `proxy_unanswered`. A host that does not record outcomes reports no such
-  count.
+  `proxy_unanswered`. The clause appears once a fallback has occurred. A host
+  that does not record outcomes reports no such count.
 - `build-limits-metrics` adds `labelled`, the number of hit or miss outcomes in
   the chosen window, and `label_rate`, their share of the window's outcomes.
 
