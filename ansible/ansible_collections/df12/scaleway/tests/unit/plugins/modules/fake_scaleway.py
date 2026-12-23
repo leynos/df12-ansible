@@ -1,4 +1,8 @@
-"""A stateful stand-in for the parts of the Scaleway API the module uses."""
+"""A stateful stand-in for the parts of the Scaleway API the module uses.
+
+A volume in transition finishes when it is read more than ``reads_until_ready``
+times. The default finishes on the first read, so the module never sleeps.
+"""
 
 from __future__ import annotations
 
@@ -15,14 +19,14 @@ type Json = dict[str, typ.Any]
 
 
 class FakeScaleway(http.server.ThreadingHTTPServer):
-    """Hold volumes and record every change request."""
+    """Hold volumes and record every request that is not a read."""
 
     def __init__(self) -> None:
         """Start with no volumes, on a free port."""
         super().__init__(("127.0.0.1", 0), _Handler)
         self.volumes: dict[str, Json] = {}
         self.changes: list[tuple[str, Json]] = []
-        self.polls_until_ready = 1
+        self.reads_until_ready = 0
         self.refuse_attach = False
 
     @property
@@ -57,7 +61,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     server: FakeScaleway
 
     def do_GET(self) -> None:
-        """List volumes, or return one and advance its state."""
+        """List volumes, or advance one's state and return it."""
         if not self._is_authorized():
             return
         url = urllib.parse.urlsplit(self.path)
@@ -65,8 +69,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._list(dict(urllib.parse.parse_qsl(url.query)))
             return
         volume = self.server.volumes[url.path.removeprefix(f"{BLOCK}/")]
-        self._answer(200, volume)
         self._advance(volume)
+        self._answer(200, volume)
 
     def do_POST(self) -> None:
         """Create a volume or attach one."""
@@ -86,6 +90,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         self._attach(body)
 
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
+        """Record and refuse a method that has no handler, such as DELETE."""
+        self.server.changes.append((f"{self.command} {self.path}", {}))
+        super().send_error(code, message, explain)
+
     def _attach(self, body: Json) -> None:
         """Attach an available volume, or refuse as the API does."""
         volume = self.server.volumes[body["volume_id"]]
@@ -98,14 +109,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._answer(200, {"server": {"id": server_id}})
 
     def _advance(self, volume: Json) -> None:
-        """Finish a transition once it has been polled often enough."""
+        """Finish a transition once it has been read often enough."""
         final = {"creating": "available", "updating": "in_use"}
         if volume["status"] not in final:
             return
-        volume["polls"] = volume.get("polls", 0) + 1
-        if volume["polls"] > self.server.polls_until_ready:
+        volume["reads"] = volume.get("reads", 0) + 1
+        if volume["reads"] > self.server.reads_until_ready:
             volume["status"] = final[volume["status"]]
-            volume["polls"] = 0
+            volume["reads"] = 0
 
     def _list(self, query: dict[str, str]) -> None:
         """Return one page of the project's volumes."""

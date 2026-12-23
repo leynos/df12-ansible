@@ -44,6 +44,14 @@ def test_missing_volume_is_created_and_attached(scaleway: FakeScaleway) -> None:
     first = run_module(block_volume, _args(scaleway, tags=["relay"]))
     assert first["changed"] is True, first
     assert first["device"] == "/dev/disk/by-id/scsi-0SCW_sbs_volume-volume-0", first
+    attached = {
+        "id": "volume-0",
+        "name": "data",
+        "size_gb": 10,
+        "status": "in_use",
+        "owners": ["server-1"],
+    }
+    assert first["volume"] == attached, "the state after the attachment is reported"
     creation = {
         "name": "data",
         "project_id": "project-1",
@@ -78,7 +86,8 @@ def test_similar_names_and_other_projects_are_ignored(scaleway: FakeScaleway) ->
     wanted = scaleway.add_volume("data", references=[ATTACHED], status="in_use")
     result = run_module(block_volume, _args(scaleway))
     assert result["changed"] is False, result
-    assert result["volume"] == wanted, "the volume on the second page is found"
+    device = f"/dev/disk/by-id/scsi-0SCW_sbs_volume-{wanted['id']}"
+    assert result["device"] == device, "the second page is searched"
 
 
 @pytest.mark.parametrize("exists", [True, False])
@@ -118,11 +127,19 @@ def test_ambiguous_name_is_refused(scaleway: FakeScaleway) -> None:
     assert "2 volumes are named data" in str(result["msg"]), result
 
 
-def test_stalled_creation_times_out(scaleway: FakeScaleway) -> None:
+@pytest.mark.parametrize(
+    ("exists", "message"),
+    [(False, "creating, not available"), (True, "updating, not in_use")],
+)
+def test_stalled_transition_times_out(
+    scaleway: FakeScaleway, *, exists: bool, message: str
+) -> None:
     """The module reports the state it was left waiting in."""
-    scaleway.polls_until_ready = 1_000_000
+    if exists:
+        scaleway.add_volume("data")
+    scaleway.reads_until_ready = 1_000_000
     result = fail_module(block_volume, _args(scaleway, wait_timeout=0))
-    assert "creating, not available" in str(result["msg"]), result
+    assert message in str(result["msg"]), result
 
 
 def test_api_errors_carry_the_reason_but_not_the_token(scaleway: FakeScaleway) -> None:

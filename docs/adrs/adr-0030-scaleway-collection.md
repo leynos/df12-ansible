@@ -33,5 +33,8 @@ creates a volume and attaches it to an instance.
 - Playbooks use `community.general` for everything else. A module that
   duplicates it does not belong in this collection.
 - Growing a volume remains a manual operation.
+- Concurrent runs are not guarded. The API has no conditional creation, so two
+  runs that both find no volume can each create one. Later runs refuse the
+  ambiguous name, and removing the duplicate is a manual operation.
 - The tests run the module against a fake API. They show the requests it sends
   and how it handles answers, not that Scaleway accepts them.

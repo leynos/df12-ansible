@@ -6692,15 +6692,32 @@ callers do not need to invoke it directly.
 
 `df12.scaleway` holds modules for Scaleway services that `community.general`
 does not cover; see [ADR 0030](adrs/adr-0030-scaleway-collection.md) for the
-boundary. `block_volume` is the only one. The module file maps parameters and
-sends requests, and `module_utils/block_storage.py` decides what a volume needs
-and waits for it.
+boundary. `block_volume` is the only one, and has three parts:
 
-The tests run the module's `main` against `fake_scaleway.py`, an HTTP server on
-a loopback port that holds volumes and records each change request. Extend the
-fake when a module starts to use another endpoint, taking the shape from
-Scaleway's published API description. The tests reuse the module harness of
-`df12.buildlimits`.
+- `module_utils/block_storage.py` holds the policy: which volume is suitable,
+  and the order of creation, attachment and waiting. It knows neither Ansible
+  nor HTTP, and reaches the volumes through its `VolumeStore` protocol and the
+  time through its `WaitPolicy`.
+- `module_utils/scaleway_volumes.py` implements `VolumeStore`. It alone knows
+  Scaleway's paths, field names and pagination.
+- `modules/block_volume.py` maps Ansible's parameters, HTTP client and return
+  values onto the other two.
+
+These helpers serve this collection only. Put a rule about volumes in the first
+and a detail of the API in the second.
+
+The policy tests use an in-memory store and a clock that advances only when the
+policy sleeps. The module tests run `main` against `fake_scaleway.py`, an HTTP
+server on a loopback port that holds volumes and records every request that is
+not a read. Extend the fake when a module starts to use another endpoint,
+taking the shape from Scaleway's published API description. The tests reuse the
+module harness of `df12.buildlimits`.
+
+`make test` runs the collection's `tests/unit` tree, and its `plugins` tree with
+`--doctest-modules`, in a pytest process of its own. The `Makefile` variable
+`SCALEWAY_COLLECTION_PY` adds both trees to `PYTHON_PATHS` and to the path list
+of `make typecheck`. `pyproject.toml` lists the `plugins` tree among the roots
+of the duplication and dead-code gates.
 
 ## Tool Package Modules
 
@@ -7294,16 +7311,17 @@ is identical on every host: without it the wildcard would follow the locale's
 collation and list `coderabbit_install_archive.py` before
 `coderabbit_install.py` under `en_US.UTF-8`.
 
-The default `PYTHON_PATHS` includes both collections' production modules and
-utilities, their complete test roots, and the two `agent_configs` Molecule
-fake-command Python fixtures. It also includes three of the admission role's
-fixtures: `graceful_upgrade.py` for live work, `outcome_retention_fixtures.py`
-for scaled retention and `adapter_checks.py` for the compiler adapter. They
-participate in formatting, lint and typecheck because their test logic must
-meet the same Python policy as the collection. Typecheck retains its explicit
-path list, which includes all three fixtures through
-`BUILD_LIMITS_COLLECTION_PY`. To run a focused lint pass over those collection
-paths, use:
+The default `PYTHON_PATHS` includes the production modules and utilities of the
+`agent_configs`, `packaging`, `buildlimits` and `scaleway` collections, their
+complete test roots, and the two `agent_configs` Molecule fake-command Python
+fixtures. It also includes three of the admission role's fixtures:
+`graceful_upgrade.py` for live work, `outcome_retention_fixtures.py` for scaled
+retention and `adapter_checks.py` for the compiler adapter. They participate in
+formatting, lint and typecheck because their test logic must meet the same
+Python policy as the collection. Typecheck retains its explicit path list,
+which includes all three fixtures through `BUILD_LIMITS_COLLECTION_PY`, and the
+Scaleway collection through `SCALEWAY_COLLECTION_PY`. To run a focused lint
+pass over the `agent_configs`, `packaging` and `scaleway` paths, use:
 
 ```bash
 COLLECTION_PYTHON_PATHS="\
@@ -7315,7 +7333,9 @@ ansible/ansible_collections/df12/agent_configs/roles/deepseek_tui/molecule/rocky
 ansible/ansible_collections/df12/agent_configs/roles/goose/molecule/rocky10/files/fake-goose.py \
 ansible/ansible_collections/df12/packaging/plugins/modules \
 ansible/ansible_collections/df12/packaging/plugins/module_utils \
-ansible/ansible_collections/df12/packaging/tests"
+ansible/ansible_collections/df12/packaging/tests \
+ansible/ansible_collections/df12/scaleway/plugins \
+ansible/ansible_collections/df12/scaleway/tests"
 make lint \
   PYTHON_PATHS="${COLLECTION_PYTHON_PATHS}" \
   PYLINT_TARGETS="${COLLECTION_PYTHON_PATHS}"

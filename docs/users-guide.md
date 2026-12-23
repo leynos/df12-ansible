@@ -5085,7 +5085,11 @@ The module never deletes, detaches or resizes a volume. It fails rather than
 use a volume that has another size, is attached elsewhere, or shares its name
 with a second volume. The
 [collection README](../ansible/ansible_collections/df12/scaleway/README.md) has
-an example.
+an example, and the [migration note](migration-0.2.0-scaleway-block-volume.md)
+covers adoption.
+
+Do not run two playbooks that create the same volume at the same time. Each can
+create one, and later runs refuse the duplicate name.
 
 ## Molecule Role Testing
 

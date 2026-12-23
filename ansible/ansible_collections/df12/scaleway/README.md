@@ -42,4 +42,7 @@ module never deletes, detaches or resizes a volume. It fails when:
 - the existing volume has another size; or
 - the volume is attached to another instance.
 
+Two runs at the same time can each create the volume, because Scaleway's API
+has no conditional creation. Later runs then fail on the duplicate name.
+
 The API token is read from `SCW_SECRET_KEY` when `api_token` is not given.

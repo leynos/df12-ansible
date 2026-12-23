@@ -1,7 +1,13 @@
 #!/usr/bin/python
 # Copyright: (c) 2026, Leynos
 # ISC License (see LICENSE in the collection root)
-"""Provide a Scaleway block storage volume attached to an instance."""
+"""Provide a Scaleway block storage volume attached to an instance.
+
+``community.general`` cannot create or attach a volume of Scaleway's Block
+Storage API. This file maps Ansible's parameters and HTTP client onto
+``module_utils/block_storage.py``, which holds the policy, and
+``module_utils/scaleway_volumes.py``, which knows the API.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +17,12 @@ import typing as typ
 from ansible.module_utils.basic import AnsibleModule, env_fallback
 from ansible.module_utils.urls import fetch_url
 from ansible_collections.df12.scaleway.plugins.module_utils import block_storage
+from ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes import (
+    Json,
+    ScalewayVolumes,
+    Send,
+    device_path,
+)
 
 DOCUMENTATION = r"""
 ---
@@ -23,6 +35,8 @@ description:
   - Never deletes, detaches or resizes a volume. It fails when several volumes
     have the name, when the size differs, or when another resource uses the
     volume.
+  - Does not guard against concurrent runs. Two runs that both find no volume
+    can each create one, after which the module refuses the ambiguous name.
   - Supports check mode.
 options:
   api_token:
@@ -104,10 +118,27 @@ EXAMPLES = r"""
 RETURN = r"""
 volume:
   description:
-    - The volume as the API describes it. Empty in check mode when the volume
-      does not exist yet.
+    - The volume's last known state. Empty in check mode when the volume does
+      not exist yet.
   returned: success
   type: dict
+  contains:
+    id:
+      description: The volume's identifier.
+      type: str
+    name:
+      description: The volume's name.
+      type: str
+    size_gb:
+      description: The volume's size in units of 10^9 bytes.
+      type: float
+    status:
+      description: The volume's status, such as V(in_use).
+      type: str
+    owners:
+      description: The identifiers of the resources that use the volume.
+      type: list
+      elements: str
 device:
   description:
     - The volume's stable device path on the instance. Empty in check mode when
@@ -121,12 +152,12 @@ REQUEST_TIMEOUT = 30
 HTTP_ERROR = 400
 
 
-def _connect(module: AnsibleModule) -> block_storage.Api:
+def _connect(module: AnsibleModule) -> Send:
     """Bind the module's address and key to a request function.
 
     Returns
     -------
-    Api
+    Send
         Sends authenticated requests.
     """
     headers = {
@@ -134,9 +165,7 @@ def _connect(module: AnsibleModule) -> block_storage.Api:
         "Content-Type": "application/json",
     }
 
-    def send(
-        method: str, path: str, body: block_storage.Json | None = None
-    ) -> block_storage.Json:
+    def send(method: str, path: str, body: Json | None = None) -> Json:
         """Send one request and decode its answer.
 
         Returns
@@ -166,37 +195,41 @@ def _connect(module: AnsibleModule) -> block_storage.Api:
     return send
 
 
-def _provide(module: AnsibleModule) -> tuple[bool, block_storage.Json]:
-    """Bring the volume to the requested state, unless in check mode.
+def _request(params: dict[str, typ.Any]) -> block_storage.VolumeRequest:
+    """Read the wanted volume from the module's parameters.
 
     Returns
     -------
-    tuple[bool, dict[str, Any]]
-        Whether anything changed, and the volume.
+    VolumeRequest
+        The volume and its instance.
     """
-    params = module.params
-    request = block_storage.VolumeRequest(
-        zone=params["zone"],
-        project_id=params["project_id"],
+    return block_storage.VolumeRequest(
         name=params["name"],
         size_gb=params["size_gb"],
         perf_iops=params["perf_iops"],
         tags=tuple(params["tags"]),
-        wait_timeout=params["wait_timeout"],
+        server_id=params["server_id"],
     )
-    api = _connect(module)
-    server_id = params["server_id"]
-    volume = block_storage.find_volume(api, request)
-    if volume is not None and block_storage.is_attached(volume, server_id):
-        return False, volume
-    if module.check_mode:
-        return True, volume or {}
+
+
+def _describe(volume: block_storage.Volume | None) -> dict[str, object]:
+    """Build the module's return values for a volume.
+
+    Returns
+    -------
+    dict[str, object]
+        The ``volume`` and ``device`` values, empty without a volume.
+    """
     if volume is None:
-        volume = block_storage.create_volume(api, request)
-    volume_id = volume["id"]
-    block_storage.wait_for_status(api, request, volume_id, "available")
-    block_storage.attach_volume(api, request.zone, server_id, volume_id)
-    return True, block_storage.wait_for_status(api, request, volume_id, "in_use")
+        return {"volume": {}, "device": ""}
+    described = {
+        "id": volume.identifier,
+        "name": volume.name,
+        "size_gb": volume.size_gb,
+        "status": volume.status,
+        "owners": sorted(volume.owners),
+    }
+    return {"volume": described, "device": device_path(volume)}
 
 
 def main() -> None:
@@ -220,13 +253,20 @@ def main() -> None:
         "wait_timeout": {"type": "int", "default": 120},
     }
     module = AnsibleModule(argument_spec=spec, supports_check_mode=True)
+    store = ScalewayVolumes(
+        _connect(module), module.params["zone"], module.params["project_id"]
+    )
     try:
-        changed, volume = _provide(module)
+        outcome = block_storage.provide_volume(
+            store,
+            _request(module.params),
+            block_storage.WaitPolicy(module.params["wait_timeout"]),
+            check_mode=module.check_mode,
+        )
     except block_storage.BlockStorageError as error:
         module.fail_json(msg=str(error))
         return
-    device = f"/dev/disk/by-id/scsi-0SCW_sbs_volume-{volume['id']}" if volume else ""
-    module.exit_json(changed=changed, volume=volume, device=device)
+    module.exit_json(changed=outcome.changed, **_describe(outcome.volume))
 
 
 if __name__ == "__main__":
