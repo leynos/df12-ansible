@@ -1,0 +1,27 @@
+---
+# The cleaner's unit file quotes these paths, and quoting cannot carry every
+# character: a newline or carriage return splits the unit line, systemd rejects
+# a line holding a Unicode noncharacter, and other control characters have no
+# place in a configured path. A tab is carried. A path the unit will not hold is
+# not checked.
+- name: Require paths that the cleaner unit can carry
+  ansible.builtin.assert:
+    that:
+      - item.path is not search(rust_cleanup_unit_refused_characters)
+    fail_msg: >-
+      {{ item.name }} holds a character the cleaner's unit file cannot carry (a
+      control character other than tab, or a Unicode noncharacter). Correct the
+      value.
+    quiet: true
+  loop:
+    - name: rust_cleanup_entrypoint
+      path: "{{ rust_cleanup_entrypoint }}"
+    - name: rust_cleanup_config_path
+      path: "{{ rust_cleanup_config_path if rust_cleanup_manage_scan_roots | bool else '' }}"
+    - name: rust_cleanup_cargo_shim_path
+      path: "{{ rust_cleanup_cargo_shim_path if rust_cleanup_lease_cargo | bool else '' }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    rust_cleanup_unit_refused_characters: >-
+      [\x00-\x08\x0a-\x1f\x7f-\x9f\ud800-\udfff\ufdd0-\ufdef\ufffe\uffff\U0001fffe\U0001ffff\U0002fffe\U0002ffff\U0003fffe\U0003ffff\U0004fffe\U0004ffff\U0005fffe\U0005ffff\U0006fffe\U0006ffff\U0007fffe\U0007ffff\U0008fffe\U0008ffff\U0009fffe\U0009ffff\U000afffe\U000affff\U000bfffe\U000bffff\U000cfffe\U000cffff\U000dfffe\U000dffff\U000efffe\U000effff\U000ffffe\U000fffff\U0010fffe\U0010ffff]

@@ -177,6 +177,7 @@ def _write_systemctl(
 import json
 import pathlib
 import sys
+import time
 scenario = json.loads(pathlib.Path({str(scenario_path)!r}).read_text())
 arguments = sys.argv[1:]
 with pathlib.Path({str(calls_path)!r}).open("a") as stream:
@@ -190,6 +191,8 @@ if "is-system-running" in arguments:
     attempts = pathlib.Path({str(attempts_path)!r})
     count = int(attempts.read_text()) if attempts.exists() else 0
     attempts.write_text(str(count + 1))
+    # Sleeps in this process, so killing it leaves no child behind.
+    time.sleep(scenario["readiness_delay_seconds"])
     sequence = scenario["state_sequence"] or [scenario["manager_state"]]
     answer = sequence[min(count, len(sequence) - 1)]
     sys.stdout.write(answer + "\\n")
