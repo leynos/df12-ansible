@@ -4094,6 +4094,17 @@ cannot reach the manager fails closed, since it cannot rule out a live unit;
 check mode reports the plan instead. Activation restarts the supervisor,
 verifies the policy, then enables the timer.
 
+If a run of the archive service exits `1` and reports `reason: unreadable` with
+`history: 0 records`, the archiver refused the state directory's path-trust
+check: an ancestor was owned by neither the user nor root. The managed unit
+must not set a sandboxing option such as `PrivateTmp=yes`, because a user
+manager then runs it in a private user namespace in which root-owned `/` and
+`/home` appear as uid 65534. Check
+`systemctl --user cat buildlimits-outcome-archive.service` for such an option
+or a drop-in that sets one. Remove any such drop-in, run
+`systemctl --user daemon-reload`, and confirm that the next timer firing reports
+`status: ok`.
+
 Report the effective policy and retained history with:
 
 ```bash
