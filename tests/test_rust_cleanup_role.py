@@ -213,7 +213,7 @@ def test_service_performs_one_configured_cleanup_invocation() -> None:
     """
     rendered = service(manage_roots=False)
     expected_fragments = (
-        f'exec "{ENTRYPOINT}"',
+        f'rust-cleanup "{ENTRYPOINT}"',
         "Nice=10",
         "IOSchedulingClass=idle",
     )
@@ -238,9 +238,13 @@ def test_managed_roots_are_passed_through_one_config_flag() -> None:
     rendered = service(manage_roots=True)
 
     commands = [line for line in rendered.splitlines() if line.startswith("ExecStart=")]
-    assert commands == [
-        f"""ExecStart=/bin/sh -lc 'exec "{ENTRYPOINT}" --config "{CONFIG_PATH}"'"""
-    ], f"the managed service command is not exactly one configured sweep: {commands}"
+    expected = (
+        "ExecStart=/bin/sh -lc 'exec \"$$@\"' rust-cleanup "
+        f'"{ENTRYPOINT}" --config "{CONFIG_PATH}"'
+    )
+    assert commands == [expected], (
+        f"the managed service command is not exactly one configured sweep: {commands}"
+    )
     assert "--config" not in service(manage_roots=False), (
         "the default renders a --config the role does not manage"
     )

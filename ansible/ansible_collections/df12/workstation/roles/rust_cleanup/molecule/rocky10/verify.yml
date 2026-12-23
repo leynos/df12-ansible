@@ -97,7 +97,7 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_timer_state.results | map(attribute='stdout') | list == ['enabled', 'active']
-          - rust_cleanup_fx_observed.service is search('exec "' ~ rust_cleanup_fx_entrypoint ~ '"')
+          - rust_cleanup_fx_observed.service is search('rust-cleanup "' ~ rust_cleanup_fx_entrypoint ~ '"')
           - rust_cleanup_fx_observed.timer is search('OnUnitActiveSec=5min')
         fail_msg: "{{ rust_cleanup_fx_timer_state.results | map(attribute='stdout') | list }}"
         quiet: true
@@ -549,6 +549,98 @@
       ansible.builtin.command:
         argv: [mv, -fT, /tmp/lease-shim.saved, /root/.cargo/bin/cargo]
       changed_when: true
+
+    # The unit tests restate systemd's quoting rules; this asks the real
+    # service manager. The directory name holds every character the template
+    # has to escape.
+    - name: Check that paths with quoting characters reach the unit unchanged
+      vars:
+        rust_cleanup_fx_odd: '/tmp/odd " \ '' ` $ %h'
+        rust_cleanup_fx_odd_unit: rust-cleanup-quoting.service
+      block:
+        - name: Create the oddly named directory
+          ansible.builtin.file:
+            path: "{{ rust_cleanup_fx_odd }}"
+            state: directory
+            mode: '0755'
+
+        - name: Plant a sweep that records its arguments
+          ansible.builtin.copy:
+            dest: "{{ rust_cleanup_fx_odd }}/rust-cleanup"
+            content: |
+              #!/bin/sh
+              printf '%s\n' "$0" "$@" >/tmp/rust-cleanup-odd-argv
+            mode: '0755'
+
+        - name: Plant a Cargo entry without the shim's marker
+          ansible.builtin.copy:
+            dest: "{{ rust_cleanup_fx_odd }}/cargo"
+            content: "not the shim\n"
+            mode: '0755'
+
+        - name: Render the service unit for those paths
+          ansible.builtin.template:
+            src: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/rust-cleanup.service.j2"
+            dest: "{{ rust_cleanup_fx_units }}/{{ rust_cleanup_fx_odd_unit }}"
+            mode: '0644'
+          vars:
+            rust_cleanup_entrypoint: "{{ rust_cleanup_fx_odd }}/rust-cleanup"
+            rust_cleanup_manage_scan_roots: true
+            rust_cleanup_config_path: "{{ rust_cleanup_fx_odd }}/config.toml"
+            rust_cleanup_lease_cargo: true
+            rust_cleanup_cargo_shim_path: "{{ rust_cleanup_fx_odd }}/cargo"
+            rust_cleanup_cargo_shim_marker: '# rust-cleanup-quoting-check'
+
+        - name: Run that unit under the real service manager
+          ansible.builtin.systemd_service:
+            name: "{{ rust_cleanup_fx_odd_unit }}"
+            state: started
+            daemon_reload: true
+            scope: user
+          environment:
+            XDG_RUNTIME_DIR: /run/user/0
+
+        - name: Read the arguments the sweep received
+          ansible.builtin.slurp:
+            src: /tmp/rust-cleanup-odd-argv
+          register: rust_cleanup_fx_odd_argv
+
+        - name: Read the unit's warnings
+          ansible.builtin.command:
+            argv:
+              - journalctl
+              - "--after-cursor={{ rust_cleanup_fx_journal_mark.stdout | regex_replace('^-- cursor: ', '') }}"
+              - -p
+              - warning
+              - -o
+              - cat
+              - "_SYSTEMD_USER_UNIT={{ rust_cleanup_fx_odd_unit }}"
+          register: rust_cleanup_fx_odd_warnings
+          changed_when: false
+
+        - name: Require the paths unchanged in the arguments and the warning
+          ansible.builtin.assert:
+            that:
+              - >-
+                (rust_cleanup_fx_odd_argv.content | b64decode).splitlines()
+                == [rust_cleanup_fx_odd ~ '/rust-cleanup', '--config', rust_cleanup_fx_odd ~ '/config.toml']
+              - >-
+                ('rust-cleanup: WARNING: cargo lease shim replaced at ' ~ rust_cleanup_fx_odd
+                ~ '/cargo: builds run without a lease; rerun provisioning')
+                in rust_cleanup_fx_odd_warnings.stdout_lines
+            fail_msg: >-
+              argv={{ rust_cleanup_fx_odd_argv.content | b64decode }}
+              warnings={{ rust_cleanup_fx_odd_warnings.stdout }}
+            quiet: true
+      always:
+        - name: Remove the quoting check's unit and files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ rust_cleanup_fx_units }}/{{ rust_cleanup_fx_odd_unit }}"
+            - "{{ rust_cleanup_fx_odd }}"
+            - /tmp/rust-cleanup-odd-argv
 
     - name: Switch the lease off
       ansible.builtin.include_tasks: tasks/run_playbook.yml
