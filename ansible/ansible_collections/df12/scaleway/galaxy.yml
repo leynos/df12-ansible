@@ -1,0 +1,18 @@
+namespace: df12
+name: scaleway
+version: 0.1.0
+authors:
+  - Payton McIntosh
+readme: README.md
+description: >-
+  Modules for the Scaleway services that community.general does not cover.
+license:
+  - ISC
+tags:
+  - cloud
+  - scaleway
+  - storage
+dependencies: {}
+repository: https://github.com/leynos/df12-ansible
+homepage: https://github.com/leynos/df12-ansible
+issues: https://github.com/leynos/df12-ansible/issues

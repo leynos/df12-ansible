@@ -6688,6 +6688,20 @@ Returns `(cleaned_content, was_changed)`. It is called automatically by
 `load_toml_file()` and by `toml_file`'s `load_document()` before parsing, so
 callers do not need to invoke it directly.
 
+## Scaleway modules
+
+`df12.scaleway` holds modules for Scaleway services that `community.general`
+does not cover; see [ADR 0030](adrs/adr-0030-scaleway-collection.md) for the
+boundary. `block_volume` is the only one. The module file maps parameters and
+sends requests, and `module_utils/block_storage.py` decides what a volume needs
+and waits for it.
+
+The tests run the module's `main` against `fake_scaleway.py`, an HTTP server on
+a loopback port that holds volumes and records each change request. Extend the
+fake when a module starts to use another endpoint, taking the shape from
+Scaleway's published API description. The tests reuse the module harness of
+`df12.buildlimits`.
+
 ## Tool Package Modules
 
 The `df12.packaging` collection provides thin wrappers around three package

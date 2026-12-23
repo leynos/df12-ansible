@@ -108,6 +108,9 @@ BUILD_LIMITS_COLLECTION_PY = ansible/ansible_collections/df12/buildlimits/plugin
 	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/graceful_upgrade.py \
 	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/outcome_retention_fixtures.py \
 	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/adapter_checks.py
+# The collection for Scaleway services that community.general does not cover.
+SCALEWAY_COLLECTION_PY = ansible/ansible_collections/df12/scaleway/plugins \
+	ansible/ansible_collections/df12/scaleway/tests
 # ``$(sort ...)`` pins byte order so the lint argument list is identical on
 # every host: a bare ``$(wildcard ...)`` follows the locale's collation and puts
 # ``coderabbit_install_archive.py`` before ``coderabbit_install.py`` under
@@ -425,7 +428,7 @@ PUBLIC_BOUNDARY_PY = scripts/public_boundary.py \
 	scripts/tests/test_public_boundary_rules.py
 RUST_GLANCER_PY = ansible/ansible_collections/df12/workstation/roles/rust_glancer/files/rust_lsp_plugins.py \
 	ansible/ansible_collections/df12/workstation/roles/rust_glancer/files/rust_lsp_declarations.py
-PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(RUST_GLANCER_PY) $(SITE_PYTHON_PATHS)
+PYTHON_PATHS = $(BUILD_LIMITS_COLLECTION_PY) $(SCALEWAY_COLLECTION_PY) tests $(AGENT_CONFIGS_PY) $(AGENT_CONFIGS_TESTS_PY) $(AGENT_CONFIGS_ROLE_FIXTURES_PY) $(PACKAGING_TOOLS_PY) $(PACKAGING_TOOLS_TESTS_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(CODEGRAPH_LIVENESS) $(CODEGRAPH_LIVENESS_PACKAGE) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(RUST_GLANCER_PY) $(SITE_PYTHON_PATHS)
 PYLINT_TARGETS ?= $(PYTHON_PATHS)
 # ``docs/*.md`` stops at the directory boundary, so pair it with a one-level
 # wildcard to reach ``docs/execplans/*.md`` and other nested records.
@@ -770,7 +773,7 @@ ansible-lint: ## Lint the example playbook and the Molecule scenarios
 	  $(call ansible_lint_scenarios,$(ANSIBLE_LINT_CONFIG),$(WORKSTATION_ROLES_DIR))
 
 typecheck: uv $(SITE_TYPECHECK_PREREQUISITES) ## Run Python typechecking
-	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(RUST_GLANCER_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
+	$(MOLECULE_BDD_RUN) --with ty==$(TY_VERSION) ty check --extra-search-path scripts tests $(AGENT_CONFIGS_PY) $(PACKAGING_TOOLS_PY) $(BUILD_LIMITS_COLLECTION_PY) $(SCALEWAY_COLLECTION_PY) $(CODERABBIT_INSTALLER_PY) $(MOLECULE_SCHEDULER_PY) $(MOLECULE_PROFILING_PY) $(CI_SAMPLER_PY) $(CI_IMAGE_STORE_PY) $(CI_MOLECULE_PROFILE_PY) $(CI_PODMAN_TRACE_PY) $(AGENT_SKILL_REPOSITORIES_PY) $(AGENT_SKILL_GIT_FIXTURES_PY) $(MOLECULE_TOOLCHAIN_PY) $(CODEGRAPH_LAUNCHER) $(CODEGRAPH_LAUNCHER_PACKAGE) $(CODEGRAPH_ADMISSION_GUARD_PY) $(CODEGRAPH_LODY_MANAGER_REFRESH_PY) $(LODY_DIAGNOSTICS_PY) $(SYSTEM_JOURNALD_FLUSH_PY) $(PUBLIC_BOUNDARY_PY) $(RUST_GLANCER_PY) $(CODEGRAPH_DAEMON_FIXTURES_PY) $(SITE_TYPECHECK_PATHS)
 
 markdownlint: $(MDLINT) ## Lint Markdown files
 	$(MDLINT) $(MARKDOWN_PATHS)
@@ -1301,6 +1304,7 @@ test: uv makeutil $(SITE_TEST_PREREQUISITES) ## Run Python unit and role-contrac
 	$(MOLECULE_BDD_RUN) pytest -v $(PYTEST_XDIST) ansible/ansible_collections/df12/agent_configs/tests/unit ansible/ansible_collections/df12/agent_configs/plugins/module_utils ansible/ansible_collections/df12/agent_configs/roles/molecule_support/files --doctest-modules -o consider_namespace_packages=true
 	$(MOLECULE_BDD_RUN) pytest -v $(PYTEST_XDIST) ansible/ansible_collections/df12/packaging/tests/unit ansible/ansible_collections/df12/packaging/plugins/module_utils --doctest-modules -o consider_namespace_packages=true
 	$(MOLECULE_BDD_RUN) pytest -v $(PYTEST_XDIST) ansible/ansible_collections/df12/buildlimits/tests/unit ansible/ansible_collections/df12/buildlimits/plugins --doctest-modules
+	$(MOLECULE_BDD_RUN) pytest -v $(PYTEST_XDIST) ansible/ansible_collections/df12/scaleway/tests/unit ansible/ansible_collections/df12/scaleway/plugins --doctest-modules
 	# The repository scripts and their tests run on the DF12 interpreter, as the
 	# DF12 Pylint pass over them already does.
 	PYTHONPATH=scripts $(UV_ENV) UV_PYTHON_PREFERENCE=only-managed \

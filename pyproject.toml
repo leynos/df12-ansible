@@ -284,6 +284,7 @@ roots = [
     "ansible/ansible_collections/df12/agent_configs/plugins",
     "ansible/ansible_collections/df12/packaging/plugins",
     "ansible/ansible_collections/df12/buildlimits/plugins",
+    "ansible/ansible_collections/df12/scaleway/plugins",
 ]
 # Four of the five roots contain no test tree, so their exclusion is structural.
 # `scripts` is the exception: `scripts/tests` sits inside it and would otherwise
@@ -757,6 +758,7 @@ roots = [
     "ansible/ansible_collections/df12/agent_configs/plugins",
     "ansible/ansible_collections/df12/packaging/plugins",
     "ansible/ansible_collections/df12/buildlimits/plugins",
+    "ansible/ansible_collections/df12/scaleway/plugins",
     "scripts",
     "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-report",
     "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-tree",
