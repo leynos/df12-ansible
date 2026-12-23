@@ -142,6 +142,7 @@ def service(*, manage_roots: bool) -> str:
         rust_cleanup_entrypoint=ENTRYPOINT,
         rust_cleanup_config_path=CONFIG_PATH,
         rust_cleanup_manage_scan_roots=manage_roots,
+        rust_cleanup_lease_cargo=False,
     )
 
 

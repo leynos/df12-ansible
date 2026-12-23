@@ -3863,7 +3863,9 @@ The tool's source, tests and architecture notes live in its own repository;
 this repository keeps the role, its rendered units, its tests and its Molecule
 scenario. Operator behaviour is in the
 [users' guide](users-guide.md#rust-cache-cleanup) and the
-[migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md).
+[migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md), with later
+changes in the
+[partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md).
 
 ### The pin
 
@@ -3943,27 +3945,29 @@ does not install or version the launcher itself: moving the pin moves it.
 **Launcher interface the shim depends on.** The shim calls the launcher two
 ways, and a new pin must keep both:
 
-- `rust-cleanup-lease --print-units -- <proxy> <cargo words>` resolves the
-  lease units without taking a lease or starting Cargo. Status 0 means the
-  command shape is supported; status 2 with a one-line reason on standard error
-  means it is refused; any other status is a launcher failure. The shim
-  journals refusals as `refused` and other statuses as `launcher-failed`, and
-  runs Cargo unleased either way. This pre-check exists because, after the
-  launcher has started Cargo, status 2 could equally be the build's own
-  (`leynos/rust-cleanup#60` tracks telling them apart).
-- `rust-cleanup-lease -- <proxy> <cargo words>` takes the shared lease, waits
-  for a cleaner that holds the tree, and execs the command. Its exit status is
-  the build's.
+- `rust-cleanup-lease --help` is the health check, made before every leased
+  run. A non-zero status, or output that does not name `--unleased-on-refusal`,
+  means the launcher cannot be used: the shim journals `launcher-failed` and
+  runs Cargo itself. It exists because the next call execs, after which nothing
+  is left to fall back.
+- `rust-cleanup-lease --unleased-on-refusal <journal> -- <proxy> <cargo words>`
+  takes the shared lease, waits for a cleaner that holds the tree, and execs
+  the command, so signals and the exit status are Cargo's own. On a refusal it
+  appends `<time> kind=refused pid=<pid> class=<class> detail=<reason>` to the
+  journal and execs the command unleased, still waiting for any tree it can
+  name. It exits 2 instead when it
+  [cannot tell whether a cleaner holds one](users-guide.md#when-a-build-exits-2-under-the-lease),
+  and the shim passes that status on.
 
 **Boundary.** Four parts, each owning one thing, as decided in
 [ADR 0029](adrs/adr-0029-replace-rustup-cargo-proxy-for-build-tree-lease.md):
 
-| Part                                    | Owns                                                               |
-| --------------------------------------- | ------------------------------------------------------------------ |
-| `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore.   |
-| `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unleased fallbacks and the journal. |
-| `rust-cleanup-lease` (pinned package)   | Resolving output trees, taking and holding the lease.              |
-| rustup's proxy, reached by private link | Toolchain selection and running Cargo itself.                      |
+| Part                                    | Owns                                                             |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore. |
+| `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unusable-launcher fallbacks.      |
+| `rust-cleanup-lease` (pinned package)   | Resolving output trees, the lease, and journalling its refusals. |
+| rustup's proxy, reached by private link | Toolchain selection and running Cargo itself.                    |
 
 *Table: Responsibilities of the Cargo lease parts.*
 
@@ -3983,6 +3987,22 @@ from the rejected `PATH` shim in the
 gaps (callers that run a toolchain's own Cargo, and unresolvable command
 shapes).
 
+### The cleaner service unit
+
+Every path written into `templates/rust-cleanup.service.j2` goes through its
+`systemd_arg` macro, which quotes one argument and escapes backslash, double
+quote, `%` and `$`, so systemd expands nothing in it. `ExecStart` passes the
+entry point and configuration path to the login shell as positional parameters,
+never as shell text. `tests/test_rust_cleanup_unit_escape_properties.py`
+enforces that each supported path reaches both command lines as one unchanged
+argument.
+
+Quoting cannot carry every character, so `tasks/unit_paths.yml` runs first and
+refuses a path that holds a control character other than tab, a surrogate or a
+Unicode noncharacter. `tests/test_rust_cleanup_unit_path_refusal.py` enforces
+that. A new path in the unit needs the macro, an entry in that task and a place
+in both tests.
+
 ### Tests and the Molecule scenario
 
 - `tests/test_rust_cleanup_role.py` and `tests/test_rust_cleanup_role_config.py`
@@ -3995,9 +4015,17 @@ shapes).
 - `tests/test_rust_cleanup_cargo_shim.py` renders the Cargo lease shim and runs
   it against stand-in launcher and proxy scripts
   (`tests/rust_cleanup_cargo_shim_support.py`): which commands are leased and
-  that the lease resolution precedes Cargo.
+  that the launcher check precedes the hand-over.
   `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
   fallbacks, their journal and the bypass.
+- `tests/test_rust_cleanup_shim_drift.py` runs the service unit's rendered
+  `ExecStartPre` check against a shim, a replaced entry and a missing one.
+- `tests/rust_cleanup_systemd_support.py` restates how systemd reads a unit's
+  command line (quoting, C-style escapes, `%` specifiers and `$` substitution)
+  for the tests above and the escaping tests. It is stricter than systemd: an
+  unknown escape or any expansion is an error. It exists because ordinary
+  pytest must not run the host's unit verifier (see
+  [Host systemd verifier safety](#host-systemd-verifier-safety)).
 - `tests/test_rust_cleanup_cargo_shim_properties.py` drives the shim with
   Hypothesis over generated command lines (`+toolchain`, global options with
   and without values, `--opt=value`, `--`, `install` and `binstall` with and
@@ -4050,7 +4078,9 @@ Molecule's idempotence stage is the second run. Verify then:
   build and a `cargo install --target-dir` hold lease descriptors, that
   `--version` and `install --list` do not, that a `--config` build runs
   unleased with a warning and one journal line, that a rerun changes nothing,
-  and that switching it off restores the proxy link.
+  that the service warns when the proxy is put back, that a unit with awkwardly
+  named paths passes them unchanged under the real service manager, and that
+  switching it off restores the proxy link.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not

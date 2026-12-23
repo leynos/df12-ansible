@@ -30,7 +30,7 @@ from test_yaml_task_utils import (
     task_module,
 )
 
-PINNED_REVISION = "7879c7dd8530dbf774989de9e8ee6bd2950d29b1"
+PINNED_REVISION = "7f6a52076ac5e9f31eeca40f63b44789e7afa0f6"
 REPOSITORY = "https://github.com/leynos/rust-cleanup"
 TOOL_DIRECTORY = "/home/test/.local/share/uv/tools"
 ENTRYPOINT = "/home/test/.local/bin/rust-cleanup"
@@ -45,14 +45,14 @@ _DECISION_TASK = "Decide whether the pinned rust-cleanup package is installed"
 
 
 def _tasks() -> list[YamlTask]:
-    """Return the role's main tasks with the install file expanded in place."""
+    """Return the main tasks with the imports before the install expanded."""
     expanded: list[YamlTask] = []
     for task in load_yaml_tasks(_MAIN):
-        if (
-            "ansible.builtin.import_tasks" in task
-            and task["ansible.builtin.import_tasks"] == "install.yml"
-        ):
-            expanded.extend(load_yaml_tasks(_INSTALL))
+        if "ansible.builtin.import_tasks" in task and task[
+            "ansible.builtin.import_tasks"
+        ] in {"install.yml", "unit_paths.yml"}:
+            imported = str(task["ansible.builtin.import_tasks"])
+            expanded.extend(load_yaml_tasks(ROLE / "tasks" / imported))
         else:
             expanded.append(task)
     return expanded
@@ -181,14 +181,12 @@ def test_role_copies_nothing_from_this_repository() -> None:
 
 
 def test_pin_is_validated_before_the_host_changes() -> None:
-    """The first task is the pin assertion and it names the revision rule."""
+    """Only assertions run up to and including the pin assertion."""
     tasks = _tasks()
+    pin = _names(tasks).index(_ASSERT_TASK)
 
-    assert _names(tasks)[0] == _ASSERT_TASK, (
+    assert all("ansible.builtin.assert" in task for task in tasks[: pin + 1]), (
         "the pin must be asserted before any task changes the host"
-    )
-    assert "ansible.builtin.assert" in tasks[0], (
-        "the contract does not hold: 'ansible.builtin.assert' in tasks[0]"
     )
 
 

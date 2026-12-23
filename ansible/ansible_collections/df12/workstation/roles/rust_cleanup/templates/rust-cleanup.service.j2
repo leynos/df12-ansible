@@ -1,3 +1,8 @@
+{#- One quoted systemd argument. A backslash is escaped first, so the escapes
+    added after it survive; `%` and `$` would otherwise be expanded. #}
+{%- macro systemd_arg(value) -%}
+"{{ value | string | replace('\\', '\\\\') | replace('"', '\\"') | replace('%', '%%') | replace('$', '$$') }}"
+{%- endmacro -%}
 [Unit]
 Description=Clean stale Rust target directories across configured scan roots
 
@@ -5,11 +10,19 @@ Description=Clean stale Rust target directories across configured scan roots
 Type=oneshot
 Nice=10
 IOSchedulingClass=idle
+{#- `+%}` keeps each newline whether or not the renderer trims blocks. #}
+{%- if rust_cleanup_lease_cargo | bool +%}
+# `rustup self update` puts its own proxy back over the Cargo lease shim, after
+# which builds run without a lease. Say so before each sweep; <4> is the
+# journal's warning priority, and the leading `-` keeps the sweep running.
+ExecStartPre=-/bin/sh -c 'grep -qsxF -e "$$1" -- "$$2" || printf "<4>rust-cleanup: WARNING: cargo lease shim replaced at %%s: builds run without a lease; rerun provisioning\\n" "$$2"' check {{ systemd_arg(rust_cleanup_cargo_shim_marker) }} {{ systemd_arg(rust_cleanup_cargo_shim_path) }}
+{%- endif +%}
 # The sweep resolves its own roots, so no positional root is passed and no
 # directory guard is needed: a missing root is reported and skipped by the
 # sweep itself. The built-in defaults apply only when the resolved XDG
 # configuration holds no effective scan.roots list; a list left by an earlier
 # managed run keeps overriding them.
 # The login shell keeps the environment a user session would have; exec makes
-# the sweep the unit's main process so a cancelled run cancels the sweep.
-ExecStart=/bin/sh -lc 'exec "{{ rust_cleanup_entrypoint }}"{% if rust_cleanup_manage_scan_roots | bool %} --config "{{ rust_cleanup_config_path }}"{% endif %}'
+# the sweep the unit's main process so a cancelled run cancels the sweep. The
+# paths are arguments, not shell text, so the shell never reads them.
+ExecStart=/bin/sh -lc 'exec "$$@"' rust-cleanup {{ systemd_arg(rust_cleanup_entrypoint) }}{% if rust_cleanup_manage_scan_roots | bool %} --config {{ systemd_arg(rust_cleanup_config_path) }}{% endif +%}

@@ -15,8 +15,9 @@
       # configuration holds no effective scan.roots list; a list left by an earlier
       # managed run keeps overriding them.
       # The login shell keeps the environment a user session would have; exec makes
-      # the sweep the unit's main process so a cancelled run cancels the sweep.
-      ExecStart=/bin/sh -lc 'exec "<entrypoint>"'
+      # the sweep the unit's main process so a cancelled run cancels the sweep. The
+      # paths are arguments, not shell text, so the shell never reads them.
+      ExecStart=/bin/sh -lc 'exec "$$@"' rust-cleanup "<entrypoint>"
     ''',
     'rust-cleanup.timer.j2': '''
       [Unit]
