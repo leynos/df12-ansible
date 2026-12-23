@@ -258,6 +258,10 @@ changes. To verify the next deadline, run
 `systemctl --user show rust-cleanup.timer -p NextElapseUSecMonotonic`; a
 healthy timer reports a finite value.
 
+The role refuses, before it changes anything, an entry point, configuration
+path or Cargo shim path that the cleaner's service unit cannot carry: one that
+holds a control character other than tab, or a Unicode noncharacter.
+
 The role manages the scan-root list only when asked to. Its
 `rust_cleanup_manage_scan_roots` default is `false`, which leaves an
 operator-owned file exactly as it is. Setting it to `true` writes `scan.roots`

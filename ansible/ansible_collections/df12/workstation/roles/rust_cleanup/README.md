@@ -69,6 +69,9 @@ checks; this section records the mechanics.
 `rust_cleanup_home` and `rust_cleanup_entrypoint` locate the managed user's
 installation. `rust_cleanup_timer_interval` sets the timer cadence.
 
+The role refuses, before it changes anything, a path for the cleaner's service
+unit that holds a control character other than tab or a Unicode noncharacter.
+
 The package source is a pin:
 
 | Variable                          | Default                                  | Meaning                                       |

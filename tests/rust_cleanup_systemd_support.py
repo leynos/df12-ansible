@@ -124,6 +124,7 @@ def command_argv(unit: str, directive: str) -> list[str]:
         The arguments as the service manager would pass them.
     """
     prefix = f"{directive}="
-    (line,) = [line for line in unit.splitlines() if line.startswith(prefix)]
+    # Only a newline ends a unit line; U+2028 and its like are ordinary text.
+    (line,) = [line for line in unit.split("\n") if line.startswith(prefix)]
     command = line.removeprefix(prefix).removeprefix("-")
     return [_EXPANSION.sub(_halve, word) for word in _words(command)]

@@ -1,4 +1,7 @@
 ---
+- name: Require paths the cleaner unit can carry before anything changes
+  ansible.builtin.import_tasks: unit_paths.yml
+
 # Everything that can change the host waits for the pin to be validated and the
 # package installed, so a rejected pin or a failed install leaves both the
 # previous entry point and the previous units as they were.

@@ -3987,6 +3987,22 @@ from the rejected `PATH` shim in the
 gaps (callers that run a toolchain's own Cargo, and unresolvable command
 shapes).
 
+### The cleaner service unit
+
+Every path written into `templates/rust-cleanup.service.j2` goes through its
+`systemd_arg` macro, which quotes one argument and escapes backslash, double
+quote, `%` and `$`, so systemd expands nothing in it. `ExecStart` passes the
+entry point and configuration path to the login shell as positional parameters,
+never as shell text. `tests/test_rust_cleanup_unit_escape_properties.py`
+enforces that each supported path reaches both command lines as one unchanged
+argument.
+
+Quoting cannot carry every character, so `tasks/unit_paths.yml` runs first and
+refuses a path that holds a control character other than tab, a surrogate or a
+Unicode noncharacter. `tests/test_rust_cleanup_unit_path_refusal.py` enforces
+that. A new path in the unit needs the macro, an entry in that task and a place
+in both tests.
+
 ### Tests and the Molecule scenario
 
 - `tests/test_rust_cleanup_role.py` and `tests/test_rust_cleanup_role_config.py`
@@ -4004,6 +4020,12 @@ shapes).
   fallbacks, their journal and the bypass.
 - `tests/test_rust_cleanup_shim_drift.py` runs the service unit's rendered
   `ExecStartPre` check against a shim, a replaced entry and a missing one.
+- `tests/rust_cleanup_systemd_support.py` restates how systemd reads a unit's
+  command line (quoting, C-style escapes, `%` specifiers and `$` substitution)
+  for the tests above and the escaping tests. It is stricter than systemd: an
+  unknown escape or any expansion is an error. It exists because ordinary
+  pytest must not run the host's unit verifier (see
+  [Host systemd verifier safety](#host-systemd-verifier-safety)).
 - `tests/test_rust_cleanup_cargo_shim_properties.py` drives the shim with
   Hypothesis over generated command lines (`+toolchain`, global options with
   and without values, `--opt=value`, `--`, `install` and `binstall` with and
@@ -4056,8 +4078,9 @@ Molecule's idempotence stage is the second run. Verify then:
   build and a `cargo install --target-dir` hold lease descriptors, that
   `--version` and `install --list` do not, that a `--config` build runs
   unleased with a warning and one journal line, that a rerun changes nothing,
-  that the service warns when the proxy is put back, and that switching it off
-  restores the proxy link.
+  that the service warns when the proxy is put back, that a unit with awkwardly
+  named paths passes them unchanged under the real service manager, and that
+  switching it off restores the proxy link.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not

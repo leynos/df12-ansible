@@ -126,7 +126,8 @@ The sweep's own exit statuses are unchanged.
 ## Upgrading
 
 Run provisioning as usual. The role installs the new commit over the old one,
-and the next timer run uses it.
+and the next timer run uses it. The upgrade also rewrites the cleaner unit and
+rearms the timer once, with leasing on or off.
 
 ## Downgrading
 
