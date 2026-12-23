@@ -10,8 +10,8 @@ The role now reads the manifest before it writes the owner's files. A missing
 or malformed manifest therefore stops the run earlier than before.
 
 A dry run no longer fails on a host that the role has not yet cloned
-`agent-helper-scripts` to, and it skips the helper copies while `~/.local/bin`
-does not exist.
+`agent-helper-scripts` to. It reports that the subagent manifest is not read.
+It skips the helper copies while `~/.local/bin` does not exist.
 
 ## Who is affected
 
@@ -21,7 +21,8 @@ script.
 ## Operator actions
 
 None. If `~/.local/bin` already holds a directory named like a declared script,
-the role stops and names it; move that directory and run the role again.
+or a link to a directory named like a present one, the role stops and names it;
+move it and run the role again.
 
 ## Further reading
 

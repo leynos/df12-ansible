@@ -122,6 +122,109 @@ def test_destination_directory_fails_before_any_write(host: ScriptsHost) -> None
     assert not (host.bin_dir / "fixture-script").exists(), "a script was written"
 
 
+def test_directory_source_fails_before_any_write(host: ScriptsHost) -> None:
+    """A source must be a file, and the refusal names it and the checkout."""
+    host.write_manifest([*MANIFEST_SCRIPTS, {"name": "fixture-dir"}])
+    (host.checkout / "agents/scripts/fixture-dir").mkdir()
+
+    run = host.run()
+
+    assert run.rc != 0, "a directory source must fail the play"
+    assert "fixture-dir" in run.failures, run.failures
+    assert str(host.checkout) in run.failures, run.failures
+    assert not host.bin_dir.exists(), "nothing may be written before the check"
+
+
+@pytest.mark.parametrize("link", ["leaf", "parent"])
+def test_source_outside_the_checkout_fails_before_any_write(
+    host: ScriptsHost, link: str
+) -> None:
+    """A link may not publish a file from outside the checkout."""
+    host.write_manifest([{"name": "fixture-script"}])
+    outside = host.root / "outside"
+    outside.mkdir()
+    (outside / "fixture-script").write_text("secret\n", encoding="utf-8")
+    sources = host.checkout / "agents/scripts"
+    if link == "leaf":
+        (sources / "fixture-script").unlink()
+        (sources / "fixture-script").symlink_to(outside / "fixture-script")
+    else:
+        sources.rename(host.checkout / "agents/unused")
+        sources.symlink_to(outside)
+
+    run = host.run()
+
+    assert run.rc != 0, "a source outside the checkout must fail the play"
+    assert "fixture-script" in run.failures, run.failures
+    assert str(host.checkout) in run.failures, run.failures
+    assert not host.bin_dir.exists(), "nothing may be written before the check"
+
+
+def test_source_linked_within_a_linked_checkout_is_installed(
+    host: ScriptsHost,
+) -> None:
+    """Links are fine while every one of them stays inside the checkout."""
+    host.write_manifest([{"name": "fixture-lib"}])
+    sources = host.checkout / "agents/scripts"
+    (sources / "fixture-lib").rename(host.checkout / "real-lib")
+    (sources / "fixture-lib").symlink_to("../../real-lib")
+    host.checkout.rename(host.root / "moved")
+    host.checkout.symlink_to(host.root / "moved")
+
+    run = host.run()
+
+    assert run.rc == 0, run.failures
+    assert (host.bin_dir / "fixture-lib").is_file(), "the script must be installed"
+
+
+def test_link_to_a_directory_is_refused_for_a_present_script(
+    host: ScriptsHost,
+) -> None:
+    """A copy would write inside the linked directory."""
+    host.write_manifest(MANIFEST_SCRIPTS)
+    target = host.home / "kept"
+    target.mkdir(parents=True)
+    host.bin_dir.mkdir(parents=True)
+    (host.bin_dir / "fixture-script").symlink_to(target)
+
+    run = host.run()
+
+    assert run.rc != 0, "a link to a directory must fail the play"
+    assert "fixture-script" in run.failures, run.failures
+    assert not list(target.iterdir()), "nothing may be written through the link"
+    assert not (host.bin_dir / "fixture-lib").exists(), "a script was written"
+
+
+def test_retired_link_to_a_directory_loses_only_the_link(host: ScriptsHost) -> None:
+    """Retirement unlinks the name and leaves the directory alone."""
+    host.write_manifest([{"name": "fixture-retired", "state": "absent"}])
+    target = host.home / "kept"
+    (target / "data").mkdir(parents=True)
+    host.bin_dir.mkdir(parents=True)
+    (host.bin_dir / "fixture-retired").symlink_to(target)
+
+    run = host.run()
+
+    assert run.rc == 0, run.failures
+    assert not (host.bin_dir / "fixture-retired").is_symlink(), "link remains"
+    assert (target / "data").is_dir(), "the target was touched"
+
+
+def test_null_scripts_list_is_refused(host: ScriptsHost) -> None:
+    """A key with no value is a mistake, not an empty list."""
+    host.write_manifest([])
+    manifest = host.checkout / "agents/subagents.yml"
+    manifest.write_text(
+        "agent_tools_subagents: []\nagent_tools_subagent_scripts:\n",
+        encoding="utf-8",
+    )
+
+    run = host.run()
+
+    assert run.rc != 0, "a null list must fail the play"
+    assert "must be a list" in run.failures, run.failures
+
+
 @pytest.mark.parametrize(
     "scripts",
     [
@@ -165,18 +268,30 @@ def test_check_mode_without_bin_directory_writes_nothing(host: ScriptsHost) -> N
     assert not host.bin_dir.exists(), "check mode must not write"
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["directory", "linked"])
 def test_check_mode_with_bin_directory_reports_without_writing(
-    host: ScriptsHost,
+    host: ScriptsHost, linked: bool
 ) -> None:
-    """A dry run reports the pending scripts and removal, and performs neither."""
+    """A dry run reports each pending script and removal, and performs neither."""
     host.write_manifest(MANIFEST_SCRIPTS)
-    host.bin_dir.mkdir(parents=True)
+    if linked:
+        (host.home / "bin").mkdir(parents=True)
+        host.bin_dir.parent.mkdir()
+        host.bin_dir.symlink_to(host.home / "bin")
+    else:
+        host.bin_dir.mkdir(parents=True)
     (host.bin_dir / "fixture-retired").write_text("stale\n", encoding="utf-8")
 
     run = host.run(check=True)
 
     assert run.rc == 0, run.failures
-    assert run.changed > 0, "the pending changes must be reported"
+    assert run.changed_by("Install the declared subagent scripts") == {
+        "fixture-lib",
+        "fixture-script",
+    }, "each pending script must be reported"
+    assert run.changed_by("Remove the absent subagent scripts") == {
+        "fixture-retired"
+    }, "the pending removal must be reported"
     assert {path.name for path in host.bin_dir.iterdir()} == {"fixture-retired"}, (
         "check mode must not write or remove"
     )
@@ -187,6 +302,7 @@ def test_check_mode_before_first_clone_succeeds(host: ScriptsHost) -> None:
     run = host.run(check=True)
 
     assert run.rc == 0, run.failures
+    assert "subagent manifest is not read" in run.reports, run.reports
     assert not host.bin_dir.exists(), "check mode must not write"
 
 
@@ -222,7 +338,11 @@ def test_runtime_config_switch_governs_the_scripts(host: ScriptsHost) -> None:
 
 
 def test_scripts_are_checked_first_installed_early_and_retired_last() -> None:
-    """The check precedes writes; removal follows every agent render loop."""
+    """The check precedes writes; removal follows every agent render loop.
+
+    This guards the role's wiring contract: the behavioural tests run only the
+    script tasks, so nothing else holds them in place around the render loops.
+    """
     tasks = load_yaml_tasks(AGENT_TOOLS_TASKS)
     names = [task.get("name") for task in tasks]
 

@@ -5,6 +5,10 @@
 # agents/subagents.yml. Each entry names a file under agents/scripts in the same
 # checkout as the manifest, so an agent and the scripts it calls always match.
 # A missing key or an empty list declares no scripts; anything malformed fails.
+#
+# Inputs: agent_tools_loaded_subagents, agent_tools_repos.agent_helper and
+# ansible_env.HOME.
+# Sets: agent_tools_subagent_scripts_declared.
 
 - name: Collect the declared subagent scripts
   ansible.builtin.set_fact:
@@ -57,10 +61,13 @@
     quiet: true
 
 # A directory at a script's path would swallow a copy, and removing it would
-# delete whatever it holds, so it is refused.
+# delete whatever it holds, so it is refused. A copy also writes inside the
+# directory that a link points to, so a present script follows the link here.
+# Retirement only unlinks, so an absent one does not.
 - name: Check the subagent script destinations
   ansible.builtin.stat:
     path: "{{ ansible_env.HOME }}/.local/bin/{{ item.name }}"
+    follow: "{{ item.state | default('present') == 'present' }}"
   loop: "{{ agent_tools_subagent_scripts_declared }}"
   loop_control:
     label: "{{ item.name }}"
@@ -99,6 +106,43 @@
       {{ agent_tools_repos.agent_helper }} on the managed host.
     quiet: true
   loop: "{{ agent_tools_subagent_script_sources.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result.item.name }}"
+  when: not (result.skipped | default(false))
+
+# The checks above follow links, so a link could publish any file the owner can
+# read. Every present source, resolved through all of its parents, must stay
+# inside the resolved checkout.
+- name: Resolve each present subagent script source
+  ansible.builtin.command:
+    argv:
+      - realpath
+      - --canonicalize-existing
+      - --
+      - "{{ agent_tools_repos.agent_helper }}"
+      - "{{ agent_tools_repos.agent_helper }}/agents/scripts/{{ item.name }}"
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.state | default('present') == 'present'
+  register: agent_tools_subagent_script_resolved
+  changed_when: false
+  check_mode: false
+
+# realpath prints one line for the root and one for the source. A newline in
+# either path would add a line, so anything but two is refused.
+- name: Assert every subagent script source lies inside the helper checkout
+  ansible.builtin.assert:
+    that:
+      - result.stdout_lines | length == 2
+      - result.stdout_lines[1].startswith(result.stdout_lines[0] ~ '/')
+    fail_msg: >-
+      Cannot install the subagent script {{ result.item.name }}:
+      agents/scripts/{{ result.item.name }} resolves outside the checkout
+      {{ agent_tools_repos.agent_helper }} on the managed host.
+    quiet: true
+  loop: "{{ agent_tools_subagent_script_resolved.results }}"
   loop_control:
     loop_var: result
     label: "{{ result.item.name }}"

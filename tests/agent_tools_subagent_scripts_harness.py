@@ -14,6 +14,7 @@ from conftest import AGENT_TOOLS_TASKS
 from test_yaml_task_utils import load_yaml_tasks
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 HELPERS: typ.Final = frozenset({
@@ -25,6 +26,10 @@ HELPERS: typ.Final = frozenset({
 })
 TASK_NAMES: typ.Final = frozenset({
     "Check agent-helper-scripts repository",
+    "Decide whether the dry run precedes the first clone",
+    "Report the deferred subagent manifest",
+    "Use an empty subagent manifest until the checkout is cloned",
+    "Record whether the helper executables directory is usable",
     "Load agent_tools subagent manifest",
     "Check the manifest's subagent scripts",
     "Check for the helper executables directory",
@@ -55,6 +60,18 @@ class ScriptsRun:
     rc: int
     changed: int
     failures: str
+    reports: str
+    changed_items: frozenset[tuple[str, str]]
+
+    def changed_by(self, task: str) -> set[str]:
+        """Return the script names that *task* reported as changed.
+
+        Returns
+        -------
+        set[str]
+            Item names, one per changed loop result.
+        """
+        return {item for name, item in self.changed_items if name == task}
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -208,21 +225,61 @@ def _role_tasks() -> list[dict[str, object]]:
 
 
 def _summarize(rc: int, events: list[object]) -> ScriptsRun:
-    """Count changed tasks and join the failure messages of a run.
+    """Gather the changes, failures and debug reports of a run.
 
     Returns
     -------
     ScriptsRun
         The summarized run.
     """
-    changed = 0
-    messages: list[str] = []
-    for event in events:
-        if not isinstance(event, dict):
-            continue
-        result = event.get("event_data", {}).get("res", {})
-        if event.get("event") == "runner_on_ok" and result.get("changed"):
-            changed += 1
-        if event.get("event") in {"runner_on_failed", "runner_item_on_failed"}:
-            messages.append(str(result.get("msg", "")))
-    return ScriptsRun(rc, changed, " ".join(" ".join(messages).split()))
+    records = [event for event in events if isinstance(event, dict)]
+    passed = _event_data(records, "runner_on_ok")
+    items = frozenset(
+        (data["task"], data["res"]["item"]["name"])
+        for data in _event_data(records, "runner_item_on_ok")
+        if _changed_entry(data["res"])
+    )
+    return ScriptsRun(
+        rc,
+        sum(bool(data["res"].get("changed")) for data in passed),
+        _messages(_event_data(records, "runner_on_failed", "runner_item_on_failed")),
+        _messages(d for d in passed if d.get("task_action", "").endswith("debug")),
+        items,
+    )
+
+
+def _event_data(
+    records: list[dict[str, typ.Any]], *kinds: str
+) -> list[dict[str, typ.Any]]:
+    """Return the data of the runner events of the given kinds.
+
+    Returns
+    -------
+    list[dict[str, typ.Any]]
+        The ``event_data`` of each matching event.
+    """
+    return [event["event_data"] for event in records if event.get("event") in kinds]
+
+
+def _changed_entry(result: dict[str, typ.Any]) -> bool:
+    """Tell whether a loop result changed a named manifest entry.
+
+    Returns
+    -------
+    bool
+        Whether it changed and its item has a name.
+    """
+    item = result.get("item")
+    return bool(result.get("changed")) and isinstance(item, dict) and "name" in item
+
+
+def _messages(events: cabc.Iterable[dict[str, typ.Any]]) -> str:
+    """Join the ``msg`` fields of some event data, collapsing whitespace.
+
+    Returns
+    -------
+    str
+        The joined messages.
+    """
+    text = " ".join(str(data["res"].get("msg", "")) for data in events)
+    return " ".join(text.split())

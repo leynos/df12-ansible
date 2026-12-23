@@ -1,6 +1,9 @@
 ---
 # Remove retired subagent scripts, after the agents that called them have been
 # replaced. Only names the manifest marks absent are touched.
+#
+# Inputs: agent_tools_subagent_scripts_declared (checked by
+# subagent_scripts_check.yml) and ansible_env.HOME.
 
 - name: Remove the absent subagent scripts
   ansible.builtin.file:

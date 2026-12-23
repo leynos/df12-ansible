@@ -11,68 +11,49 @@
 #
 # A missing checkout fails loudly with the repository path and the
 # remediation, rather than skipping silently and leaving the Codex,
-# Claude, and goose subagents unconfigured. The one exception is a dry run on a
-# host the role has not cloned the checkout to yet: check mode cannot clone it,
-# so the run goes on with an empty manifest.
+# Claude, and goose subagents unconfigured. main.yml decides when a dry run
+# may skip this file.
+#
+# Inputs: agent_tools_repos.agent_helper.
+# Sets: agent_tools_loaded_subagents.
 
-- name: Check the agent-helper-scripts checkout for the subagent manifest
+- name: Check agent-helper-scripts subagent manifest
   ansible.builtin.stat:
-    path: "{{ agent_tools_repos.agent_helper }}"
-  register: agent_tools_subagent_checkout_stat
+    path: "{{ agent_tools_repos.agent_helper }}/agents/subagents.yml"
+  register: agent_tools_subagent_manifest_stat
 
-- name: Decide whether the dry run precedes the first clone
+- name: Assert the subagent manifest is present in the helper checkout
+  ansible.builtin.assert:
+    that:
+      - agent_tools_subagent_manifest_stat.stat.exists | default(false)
+    fail_msg: >-
+      Cannot load the subagent manifest:
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml is missing
+      on the managed host. Ensure agent_tools_clone_remote_repos has cloned
+      agent-helper-scripts, or disable agent_tools_run_runtime_config.
+    quiet: true
+
+- name: Read agent_tools subagent manifest from the helper checkout
+  ansible.builtin.slurp:
+    src: "{{ agent_tools_repos.agent_helper }}/agents/subagents.yml"
+  register: agent_tools_subagent_manifest_raw
+
+- name: Parse agent_tools subagent manifest
   ansible.builtin.set_fact:
-    agent_tools_subagent_manifest_deferred: >-
-      {{ ansible_check_mode
-         and agent_tools_clone_remote_repos | default(true) | bool
-         and not agent_tools_subagent_checkout_stat.stat.exists }}
+    agent_tools_loaded_subagents: >-
+      {{ agent_tools_subagent_manifest_raw.content | b64decode | from_yaml }}
 
-- name: Use an empty subagent manifest until the checkout is cloned
-  ansible.builtin.set_fact:
-    agent_tools_loaded_subagents:
-      agent_tools_subagents: []
-  when: agent_tools_subagent_manifest_deferred | bool
-
-- name: Read and validate the subagent manifest
-  when: not (agent_tools_subagent_manifest_deferred | bool)
-  block:
-    - name: Check agent-helper-scripts subagent manifest
-      ansible.builtin.stat:
-        path: "{{ agent_tools_repos.agent_helper }}/agents/subagents.yml"
-      register: agent_tools_subagent_manifest_stat
-
-    - name: Assert the subagent manifest is present in the helper checkout
-      ansible.builtin.assert:
-        that:
-          - agent_tools_subagent_manifest_stat.stat.exists | default(false)
-        fail_msg: >-
-          Cannot load the subagent manifest:
-          {{ agent_tools_repos.agent_helper }}/agents/subagents.yml is missing
-          on the managed host. Ensure agent_tools_clone_remote_repos has cloned
-          agent-helper-scripts, or disable agent_tools_run_runtime_config.
-        quiet: true
-
-    - name: Read agent_tools subagent manifest from the helper checkout
-      ansible.builtin.slurp:
-        src: "{{ agent_tools_repos.agent_helper }}/agents/subagents.yml"
-      register: agent_tools_subagent_manifest_raw
-
-    - name: Parse agent_tools subagent manifest
-      ansible.builtin.set_fact:
-        agent_tools_loaded_subagents: >-
-          {{ agent_tools_subagent_manifest_raw.content | b64decode | from_yaml }}
-
-    - name: Assert the parsed subagent manifest has the expected structure
-      ansible.builtin.assert:
-        that:
-          - agent_tools_loaded_subagents is mapping
-          - agent_tools_loaded_subagents.agent_tools_subagents is defined
-          - agent_tools_loaded_subagents.agent_tools_subagents is sequence
-          - agent_tools_loaded_subagents.agent_tools_subagents is not string
-        fail_msg: >-
-          The subagent manifest at
-          {{ agent_tools_repos.agent_helper }}/agents/subagents.yml did not parse
-          into the expected structure: a mapping with an agent_tools_subagents
-          list. Check the manifest for syntax errors or an unexpected top-level
-          shape rather than letting the downstream loops default to an empty list.
-        quiet: true
+- name: Assert the parsed subagent manifest has the expected structure
+  ansible.builtin.assert:
+    that:
+      - agent_tools_loaded_subagents is mapping
+      - agent_tools_loaded_subagents.agent_tools_subagents is defined
+      - agent_tools_loaded_subagents.agent_tools_subagents is sequence
+      - agent_tools_loaded_subagents.agent_tools_subagents is not string
+    fail_msg: >-
+      The subagent manifest at
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml did not parse
+      into the expected structure: a mapping with an agent_tools_subagents
+      list. Check the manifest for syntax errors or an unexpected top-level
+      shape rather than letting the downstream loops default to an empty list.
+    quiet: true

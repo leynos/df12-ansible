@@ -1,7 +1,12 @@
 ---
 # Install the present subagent scripts for the owner of the agent configuration,
 # before any agent that calls them is rendered. Libraries sit beside the
-# executables, which find them through their own directory.
+# executables, which find them through their own directory. main.yml skips this
+# file on a dry run that finds no ~/.local/bin.
+#
+# Inputs: agent_tools_subagent_scripts_declared (checked by
+# subagent_scripts_check.yml), agent_tools_repos.agent_helper,
+# agent_tools_user and ansible_env.HOME.
 
 - name: Install the declared subagent scripts
   ansible.builtin.copy:
@@ -14,6 +19,4 @@
   loop: "{{ agent_tools_subagent_scripts_declared }}"
   loop_control:
     label: "{{ item.name }}"
-  when:
-    - item.state | default('present') == 'present'
-    - not ansible_check_mode or agent_tools_local_bin.stat.isdir | default(false)
+  when: item.state | default('present') == 'present'

@@ -829,14 +829,22 @@ all agents are rendered. Other files in `~/.local/bin` are left alone. A script
 that shares its name with one of the role's other helpers replaces or removes
 that helper, so keep the names distinct.
 
-The role stops before changing the owner's files when the list is malformed, a
-present script has no source file, or a directory occupies a script's path. A
-manifest without the key, or with an empty list, declares no scripts.
+The role stops before changing the owner's files when:
+
+- the list is malformed, including a key with no value;
+- a present script has no source file, or its source resolves through links to
+  anything but a regular file inside the checkout;
+- a directory occupies a script's path; or
+- a present script's path is a link to a directory.
+
+A link at an `absent` name is removed and its target is left alone. A manifest
+without the key, or with an empty list, declares no scripts.
 
 `agent_tools_run_runtime_config` governs the scripts as it does the manifest.
 In check mode the role writes nothing; while `~/.local/bin` does not exist, it
-skips the script and helper copies instead of reporting them. See the
-[migration note](migration-0.2.0-agent-subagent-scripts.md).
+skips the script and helper copies instead of reporting them. A dry run made
+before the role has cloned the checkout reports that the subagent manifest is
+not read. See the [migration note](migration-0.2.0-agent-subagent-scripts.md).
 
 ### Codex Subagents
 
