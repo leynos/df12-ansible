@@ -244,10 +244,11 @@ each sweep that the Cargo entry still carries the shim's marker line. When it
 does not, the service logs this line at warning priority and sweeps as usual:
 
 ```text
-rust-cleanup: WARNING: cargo lease shim replaced at <rust_cleanup_cargo_shim_path>: builds run without a lease; rerun provisioning
+rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a lease; rerun provisioning
 ```
 
-Find it with
+Here `<path>` is the value of `rust_cleanup_cargo_shim_path`. Find the warning
+with
 `journalctl --user -u rust-cleanup.service -p warning -g 'lease shim replaced'`.
 
 When either unit changes, provisioning reloads the user manager and restarts a
@@ -302,12 +303,25 @@ descriptor limit (`ulimit -n`), check the disk and the
 `$XDG_STATE_HOME/rust-cleanup` directory, or stop whatever keeps rewriting the
 Cargo configuration. Then run the build again.
 
-To get one build through before the cause is fixed, run
-`DF12_CARGO_LEASE_BYPASS=1 cargo build`. That build takes no lock and does not
-wait for the cleaner, so the cleaner may delete the tree while Cargo writes it,
-which is the failure the lease exists to prevent. Check that no sweep is
-running first (`systemctl --user is-active rust-cleanup.service`), and do not
-set the variable in a shell profile or a service unit.
+A build run with `DF12_CARGO_LEASE_BYPASS=1` gets through before the cause is
+fixed. It takes no lock and does not wait for the cleaner, so the cleaner may
+delete the tree while Cargo writes it, which is the failure the lease exists to
+prevent. Stop the timer for as long as the build runs, wait for any sweep that
+has already started, and start the timer again only if it was running:
+
+```sh
+timer=$(systemctl --user is-active rust-cleanup.timer)
+systemctl --user stop rust-cleanup.timer
+while systemctl --user is-active rust-cleanup.service | grep -qxE 'activating|deactivating'; do
+    sleep 5
+done
+DF12_CARGO_LEASE_BYPASS=1 cargo build
+if [ "$timer" = active ]; then systemctl --user start rust-cleanup.timer; fi
+```
+
+A sweep in progress reports `activating`, not `active`. A sweep started by hand
+is not covered by these commands. Do not set the variable in a shell profile or
+a service unit.
 
 A directory that only `--config` or a Cargo alias redirects cannot be named, so
 the launcher neither locks it nor waits for a cleaner that holds it.

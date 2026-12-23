@@ -94,10 +94,10 @@ describes the behaviour, the warning and the journal.
 
 ## New options, settings and state
 
-- `rust-cleanup --trust-output PATH` records a directory you have checked as
-  Cargo output and exits without sweeping. It exits 0 when every path was
-  recorded, 1 when one could not be, and 2 when combined with scan paths,
-  `--dry-run` or retention options.
+- `rust-cleanup --trust-output PATH` records a directory verified as Cargo
+  output and exits without sweeping. It exits 0 when every path was recorded, 1
+  when one could not be, and 2 when combined with scan paths, `--dry-run` or
+  retention options.
 - A real sweep also writes one such provenance record for each tree it accepts,
   under `${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup/provenance`. A dry
   run writes nothing. Records need an ext2, ext3 or ext4 filesystem. On others,
@@ -132,7 +132,7 @@ and the next timer run uses it.
 
 Set `rust_cleanup_package_rev` to `7879c7dd8530dbf774989de9e8ee6bd2950d29b1`
 and run provisioning. The pressure state file, lease registry and receipts are
-unchanged, and the earlier version ignores the provenance directory, which you
-may delete. The earlier launcher has no `--unleased-on-refusal`, so with
+unchanged, and the earlier version ignores the provenance directory, which can
+be deleted. The earlier launcher has no `--unleased-on-refusal`, so with
 leasing on the shim runs every build without a lease and journals it as
 `launcher-failed`.
