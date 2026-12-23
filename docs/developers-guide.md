@@ -4585,7 +4585,10 @@ restarting the manager between removing and restoring the account's membership.
 A transient unit in `buildlimits.slice` proves that a manager replacement
 terminates work outside the configured drain list, and the enabled supervisor
 and cache must return. Fault cases cover a bounded restart failure, check mode
-and a stopped lingering manager.
+and a stopped lingering manager. The bounded restart failure must end within 60
+seconds, measured around a nested `ansible-playbook` run. That run enables
+pipelining itself, because Molecule's generated `ansible.cfg` does not and the
+limit should measure the role and not the container engine's call overhead.
 
 The `admission` scenario runs the role as a lingering owner, with a FIFO held
 open by a system service standing in for `/dev/guild` and a fake sccache. It
