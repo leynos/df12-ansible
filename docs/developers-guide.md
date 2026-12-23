@@ -6834,11 +6834,12 @@ collation and list `coderabbit_install_archive.py` before
 
 The default `PYTHON_PATHS` includes both collections' production modules and
 utilities, their complete test roots, and the two `agent_configs` Molecule
-fake-command Python fixtures. It also includes the admission role's
-`graceful_upgrade.py` live-work fixture and `outcome_retention_fixtures.py`
-scaled-retention fixture, which participate in formatting, lint and typecheck
-because their test logic must meet the same Python policy as the collection.
-Typecheck retains its explicit path list, which includes both fixtures through
+fake-command Python fixtures. It also includes three of the admission role's
+fixtures: `graceful_upgrade.py` for live work, `outcome_retention_fixtures.py`
+for scaled retention and `adapter_checks.py` for the compiler adapter. They
+participate in formatting, lint and typecheck because their test logic must
+meet the same Python policy as the collection. Typecheck retains its explicit
+path list, which includes all three fixtures through
 `BUILD_LIMITS_COLLECTION_PY`. To run a focused lint pass over those collection
 paths, use:
 
