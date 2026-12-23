@@ -222,6 +222,27 @@ def is_loadable(record: dict[str, typ.Any]) -> bool:
         return True
 
 
+def _declared_directory(settings_file: Path, marketplace: str) -> object:
+    """Find the directory a settings file declares for a marketplace.
+
+    Returns
+    -------
+    object
+        The declared path, or None when the file declares no directory.
+
+    Raises
+    ------
+    ManifestError
+        If the settings file cannot be read.
+    """
+    declared = read_object(settings_file).get("extraKnownMarketplaces")
+    entry = declared.get(marketplace) if isinstance(declared, dict) else None
+    source = entry.get("source") if isinstance(entry, dict) else None
+    if isinstance(source, dict) and source.get("source") == "directory":
+        return source.get("path")
+    return None
+
+
 def marketplace_roots(
     config_dir: Path, settings_files: cabc.Iterable[Path], marketplace: str
 ) -> list[Path]:
@@ -246,12 +267,9 @@ def marketplace_roots(
     record = known.get(marketplace)
     if isinstance(record, dict):
         candidates.append(record.get("installLocation"))
-    for path in settings_files:
-        declared = read_object(path).get("extraKnownMarketplaces")
-        entry = declared.get(marketplace) if isinstance(declared, dict) else None
-        source = entry.get("source") if isinstance(entry, dict) else None
-        if isinstance(source, dict) and source.get("source") == "directory":
-            candidates.append(source.get("path"))
+    candidates.extend(
+        _declared_directory(path, marketplace) for path in settings_files
+    )
     candidates.append(config_dir / "plugins/marketplaces" / marketplace)
     return [Path(str(c)) for c in candidates if c and Path(str(c)).is_dir()]
 

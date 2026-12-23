@@ -128,6 +128,28 @@ def is_enabled(value: object) -> bool:
     return value is not None and value is not False
 
 
+def _plugin_entries(path: Path) -> dict[str, object]:
+    """Read one settings file's ``enabledPlugins`` map.
+
+    Returns
+    -------
+    dict[str, object]
+        The map, empty when the file has none.
+
+    Raises
+    ------
+    ManifestError
+        If the file cannot be read or the map is not an object.
+    """
+    plugins = read_object(path).get("enabledPlugins")
+    if plugins is None:
+        return {}
+    if not isinstance(plugins, dict):
+        message = f"{path} has an enabledPlugins that is not an object"
+        raise ManifestError(message)
+    return plugins
+
+
 def enabled_plugins(settings_files: cabc.Iterable[Path]) -> list[str]:
     """List the plugins any of the settings files enables.
 
@@ -150,17 +172,10 @@ def enabled_plugins(settings_files: cabc.Iterable[Path]) -> list[str]:
         If a settings file cannot be read or its ``enabledPlugins`` is not an
         object.
     """
-    state: dict[str, bool] = {}
+    state: dict[str, object] = {}
     for path in settings_files:
-        plugins = read_object(path).get("enabledPlugins")
-        if plugins is None:
-            continue
-        if not isinstance(plugins, dict):
-            message = f"{path} has an enabledPlugins that is not an object"
-            raise ManifestError(message)
-        for plugin_id, value in plugins.items():
-            state[plugin_id] = is_enabled(value)
-    return [plugin_id for plugin_id, on in state.items() if on]
+        state.update(_plugin_entries(path))
+    return [plugin_id for plugin_id, value in state.items() if is_enabled(value)]
 
 
 def _read_installation(evidence: Evidence, record: dict[str, typ.Any]) -> None:
@@ -186,6 +201,29 @@ def _read_marketplace(evidence: Evidence, root: Path, name: str) -> None:
     evidence.entry_seen = True
     evidence.files_read |= entry_plugin_root(root, entry) is not None
     evidence.serves |= entry_declares_rust(root, entry)
+
+
+def _verdict(evidence: Evidence) -> bool | None:
+    """Turn what was learnt about a plugin into its verdict.
+
+    Returns
+    -------
+    bool | None
+        True when it serves ``.rs``, False when it was read and does not, None
+        when too little was read.
+
+    Raises
+    ------
+    ManifestError
+        If it was not seen to serve ``.rs`` and a loadable copy is missing.
+    """
+    if evidence.serves:
+        return True
+    if evidence.unread:
+        copies = ", ".join(evidence.unread)
+        message = f"the installed copy is missing: {copies}; reinstall or update it"
+        raise ManifestError(message)
+    return False if evidence.entry_seen and evidence.files_read else None
 
 
 def inspect_plugin(
@@ -224,13 +262,24 @@ def inspect_plugin(
         _read_installation(evidence, record)
     for root in marketplace_roots(config_dir, settings_files, marketplace):
         _read_marketplace(evidence, root, name)
-    if evidence.serves:
-        return True
-    if evidence.unread:
-        copies = ", ".join(evidence.unread)
-        message = f"the installed copy is missing: {copies}; reinstall or update it"
-        raise ManifestError(message)
-    return False if evidence.entry_seen and evidence.files_read else None
+    return _verdict(evidence)
+
+
+def _identify(
+    config_dir: Path, settings_files: list[Path], plugin_id: str
+) -> tuple[bool | None, str]:
+    """Inspect one plugin, keeping the reason when it cannot be identified.
+
+    Returns
+    -------
+    tuple[bool | None, str]
+        The verdict, and why it is None; the reason is empty otherwise.
+    """
+    try:
+        verdict = inspect_plugin(config_dir, settings_files, plugin_id)
+    except ManifestError as error:
+        return None, str(error)
+    return verdict, NO_DECLARATION if verdict is None else ""
 
 
 def classify(
@@ -264,12 +313,9 @@ def classify(
     for plugin_id in enabled_plugins(settings_files):
         if plugin_id in ignore or plugin_id.endswith(BUILTIN_SUFFIX):
             continue
-        try:
-            verdict = inspect_plugin(config_dir, settings_files, plugin_id)
-        except ManifestError as error:
-            verdict, problems[plugin_id] = None, str(error)
-        if verdict is None and plugin_id not in problems:
-            problems[plugin_id] = NO_DECLARATION
+        verdict, problem = _identify(config_dir, settings_files, plugin_id)
+        if problem:
+            problems[plugin_id] = problem
         key = {True: "serving_rust", False: "other", None: "unidentified"}[verdict]
         report[key].append(plugin_id)
     return {**{key: sorted(ids) for key, ids in report.items()}, "problems": problems}
