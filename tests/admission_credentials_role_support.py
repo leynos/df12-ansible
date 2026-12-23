@@ -56,6 +56,8 @@ class CredentialScenario:
         repeats.
     group_present:
         Whether the host reports the device group in its group database.
+    readiness_delay_seconds:
+        How long the readiness query sleeps before it answers.
     """
 
     manager_pid: int = 812
@@ -64,6 +66,7 @@ class CredentialScenario:
     manager_state: str = "running"
     state_sequence: tuple[str, ...] = ()
     group_present: bool = True
+    readiness_delay_seconds: int = 0
 
 
 @dataclasses.dataclass(slots=True)
@@ -94,13 +97,23 @@ class CredentialCase:
             if entry["mutating"]
         ]
 
-    def run(self, scenario: CredentialScenario) -> RoleResult:
+    def run(
+        self,
+        scenario: CredentialScenario,
+        *,
+        ready_retries: int = 3,
+        ready_timeout: int = HANG_GUARD_SECONDS,
+    ) -> RoleResult:
         """Run the production preflight under one scenario.
 
         Parameters
         ----------
         scenario
             The scripted manager and host answers.
+        ready_retries
+            The role's readiness retry budget.
+        ready_timeout
+            The role's bound on each manager command, in seconds.
 
         Returns
         -------
@@ -115,6 +128,7 @@ class CredentialCase:
                 "manager_state": scenario.manager_state,
                 "state_sequence": list(scenario.state_sequence),
                 "group_present": scenario.group_present,
+                "readiness_delay_seconds": scenario.readiness_delay_seconds,
             }),
             encoding="utf-8",
         )
@@ -131,9 +145,9 @@ class CredentialCase:
             "admission_proc_root": str(self.proc_root),
             "admission_device_group": "guild",
             "admission_device": "/dev/guild",
-            "admission_manager_ready_retries": 3,
+            "admission_manager_ready_retries": ready_retries,
             "admission_manager_ready_delay": 0,
-            "admission_manager_ready_timeout": HANG_GUARD_SECONDS,
+            "admission_manager_ready_timeout": ready_timeout,
         })
 
 

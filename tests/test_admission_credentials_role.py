@@ -8,6 +8,8 @@ manager that holds the group in any of the three ways a file access check does.
 
 from __future__ import annotations
 
+import pathlib
+
 import pytest
 from admission_credentials_role_support import (
     CLIENT_UID,
@@ -40,6 +42,31 @@ def _events(case: CredentialCase) -> list[dict[str, object]]:
         The run's events.
     """
     return list(case.events)
+
+
+def _running_substitutes(case: CredentialCase) -> list[str]:
+    """Return the command lines of substitutes that are still running.
+
+    Parameters
+    ----------
+    case
+        The fixture whose substitute directory is searched for.
+
+    Returns
+    -------
+    list[str]
+        One command line per surviving process.
+    """
+    executable = str(case.root / "bin" / "systemctl").encode()
+    survivors: list[str] = []
+    for cmdline in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            arguments = cmdline.read_bytes()
+        except OSError:
+            continue
+        if executable in arguments:
+            survivors.append(arguments.replace(b"\0", b" ").decode())
+    return survivors
 
 
 def test_a_stale_manager_is_refused_before_any_unit_install(
@@ -148,6 +175,25 @@ def test_an_unready_manager_fails_with_its_reported_state(
     assert "starting" in message, message
     assert f"user@{CLIENT_UID}.service" in message, message
     assert not credential_case.sentinel.exists(), "no unit may be installed"
+
+
+def test_a_manager_that_never_answers_is_cut_off_by_the_bound(
+    credential_case: CredentialCase,
+) -> None:
+    """The role's own bound ends a probe that hangs, before anything installs."""
+    result = credential_case.run(
+        # Far longer than the bound, yet finite if the bound is ever lost.
+        CredentialScenario(groups=(990, 4242), readiness_delay_seconds=30),
+        ready_retries=1,
+        ready_timeout=1,
+    )
+    assert not result.is_successful(), result
+    message = failure_message(_events(credential_case), TASK_UNREADY)
+    # pylint: disable-next=unknown-option-value;reason=DF12-only-rule-see-issue-281
+    # pylint: disable-next=prefer-snapshot-substring;reason=See-issue-281
+    assert "did not answer" in message, message
+    assert not credential_case.sentinel.exists(), "no unit may be installed"
+    assert not _running_substitutes(credential_case), "no probe may outlive the run"
 
 
 def test_the_preflight_is_read_only(
