@@ -102,6 +102,13 @@ file and invocation lock that the tool guide describes, so a manual
 the same sweep by hand with `rust-cleanup --dry-run --verbose`; the tool guide
 explains the report.
 
+At the pinned commit, a sweep can also delete partially cleaned Cargo output in
+a directory that Git ignores. The
+[partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md)
+gives the conditions, how to change the retention ages, and the new settings
+and state files. Deleting a build tree descends into a filesystem mounted
+inside it, so mount nothing inside a build output directory.
+
 The timer's first deadline and recurring interval both use
 `rust_cleanup_timer_interval`, which defaults to `5min`: the unit sets
 `OnActiveSec` and `OnUnitActiveSec` to that value. Persistent catch-up applies
@@ -168,29 +175,41 @@ How a command is run:
   takes the shared lease before Cargo starts, so before any compiler wrapper
   queues for admission, and holds it through compilation and supervised tests.
   Waiting for a cleaner that holds the tree is the launcher's own behaviour,
-  not a refusal.
+  not a refusal. The launcher then becomes Cargo, so a signal sent to `cargo`
+  reaches Cargo and the exit status is Cargo's own.
 - The launcher refuses command shapes whose output directory it cannot
-  resolve: `--config`, a Cargo `[alias]`, an unsupported wrapper, or no
-  manifest and no target directory. The shim then runs Cargo **without** a
-  lease, so a shape that ran before still runs. The cleaner's existing process
-  and Cargo-lock checks still apply to that build, and the shim never does this
-  silently: it prints
-  `cargo: running without a build-tree lease (<kind>): <reason>` on standard
-  error and appends one line to
+  resolve (`--config`, a Cargo `[alias]`, an unsupported wrapper, or no
+  manifest and no target directory), and refuses when its lease registry is
+  unusable, the output settings change while it waits, or it cannot pass the
+  lease on. The shim asks it to run Cargo anyway (`--unleased-on-refusal`), so
+  such a build runs, except in the cases under
+  [When a build exits 2 under the lease](#when-a-build-exits-2-under-the-lease).
+  The launcher still waits for a cleaner that holds a tree it can name, and
+  Cargo inherits the locks the launcher took on those trees. The cleaner's
+  existing process and Cargo-lock checks still apply, and an unleased run is
+  never silent: the launcher prints its reason and
+  `starting the workload without a lease (<class>)` on standard error and
+  appends one `refused` line to
   `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default
-  `~/.local/state/rust-cleanup/unleased-cargo.log`). A missing launcher or
-  proxy is handled the same way, with the kind `launcher-missing` or
-  `proxy-missing`. If the launcher exits with a status other than 2 while
-  resolving the lease units, the shim also runs Cargo without a lease and
-  records the kind `launcher-failed`, with the exit status in the reason.
+  `~/.local/state/rust-cleanup/unleased-cargo.log`).
+- A launcher that is missing, does not start, or is too old to know
+  `--unleased-on-refusal` is handled by the shim itself, and so is a missing
+  proxy. It prints
+  `cargo: running without a build-tree lease (<kind>): <reason>` and records
+  the kind `launcher-missing`, `launcher-failed` or `proxy-missing`. A launcher
+  that starts and then crashes for another reason stops the build with its own
+  error.
 - `DF12_CARGO_LEASE_BYPASS=1` skips the lease on purpose, with the same warning
   and journal line.
 
 The journal holds one line per unleased run
-(`<time> kind=<kind> pid=<pid> detail=<reason>`), no command line, environment
-or path, and is rotated once at 64 KiB. The kinds are `refused`,
-`launcher-failed`, `launcher-missing`, `proxy-missing` and `bypass`. Count the
-runs that fell back to no lease, and then every unleased run, from the
+(`<time> kind=<kind> pid=<pid> detail=<reason>`, with `class=<class>` before
+`detail=` on a `refused` line). It holds no command line or environment; a
+reason can name a path or a Cargo alias. The shim rotates it once at 64 KiB.
+The kinds are `refused`, `launcher-failed`, `launcher-missing`, `proxy-missing`
+and `bypass`. The classes are the launcher's: `unresolved`,
+`registry-unavailable`, `environment-changed` and `descriptor-handoff`. Count
+the runs that fell back to no lease, and then every unleased run, from the
 journal's directory; compare either count with the number of leased builds in
 the cleaner's receipts when rehearsing:
 
@@ -210,13 +229,27 @@ Limits to know about:
 - A build that names Cargo by another path (`rustup run`, a toolchain's own
   `cargo` binary) bypasses the shim, as does a child that Cargo started through
   `$CARGO`; the latter is already inside a leased build.
-- `rustup self update` re-creates rustup's proxies and silently removes the
-  shim. Rerunning the role restores it, and check mode reports the drift as a
-  change. A scheduled drift check is a follow-up.
+- `rustup self update` re-creates rustup's proxies and removes the shim.
+  Rerunning the role restores it, and check mode reports the drift as a change.
+  Until then each scheduled sweep warns in the user journal, as below.
+- Stopping `cargo` does not stop the processes it started, such as a build
+  script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process
   that outlives the build while still holding them, such as a compiler cache
   server started by the build itself, would pin the lease. Rehearse with the
   cache server that production uses before enabling the variable on a host.
+
+While `rust_cleanup_lease_cargo` is true, `rust-cleanup.service` checks before
+each sweep that the Cargo entry still carries the shim's marker line. When it
+does not, the service logs this line at warning priority and sweeps as usual:
+
+```text
+rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a lease; rerun provisioning
+```
+
+Here `<path>` is the value of `rust_cleanup_cargo_shim_path`. Find the warning
+with
+`journalctl --user -u rust-cleanup.service -p warning -g 'lease shim replaced'`.
 
 When either unit changes, provisioning reloads the user manager and restarts a
 running timer to rearm it; it starts the timer if it is stopped. Provisioning
@@ -224,6 +257,10 @@ with unchanged units preserves the existing schedule, and check mode makes no
 changes. To verify the next deadline, run
 `systemctl --user show rust-cleanup.timer -p NextElapseUSecMonotonic`; a
 healthy timer reports a finite value.
+
+The role refuses, before it changes anything, an entry point, configuration
+path or Cargo shim path that the cleaner's service unit cannot carry: one that
+holds a control character other than tab, or a Unicode noncharacter.
 
 The role manages the scan-root list only when asked to. Its
 `rust_cleanup_manage_scan_roots` default is `false`, which leaves an
@@ -242,6 +279,56 @@ tree. The role no longer has a `rust_cleanup_source_dir` variable; delete any
 override of it from your inventory.
 
 [rust-cleanup-guide]: https://github.com/leynos/rust-cleanup/blob/main/docs/users-guide.md
+
+#### When a build exits 2 under the lease
+
+A missing lease does not stop a build, with one exception. The launcher runs
+Cargo unleased only when it can tell that no cleaner holds the trees it is able
+to name. When it cannot tell, it does not start Cargo: it exits 2 with a line
+on standard error that begins `rust-cleanup-lease: refusing to start:` and
+gives the reason. Cargo itself can also exit 2, so go by that line. A refused
+build is not journalled, because nothing ran. The cases are:
+
+- the launcher has run out of file descriptors or lock records, meets an I/O
+  error, or meets another error it cannot explain while finding or locking the
+  trees;
+- `flock` fails for any reason but another holder, including `ENOSYS` and
+  `EOPNOTSUPP`, which a seccomp filter can report while a cleaner outside it
+  holds the lock;
+- it holds locks that it cannot pass on to Cargo;
+- the output settings keep changing while it locks the trees.
+
+The lease registry is under `$XDG_STATE_HOME/rust-cleanup` and must be on a
+filesystem that supports `flock`. Where it does not, every command that takes
+the lease is refused, on every run, until the registry is moved.
+
+Read the line and fix the cause it names: close processes or raise the
+descriptor limit (`ulimit -n`), check the disk and the
+`$XDG_STATE_HOME/rust-cleanup` directory, or stop whatever keeps rewriting the
+Cargo configuration. Then run the build again.
+
+A build run with `DF12_CARGO_LEASE_BYPASS=1` gets through before the cause is
+fixed. It takes no lock and does not wait for the cleaner, so the cleaner may
+delete the tree while Cargo writes it, which is the failure the lease exists to
+prevent. Stop the timer for as long as the build runs, wait for any sweep that
+has already started, and start the timer again only if it was running:
+
+```sh
+timer=$(systemctl --user is-active rust-cleanup.timer)
+systemctl --user stop rust-cleanup.timer
+while systemctl --user is-active rust-cleanup.service | grep -qxE 'activating|deactivating'; do
+    sleep 5
+done
+DF12_CARGO_LEASE_BYPASS=1 cargo build
+if [ "$timer" = active ]; then systemctl --user start rust-cleanup.timer; fi
+```
+
+A sweep in progress reports `activating`, not `active`. A sweep started by hand
+is not covered by these commands. Do not set the variable in a shell profile or
+a service unit.
+
+A directory that only `--config` or a Cargo alias redirects cannot be named, so
+the launcher neither locks it nor waits for a cleaner that holds it.
 
 ## Playbook Output
 

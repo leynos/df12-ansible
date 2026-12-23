@@ -110,3 +110,36 @@ cleaner's own process checks apply.
   command line is generated, and the replace and restore transitions by a
   four-state model, so the routing rule and the entry transitions can be
   audited without reading the shell.
+
+## Addendum: 2026-12-22 (the launcher handles its refusals)
+
+The shim first resolved with `--print-units` and ran Cargo unleased when that
+refused. A refusal that appears only when the lease is taken, such as an
+unusable registry, passed that check and then stopped the build. Nothing
+outside the launcher can close that gap once it execs Cargo, so the launcher's
+`--unleased-on-refusal` now does. This addendum supersedes wording above, which
+is left as accepted.
+
+- Under "Decision", "runs `--print-units` first, and falls back to an unleased,
+  journalled run when the launcher refuses or is missing". Now a refusal is run
+  unleased and journalled by the launcher, and a launcher that cannot be used
+  is bypassed and journalled by the shim. `--print-units` is replaced by
+  `--help`, which still catches a launcher that cannot start or is too old.
+- Under "Known gaps", "The shim runs those unleased with one journal line and a
+  warning". The launcher now does that for the command shapes it cannot resolve.
+- Under "Consequences", the two launcher calls are now `--help`, naming
+  `--unleased-on-refusal`, and
+  `--unleased-on-refusal <journal> -- <proxy> <words>`; status 2 is no longer
+  turned into an unleased run by the shim.
+
+The launcher never runs Cargo while a cleaner holds a tree it can name. Where
+it cannot tell whether one does, it exits 2 without starting Cargo, and the
+shim passes that status on. A failed `flock` that is not contention is one such
+case, `ENOSYS` and `EOPNOTSUPP` included, so the lease registry must be on a
+filesystem that supports `flock`; where it does not, every leased command is
+refused. The users' guide sets out those cases and what to do:
+[When a build exits 2 under the lease](../users-guide.md#when-a-build-exits-2-under-the-lease).
+
+The scheduled sweep also checks the shim's marker line and warns in the user
+journal when `rustup self update`, or anything else, has replaced it. It does
+not repair the entry: replacing `cargo` stays a provisioning decision.

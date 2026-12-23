@@ -686,6 +686,11 @@
         ANSIBLE_NOCOLOR: '1'
         ANSIBLE_FORCE_COLOR: '0'
         ANSIBLE_STDOUT_CALLBACK: default
+        # Molecule's generated ansible.cfg, which this run inherits, does not
+        # enable pipelining. Without it each task makes several container
+        # calls, and where one takes most of a second they alone use up the 60
+        # seconds that the assertion below allows the role.
+        ANSIBLE_PIPELINING: '1'
         ANSIBLE_COLLECTIONS_PATH: >-
           {{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../../../..' }}:{{
           lookup('env', 'HOME') }}/.ansible/collections:/usr/share/ansible/collections

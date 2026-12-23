@@ -2,8 +2,9 @@
 
 When the lease cannot be taken the shim must say so on standard error, append
 one line to the unleased-cargo journal and still run Cargo: a refused command
-shape, a launcher that fails or is missing, a missing proxy, and the explicit
-bypass. The journal stays one line per run and bounded.
+shape (journalled by the launcher itself, in the shim's journal), a launcher
+that fails or is missing, a missing proxy, and the explicit bypass. The journal
+stays one line per run and bounded.
 """
 
 from __future__ import annotations
@@ -44,14 +45,8 @@ def _proxy_line(*arguments: str) -> str:
     return format_call("proxy", *arguments)
 
 
-def _resolves_units_first(host: ShimHost) -> bool:
-    """Say whether the first stand-in call was the launcher resolving units."""
-    first = host.calls()[0]
-    return first.startswith("launcher argc=") and "[--print-units]" in first
-
-
-def test_refusal_runs_cargo_unleased_and_says_so(host: ShimHost) -> None:
-    """A refused command shape runs unleased, loudly and journalled.
+def test_the_launcher_is_handed_the_shims_journal(host: ShimHost) -> None:
+    """A refusal is the launcher's to record, so it is told where.
 
     Parameters
     ----------
@@ -63,45 +58,49 @@ def test_refusal_runs_cargo_unleased_and_says_so(host: ShimHost) -> None:
         environment={"FAKE_REFUSAL": "Cargo alias 'x' can redirect output"},
     )
 
-    assert result.returncode == 0, "the contract does not hold: result.returncode == 0"
-    assert "running without a build-tree lease (refused)" in result.stderr, (
-        "the contract does not hold: 'running without a build-tree lease (refused)' in result.stderr"
-    )
-    assert "Cargo alias 'x' can redirect output" in result.stderr, (
-        "the contract does not hold: \"Cargo alias 'x' can redirect output\" in result.stderr"
-    )
-    assert host.calls()[-1] == _proxy_line("build"), (
-        "the contract does not hold: host.calls()[-1] == _proxy_line('build')"
-    )
-    assert not any(
-        line == format_call("launcher", "--", str(host.proxy), "build")
-        for line in host.calls()
-    ), "the build was launched despite the refusal"
-    assert journal_kinds(host) == ["refused"], (
-        "the contract does not hold: journal_kinds(host) == ['refused']"
-    )
-    assert "Cargo alias 'x'" in host.journal.read_text(encoding="utf-8"), (
-        "the contract does not hold: \"Cargo alias 'x'\" in host.journal.read_text(encoding='utf-8')"
-    )
+    assert result.returncode == 0, result.stderr
+    assert host.calls() == host.leased_calls("build"), "wrong hand-over"
+    assert journal_kinds(host) == ["refused"], "the refusal was not counted once"
 
 
-def test_launcher_failure_runs_cargo_unleased(host: ShimHost) -> None:
-    """A launcher that fails for another reason is also announced and journalled.
+@pytest.mark.parametrize(
+    ("environment", "detail"),
+    [
+        (
+            {"FAKE_HELP_STATUS": "126", "FAKE_HELP_OUTPUT": "bad interpreter"},
+            "status 126: bad interpreter",
+        ),
+        ({"FAKE_OLD_LAUNCHER": "1"}, "no --unleased-on-refusal"),
+    ],
+    ids=["broken", "older"],
+)
+def test_an_unusable_launcher_runs_cargo_unleased(
+    host: ShimHost, environment: dict[str, str], detail: str
+) -> None:
+    """A launcher that cannot do its job is announced and journalled.
 
     Parameters
     ----------
     host : ShimHost
         Fixture: the rendered shim with a stand-in launcher and proxy.
+    environment : dict[str, str]
+        Switches that make the stand-in launcher unusable.
+    detail : str
+        Text the warning and the journal must carry.
     """
-    result = host.run("build", environment={"FAKE_PRINT_STATUS": "126"})
+    result = host.run("build", environment=environment)
 
-    assert result.returncode == 0, "the contract does not hold: result.returncode == 0"
-    assert "launcher-failed" in result.stderr, (
-        "the contract does not hold: 'launcher-failed' in result.stderr"
+    assert result.returncode == 0, result.stderr
+    assert "running without a build-tree lease (launcher-failed)" in result.stderr, (
+        "the unleased run was not announced"
     )
-    assert journal_kinds(host) == ["launcher-failed"], (
-        "the contract does not hold: journal_kinds(host) == ['launcher-failed']"
-    )
+    assert detail in result.stderr, result.stderr
+    assert host.calls() == [
+        format_call("launcher", "--help"),
+        _proxy_line("build"),
+    ], "Cargo must run behind the failed check"
+    assert journal_kinds(host) == ["launcher-failed"], "the run was not counted"
+    assert detail in host.journal.read_text(encoding="utf-8"), "no reason kept"
 
 
 def test_missing_launcher_runs_cargo_unleased(tmp_path: Path) -> None:
@@ -210,9 +209,7 @@ def test_bypass_value_other_than_one_does_not_bypass(host: ShimHost) -> None:
     """
     host.run("build", environment={"DF12_CARGO_LEASE_BYPASS": "0"})
 
-    assert _resolves_units_first(host), (
-        "the first call is not the launcher resolving units"
-    )
+    assert host.calls() == host.leased_calls("build"), "the lease was skipped"
 
 
 def test_journal_holds_one_line_per_unleased_run(host: ShimHost) -> None:
@@ -224,32 +221,34 @@ def test_journal_holds_one_line_per_unleased_run(host: ShimHost) -> None:
         Fixture: the rendered shim with a stand-in launcher and proxy.
     """
     for _ in range(3):
-        host.run("build", environment={"FAKE_REFUSAL": "no manifest"})
+        host.run("build", environment={"FAKE_HELP_STATUS": "1"})
 
-    assert journal_kinds(host) == ["refused"] * 3, (
-        "the contract does not hold: journal_kinds(host) == ['refused'] * 3"
+    assert journal_kinds(host) == ["launcher-failed"] * 3, (
+        "the contract does not hold: journal_kinds(host) == ['launcher-failed'] * 3"
     )
     assert "build" not in host.journal.read_text(encoding="utf-8"), (
         "the contract does not hold: 'build' not in host.journal.read_text(encoding='utf-8')"
     )
 
 
-def test_journal_is_bounded(host: ShimHost) -> None:
-    """A journal past its limit is rotated once rather than growing.
+@pytest.mark.parametrize("fault", [{"FAKE_HELP_STATUS": "1"}, {}])
+def test_journal_is_bounded(host: ShimHost, fault: dict[str, str]) -> None:
+    """A journal past its limit is rotated, whoever is about to write it.
 
     Parameters
     ----------
     host : ShimHost
         Fixture: the rendered shim with a stand-in launcher and proxy.
+    fault : dict[str, str]
+        Empty for a leased hand-over, where the launcher would do the writing.
     """
     host.journal.parent.mkdir(parents=True)
     host.journal.write_text("x" * 70_000, encoding="utf-8")
 
-    host.run("build", environment={"FAKE_REFUSAL": "no manifest"})
+    host.run("build", environment=fault or {"FAKE_REFUSAL": "no manifest"})
 
-    assert journal_kinds(host) == ["refused"], (
-        "the contract does not hold: journal_kinds(host) == ['refused']"
-    )
+    expected = ["launcher-failed"] if fault else ["refused"]
+    assert journal_kinds(host) == expected, "the old lines were not moved aside"
     rotated = host.journal.with_name(host.journal.name + ".1")
     assert rotated.stat().st_size == 70_000, (
         "the contract does not hold: rotated.stat().st_size == 70000"
@@ -271,15 +270,17 @@ def test_state_home_is_honoured_only_when_absolute(
     state = tmp_path / "state"
     host.run(
         "build",
-        environment={"FAKE_REFUSAL": "x", "XDG_STATE_HOME": str(state)},
+        environment={"FAKE_HELP_STATUS": "1", "XDG_STATE_HOME": str(state)},
     )
-    host.run("build", environment={"FAKE_REFUSAL": "x", "XDG_STATE_HOME": "relative"})
+    host.run(
+        "build", environment={"FAKE_HELP_STATUS": "1", "XDG_STATE_HOME": "relative"}
+    )
 
     assert (state / "rust-cleanup/unleased-cargo.log").exists(), (
         "the contract does not hold: (state / 'rust-cleanup/unleased-cargo.log').exists()"
     )
-    assert journal_kinds(host) == ["refused"], (
-        "the contract does not hold: journal_kinds(host) == ['refused']"
+    assert journal_kinds(host) == ["launcher-failed"], (
+        "the contract does not hold: journal_kinds(host) == ['launcher-failed']"
     )
 
 
@@ -300,7 +301,7 @@ def test_a_journal_that_cannot_be_written_is_reported(
 
     result = host.run(
         "build",
-        environment={"FAKE_REFUSAL": "no manifest", "XDG_STATE_HOME": str(blocker)},
+        environment={"FAKE_HELP_STATUS": "1", "XDG_STATE_HOME": str(blocker)},
     )
 
     assert result.returncode == 0, "Cargo must still run"

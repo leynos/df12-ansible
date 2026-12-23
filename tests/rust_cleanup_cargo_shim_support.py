@@ -5,10 +5,11 @@ rustup's ``cargo`` proxy. Its behaviour is decided by what the launcher says,
 so the tests render the real template, point it at scripted stand-ins inside a
 temporary home, and read back what each stand-in was asked to do.
 
-The stand-in launcher mirrors the real launcher's two entry points: with
-``--print-units`` it answers whether the command shape is supported, and
-otherwise it runs the command after ``--``. Every stand-in appends one line to
-a shared log, which is the evidence the tests assert on.
+The stand-in launcher mirrors what the shim asks of the real one: ``--help``
+names the options it has, and ``--unleased-on-refusal JOURNAL -- COMMAND`` runs
+the command, first journalling a refusal when ``FAKE_REFUSAL`` asks for one.
+Every stand-in appends one line to a shared log, which is the evidence the
+tests assert on.
 """
 
 from __future__ import annotations
@@ -40,14 +41,27 @@ _LAUNCHER_SCRIPT = (
 """
     + _LOG_CALL
     + """LOG_SUFFIX= log_call launcher "$@"
-if [ "$1" = --print-units ]; then
-    if [ -n "${FAKE_REFUSAL:-}" ]; then
-        printf 'rust-cleanup-lease: %s\\n' "$FAKE_REFUSAL" >&2
-        exit 2
+if [ "$1" = --help ]; then
+    if [ -n "${FAKE_HELP_STATUS:-}" ]; then
+        printf '%s\\n' "${FAKE_HELP_OUTPUT:-broken launcher}" >&2
+        exit "$FAKE_HELP_STATUS"
     fi
-    exit "${FAKE_PRINT_STATUS:-0}"
+    printf 'usage: rust-cleanup-lease [-h] [--no-wait]\\n'
+    if [ -z "${FAKE_OLD_LAUNCHER:-}" ]; then
+        printf '       [--unleased-on-refusal JOURNAL]\\n'
+    fi
+    exit 0
 fi
-shift
+if [ "$1" != --unleased-on-refusal ] || [ "$3" != -- ]; then
+    exit 2
+fi
+journal=$2
+shift 3
+if [ -n "${FAKE_REFUSAL:-}" ]; then
+    mkdir -p -- "${journal%/*}"
+    printf '2026-01-01T00:00:00Z kind=refused pid=%s class=unresolved detail=%s\\n' \\
+        "$$" "$FAKE_REFUSAL" >>"$journal"
+fi
 if [ -n "${FAKE_RUN_STATUS:-}" ]; then
     exit "$FAKE_RUN_STATUS"
 fi
@@ -170,6 +184,32 @@ class ShimHost:
             home.
         """
         return self.home / ".local/state/rust-cleanup/unleased-cargo.log"
+
+    def leased_calls(self, *arguments: str) -> list[str]:
+        """Return the stand-in calls a leased run of ``arguments`` makes.
+
+        Parameters
+        ----------
+        *arguments : str
+            The arguments the shim was given.
+
+        Returns
+        -------
+        list[str]
+            The launcher health check, the leased start and the proxy.
+        """
+        return [
+            format_call("launcher", "--help"),
+            format_call(
+                "launcher",
+                "--unleased-on-refusal",
+                str(self.journal),
+                "--",
+                str(self.proxy),
+                *arguments,
+            ),
+            format_call("proxy", *arguments),
+        ]
 
     def calls(self) -> list[str]:
         """Return the stand-in log lines in order.

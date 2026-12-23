@@ -45,6 +45,7 @@ REQUIRED_VERIFICATION = (
     "Require a command that writes no build tree to skip the lease",
     "Require a refused command to run unleased and say so",
     "Require a second lease run to change nothing",
+    "Require the replaced shim to be reported",
     "Require switching the lease off to restore rustup's proxy",
 )
 

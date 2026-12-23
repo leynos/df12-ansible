@@ -26,6 +26,10 @@ uses an XDG runtime lock to prevent manual overlap, and records hysteretic
 filesystem pressure state at
 `${XDG_STATE_HOME:-$HOME/.local/state}/rust-cleanup/state.json`.
 
+At the pinned commit, some partially cleaned build output is also deleted. See
+the
+[partial-output migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-partial-output.md).
+
 ## Running Cargo under the build-tree lease
 
 With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy
@@ -46,22 +50,27 @@ checks; this section records the mechanics.
   rendered shim over the entry. Switching the variable off renames a link to
   `rust_cleanup_rustup` back over a marked shim (relative `rustup` when it sits
   beside the entry, absolute otherwise) and removes the private directory.
-- The shim runs `rust-cleanup-lease --print-units` first, without taking a
-  lease, because a launcher refusal and a build that exits with status 2 cannot
-  be told apart once Cargo has started. Status 2 from that call falls back to
-  an unleased, journalled run; success is followed by
-  `exec rust-cleanup-lease --` and the proxy. A refusal that only appears when
-  the lease is acquired (an unavailable registry) is not covered by that
-  pre-check and stops the build with the launcher's message. Telling a launcher
-  refusal from the workload's own status 2 is tracked in
-  `leynos/rust-cleanup#60`.
-- Follow-up: a scheduled check that reports when `rustup self update` has put
-  the plain proxy back.
+- The shim checks `rust-cleanup-lease --help`, then execs
+  `rust-cleanup-lease --unleased-on-refusal <journal> --` and the proxy. The
+  launcher journals its own refusals and runs Cargo unleased; the shim journals
+  a launcher that is missing, does not start, or lacks the option, and runs
+  Cargo itself. In a few cases the launcher exits 2 instead; see
+  [When a build exits 2 under the lease](../../../../../../docs/users-guide.md#when-a-build-exits-2-under-the-lease).
+- While leasing is on, `rust-cleanup.service` warns in the user journal when
+  the entry no longer carries the shim's marker line, for example after
+  `rustup self update`:
+
+  ```text
+  rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a lease; rerun provisioning
+  ```
 
 ## Variables
 
 `rust_cleanup_home` and `rust_cleanup_entrypoint` locate the managed user's
 installation. `rust_cleanup_timer_interval` sets the timer cadence.
+
+The role refuses, before it changes anything, a path for the cleaner's service
+unit that holds a control character other than tab or a Unicode noncharacter.
 
 The package source is a pin:
 
