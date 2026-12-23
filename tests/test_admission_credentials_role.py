@@ -189,9 +189,10 @@ def test_a_manager_that_never_answers_is_cut_off_by_the_bound(
     )
     assert not result.is_successful(), result
     message = failure_message(_events(credential_case), TASK_UNREADY)
-    # pylint: disable-next=unknown-option-value;reason=DF12-only-rule-see-issue-281
-    # pylint: disable-next=prefer-snapshot-substring;reason=See-issue-281
-    assert "did not answer" in message, message
+    assert message.startswith(
+        f"The owner's user manager (user@{CLIENT_UID}.service) did not answer"
+        " within 1 retries 0 seconds apart."
+    ), message
     assert not credential_case.sentinel.exists(), "no unit may be installed"
     assert not _running_substitutes(credential_case), "no probe may outlive the run"
 
