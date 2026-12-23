@@ -65,21 +65,23 @@
     quiet: true
 
 # Two owners of one file would overwrite each other on every run, and an
-# `absent` entry would remove the role's executable.
+# `absent` entry would remove the role's executable. The launchers' file names
+# are taken wherever their paths point, since one directory can be written in
+# many ways.
 - name: Assert no subagent script takes the name of an executable the role uses
   ansible.builtin.assert:
     that:
       - item.name not in agent_tools_helper_executables
       - item.name not in agent_tools_reserved_executables
       - >-
-        ansible_env.HOME ~ '/.local/bin/' ~ item.name not in
-        [agent_tools_codegraph_launcher_path,
-         agent_tools_playwright_wrapper_path]
+        item.name not in
+        [agent_tools_codegraph_launcher_path | basename,
+         agent_tools_playwright_wrapper_path | basename]
     fail_msg: >-
       agent_tools_subagent_scripts in
       {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names
-      {{ item.name }}, which this role already uses in ~/.local/bin. Give the
-      script another name.
+      {{ item.name }}, the name of an executable that this role already uses.
+      Give the script another name.
     quiet: true
   loop: "{{ agent_tools_subagent_scripts_declared }}"
   loop_control:

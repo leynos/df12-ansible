@@ -833,8 +833,9 @@ changes any other file. The role stops there when:
 
 - the list is malformed, including a key with no value;
 - a script, present or absent, has the name of an executable that the role
-  installs in `~/.local/bin` or runs from there, such as `get-pr`, `claude` or
-  `codegraph-mcp`;
+  installs in `~/.local/bin` or runs from there, such as `get-pr` or `claude`,
+  or the file name in `agent_tools_codegraph_launcher_path` or
+  `agent_tools_playwright_wrapper_path`, whatever directory they name;
 - a present script has no source file, or its source resolves through links to
   anything but a regular file inside the checkout;
 - a directory occupies a script's path; or

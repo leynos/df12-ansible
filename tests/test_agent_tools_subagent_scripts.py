@@ -289,37 +289,6 @@ def test_invalid_declarations_fail_before_any_script_write(
     assert not host.bin_dir.exists(), "nothing may be written before validation"
 
 
-@pytest.mark.parametrize("state", ["present", "absent"])
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param("get-pr", id="helper"),
-        pytest.param("claude", id="agent_executable"),
-        pytest.param("codegraph-mcp", id="launcher"),
-        pytest.param("playwright-mcp-podman", id="wrapper"),
-    ],
-)
-def test_a_name_the_role_uses_is_refused(
-    host: ScriptsHost, name: str, state: str
-) -> None:
-    """A script may neither replace nor remove an executable the role uses."""
-    host.write_manifest([{"name": name, "state": state}])
-    source = host.checkout / "agents/scripts" / name
-    source.write_text("#!/bin/sh\necho script\n", encoding="utf-8")
-    host.bin_dir.mkdir(parents=True)
-    installed = host.bin_dir / name
-    installed.write_text("#!/bin/sh\necho role\n", encoding="utf-8")
-
-    run = host.run()
-
-    assert run.rc != 0, f"{name} ({state}) must be refused"
-    assert name in run.failures, run.failures
-    assert "already uses" in run.failures, run.failures
-    assert installed.read_text(encoding="utf-8") == "#!/bin/sh\necho role\n", (
-        "the role's own executable was touched"
-    )
-
-
 @pytest.mark.parametrize(
     ("check", "clone"),
     [

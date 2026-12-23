@@ -8,8 +8,9 @@ changes, failures and reports. ``run_captured`` runs an installed script, and
 ``select_tasks`` takes the named tasks from ``conftest.AGENT_TOOLS_TASKS``,
 refusing a name that is missing or repeated.
 
-``test_agent_tools_subagent_scripts.py`` and
-``test_agent_tools_subagent_scripts_check_mode.py`` run the role through it, and
+``test_agent_tools_subagent_scripts.py``,
+``test_agent_tools_subagent_scripts_check_mode.py`` and
+``test_agent_tools_subagent_scripts_names.py`` run the role through it, and
 ``test_agent_tools_subagent_scripts_harness.py`` tests ``select_tasks``.
 """
 
@@ -153,8 +154,11 @@ class ScriptsHost:
         check: bool = False,
         clone: bool = True,
         runtime_config: bool = True,
+        overrides: cabc.Mapping[str, object] | None = None,
     ) -> ScriptsRun:
         """Run the role's script tasks, in role order, through ansible-runner.
+
+        *overrides* replaces role variables, as a play's variables would.
 
         Returns
         -------
@@ -183,6 +187,7 @@ class ScriptsHost:
                 "agent_tools_clone_remote_repos": clone,
                 "agent_tools_run_runtime_config": runtime_config,
                 **_bin_names(),
+                **(overrides or {}),
             },
             envvars={
                 "ANSIBLE_HOME": str(self.root / ".ansible"),

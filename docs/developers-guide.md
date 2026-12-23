@@ -3058,8 +3058,9 @@ run that skips them reports it.
 file's assertion expressions over generated inputs.
 `tests/test_agent_tools_subagent_scripts.py` runs the role's own tasks against
 a temporary home, and `tests/test_agent_tools_subagent_scripts_check_mode.py`
-runs them as a dry run. Both use the harness described under
-[Test Utilities](#test-utilities), whose task selection
+runs them as a dry run. `tests/test_agent_tools_subagent_scripts_names.py`
+checks that a name the role uses is refused. All three use the harness
+described under [Test Utilities](#test-utilities), whose task selection
 `tests/test_agent_tools_subagent_scripts_harness.py` covers. The `rocky10`
 Molecule scenario covers installation, removal, idempotence and a missing
 source.
