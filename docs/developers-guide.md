@@ -4118,8 +4118,9 @@ admission. It also carries priority admission (leynos/buildlimits#121), which
 stays off unless a host opts in, and raises each admitted compile's
 `oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
 the kernel prefers a compile to the supervisor and the cache server. The role
-leaves that score at the package's default. It labels each cached request from
-its own evidence while outcome recording is on (leynos/buildlimits#108), asks a
+leaves that score at the package's default. While outcome recording is on, it
+labels a cached request from its own evidence where it can get it, and falls
+back to the counter window where it cannot (leynos/buildlimits#108). It asks a
 rustup proxy for its concrete compiler before admission, and keeps
 rust-cleanup's build-tree lease descriptors out of everything the compiler
 adapters start (leynos/buildlimits#131); the
@@ -4128,6 +4129,12 @@ carries the operator detail. Its only runtime dependency is
 `opentelemetry-sdk`, which uv resolves when the role installs the tool. The
 `filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
 development tooling, through `pip-audit`.
+
+The admission `rocky10` scenario runs most of its cache checks against a
+stand-in cache. `tasks/request_labels.yml` swaps in the pinned sccache release
+and a rustup toolchain to prove the shim, proxy resolution, lease descriptors,
+the version 6 upgrade and the migration note's downgrade order. Its sccache
+version and checksum must move with the package's supported version.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
