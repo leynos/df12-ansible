@@ -474,7 +474,9 @@
     - name: Require a refused command to run unleased and say so
       ansible.builtin.assert:
         that:
-          - rust_cleanup_fx_refused_build.stdout is search('fds=none')
+          # Unleased means refused, not unguarded: the launcher still locks
+          # the directories it can name, and Cargo inherits those locks.
+          - rust_cleanup_fx_refused_build.stdout is search('fds=[0-9]')
           - rust_cleanup_fx_refused_build.stderr is search('without a lease [(]unresolved[)]')
           - (rust_cleanup_fx_journal.content | b64decode).splitlines() | length == 1
           - rust_cleanup_fx_journal.content | b64decode is search(' kind=refused pid=[0-9]+ class=unresolved ')

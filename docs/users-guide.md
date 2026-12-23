@@ -184,9 +184,10 @@ How a command is run:
   lease on. The shim asks it to run Cargo anyway (`--unleased-on-refusal`), so
   such a build runs, except in the cases under
   [When a build exits 2 under the lease](#when-a-build-exits-2-under-the-lease).
-  The launcher still waits for a cleaner that holds a tree it can name. The
-  cleaner's existing process and Cargo-lock checks still apply, and an unleased
-  run is never silent: the launcher prints its reason and
+  The launcher still waits for a cleaner that holds a tree it can name, and
+  Cargo inherits the locks the launcher took on those trees. The cleaner's
+  existing process and Cargo-lock checks still apply, and an unleased run is
+  never silent: the launcher prints its reason and
   `starting the workload without a lease (<class>)` on standard error and
   appends one `refused` line to
   `$XDG_STATE_HOME/rust-cleanup/unleased-cargo.log` (default

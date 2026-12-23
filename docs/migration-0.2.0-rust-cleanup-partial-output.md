@@ -87,8 +87,8 @@ the launcher refuses. A build can still stop with status 2 in the cases under
 which also says what to do. Check before enabling leasing that the state
 directory (`$XDG_STATE_HOME`, by default `~/.local/state`) is on a filesystem
 that supports `flock`: without it, every command that takes the lease is
-refused. Provisioning rewrites the shim, and the cleaner
-service starts to warn when the shim has been replaced. The users' guide section
+refused. Provisioning rewrites the shim, and the cleaner service starts to warn
+when the shim has been replaced. The users' guide section
 [Run Cargo under the build-tree lease](users-guide.md#run-cargo-under-the-build-tree-lease)
 describes the behaviour, the warning and the journal.
 
