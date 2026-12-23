@@ -1,4 +1,9 @@
-"""Dry runs of the role's subagent-script tasks."""
+"""Behavioural tests for dry runs of the role's subagent-script tasks.
+
+They run the ``agent_tools`` role's own tasks in Ansible's check mode, through
+the temporary home that ``agent_tools_subagent_scripts_harness.py`` builds, and
+check what the run reports and that it writes nothing.
+"""
 
 from __future__ import annotations
 

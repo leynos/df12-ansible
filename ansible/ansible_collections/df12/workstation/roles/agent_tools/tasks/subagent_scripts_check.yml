@@ -1,5 +1,6 @@
 ---
-# Check the subagent manifest's declaration of scripts, before the role writes.
+# Check the subagent manifest's declaration of scripts, before the
+# role writes anything but its repository checkouts.
 # subagent_scripts_paths.yml and subagent_scripts_containment.yml then check the
 # files that it names.
 #

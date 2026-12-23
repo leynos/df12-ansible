@@ -1,4 +1,10 @@
-"""The harness must not drop a role task without saying so."""
+"""Tests for the task selection in ``agent_tools_subagent_scripts_harness.py``.
+
+``select_tasks`` picks the named tasks out of the role's ``main.yml``, in file
+order, and refuses a name that is missing or repeated. The subagent-script
+tests run only what it picks, so a renamed role task has to fail here rather
+than leave those tests unnoticed.
+"""
 
 from __future__ import annotations
 

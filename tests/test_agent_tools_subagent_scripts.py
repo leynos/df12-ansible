@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 from agent_tools_subagent_scripts_harness import (
     MANIFEST_SCRIPTS,
+    SCRIPT_SOURCES,
     ScriptsHost,
     make_host,
     run_captured,
@@ -48,6 +49,27 @@ def test_second_run_changes_nothing(host: ScriptsHost) -> None:
 
     assert run.rc == 0, run.failures
     assert run.changed == 0, "a second run must report no change"
+    assert run.changed_items == frozenset(), "no script may be copied or removed again"
+
+
+def test_an_outdated_install_is_refreshed(host: ScriptsHost) -> None:
+    """Stale content and drifted modes are replaced from the checkout."""
+    host.write_manifest(MANIFEST_SCRIPTS)
+    host.bin_dir.mkdir(parents=True)
+    script, library = host.bin_dir / "fixture-script", host.bin_dir / "fixture-lib"
+    script.write_text("stale\n", encoding="utf-8")
+    script.chmod(0o600)
+    library.write_text(SCRIPT_SOURCES["fixture-lib"], encoding="utf-8")
+    library.chmod(0o755)
+
+    run = host.run()
+
+    assert run.rc == 0, run.failures
+    assert script.read_text(encoding="utf-8") == SCRIPT_SOURCES["fixture-script"], (
+        "the installed script must follow the checkout"
+    )
+    assert host.mode("fixture-script") == 0o755, "the script's mode must be repaired"
+    assert host.mode("fixture-lib") == 0o644, "the library's mode must be repaired"
 
 
 def test_absent_scripts_are_removed_and_other_files_kept(host: ScriptsHost) -> None:

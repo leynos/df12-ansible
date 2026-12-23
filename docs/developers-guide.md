@@ -3031,10 +3031,12 @@ The role splits the work into five task files, each included under
 - `subagent_scripts_paths.yml` refuses a directory or, for a present script, a
   link to one at a destination, and checks that every present source is a file.
 - `subagent_scripts_containment.yml` checks that every present source resolves
-  inside the checkout.
+  inside the checkout. It runs `realpath --canonicalize-existing` on the
+  managed host, in check mode too, so the host must provide the GNU coreutils
+  `realpath`.
 
-  The three checks run in that order straight after the manifest load, which is
-  placed ahead of the role's writes for this reason.
+  The three checks run in that order straight after the manifest load. Only the
+  repository checkouts are written earlier.
 - `subagent_scripts_install.yml` copies the present scripts from the managed
   host's checkout (`remote_src: true`), before the first agent render loop.
 - `subagent_scripts_retire.yml` removes the `absent` names after the last render

@@ -6,8 +6,9 @@ The `agent_tools` role installs the scripts that the subagent manifest declares
 in `agent_tools_subagent_scripts`, from the same `agent-helper-scripts`
 checkout as the manifest, and removes those it marks `absent`.
 
-The role now reads the manifest before it writes the owner's files. A missing
-or malformed manifest therefore stops the run earlier than before.
+The role now reads the manifest straight after it updates its repository
+checkouts, and before it writes anything else. A missing or malformed manifest
+therefore stops the run earlier than before.
 
 A dry run no longer fails on a host that the role has not yet cloned
 `agent-helper-scripts` to. It reports that the subagent manifest is not read.

@@ -1,6 +1,6 @@
 ---
 # Check each declared script's destination and source file, before the role
-# writes.
+# writes anything but its repository checkouts.
 #
 # Inputs: agent_tools_subagent_scripts_declared (checked by
 # subagent_scripts_check.yml), agent_tools_repos.agent_helper and

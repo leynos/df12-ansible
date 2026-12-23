@@ -45,8 +45,8 @@
 # visible. The included tasks read it from the managed host's checkout
 # with slurp (include_vars would resolve the path on the controller) and
 # fail with a clear message when the checkout is absent. It is loaded here,
-# ahead of the role's writes, so that a manifest naming a script the checkout
-# does not hold stops the run before anything changes.
+# straight after the checkouts are updated, so that a manifest naming a script
+# the checkout does not hold stops the run before any other file changes.
 #
 # The one exception is a dry run on a host the role has not cloned the checkout
 # to yet: check mode cannot clone it, so the run goes on with an empty manifest

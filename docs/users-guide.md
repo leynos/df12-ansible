@@ -829,7 +829,9 @@ all agents are rendered. Other files in `~/.local/bin` are left alone. A script
 that shares its name with one of the role's other helpers replaces or removes
 that helper, so keep the names distinct.
 
-The role stops before changing the owner's files when:
+The checks run after the role has created `agent_tools_git_root` and updated
+its repository checkouts, because the manifest is in one of them, and before it
+changes any other file. The role stops there when:
 
 - the list is malformed, including a key with no value;
 - a present script has no source file, or its source resolves through links to
