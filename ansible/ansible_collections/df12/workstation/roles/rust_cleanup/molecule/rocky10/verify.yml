@@ -507,6 +507,14 @@
         ln -sfn rustup /root/.cargo/bin/cargo
       changed_when: true
 
+    # An earlier verify of the same container leaves its warning in the journal,
+    # so only entries after this point count.
+    - name: Mark where the journal stands before the sweep
+      ansible.builtin.command:
+        argv: [journalctl, --quiet, -n, '0', --show-cursor]
+      register: rust_cleanup_fx_journal_mark
+      changed_when: false
+
     - name: Run the sweep with the shim replaced
       ansible.builtin.systemd_service:
         name: rust-cleanup.service
@@ -517,7 +525,14 @@
 
     - name: Read the warnings of the sweep's service
       ansible.builtin.command:
-        argv: [journalctl, -b, -p, warning, -o, cat, _SYSTEMD_USER_UNIT=rust-cleanup.service]
+        argv:
+          - journalctl
+          - "--after-cursor={{ rust_cleanup_fx_journal_mark.stdout | regex_replace('^-- cursor: ', '') }}"
+          - -p
+          - warning
+          - -o
+          - cat
+          - _SYSTEMD_USER_UNIT=rust-cleanup.service
       register: rust_cleanup_fx_drift
       changed_when: false
 
