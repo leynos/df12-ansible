@@ -189,6 +189,7 @@ def test_verify_runs_every_case_file() -> None:
             "case_pilot_layout.yml",
             "case_settings_refusals.yml",
             "case_pinned_checksum.yml",
+            "case_helper_removed.yml",
         )
     } == included, "verify.yml must include exactly the case files"
 
