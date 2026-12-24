@@ -824,6 +824,7 @@ full_name = [
     "scripts.molecule_scenario_adapters.SubprocessPlatform.start",
     "scripts.molecule_scenario_adapters.OsEnvironment.scenario_environment",
     "scripts.molecule_scenario_adapters.StreamReporter.line",
+    "scripts.molecule_scenario_logs._FileLogSink.write_text",
     "scripts.molecule_scenario_events._RunServices.run_event",
     "scripts.molecule_scenario_signals._SignalState.handle",
     "scripts.molecule_scenario_signals._SignalState.drain_pending",
