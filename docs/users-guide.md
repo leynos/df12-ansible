@@ -4116,6 +4116,12 @@ fails does not fail the build; the request goes on through the proxy and, where
 outcomes are recorded, loses its own label. Do not compare build timings from
 before and after this pin directly.
 
+A known limitation of this pin: the lookup's duration is not measured, so
+status and metrics cannot show how much of a slow build the lookup accounts
+for, and only a host that records outcomes in sccache mode counts lookups that
+fail. [leynos/buildlimits#158](https://github.com/leynos/buildlimits/issues/158)
+tracks the measurement.
+
 The managed sccache 0.14.0 supports RFC 0002 W1 outcome recording. This records
 bounded, private observations without changing admission order or token
 accounting. The first rollout from the older package pin needs two passes at a

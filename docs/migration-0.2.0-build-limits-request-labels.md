@@ -76,9 +76,11 @@ provisioning command after each change of variables.
    wrote out of the way. The older package cannot read it: at startup it
    renames a version 6 active file to `.bad` if no such backup exists, and
    otherwise leaves recording unavailable. The supervisor does not open the
-   store while recording is off. Move every `cache-outcomes.*` entry in
-   `~/.local/state/buildlimits` to a directory of your own, keeping
-   `cache-outcomes.salt` with the history it belongs to.
+   store while recording is off. Move every `cache-outcomes.*` entry in the
+   supervisor's state directory to a separate directory, keeping
+   `cache-outcomes.salt` with the history it belongs to. The state directory is
+   `$XDG_STATE_HOME/buildlimits` when the supervisor's `XDG_STATE_HOME` is an
+   absolute path, and `~/.local/state/buildlimits` otherwise.
 4. Provision with recording, and the archive timer if wanted, on again.
 
 ## Further reading
