@@ -7239,12 +7239,21 @@ It scans the production roots in `[tool.df12_skylos]` while excluding the
 `tests` directory (`[tool.skylos] exclude`). It is a blocking gate in strict
 mode. The configuration keeps exact typed entrypoint rules for verified runtime
 paths that Skylos cannot follow through injected collaborators. These lint
-reachability declarations do not change production Python behaviour. The rules
-use exact symbol names and implementation paths; the config contract pins their
-typed selectors. Add such rules only for verified runtime paths, not as a
-general dead-code exemption. For new findings, first verify the runtime
-boundary, then prefer a typed `[[tool.skylos.dead_code.entrypoints]]` rule. If
-the boundary cannot be modelled, record only a verified false positive with:
+reachability declarations do not change production Python behaviour.
+
+Most rules name their symbols with a module-qualified `full_name`, some with a
+leading `*` for modules that a role loads by file name. A `path` is optional
+and narrows a rule to particular files. The rule for Ansible's documentation
+variables, for example, matches `DOCUMENTATION`, `EXAMPLES` and `RETURN` by
+name and limits them with path globs. `df12-skylos check` validates each rule's
+shape before it scans: it needs a non-blank `reason` and at least one supported
+selector. Nothing in this repository pins the set of rules, so review each
+addition on its merits.
+
+Add such rules only for verified runtime paths, not as a general dead-code
+exemption. For new findings, first verify the runtime boundary, then prefer a
+typed `[[tool.skylos.dead_code.entrypoints]]` rule. If the boundary cannot be
+modelled, record only a verified false positive with:
 
 ```bash
 make skylos-allow SYMBOL='<symbol>' REASON='<verified reason>'
