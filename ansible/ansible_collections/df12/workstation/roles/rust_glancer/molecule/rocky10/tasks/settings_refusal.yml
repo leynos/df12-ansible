@@ -1,0 +1,46 @@
+---
+# One refusing case over planted settings, named by `item`: the run must fail,
+# say why, and leave both the executable and the settings file as they were.
+- name: "Plant {{ item.name }}"
+  ansible.builtin.copy:
+    dest: /root/.claude/settings.json
+    content: "{{ item.content }}"
+    mode: '0600'
+
+- name: "Observe the host before {{ item.name }}"
+  ansible.builtin.include_tasks: read_state.yml
+  vars:
+    rust_glancer_fx_read_documents: false
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: "Run the role over {{ item.name }}"
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: "Observe the host after {{ item.name }}"
+  ansible.builtin.include_tasks: read_state.yml
+  vars:
+    rust_glancer_fx_read_documents: false
+
+- name: Look for a record of displaced plugins
+  ansible.builtin.stat:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record_stat
+
+- name: Assert the settings were refused and left untouched
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc != 0
+      - rust_glancer_fx_play.stdout is search(item.expect | regex_escape)
+      - rust_glancer_fx_stat.settings.checksum == rust_glancer_fx_before.settings.checksum
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
+      - not rust_glancer_fx_record_stat.stat.exists
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

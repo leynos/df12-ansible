@@ -1,0 +1,21 @@
+---
+# One refusing case, named by `item`: the run must fail, say why, and leave the
+# executable and the settings as the caller remembered them.
+- name: "Run the role with {{ item.name }}"
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars: "{{ item.vars }}"
+
+- name: "Observe the host after {{ item.name }}"
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the refusal was clean and nothing changed
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc != 0
+      - rust_glancer_fx_play.stdout is search(item.expect | regex_escape)
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
+      - rust_glancer_fx_stat.settings.checksum == rust_glancer_fx_before.settings.checksum
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

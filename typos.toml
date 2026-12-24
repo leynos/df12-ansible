@@ -52,6 +52,7 @@ extend-ignore-re = [
     "\\bld\\.mold\\b",
     "\\bmold\\b",
     "\\bmold_\\w+",
+    "\\brust-analyzer-lsp\\b",
     "\\brust-analyzer\\b",
     "\\bsystemd-analyze\\b",
     "\\bworkspace-catalog\\.json\\b",
@@ -61,6 +62,7 @@ extend-ignore-re = [
     "`color`",
     "`var\\.iamge_id` instead of `var\\.image_id`",
     "currentColor",
+    "rust[-_]analyzer",
 ]
 
 [default.extend-words]

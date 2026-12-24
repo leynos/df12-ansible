@@ -1,0 +1,149 @@
+---
+# One planted entry is not a boolean: Claude Code reads an array of version
+# constraints as enabled, and rollback must give it back as it was written.
+# Rust Glancer must be the only Rust language server. Every enabled plugin that
+# declares `.rs` is switched off, whichever marketplace it came from, a plugin
+# for another language is left alone, and an enabled plugin the role cannot
+# identify stops the run before anything changes.
+- name: Forget what earlier cases recorded
+  ansible.builtin.file:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+    state: absent
+
+- name: Plant a user with several Rust servers and one for another language
+  ansible.builtin.include_tasks: plant_settings.yml
+  vars:
+    rust_glancer_fx_settings:
+      theme: dark
+      enabledPlugins:
+        example-plugin@example-marketplace: true
+        rust-analyzer-lsp@claude-plugins-official: true
+        rust-analyzer-lsp@anthropic-plugin-directory: true
+        rust-tools@third-party: [">=1.0.0"]
+        py-tools@third-party: true
+        mystery@nowhere: true
+    rust_glancer_fx_installed: "{{ rust_glancer_fx_default_installed + rust_glancer_fx_third_party }}"
+
+- name: Observe the host before the refused run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: Choose Rust Glancer with a plugin the role cannot identify
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Observe the host after the refused run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Look for a record of displaced plugins
+  ansible.builtin.stat:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record_stat
+
+- name: Assert the unidentified plugin stopped the run before anything changed
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc != 0
+      - rust_glancer_fx_play.stdout is search('mystery@nowhere')
+      - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.settings.checksum == rust_glancer_fx_before.settings.checksum
+      - not rust_glancer_fx_record_stat.stat.exists
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Choose Rust Glancer, vouching that the unidentified plugin serves no Rust
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+      rust_glancer_unrelated_plugins:
+        - mystery@nowhere
+
+- name: Observe the host after switching
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Read what the role recorded
+  ansible.builtin.slurp:
+    src: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record
+
+- name: Assert every plugin that serves Rust is off and the others are untouched
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_doc.settings.enabledPlugins == rust_glancer_fx_displacement_after
+      - rust_glancer_fx_record.content | b64decode | from_json == rust_glancer_fx_displacement_record
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+  vars:
+    rust_glancer_fx_displacement_after:
+      example-plugin@example-marketplace: true
+      mystery@nowhere: true
+      py-tools@third-party: true
+      rust-analyzer-lsp@anthropic-plugin-directory: false
+      rust-analyzer-lsp@claude-plugins-official: false
+      rust-glancer-lsp@df12-local-lsp: true
+      rust-tools@third-party: false
+    rust_glancer_fx_displacement_record:
+      rust-analyzer-lsp@anthropic-plugin-directory: enabled
+      rust-analyzer-lsp@claude-plugins-official: enabled
+      rust-tools@third-party:
+        value: [">=1.0.0"]
+
+- name: Choose Rust Glancer again
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+      rust_glancer_unrelated_plugins:
+        - mystery@nowhere
+
+- name: Assert the second run changes nothing and keeps the record
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_changed | int == 0
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Roll back
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_analyzer
+
+- name: Observe the host after the rollback
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Look for the record after the rollback
+  ansible.builtin.stat:
+    path: /root/.local/share/rust-glancer/displaced-plugins.json
+  register: rust_glancer_fx_record_stat
+
+- name: Assert rollback enabled what the user had enabled, and forgot the record
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_doc.settings.enabledPlugins == rust_glancer_fx_rollback_after
+      - rust_glancer_fx_play.stdout is not search('No Rust language server is enabled')
+      - not rust_glancer_fx_record_stat.stat.exists
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+  vars:
+    rust_glancer_fx_rollback_after:
+      example-plugin@example-marketplace: true
+      mystery@nowhere: true
+      py-tools@third-party: true
+      rust-analyzer-lsp@anthropic-plugin-directory: true
+      rust-analyzer-lsp@claude-plugins-official: true
+      rust-glancer-lsp@df12-local-lsp: false
+      rust-tools@third-party: [">=1.0.0"]

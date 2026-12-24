@@ -37,6 +37,7 @@ PUBLIC_MOLECULE_SCENARIO_TARGETS = (
     "molecule-scenario-rustup-rocky10",
     "molecule-scenario-rust-crates-rocky10",
     "molecule-scenario-rust-cleanup-rocky10",
+    "molecule-scenario-rust-glancer-rocky10",
     "molecule-scenario-lody-diagnostics-rocky10",
     "molecule-scenario-vk-watch-rocky10",
     "molecule-scenario-dafny-rocky10",

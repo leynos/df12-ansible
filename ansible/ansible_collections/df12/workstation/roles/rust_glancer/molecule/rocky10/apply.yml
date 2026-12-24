@@ -1,0 +1,16 @@
+---
+# Run by verify.yml through tasks/run_playbook.yml with the variables of one
+# case passed as extra variables, so each case is a separate Ansible run with
+# its own exit status, messages and recap.
+- name: Apply rust_glancer for one verification case
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  pre_tasks:
+    - name: Point the role at the fixture mirror
+      ansible.builtin.include_tasks: tasks/fixture_vars.yml
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

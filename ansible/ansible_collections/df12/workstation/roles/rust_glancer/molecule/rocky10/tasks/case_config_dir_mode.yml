@@ -1,0 +1,63 @@
+---
+# Claude Code's configuration directory belongs to its user. The role gives a
+# directory it creates mode 0700, but leaves an existing one, and the settings
+# file inside it, with the modes the user chose.
+- name: Plant a configuration directory and settings with the user's own modes
+  ansible.builtin.include_tasks: plant_settings.yml
+
+- name: Give the directory and the settings file other modes
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /root/.claude, mode: '0755'}
+    - {path: /root/.claude/settings.json, mode: '0644'}
+
+- name: Switch to Rust Glancer over the existing directory
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Stat the directory and the settings file
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: rust_glancer_fx_modes
+  loop:
+    - /root/.claude
+    - /root/.claude/settings.json
+
+- name: Assert the existing modes were kept
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_modes.results[0].stat.mode == '0755'
+      - rust_glancer_fx_modes.results[1].stat.mode == '0644'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+
+- name: Remove the configuration directory
+  ansible.builtin.file:
+    path: /root/.claude
+    state: absent
+
+- name: Switch to Rust Glancer with no configuration directory
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.4"
+
+- name: Stat the directory the role created
+  ansible.builtin.stat:
+    path: /root/.claude
+  register: rust_glancer_fx_created
+
+- name: Assert a directory the role creates is private
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc == 0
+      - rust_glancer_fx_created.stat.mode == '0700'
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true

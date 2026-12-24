@@ -1,0 +1,48 @@
+---
+# Every other case supplies its own checksum, because the fixture mirror's
+# tarballs are not upstream's. With none supplied the role must verify the
+# digest this collection pins for the platform, and refuse a download that does
+# not match it. The mirror's tarball does not, so the run fails naming the
+# pinned digest, and nothing is replaced.
+- name: Read the digests the role pins
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../../vars/main.yml"
+    name: rust_glancer_fx_role_vars
+
+- name: Read the host's architecture
+  ansible.builtin.command:
+    argv: [uname, -m]
+  register: rust_glancer_fx_uname
+  changed_when: false
+
+- name: Observe the host before the run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    rust_glancer_fx_before: "{{ rust_glancer_fx_stat }}"
+
+- name: Install the pinned release with no checksum supplied
+  ansible.builtin.include_tasks: run_playbook.yml
+  vars:
+    rust_glancer_fx_vars:
+      rust_glancer_provider: rust_glancer
+      rust_glancer_version: "0.5.3"
+      rust_glancer_sha256: ""
+      rust_glancer_download_delay: 1
+
+- name: Observe the host after the run
+  ansible.builtin.include_tasks: read_state.yml
+
+- name: Assert the download was verified against the pinned digest and refused
+  ansible.builtin.assert:
+    that:
+      - rust_glancer_fx_play.rc != 0
+      - rust_glancer_fx_play.stdout is search(rust_glancer_fx_pinned)
+      - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
+      - rust_glancer_fx_stat.exe.inode == rust_glancer_fx_before.exe.inode
+    fail_msg: "{{ rust_glancer_fx_play.stdout }}"
+    quiet: true
+  vars:
+    rust_glancer_fx_pinned: >-
+      {{ rust_glancer_fx_role_vars.rust_glancer_pinned_sha256['0.5.3']['Linux-' ~ rust_glancer_fx_uname.stdout | trim] }}
