@@ -50,6 +50,33 @@ def test_a_name_the_role_uses_is_refused(
 
 @pytest.mark.parametrize("state", ["present", "absent"])
 @pytest.mark.parametrize(
+    ("variable", "name"),
+    [
+        ("agent_tools_codegraph_launcher_path", "codegraph-mcp"),
+        ("agent_tools_playwright_wrapper_path", "playwright-mcp-podman"),
+    ],
+)
+def test_a_launcher_name_is_refused_when_its_path_is_a_directory(
+    host: ScriptsHost, variable: str, name: str, state: str
+) -> None:
+    """Ansible would then write the launcher into the directory by its own name."""
+    host.write_manifest([{"name": name, "state": state}])
+    (host.checkout / "agents/scripts" / name).write_text("script\n", encoding="utf-8")
+    host.bin_dir.mkdir(parents=True)
+    launcher = host.bin_dir / name
+    launcher.write_text("launcher\n", encoding="utf-8")
+
+    run = host.run(overrides={variable: str(host.bin_dir)})
+
+    assert run.rc != 0, f"{name} ({state}) must be refused"
+    assert "already uses" in run.failures, run.failures
+    assert launcher.read_text(encoding="utf-8") == "launcher\n", (
+        "the launcher was touched"
+    )
+
+
+@pytest.mark.parametrize("state", ["present", "absent"])
+@pytest.mark.parametrize(
     "variable",
     ["agent_tools_codegraph_launcher_path", "agent_tools_playwright_wrapper_path"],
 )
