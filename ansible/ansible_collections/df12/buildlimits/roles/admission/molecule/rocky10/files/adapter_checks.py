@@ -2,14 +2,16 @@
 
 The sccache scenarios otherwise use a stand-in compiler, so they cannot show
 what ``build-limits-rustc`` does with a rustup proxy or with rust-cleanup's
-build-tree lease descriptors. Each subcommand prints one JSON document that
-``tasks/request_labels.yml`` asserts on.
+build-tree lease descriptors, and they read the outcome history back. Each
+subcommand prints one JSON document that ``tasks/request_labels.yml`` asserts
+on.
 
 Usage::
 
     adapter_checks.py lease-fds <adapter> <work>
     adapter_checks.py proxy-order <adapter> <status> <fifo> <tokens> <rustc> <work>
     adapter_checks.py record <adapter> <rustc> <store> <attribution> <work>
+    adapter_checks.py retained <state> <work>
 
 The script is standard-library only and runs under the managed host's
 ``/usr/bin/python3``.
@@ -18,6 +20,7 @@ The script is standard-library only and runs under the managed host's
 from __future__ import annotations
 
 import json
+import lzma
 import os
 import pathlib
 import resource
@@ -29,6 +32,8 @@ import typing as typ
 LEASE_VARIABLE = "RUST_CLEANUP_LEASE_FDS"
 LEASE_FD = 9
 DEADLINE_SECONDS = 120.0
+# How long a killed child has to be reaped.
+REAP_SECONDS = 10.0
 # The supervisor refuses a request whose soft limit it cannot reach, and a task
 # run through the container engine inherits a far higher one than its own.
 NOFILE_LIMIT = 65536
@@ -180,18 +185,28 @@ def proxy_order(build: Build, status: str, fifo: str, tokens: int) -> dict[str, 
         with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed fixture argv, no shell.
             _compile_argv(build._replace(rustc=str(link)), "proxied")
         ) as compiling:
-            deadline = time.monotonic() + DEADLINE_SECONDS
-            while _queued(status) < 1 and compiling.poll() is None:
-                if time.monotonic() > deadline:
-                    break
-                time.sleep(0.2)
-            observed: dict[str, object] = {
-                "queued": _queued(status),
-                "calls_while_queued": log.read_text(encoding="utf-8").splitlines(),
-            }
-            os.write(holder, b"+" * tokens)
-            returned = True
-            observed["returncode"] = compiling.wait(timeout=DEADLINE_SECONDS)
+            try:
+                deadline = time.monotonic() + DEADLINE_SECONDS
+                while _queued(status) < 1 and compiling.poll() is None:
+                    if time.monotonic() > deadline:
+                        break
+                    time.sleep(0.2)
+                observed: dict[str, object] = {
+                    "queued": _queued(status),
+                    "calls_while_queued": log.read_text("utf-8").splitlines(),
+                }
+                os.write(holder, b"+" * tokens)
+                returned = True
+                observed["returncode"] = compiling.wait(timeout=DEADLINE_SECONDS)
+            except BaseException:
+                # Leaving the block waits for the child without a bound, and a
+                # queued child cannot end while the pool is empty.
+                if not returned:
+                    os.write(holder, b"+" * tokens)
+                    returned = True
+                compiling.kill()
+                compiling.wait(timeout=REAP_SECONDS)
+                raise
     finally:
         # A failed observation must still leave the pool as it was found.
         if not returned:
@@ -248,8 +263,30 @@ def record(build: Build, store: pathlib.Path, attribution: str) -> dict[str, obj
     raise RuntimeError(msg)
 
 
+def retained(state: pathlib.Path) -> dict[str, object]:
+    """Read every document the outcome history holds, wherever it now lives.
+
+    The archive command may have moved rows out of the active store into a
+    sealed segment, and on into a compressed archive member.
+
+    Returns
+    -------
+    dict[str, object]
+        The headers and rows of all three places.
+    """
+    documents = _documents(state / "cache-outcomes.jsonl")
+    for segment in sorted(state.glob("cache-outcomes.sealed/*.jsonl")):
+        documents += _documents(segment)
+    for member in sorted(state.glob("cache-outcomes.archive/*.jsonl.xz")):
+        text = lzma.decompress(member.read_bytes()).decode("utf-8")
+        documents += [json.loads(line) for line in text.splitlines()]
+    return {"documents": documents}
+
+
 def _observe(command: str, arguments: list[str], work: pathlib.Path) -> object:
     """Dispatch one subcommand."""  # ruff: ignore[docstring-missing-returns] - Private fixture helper; its one-line contract is local.
+    if command == "retained":
+        return retained(pathlib.Path(arguments[0]))
     if command == "lease-fds":
         return lease_fds(arguments[0], work)
     if command == "proxy-order":

@@ -222,8 +222,27 @@
       register: admission_verify_replay
       changed_when: false
 
+    # A firing between listing and reading a segment would move it away.
+    - name: Stop the archive units before decoding the history
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        scope: user
+      loop:
+        - buildlimits-outcome-archive.timer
+        - buildlimits-outcome-archive.service
+
+    - name: Decode the history from the active store, segments and archive
+      ansible.builtin.command:
+        argv: >-
+          {{ admission_verify_checks
+             + ['retained', admission_verify_state, admission_verify_work] }}
+      register: admission_verify_retained_history
+      changed_when: false
+
     - name: Require the version 5 rows to remain readable
       vars:
+        documents: "{{ (admission_verify_retained_history.stdout | from_json).documents }}"
         report: "{{ admission_verify_history_report.stdout | from_json }}"
         old_rows: "{{ (admission_verify_old_history.stdout | from_json).rows }}"
         new_rows: "{{ (admission_verify_new_history.stdout | from_json).rows }}"
@@ -233,7 +252,9 @@
           - report.failures | length == 0
           - report.corrupt_sidecars | length == 0
           - report.retained_records | int >= (old_rows | length) + (new_rows | length)
+          - old_rows | reject('in', documents) | list | length == 0
         fail_msg: >-
+          version 5 rows missing={{ old_rows | reject('in', documents) | list }};
           history report={{ report }};
           replay={{ admission_verify_replay.stdout }}
 

@@ -4516,8 +4516,9 @@ development tooling, through `pip-audit`.
 The admission `rocky10` scenario runs most of its cache checks against a
 stand-in cache. `tasks/request_labels.yml` swaps in the pinned sccache release
 and a rustup toolchain to prove the shim, proxy resolution, lease descriptors,
-the version 6 upgrade and the migration note's downgrade order. Its sccache
-version and checksum must move with the package's supported version.
+the version 6 upgrade, that each version 5 row survives it, and the migration
+note's downgrade order. Its sccache version and checksum must move with the
+package's supported version.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
