@@ -48,6 +48,9 @@ GOALS = st.builds(
     state=st.sampled_from([block_storage.AVAILABLE, block_storage.ATTACHED]),
 )
 TIMEOUTS = st.integers(min_value=0, max_value=30)
+HEALTHY = st.sampled_from(["attaching", "attached", "detaching"])
+SIZES = st.integers(min_value=1, max_value=10_000)
+SERVERS = st.uuids().map(str)
 
 
 @given(readings=READINGS, goal=GOALS, timeout=TIMEOUTS)
@@ -126,3 +129,62 @@ def test_check_mode_never_changes_anything(
         assert outcome.changed != is_claimed, outcome
     assert not store.changes, store.changes
     assert not clock.sleeps, clock.sleeps
+
+
+@given(
+    goal=GOALS,
+    earlier=st.lists(
+        st.tuples(
+            st.sampled_from(["creating", "updating", "snapshotting"]),
+            st.none() | HEALTHY,
+        ),
+        max_size=20,
+    ),
+    failed=st.sampled_from([("error", None), ("error", "attached")])
+    | st.just(("in_use", "error")),
+)
+def test_observed_error_ends_the_wait(
+    goal: block_storage.Goal, earlier: list[Reading], failed: Reading
+) -> None:
+    """An error is final, even if the next reading would be the goal."""
+    success: Reading = (
+        ("in_use", "attached")
+        if goal.state == block_storage.ATTACHED
+        else ("available", None)
+    )
+    store = FakeStore(DETACHED, readings=[*earlier, failed, success])
+    with pytest.raises(block_storage.BlockStorageError, match="error status"):
+        block_storage.wait_for_state(store, DETACHED, goal, FakeClock().limit(1000))
+    assert store.readings == [success], "nothing may be read after the error"
+
+
+@given(wanted=SIZES, extra_bytes=st.integers(-(10**9), 10**12))
+def test_only_the_exact_size_is_accepted(wanted: int, extra_bytes: int) -> None:
+    """Any difference in size is refused, however small."""
+    request = dc.replace(REQUEST, size_gb=wanted)
+    same = dc.replace(DETACHED, size_gb=wanted)
+    assert block_storage.require_suitable([same], request) is same, same
+    if extra_bytes:
+        other = dc.replace(DETACHED, size_gb=wanted + extra_bytes / 10**9)
+        with pytest.raises(block_storage.BlockStorageError, match="does not resize"):
+            block_storage.require_suitable([other], request)
+
+
+@given(
+    server_id=SERVERS,
+    own=st.none() | HEALTHY,
+    foreign=st.dictionaries(SERVERS, HEALTHY, max_size=3),
+)
+def test_any_foreign_owner_is_refused(
+    server_id: str, own: str | None, foreign: dict[str, str]
+) -> None:
+    """Only the requested instance may already use the volume."""
+    foreign.pop(server_id, None)
+    owners = foreign if own is None else {**foreign, server_id: own}
+    request = dc.replace(REQUEST, server_id=server_id)
+    volume = dc.replace(DETACHED, owners=owners)
+    if not foreign:
+        assert block_storage.require_suitable([volume], request) is volume, volume
+        return
+    with pytest.raises(block_storage.BlockStorageError, match="another resource"):
+        block_storage.require_suitable([volume], request)
