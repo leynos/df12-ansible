@@ -791,13 +791,7 @@ strict = true
 type = "method"
 full_name = ["*lody_session_report_logs.Progress.update"]
 path = ["ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody_session_report_logs.py"]
-reason = "The report calls update on a Progress instance from the CLI and turn-scanning modules. Skylos treats update as a common untyped attribute call, so it cannot rescue the method; tests/test_lody_session_report_cache.py drives the progress path through the installed command. Removal condition tracked by issue #445."
-
-[[tool.skylos.dead_code.entrypoints]]
-type = "method"
-full_name = ["*skill_pack_publish._PublicationTransaction.swap"]
-path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py"]
-reason = "skill_pack_publish calls swap at line 245 while publishing a staged pack. The rescue heuristic stops matching once the Lody diagnostics roots change the set of live classes; the publication tests exercise the swap. Removal condition tracked by issue #445."
+reason = "The report calls update on a Progress instance from the CLI and turn-scanning modules. Skylos treats update as a common untyped attribute call, so it cannot rescue the method; tests/test_lody_session_report_cache.py drives the progress path through the installed command. Removal condition: https://github.com/leynos/df12-ansible/issues/79."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "variable"
@@ -815,37 +809,10 @@ path = ["ansible/ansible_collections/df12/agent_configs/plugins/doc_fragments/sk
 reason = "Ansible's documentation fragment loader constructs ModuleDocFragment when expanding df12.agent_configs.skill_repos. All six adapters declare this fragment, and ansible-doc --json verifies their expanded options, owner defaults, and native paths."
 
 [[tool.skylos.dead_code.entrypoints]]
-type = "class"
-full_name = ["ansible.ansible_collections.df12.packaging.plugins.module_utils.cargo_package_metadata.HandlerContext"]
-path = ["ansible/ansible_collections/df12/packaging/plugins/module_utils/cargo_package_metadata.py"]
-reason = "df12.packaging.cargo_binstall.main constructs this context through cargo_package_metadata.HandlerContext; Skylos 4.33.2 does not resolve that module-qualified constructor edge. The module check-mode test records the construction."
-
-[[tool.skylos.dead_code.entrypoints]]
-type = "function"
-full_name = [
-    "binary_common.resolve_binary",
-    "bun_common.read_installed_version",
-    "hook_ops.build_hook_definition",
-    "config_toml_read._CheckModeTomlkit.document",
-    "config_toml_read._CheckModeTomlkit.parse",
-    "coderabbit_install_events._clamp_event_metrics",
-]
-reason = "Runtime module loading and dataclass lifecycle dispatch call these verified symbols."
-
-[[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ansible.ansible_collections.df12.agent_configs.plugins.module_utils.skill_repo_cache.CachedRepository.result"]
 path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_repo_cache.py"]
 reason = "skill_pack_publish._collect_packs calls result on resolve_repository's typed return; Skylos 4.33.2 misses that instance edge. Adapter JSON tests execute publication and validate the returned repository metadata."
-
-[[tool.skylos.dead_code.entrypoints]]
-type = "method"
-full_name = [
-    "toml_keys.CheckModeToml.document",
-    "toml_keys.CheckModeToml.table",
-    "coderabbit_install_events.TelemetryEvent.format",
-]
-reason = "Runtime adapters and structured installer events dispatch these verified methods."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -856,11 +823,7 @@ full_name = [
     "scripts.molecule_scenario_adapters.SubprocessChild.wait_or_kill",
     "scripts.molecule_scenario_adapters.SubprocessPlatform.start",
     "scripts.molecule_scenario_adapters.OsEnvironment.scenario_environment",
-    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.install",
-    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.install.handle",
-    "scripts.molecule_scenario_adapters.SystemSignalRegistrar.restore",
     "scripts.molecule_scenario_adapters.StreamReporter.line",
-    "scripts.molecule_scenario_logs._FileLogSink.write_text",
     "scripts.molecule_scenario_events._RunServices.run_event",
     "scripts.molecule_scenario_signals._SignalState.handle",
     "scripts.molecule_scenario_signals._SignalState.drain_pending",
@@ -868,9 +831,6 @@ full_name = [
     "scripts.molecule_scenario_signals._SignalState.completed_process_ids",
     "scripts.molecule_scenario_signals._SignalState._forward_to_active",
     "scripts.molecule_scenario_signals._SignalState._forward",
-    "scripts.molecule_scenario_telemetry.JsonLineTelemetry.emit",
-    "scripts.molecule_scenario_telemetry.RunCorrelatedTelemetry.emit",
-    "scripts.molecule_scenario_telemetry.TelemetryEvent.payload",
 ]
 reason = "The scenario scheduler calls these seam members through the SchedulerRuntime it is handed, so no static call site resolves them; the protocols they satisfy are declared in molecule_scenario_protocols."
 
@@ -894,7 +854,6 @@ type = "class"
 full_name = [
     "scripts.molecule_scenario_adapters.SubprocessChild",
     "scripts.molecule_scenario_logs._FileLogSink",
-    "scripts.molecule_scenario_telemetry.TelemetryEvent",
 ]
 reason = "The injected adapters construct these and the scheduler holds them only as protocol types, so no static construction site resolves them."
 
@@ -938,11 +897,6 @@ path = ["ansible/ansible_collections/df12/buildlimits/plugins/filter/process_cre
 reason = "Ansible's filter loader calls filters() on the FilterModule it constructs for a collection; no repository code calls it. tests/test_admission_credentials_role.py renders process_has_group through the production admission preflight tasks, which is the loader path in miniature."
 
 [[tool.skylos.dead_code.entrypoints]]
-type = "class"
-full_name = ["ansible.ansible_collections.df12.buildlimits.plugins.module_utils.query_error.QueryError"]
-path = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/query_error.py"]
-reason = "user_accounts and user_manager raise this type and user_manager_info catches it; Skylos 4.33.2 does not follow an exception class across module_utils imports. tests/unit/plugins/modules/test_user_manager_info.py asserts the failure message from an unreadable unit, and the admission role harness covers an unreadable credential entry."
-[[tool.skylos.dead_code.entrypoints]]
 type = "function"
 full_name = [
     "ansible.ansible_collections.df12.agent_configs.plugins.module_utils.config_module_lock._span_fields",
@@ -957,13 +911,5 @@ names = []
 
 [tool.skylos.whitelist.documented]
 "_clamp_event_metrics" = "TelemetryEvent normalisation invokes this helper during event construction."
-"build_hook_definition" = "Ansible modules load verified hook builders through runtime module discovery."
 "document" = "The TOML check-mode adapters dispatch this property dynamically."
-"emit" = "EventEmitter.emit and LoggingEventSink.emit are the EventPort and EventSink boundaries the sweep dispatches through."
-"format" = "The installer dispatches structured telemetry events through event formatters."
-"is_active" = "ProcActiveBuildDetector.is_active is the ActiveBuildDetector boundary the planner and reclaimer dispatch through."
 "parse" = "The TOML check-mode adapter dispatches this method dynamically."
-"read_installed_version" = "Collection modules import this utility through Ansible's runtime module loader."
-"resolve_binary" = "Collection modules import this utility through Ansible's runtime module loader."
-"save" = "StateStore.save writes the state document through the sweep's injected state store."
-"table" = "The TOML check-mode adapter dispatches this property dynamically."
