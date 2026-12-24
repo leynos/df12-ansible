@@ -152,10 +152,11 @@ def test_observed_error_ends_the_wait(
         if goal.state == block_storage.ATTACHED
         else ("available", None)
     )
-    store = FakeStore(DETACHED, readings=[*earlier, failed, success])
+    # The store repeats its last reading, so a second one reveals a single read.
+    store = FakeStore(DETACHED, readings=[*earlier, failed, success, success])
     with pytest.raises(block_storage.BlockStorageError, match="error status"):
         block_storage.wait_for_state(store, DETACHED, goal, FakeClock().limit(1000))
-    assert store.readings == [success], "nothing may be read after the error"
+    assert store.readings == [success, success], "nothing may be read after the error"
 
 
 @given(wanted=SIZES, extra_bytes=st.integers(-(10**9), 10**12))
