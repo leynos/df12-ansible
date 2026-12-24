@@ -125,7 +125,10 @@ shared lease on a build's output trees for as long as the build runs; the
 cleaner takes the matching exclusive lease before it deletes and skips a leased
 tree. Set `rust_cleanup_lease_cargo: true` to run every managed Cargo build
 under it. It is off by default: the tool guide asks for one rehearsed workload
-before coverage widens.
+before coverage widens. On a host that also uses compile admission, provision a
+`buildlimits` pin that includes leynos/buildlimits#131 first, as the role's
+default does: an older adapter can hand the lease to an sccache server, which
+then keeps the tree from ever being cleaned.
 
 | Variable                       | Default                                      | Meaning                                                     |
 | ------------------------------ | -------------------------------------------- | ----------------------------------------------------------- |
@@ -4154,6 +4157,20 @@ guide covers provisioning it. Both flags default to `false`:
 *Table: compile-admission switches; a site's recording opt-in and retention
 policy are in host variables.*
 
+On every host, whether or not outcomes are recorded, a compile through a rustup
+proxy now has one extra step before it asks for admission: `build-limits-rustc`
+runs `rustc --print sysroot` to find the toolchain's own compiler. The package
+measured about 31 ms for that call and limits it to 10 seconds. A lookup that
+fails does not fail the build; the request goes on through the proxy and, where
+outcomes are recorded, loses its own label. Do not compare build timings from
+before and after this pin directly.
+
+A known limitation of this pin: the lookup's duration is not measured, so
+status and metrics cannot show how much of a slow build the lookup accounts
+for, and only a host that records outcomes in sccache mode counts lookups that
+fail. [leynos/buildlimits#158](https://github.com/leynos/buildlimits/issues/158)
+tracks the measurement.
+
 The managed sccache 0.14.0 supports RFC 0002 W1 outcome recording. This records
 bounded, private observations without changing admission order or token
 accounting. The first rollout from the older package pin needs two passes at a
@@ -4189,9 +4206,13 @@ to `direct` also requires `build_limits_cache_outcomes: 'off'`. The
 After activation, check `build-limits-status --json` for an enabled
 `cache_outcomes` section and `build-limits-metrics --since 1d` for outcome
 evidence. An empty outcome history is not a cache hit or a failed deployment:
-the recorder needs eligible quiet windows and a supported live cache server.
-After a later sccache upgrade, an unsupported statistics reading can disable
-recording while compile admission continues. If history stays empty, rerun
+the recorder needs completed cached builds and a supported live cache server. A
+request that cannot be labelled from its own evidence still needs an eligible
+quiet window. The
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+describes the labels, the history format and what a downgrade needs. After a
+later sccache upgrade, an unsupported statistics reading can disable recording
+while compile admission continues. If history stays empty, rerun
 `build-limits-status --json`. An unsupported reading reports
 `cache_outcomes.enabled: false` and
 `cache_outcomes.last_reason: unsupported_version`; plain `build-limits-status`
@@ -4199,6 +4220,29 @@ includes `last reason unsupported_version`. A `reason: recorder_disabled`
 instead describes a failed recorder shell and does not identify an unsupported
 version. Check the live sccache server version against the recorder's supported
 versions before treating empty history as normal.
+
+While a host records outcomes in sccache mode, sccache runs a generated shell
+shim in place of `rustc`. The supervisor writes the shims under
+`$XDG_RUNTIME_DIR/buildlimits/shims` and a marker file for each running cached
+compile under `$XDG_RUNTIME_DIR/buildlimits/markers`. The runtime directory
+must allow programs to run from it; otherwise requests fall back to the counter
+window and are not labelled from their own evidence.
+
+- `build-limits-status` adds `N labelled of M outcomes` to its recording line:
+  the outcomes since the supervisor started that are known to be a hit or a
+  miss, out of all outcomes. The clause appears once at least one outcome is
+  labelled.
+- The same line adds `window fallbacks: <reason> <count>` for requests left to
+  the counter window. A failed rustup lookup appears here, for example as
+  `proxy_unanswered`. The clause appears once a fallback has occurred. A host
+  that does not record outcomes reports no such count.
+- `build-limits-metrics` adds `labelled`, the number of hit or miss outcomes in
+  the chosen window, and `label_rate`, their share of the window's outcomes.
+
+History is written in format version 6 while recording is on. Version 5 and
+older history stays readable. See the
+[migration note](migration-0.2.0-build-limits-request-labels.md) before going
+back to an older pin.
 
 Codex receives `RUSTC_WRAPPER`, `RUSTDOC`, `BUILD_LIMITS_RUSTUP` and
 `BUILD_LIMITS_HEARTBEAT_SECS` through `shell_environment_policy.set`, which

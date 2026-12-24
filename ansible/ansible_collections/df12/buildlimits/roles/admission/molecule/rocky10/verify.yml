@@ -134,6 +134,11 @@
     - name: Exercise retention, eviction and migration evidence
       ansible.builtin.include_tasks: tasks/retention.yml
 
+    # Real sccache and rustup from here to the end of the included file, which
+    # leaves the fixture's stand-in cache configured again.
+    - name: Exercise per-request labels and the upgrade and downgrade around them
+      ansible.builtin.include_tasks: tasks/request_labels.yml
+
     - name: Require a healthy, caching supervisor with the configured capacity
       ansible.builtin.assert:
         that:

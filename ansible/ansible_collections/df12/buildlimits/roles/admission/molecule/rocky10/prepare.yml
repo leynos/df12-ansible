@@ -3,6 +3,16 @@
   hosts: all
   gather_facts: false
 
+  vars:
+    # The request-label checks need the real compiler cache and the real rustup
+    # proxies. sccache is the version the pinned package supports, with the
+    # digest its own CI pins; rustup verifies the toolchain it downloads.
+    admission_fixture_sccache: sccache-v0.14.0-x86_64-unknown-linux-musl
+    admission_fixture_sccache_sha256: 8424b38cda4ecce616a1557d81328f3d7c96503a171eab79942fad618b42af44
+    admission_fixture_rustup_version: "1.28.2"
+    admission_fixture_rustup_sha256: 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
+    admission_fixture_toolchain: "1.90.0"
+
   tasks:
     - name: Bootstrap Rocky repos
       ansible.builtin.include_role:
@@ -19,6 +29,9 @@
           # The role installs the package from its Git repository, and uv
           # fetches a Git requirement with the git client.
           - git
+          # Unpacks the sccache release.
+          - tar
+          - gzip
         state: present
 
     - name: Create the device group
@@ -78,6 +91,7 @@
         - {src: cached_attributed.py, dest: cached_attributed.py, mode: '0644'}
         - {src: cached_starved.py, dest: cached_starved.py, mode: '0644'}
         - {src: graceful_upgrade.py, dest: graceful_upgrade.py, mode: '0644'}
+        - {src: adapter_checks.py, dest: adapter_checks.py, mode: '0644'}
         - src: outcome_retention_fixtures.py
           dest: outcome_retention_fixtures.py
           mode: '0644'
@@ -136,6 +150,56 @@
       ansible.builtin.command:
         argv: [python3, -m, pip, install, --user, uv]
         creates: /home/builder/.local/bin/uv
+      become: true
+      become_user: builder
+
+    - name: Download the pinned sccache release
+      ansible.builtin.get_url:
+        url: >-
+          https://github.com/mozilla/sccache/releases/download/v0.14.0/{{
+          admission_fixture_sccache }}.tar.gz
+        dest: /usr/local/lib/buildlimits-fixture/sccache.tar.gz
+        checksum: "sha256:{{ admission_fixture_sccache_sha256 }}"
+        mode: '0644'
+      register: admission_fixture_sccache_download
+      until: admission_fixture_sccache_download is succeeded
+      retries: 3
+      delay: 5
+
+    - name: Unpack the pinned sccache release
+      ansible.builtin.command:
+        argv:
+          - tar
+          - --extract
+          - --gzip
+          - --file=/usr/local/lib/buildlimits-fixture/sccache.tar.gz
+          - --directory=/usr/local/lib/buildlimits-fixture
+          - --strip-components=1
+          - "{{ admission_fixture_sccache }}/sccache"
+        creates: /usr/local/lib/buildlimits-fixture/sccache
+
+    - name: Download the pinned rustup installer
+      ansible.builtin.get_url:
+        url: >-
+          https://static.rust-lang.org/rustup/archive/{{
+          admission_fixture_rustup_version }}/x86_64-unknown-linux-gnu/rustup-init
+        dest: /usr/local/lib/buildlimits-fixture/rustup-init
+        checksum: "sha256:{{ admission_fixture_rustup_sha256 }}"
+        mode: '0755'
+      register: admission_fixture_rustup_download
+      until: admission_fixture_rustup_download is succeeded
+      retries: 3
+      delay: 5
+
+    - name: Install the pinned toolchain behind rustup proxies
+      ansible.builtin.command:
+        argv:
+          - /usr/local/lib/buildlimits-fixture/rustup-init
+          - -y
+          - --profile=minimal
+          - "--default-toolchain={{ admission_fixture_toolchain }}"
+          - --no-modify-path
+        creates: /home/builder/.cargo/bin/rustc
       become: true
       become_user: builder
 

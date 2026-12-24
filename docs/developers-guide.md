@@ -3991,6 +3991,16 @@ install is still pending, the launcher cannot exist yet and the assertion is
 skipped; a real run and a dry run on an installed host stay strict. The role
 does not install or version the launcher itself: moving the pin moves it.
 
+**Requirement with compile admission.** On a host that also uses compile
+admission, the pinned `buildlimits` package must include
+leynos/buildlimits#131, which closes the lease descriptors in everything the
+compiler adapters start. An older adapter can hand the lease to an sccache
+server, which then keeps the tree from ever being cleaned. The admission role's
+default pin satisfies this; the `rust_cleanup` role does not check it, so a
+site that overrides the pin must. The users' guide gives the operator steps
+under
+[Run Cargo under the build-tree lease](users-guide.md#run-cargo-under-the-build-tree-lease).
+
 **Launcher interface the shim depends on.** The shim calls the launcher two
 ways, and a new pin must keep both:
 
@@ -4511,6 +4521,15 @@ adapters, configuration and package tests are documented with the code, in the
 [buildlimits developer's guide](https://github.com/leynos/buildlimits/blob/main/docs/developers-guide.md).
 This repository records only how the package is provisioned, below.
 
+The provisioned host must supply one runtime layout. The supervisor's sockets
+live in `$XDG_RUNTIME_DIR/buildlimits`, which only the owner may enter. While
+outcomes are recorded in sccache mode, the package also keeps compiler shims in
+its `shims` subdirectory and per-request markers in its `markers` subdirectory.
+sccache executes the shims, so the runtime directory must allow programs to run
+from it. The
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+gives the operator steps.
+
 The admission role renders `admission_cache_outcomes` and the five retention
 settings into `supervisor.toml`. The site-facing `build_limits_cache_outcomes*`
 settings pass through `build_limits_user_cache_outcomes*`. The role defaults
@@ -4518,7 +4537,7 @@ keep the package's conservative legacy policy: 30 days, 12 MiB of logical
 uncompressed bytes, the 10,000-row cap and no archive timer. A site can opt in
 to `record`, 30 days, 15,000,000,000 logical bytes, no record cap and the
 enabled archive timer. The package pin is
-`814a6c0b3d0dc3b3630537078680a2f854cf7a96` from upstream `main`. It still
+`0c5490aaccd5507548def0f8d5f2af1ca21f8435` from upstream `main`. It still
 exposes the retention keys and `build-limits-outcome-archive`, and it also
 classifies Cargo's target-information probe as a toolchain query when it
 carries the estate's `RUSTFLAGS` (lint levels, `--cap-lints`, `-C link-arg`,
@@ -4528,10 +4547,26 @@ admission. It also carries priority admission (leynos/buildlimits#121), which
 stays off unless a host opts in, and raises each admitted compile's
 `oom_score_adj` to 800 (leynos/buildlimits#118), so that under memory pressure
 the kernel prefers a compile to the supervisor and the cache server. The role
-leaves that score at the package's default. Its only runtime dependency is
+leaves that score at the package's default. While outcome recording is on, it
+labels a cached request from its own evidence where it can get it, and falls
+back to the counter window where it cannot (leynos/buildlimits#108). It asks a
+rustup proxy for its concrete compiler before admission. It also keeps
+rust-cleanup's build-tree lease descriptors out of everything the compiler
+adapters start (leynos/buildlimits#131). A host that sets
+`rust_cleanup_lease_cargo: true` requires that fix, so do not move the pin to a
+revision without it. The
+[per-request label migration note](migration-0.2.0-build-limits-request-labels.md)
+carries the operator detail. Its only runtime dependency is
 `opentelemetry-sdk`, which uv resolves when the role installs the tool. The
 `filelock` 4.3.3 advisory bump in the package's lockfile reaches only its
 development tooling, through `pip-audit`.
+
+The admission `rocky10` scenario runs most of its cache checks against a
+stand-in cache. `tasks/request_labels.yml` swaps in the pinned sccache release
+and a rustup toolchain to prove the shim, proxy resolution, lease descriptors,
+the version 6 upgrade, that each version 5 row survives it, and the migration
+note's downgrade order. Its sccache version and checksum must move with the
+package's supported version.
 
 The byte budget counts logical uncompressed bytes across active, sealed and
 archived history; an archive contributes its sidecar's logical size, and
@@ -4547,12 +4582,13 @@ configured. Activation verifies the running supervisor's `retention.limits`
 against the rendered values before enabling the timer, so a stale process
 cannot pass with the previous policy.
 
-Recording remains observational: it does not alter tokens, queue order or cache
-composition. A deployment must install the recording-capable package and
-compatible journal readers before enabling the host override. For the first
-upgrade from a pre-recording pin, and for every later pin bump, deploy with
-`-e build_limits_cache_outcomes=off -e
-build_limits_cache_outcomes_archive_enabled=false`,
+Recording does not alter tokens or queue order, and the cache key is unchanged.
+With the sccache backend it does run sccache over a generated shell shim in
+place of `rustc`, so that each request reports its own result. A deployment
+must install the recording-capable package and compatible journal readers
+before enabling the host override. For the first upgrade from a pre-recording
+pin, and for every later pin bump, deploy with
+`-e build_limits_cache_outcomes=off -e build_limits_cache_outcomes_archive_enabled=false`,
 verify the new reader and supervisor, then deploy without those overrides at a
 quiet point. The recording-off pass omits every retention key, so a package
 that predates them still parses the TOML. The admission role refuses the opt-in
@@ -7246,11 +7282,12 @@ collation and list `coderabbit_install_archive.py` before
 
 The default `PYTHON_PATHS` includes both collections' production modules and
 utilities, their complete test roots, and the two `agent_configs` Molecule
-fake-command Python fixtures. It also includes the admission role's
-`graceful_upgrade.py` live-work fixture and `outcome_retention_fixtures.py`
-scaled-retention fixture, which participate in formatting, lint and typecheck
-because their test logic must meet the same Python policy as the collection.
-Typecheck retains its explicit path list, which includes both fixtures through
+fake-command Python fixtures. It also includes three of the admission role's
+fixtures: `graceful_upgrade.py` for live work, `outcome_retention_fixtures.py`
+for scaled retention and `adapter_checks.py` for the compiler adapter. They
+participate in formatting, lint and typecheck because their test logic must
+meet the same Python policy as the collection. Typecheck retains its explicit
+path list, which includes all three fixtures through
 `BUILD_LIMITS_COLLECTION_PY`. To run a focused lint pass over those collection
 paths, use:
 
