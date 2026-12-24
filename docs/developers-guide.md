@@ -6706,12 +6706,17 @@ boundary. `block_volume` is the only one, and has three parts:
 These helpers serve this collection only. Put a rule about volumes in the first
 and a detail of the API in the second.
 
-The policy tests use an in-memory store and a clock that advances only when the
-policy sleeps. The module tests run `main` against `fake_scaleway.py`, an HTTP
-server on a loopback port that holds volumes and records every request that is
-not a read. Extend the fake when a module starts to use another endpoint,
-taking the shape from Scaleway's published API description. The tests reuse the
-module harness of `df12.buildlimits`.
+Scaleway reports a status for the volume and another for each attachment.
+`state_for` combines them, and only its `attached` state means that the
+instance can use the volume.
+
+The policy tests use the in-memory store in `fake_volumes.py` and a clock that
+advances only when the policy sleeps. Hypothesis covers the rules that hold for
+every volume and every sequence of states. The module tests run `main` against
+`fake_scaleway.py`, an HTTP server on a loopback port that holds volumes and
+records every request that is not a read. Extend the fake when a module starts
+to use another endpoint, taking the shape from Scaleway's published API
+description. The tests reuse the module harness of `df12.buildlimits`.
 
 `make test` runs the collection's `tests/unit` tree, and its `plugins` tree with
 `--doctest-modules`, in a pytest process of its own. The `Makefile` variable

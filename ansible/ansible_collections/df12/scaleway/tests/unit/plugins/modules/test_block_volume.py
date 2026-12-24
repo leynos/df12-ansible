@@ -22,7 +22,7 @@ if typ.TYPE_CHECKING:
     )
 
 WRONG_TOKEN = "wrong-secret"  # ruff: ignore[hardcoded-password-string] - fixture value.
-ATTACHED = {"product_resource_id": "server-1"}
+ATTACHED = {"product_resource_id": "server-1", "status": "attached"}
 
 
 def _args(scaleway: FakeScaleway, **overrides: object) -> dict[str, object]:
@@ -105,16 +105,22 @@ def test_check_mode_changes_nothing(scaleway: FakeScaleway, *, exists: bool) -> 
     ("fields", "message"),
     [
         ({"size": 20_000_000_000}, "does not resize"),
-        ({"references": [{"product_resource_id": "server-2"}]}, "another resource"),
+        ({"size": 10_500_000_000}, "holds 10.5 GB, not 10 GB"),
+        (
+            {"references": [{**ATTACHED, "product_resource_id": "server-2"}]},
+            "another resource",
+        ),
         ({"status": "error"}, "error status"),
+        ({"references": [{**ATTACHED, "status": "error"}]}, "error status"),
     ],
 )
+@pytest.mark.parametrize("check_mode", [True, False])
 def test_unsuitable_volume_is_refused(
-    scaleway: FakeScaleway, fields: dict[str, object], message: str
+    scaleway: FakeScaleway, fields: dict[str, object], message: str, *, check_mode: bool
 ) -> None:
-    """A volume that may hold other data is left alone."""
+    """A volume that may hold other data, or has failed, is left alone."""
     scaleway.add_volume("data", **fields)
-    result = fail_module(block_volume, _args(scaleway))
+    result = fail_module(block_volume, _args(scaleway, _ansible_check_mode=check_mode))
     assert message in str(result["msg"]), result
     assert scaleway.changes == [], "a refused volume must not change"
 
@@ -129,7 +135,7 @@ def test_ambiguous_name_is_refused(scaleway: FakeScaleway) -> None:
 
 @pytest.mark.parametrize(
     ("exists", "message"),
-    [(False, "creating, not available"), (True, "updating, not in_use")],
+    [(False, "creating, not available"), (True, "updating, not attached")],
 )
 def test_stalled_transition_times_out(
     scaleway: FakeScaleway, *, exists: bool, message: str
@@ -140,6 +146,55 @@ def test_stalled_transition_times_out(
     scaleway.reads_until_ready = 1_000_000
     result = fail_module(block_volume, _args(scaleway, wait_timeout=0))
     assert message in str(result["msg"]), result
+
+
+def test_rerun_waits_for_an_unfinished_attachment(scaleway: FakeScaleway) -> None:
+    """A rerun after a timeout neither succeeds early nor attaches again."""
+    scaleway.add_volume("data")
+    scaleway.reads_until_ready = 1_000_000
+    for _ in range(2):
+        result = fail_module(block_volume, _args(scaleway, wait_timeout=0))
+        assert "updating, not attached" in str(result["msg"]), result
+    scaleway.reads_until_ready = 0
+    finished = run_module(block_volume, _args(scaleway))
+    assert finished["changed"] is False, "the attachment was requested earlier"
+    volume = typ.cast("dict[str, object]", finished["volume"])
+    assert volume["status"] == "in_use", finished
+    assert len(scaleway.changes) == 1, "the attachment is requested once"
+
+
+def test_wait_timeout_reaches_the_policy(scaleway: FakeScaleway) -> None:
+    """The timeout that ends a wait is the one given to the module."""
+    scaleway.reads_until_ready = 1_000_000
+    result = fail_module(block_volume, _args(scaleway, wait_timeout=1))
+    assert "after 1 seconds" in str(result["msg"]), result
+
+
+def test_performance_class_is_requested(scaleway: FakeScaleway) -> None:
+    """A new volume has the performance class that was asked for."""
+    run_module(block_volume, _args(scaleway, perf_iops=15000))
+    _, creation = scaleway.changes[0]
+    assert creation["perf_iops"] == 15000, creation
+
+
+def test_token_is_read_from_the_environment(
+    scaleway: FakeScaleway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``SCW_SECRET_KEY`` supplies the token, and one of the two is required."""
+    args = _args(scaleway)
+    del args["api_token"]
+    monkeypatch.setenv("SCW_SECRET_KEY", TOKEN)
+    assert run_module(block_volume, dict(args))["changed"] is True, "it authenticates"
+    monkeypatch.delenv("SCW_SECRET_KEY")
+    result = fail_module(block_volume, dict(args))
+    assert "missing required arguments: api_token" in str(result["msg"]), result
+
+
+def test_answer_that_is_not_json_is_reported(scaleway: FakeScaleway) -> None:
+    """A proxy's page in place of an answer fails without a traceback."""
+    scaleway.garble = True
+    result = fail_module(block_volume, _args(scaleway))
+    assert "was not answered in JSON" in str(result["msg"]), result
 
 
 def test_api_errors_carry_the_reason_but_not_the_token(scaleway: FakeScaleway) -> None:

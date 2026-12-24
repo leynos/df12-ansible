@@ -39,8 +39,12 @@ The volume is identified by its exact name within one project and zone. The
 module never deletes, detaches or resizes a volume. It fails when:
 
 - several volumes have the name;
-- the existing volume has another size; or
-- the volume is attached to another instance.
+- the existing volume has another size;
+- the volume is attached to another instance; or
+- the volume or its attachment has failed.
+
+It succeeds only once the attachment is complete. A run after a timeout waits
+for the unfinished attachment and reports no change.
 
 Two runs at the same time can each create the volume, because Scaleway's API
 has no conditional creation. Later runs then fail on the duplicate name.

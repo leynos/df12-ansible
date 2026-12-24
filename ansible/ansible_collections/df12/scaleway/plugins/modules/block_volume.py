@@ -35,6 +35,9 @@ description:
   - Never deletes, detaches or resizes a volume. It fails when several volumes
     have the name, when the size differs, or when another resource uses the
     volume.
+  - Succeeds only once the attachment is complete. A run that finds an
+    unfinished attachment waits for it. A failed volume or attachment is an
+    error, in check mode too.
   - Does not guard against concurrent runs. Two runs that both find no volume
     can each create one, after which the module refuses the ambiguous name.
   - Supports check mode.
@@ -176,7 +179,8 @@ def _connect(module: AnsibleModule) -> Send:
         Raises
         ------
         BlockStorageError
-            If the API refuses the request or cannot be reached.
+            If the API refuses the request, cannot be reached, or does not
+            answer in JSON.
         """
         response, info = fetch_url(
             module,
@@ -190,7 +194,11 @@ def _connect(module: AnsibleModule) -> Send:
             detail = info.get("body") or info["msg"]
             msg = f"{method} {path} failed with status {info['status']}: {detail}"
             raise block_storage.BlockStorageError(msg)
-        return json.loads(response.read() or "{}")
+        try:
+            return json.loads(response.read() or "{}")
+        except ValueError as error:
+            msg = f"{method} {path} was not answered in JSON: {error}"
+            raise block_storage.BlockStorageError(msg) from error
 
     return send
 

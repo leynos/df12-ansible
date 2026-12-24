@@ -65,6 +65,6 @@ def test_listing_that_shrinks_ends() -> None:
 
 
 def test_fractional_size_is_kept() -> None:
-    """A size between whole units is not rounded into a match."""
+    """A size between whole units is read without rounding."""
     volume = _store(Recorder(VOLUME)).fetch("volume-1")
     assert volume.size_gb == pytest.approx(10.5), volume

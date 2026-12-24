@@ -19,6 +19,7 @@ if typ.TYPE_CHECKING:
 POLL_SECONDS = 2.0
 AVAILABLE = "available"
 IN_USE = "in_use"
+ATTACHED = "attached"
 ERROR = "error"
 
 
@@ -42,14 +43,15 @@ class Volume:
     """A volume that exists.
 
     ``size_gb`` is fractional because a volume made elsewhere may hold any
-    number of bytes. ``owners`` identifies the resources that use the volume.
+    number of bytes. ``owners`` maps each resource that uses the volume to the
+    status of that attachment, which can lag behind the volume's own status.
     """
 
     identifier: str
     name: str
     size_gb: float
     status: str
-    owners: frozenset[str]
+    owners: cabc.Mapping[str, str]
 
 
 class VolumeStore(typ.Protocol):
@@ -81,6 +83,14 @@ class WaitPolicy:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class Goal:
+    """The state to wait for, as :func:`state_for` names it for one instance."""
+
+    server_id: str
+    state: str
+
+
+@dc.dataclass(frozen=True, slots=True)
 class Outcome:
     """What a run did, or would do in check mode.
 
@@ -95,6 +105,9 @@ def provide_volume(
     store: VolumeStore, request: VolumeRequest, wait: WaitPolicy, *, check_mode: bool
 ) -> Outcome:
     """Create the volume if it is missing, and attach it to the instance.
+
+    A run that finds an unfinished attachment, for example after a timeout,
+    waits for it. That run reports no change because it requests none.
 
     Two concurrent runs can each find no volume and each create one, because
     the service has no conditional creation. The next run then refuses the
@@ -123,16 +136,49 @@ def provide_volume(
         a wait fails.
     """  # ruff: ignore[docstring-extraneous-exception] - raised by the helpers.
     volume = require_suitable(store.fetch_named(request.name), request)
-    if volume is not None and request.server_id in volume.owners:
-        return Outcome(changed=False, volume=volume)
+    is_claimed = volume is not None and request.server_id in volume.owners
     if check_mode:
-        return Outcome(changed=True, volume=volume)
+        return Outcome(changed=not is_claimed, volume=volume)
     if volume is None:
         volume = store.create(request)
-    wait_for_status(store, volume, AVAILABLE, wait)
-    store.attach(volume.identifier, request.server_id)
-    attached = wait_for_status(store, volume, IN_USE, wait)
-    return Outcome(changed=True, volume=attached)
+    if not is_claimed:
+        wait_for_state(store, volume, Goal(request.server_id, AVAILABLE), wait)
+        store.attach(volume.identifier, request.server_id)
+    attached = wait_for_state(store, volume, Goal(request.server_id, ATTACHED), wait)
+    return Outcome(changed=not is_claimed, volume=attached)
+
+
+def state_for(volume: Volume, server_id: str) -> str:
+    """Combine a volume's status with that of one instance's attachment.
+
+    Parameters
+    ----------
+    volume : Volume
+        The volume.
+    server_id : str
+        The instance.
+
+    Returns
+    -------
+    str
+        ``error`` if either has failed, and ``attached`` only once the
+        instance can use the volume. Otherwise the status that is still short
+        of that.
+
+    Examples
+    --------
+    >>> volume = Volume("volume-1", "data", 10, "in_use", {"server-1": "attaching"})
+    >>> state_for(volume, "server-1")
+    'attaching'
+    >>> state_for(volume, "server-2")
+    'in_use'
+    """
+    attachment = volume.owners.get(server_id)
+    if ERROR in {volume.status, attachment}:
+        return ERROR
+    if volume.status != IN_USE or attachment is None:
+        return volume.status
+    return attachment
 
 
 def require_suitable(
@@ -155,15 +201,15 @@ def require_suitable(
     Raises
     ------
     BlockStorageError
-        If there are several volumes, the size differs, or another resource
-        uses the volume.
+        If there are several volumes, the size differs, another resource uses
+        the volume, or the volume or its attachment has failed.
 
     Examples
     --------
     >>> request = VolumeRequest("data", 10, 5000, (), "server-1")
     >>> require_suitable([], request) is None
     True
-    >>> volume = Volume("volume-1", "data", 10, "available", frozenset())
+    >>> volume = Volume("volume-1", "data", 10, "available", {})
     >>> require_suitable([volume], request) is volume
     True
     """
@@ -179,16 +225,29 @@ def require_suitable(
             f"{request.size_gb} GB; this module does not resize volumes"
         )
         raise BlockStorageError(msg)
-    if volume.owners - {request.server_id}:
+    if volume.owners.keys() - {request.server_id}:
         msg = f"volume {request.name} is attached to another resource"
         raise BlockStorageError(msg)
+    if state_for(volume, request.server_id) == ERROR:
+        raise BlockStorageError(_failure(volume))
     return volume
 
 
-def wait_for_status(
-    store: VolumeStore, volume: Volume, status: str, wait: WaitPolicy
+def _failure(volume: Volume) -> str:
+    """Describe a volume that needs an operator's attention.
+
+    Returns
+    -------
+    str
+        The error message.
+    """
+    return f"volume {volume.name} or its attachment has the error status"
+
+
+def wait_for_state(
+    store: VolumeStore, volume: Volume, goal: Goal, wait: WaitPolicy
 ) -> Volume:
-    """Poll the volume until it reaches a status.
+    """Poll the volume until it reaches a state.
 
     Parameters
     ----------
@@ -196,33 +255,34 @@ def wait_for_status(
         Holds the volume.
     volume : Volume
         The volume to wait for.
-    status : str
-        The status to wait for.
+    goal : Goal
+        The state to wait for, and the instance whose attachment counts.
     wait : WaitPolicy
         Limits and times the wait.
 
     Returns
     -------
     Volume
-        The volume once it has the status.
+        The volume once it has the state.
 
     Raises
     ------
     BlockStorageError
-        If the volume fails or the wait times out.
+        If the volume or its attachment fails, or the wait times out.
     """
     deadline = wait.now() + wait.timeout
     while True:
         current = store.fetch(volume.identifier)
-        if current.status == status:
+        state = state_for(current, goal.server_id)
+        if state == goal.state:
             return current
-        if current.status == ERROR:
-            msg = f"volume {volume.name} entered the error status"
-            raise BlockStorageError(msg)
-        if wait.now() >= deadline:
+        if state == ERROR:
+            raise BlockStorageError(_failure(current))
+        remaining = deadline - wait.now()
+        if remaining <= 0:
             msg = (
-                f"volume {volume.name} is {current.status}, not {status}, "
+                f"volume {volume.name} is {state}, not {goal.state}, "
                 f"after {wait.timeout:g} seconds"
             )
             raise BlockStorageError(msg)
-        wait.sleep(POLL_SECONDS)
+        wait.sleep(min(POLL_SECONDS, remaining))

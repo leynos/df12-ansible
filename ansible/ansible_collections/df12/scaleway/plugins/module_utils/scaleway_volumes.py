@@ -17,6 +17,7 @@ from ansible_collections.df12.scaleway.plugins.module_utils import block_storage
 
 BYTES_PER_GB = 1_000_000_000
 PAGE_SIZE = 100
+DETACHED = "detached"
 
 type Json = dict[str, typ.Any]
 
@@ -102,6 +103,9 @@ class ScalewayVolumes:
 def _parse_volume(answer: Json) -> block_storage.Volume:
     """Translate Scaleway's description of a volume.
 
+    Scaleway calls an attachment a reference. One that is already detached no
+    longer uses the volume.
+
     Parameters
     ----------
     answer : dict[str, Any]
@@ -119,20 +123,24 @@ def _parse_volume(answer: Json) -> block_storage.Volume:
     ...     "name": "data",
     ...     "size": 10_000_000_000,
     ...     "status": "in_use",
-    ...     "references": [{"product_resource_id": "server-1"}],
+    ...     "references": [
+    ...         {"product_resource_id": "server-1", "status": "attached"},
+    ...         {"product_resource_id": "server-2", "status": "detached"},
+    ...     ],
     ... })
     >>> volume.size_gb, volume.owners
-    (10.0, frozenset({'server-1'}))
+    (10.0, {'server-1': 'attached'})
     """
     return block_storage.Volume(
         identifier=answer["id"],
         name=answer["name"],
         size_gb=answer["size"] / BYTES_PER_GB,
         status=answer["status"],
-        owners=frozenset(
-            reference["product_resource_id"]
+        owners={
+            reference["product_resource_id"]: reference["status"]
             for reference in answer.get("references", [])
-        ),
+            if reference["status"] != DETACHED
+        },
     )
 
 
@@ -151,7 +159,7 @@ def device_path(volume: block_storage.Volume) -> str:
 
     Examples
     --------
-    >>> volume = block_storage.Volume("1f2a", "data", 10, "in_use", frozenset())
+    >>> volume = block_storage.Volume("1f2a", "data", 10, "in_use", {})
     >>> device_path(volume)
     '/dev/disk/by-id/scsi-0SCW_sbs_volume-1f2a'
     """

@@ -24,9 +24,9 @@ variable or the `api_token` parameter, and pass `zone`, `project_id`, `name`,
 [collection README](../ansible/ansible_collections/df12/scaleway/README.md) has
 an example.
 
-The module adopts an existing volume that has the requested name and size. A
-volume of another size must be named with its actual size, because the module
-does not resize volumes.
+The module adopts an existing volume that has the requested name and size. To
+adopt one of another size, keep `name` and set `size_gb` to the volume's actual
+size, because the module does not resize volumes.
 
 Do not run two playbooks that create the same volume at the same time. Each can
 create one, and later runs refuse the duplicate name until one volume is

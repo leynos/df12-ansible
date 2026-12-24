@@ -28,6 +28,7 @@ class FakeScaleway(http.server.ThreadingHTTPServer):
         self.changes: list[tuple[str, Json]] = []
         self.reads_until_ready = 0
         self.refuse_attach = False
+        self.garble = False
 
     @property
     def url(self) -> str:
@@ -105,7 +106,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         server_id = self.path.removeprefix(SERVERS).removesuffix("/attach-volume")
         volume["status"] = "updating"
-        volume["references"] = [{"product_resource_id": server_id}]
+        reference = {"product_resource_id": server_id, "status": "attaching"}
+        volume["references"] = [reference]
         self._answer(200, {"server": {"id": server_id}})
 
     def _advance(self, volume: Json) -> None:
@@ -117,6 +119,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if volume["reads"] > self.server.reads_until_ready:
             volume["status"] = final[volume["status"]]
             volume["reads"] = 0
+            for reference in volume["references"]:
+                reference["status"] = "attached"
 
     def _list(self, query: dict[str, str]) -> None:
         """Return one page of the project's volumes."""
@@ -145,7 +149,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _answer(self, status: int, body: Json) -> None:
         """Send a JSON response."""
-        payload = json.dumps(body).encode()
+        payload = b"<html>" if self.server.garble else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()

@@ -5083,7 +5083,8 @@ zone, a name and a size, and supply the API key's secret in `SCW_SECRET_KEY` or
 
 The module never deletes, detaches or resizes a volume. It fails rather than
 use a volume that has another size, is attached elsewhere, or shares its name
-with a second volume. The
+with a second volume. It succeeds only once the attachment is complete, and a
+run after a timeout waits for the unfinished attachment. The
 [collection README](../ansible/ansible_collections/df12/scaleway/README.md) has
 an example, and the [migration note](migration-0.2.0-scaleway-block-volume.md)
 covers adoption.
