@@ -1,4 +1,11 @@
-"""Shared deterministic Git fixtures and repository verification support."""
+"""Shared deterministic Git fixtures and repository verification support.
+
+It also declares the subagent manifest and the subagent scripts that the
+scenario's helper checkout holds (``SUBAGENT_MANIFEST`` and
+``SUBAGENT_SCRIPTS``). ``prepare.yml`` copies the module to the instance, where
+``fixture_git_repositories.py``, ``fixture_git_runner.py`` and
+``verify_skill_git_fixtures.py`` import it.
+"""
 
 from __future__ import annotations
 
@@ -47,7 +54,23 @@ HELPER_EXECUTABLES = (
     "mdformat-all",
     "notdeadyet",
 )
+# Sources are staged without execute bits, so the installed modes are the
+# role's own.
+SUBAGENT_SCRIPTS: dict[str, bytes] = {
+    "fixture-lib": b"fixture_message() { echo library-loaded; }\n",
+    "fixture-script": (
+        b"#!/usr/bin/env bash\n"
+        b'. "$(dirname "${BASH_SOURCE[0]}")/fixture-lib"\n'
+        b"fixture_message\n"
+    ),
+}
 SUBAGENT_MANIFEST = b"""\
+agent_tools_subagent_scripts:
+  - name: fixture-lib
+    kind: library
+  - name: fixture-script
+  - name: fixture-retired
+    state: absent
 agent_tools_subagents:
   - name: mcp-probe
     description: Probe derived Claude MCP tool grants in Molecule.

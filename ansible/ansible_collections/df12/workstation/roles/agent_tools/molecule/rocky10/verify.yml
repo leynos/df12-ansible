@@ -435,3 +435,92 @@
       loop: "{{ agent_tools_skill_layout.targets }}"
       loop_control:
         label: "{{ item.group }}:{{ item.name }}"
+
+    - name: Check the subagent scripts in the owner's executable directory
+      ansible.builtin.stat:
+        path: "{{ ansible_env.HOME }}/.local/bin/{{ item }}"
+      loop:
+        - fixture-lib
+        - fixture-script
+        - fixture-retired
+        - fixture-unrelated
+      register: agent_tools_verify_scripts
+
+    - name: Assert the subagent scripts are installed, retired and left alone
+      vars:
+        script_library: "{{ agent_tools_verify_scripts.results[0].stat }}"
+        script_executable: "{{ agent_tools_verify_scripts.results[1].stat }}"
+      ansible.builtin.assert:
+        that:
+          - script_library.mode == '0644'
+          - script_library.pw_name == 'root'
+          - script_library.gr_name == 'root'
+          - script_executable.mode == '0755'
+          - script_executable.pw_name == 'root'
+          - script_executable.gr_name == 'root'
+          - not agent_tools_verify_scripts.results[2].stat.exists
+          - agent_tools_verify_scripts.results[3].stat.exists
+        fail_msg: The subagent scripts were not managed as the manifest declares
+
+    - name: Run the installed subagent script
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_env.HOME }}/.local/bin/fixture-script"
+      register: agent_tools_verify_script_run
+      changed_when: false
+
+    - name: Assert the script loaded the library installed beside it
+      ansible.builtin.assert:
+        that:
+          - agent_tools_verify_script_run.stdout == 'library-loaded'
+
+    - name: Create a checkout whose manifest names a missing script
+      ansible.builtin.file:
+        path: /tmp/agent-tools-missing-script/agents
+        state: directory
+        mode: '0700'
+
+    - name: Write the manifest naming a missing script
+      ansible.builtin.copy:
+        dest: /tmp/agent-tools-missing-script/agents/subagents.yml
+        content: |
+          agent_tools_subagents: []
+          agent_tools_subagent_scripts:
+            - name: fixture-missing
+        mode: '0600'
+
+    - name: Check that a missing script source is refused
+      vars:
+        agent_tools_user: root
+        agent_tools_repos:
+          agent_helper: /tmp/agent-tools-missing-script
+      block:
+        - name: Load the manifest naming a missing script
+          ansible.builtin.include_role:
+            name: df12.workstation.agent_tools
+            tasks_from: subagent_manifest.yml
+
+        - name: Check the scripts of that manifest
+          ansible.builtin.include_role:
+            name: df12.workstation.agent_tools
+            tasks_from: subagent_scripts_check.yml
+
+        - name: Check the script paths of that manifest
+          ansible.builtin.include_role:
+            name: df12.workstation.agent_tools
+            tasks_from: subagent_scripts_paths.yml
+
+        - name: Fail when the missing script was accepted
+          ansible.builtin.fail:
+            msg: The missing script source was accepted
+      rescue:
+        - name: Assert the refusal names the script and the checkout
+          ansible.builtin.assert:
+            that:
+              - "'fixture-missing' in refusal"
+              - "'/tmp/agent-tools-missing-script' in refusal"
+          vars:
+            refusal: >-
+              {{ ansible_failed_result.results | default([ansible_failed_result])
+                 | selectattr('msg', 'defined') | map(attribute='msg')
+                 | join(' ') }}

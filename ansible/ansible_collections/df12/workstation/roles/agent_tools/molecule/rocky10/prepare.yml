@@ -74,6 +74,24 @@
           model = "example-model"
         mode: '0644'
 
+    # A script the fixture manifest retires, and a file it does not name.
+    - name: Ensure the owner's executable directory exists
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/.local/bin"
+        state: directory
+        mode: '0755'
+
+    - name: Plant a retired subagent script and an unrelated file
+      ansible.builtin.copy:
+        dest: "{{ ansible_env.HOME }}/.local/bin/{{ item }}"
+        content: |
+          #!/bin/sh
+          exit 0
+        mode: '0755'
+      loop:
+        - fixture-retired
+        - fixture-unrelated
+
     - name: Create private fixture helper directory
       ansible.builtin.file:
         path: "{{ agent_tools_fixture_helper_dir }}"

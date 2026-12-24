@@ -431,8 +431,9 @@ user-systemd environment.
   Repository skill modules fetch their own sources into the managed user's
   cache, independently of this flag.
 - `agent_tools_run_runtime_config` is the shared gate for runtime configuration.
-  It gates MCP servers for Codex, Claude Code, and Cursor, plus hooks and
-  subagents for Codex and Claude Code. It also gates the Codex goals feature
+  It gates MCP servers for Codex, Claude Code, and Cursor, plus hooks,
+  subagents for Codex and Claude Code, and the
+  [subagent scripts](#subagent-scripts). It also gates the Codex goals feature
   toggle, `context_pack` download/install/report and its runtime support
   directories (installation also requires `agent_tools_install_context_pack`),
   Playwright wrapper mount directories, and goose extension, quality-gate
@@ -800,6 +801,54 @@ tighten a file or directory that an earlier release left more open; see the
 Protocol (MCP) configuration is written to `~/.cursor/mcp.json`, and Cursor
 skills are installed under `~/.cursor/skills`. These paths use structured
 Ansible modules so existing configuration survives repeated runs.
+
+### Subagent scripts
+
+The subagent manifest may declare scripts that its agents run, in an optional
+`agent_tools_subagent_scripts` list beside `agent_tools_subagents`:
+
+```yaml
+agent_tools_subagent_scripts:
+  - name: example-common
+    kind: library
+  - name: example-watch
+  - name: example-old-name
+    state: absent
+```
+
+- `name` is required, unique and matches `^[a-z][a-z0-9-]*$`.
+- `kind` is `executable` (the default) or `library`.
+- `state` is `present` (the default) or `absent`.
+
+The role takes each present script from `agents/scripts/<name>` in the same
+checkout as the manifest (`agent_tools_repos.agent_helper`) and copies it to
+the owner's `~/.local/bin/<name>`, mode `0755` for an executable and `0644` for
+a library. Libraries sit beside the executables that load them. Scripts are
+installed before any agent is rendered, and `absent` names are removed after
+all agents are rendered. Other files in `~/.local/bin` are left alone.
+
+The checks run after the role has created `agent_tools_git_root` and updated
+its repository checkouts, because the manifest is in one of them, and before it
+changes any other file. The role stops there when:
+
+- the list is malformed, including a key with no value;
+- a script, present or absent, has the name of an executable that the role
+  installs in `~/.local/bin` or runs from there, such as `get-pr`, `claude` or
+  `codegraph-mcp`, or the file name in `agent_tools_codegraph_launcher_path` or
+  `agent_tools_playwright_wrapper_path`, whatever directory they name;
+- a present script has no source file, or its source resolves through links to
+  anything but a regular file inside the checkout;
+- a directory occupies a script's path; or
+- a present script's path is a link to a directory.
+
+A link at an `absent` name is removed and its target is left alone. A manifest
+without the key, or with an empty list, declares no scripts.
+
+`agent_tools_run_runtime_config` governs the scripts as it does the manifest.
+In check mode the role writes nothing; while `~/.local/bin` does not exist, it
+skips the script and helper copies and says so. A dry run made before the role
+has cloned the checkout reports that the subagent manifest is not read. See the
+[migration note](migration-0.2.0-agent-subagent-scripts.md).
 
 ### Codex Subagents
 

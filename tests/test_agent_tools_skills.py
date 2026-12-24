@@ -126,7 +126,11 @@ def test_markdown_helper_shims_are_installed_as_executables() -> None:
     assert copy_args["mode"] == "0700", (
         "Installed helper executables must retain private executable mode"
     )
-    assert task["loop"] == [
+    assert task["loop"] == "{{ agent_tools_helper_executables }}", (
+        "the helper names must have one owner"
+    )
+    role_vars = load_yaml_mapping(AGENT_TOOLS_DEFAULTS.parents[1] / "vars/main.yml")
+    assert role_vars["agent_tools_helper_executables"] == [
         "get-pr",
         "get-project",
         "markdownlint",

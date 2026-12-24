@@ -3018,6 +3018,54 @@ diagnostic for each droid: its name, whether the module changed it, and the
 managed path. Keep the instructions body out of this optional diagnostic so
 increased-verbosity output does not disclose deployed prompts.
 
+## Subagent scripts
+
+The optional `agent_tools_subagent_scripts` manifest key is described in the
+[users' guide](users-guide.md#subagent-scripts). Its schema is shared with the
+installer in agent-helper-scripts, which serves hosts that Ansible does not
+manage, so change the two together.
+
+The role splits the work into five task files, each included under
+`agent_tools_run_runtime_config`:
+
+- `subagent_scripts_check.yml` validates the declared list and refuses the name
+  of an executable the role uses in `~/.local/bin`. When the role gains one,
+  add it to `agent_tools_helper_executables` or
+  `agent_tools_reserved_executables` in `vars/main.yml`.
+- `subagent_scripts_paths.yml` refuses a directory or, for a present script, a
+  link to one at a destination, and checks that every present source is a file.
+- `subagent_scripts_containment.yml` checks that every present source resolves
+  inside the checkout. It runs `realpath --canonicalize-existing` on the
+  managed host, in check mode too, so the host must provide the GNU coreutils
+  `realpath`.
+
+  The three checks run in that order straight after the manifest load. Only the
+  repository checkouts are written earlier.
+- `subagent_scripts_install.yml` copies the present scripts from the managed
+  host's checkout (`remote_src: true`), before the first agent render loop.
+- `subagent_scripts_retire.yml` removes the `absent` names after the last render
+  loop, so a failed render leaves the old scripts in place. A new render loop
+  must go above this include.
+
+Each task file lists its inputs at its top. `main.yml` alone decides the
+dry-run policy. `agent_tools_subagent_manifest_deferred` marks a dry run on a
+host without the checkout, which cannot read the manifest because check mode
+does not clone: `main.yml` then reports this and supplies an empty manifest,
+only when `agent_tools_clone_remote_repos` is true; a real run still fails.
+`agent_tools_local_bin_available` says whether the copies can run, and a dry
+run that skips them reports it.
+
+`tests/test_agent_tools_subagent_scripts_properties.py` evaluates the check
+file's assertion expressions over generated inputs.
+`tests/test_agent_tools_subagent_scripts.py` runs the role's own tasks against
+a temporary home, and `tests/test_agent_tools_subagent_scripts_check_mode.py`
+runs them as a dry run. `tests/test_agent_tools_subagent_scripts_names.py`
+checks that a name the role uses is refused. All three use the harness
+described under [Test Utilities](#test-utilities), whose task selection
+`tests/test_agent_tools_subagent_scripts_harness.py` covers. The `rocky10`
+Molecule scenario covers installation, removal, idempotence and a missing
+source.
+
 ## Firecrawl MCP
 
 The Firecrawl MCP integration is split across two roles:
@@ -5578,6 +5626,19 @@ rather than replacing the set.
 ## Test Utilities
 
 Shared helper modules reduce duplication across role regression tests.
+
+### `tests/agent_tools_subagent_scripts_harness.py`
+
+Runs the `agent_tools` role's subagent-script tasks against a temporary home:
+
+- `make_host(root)` — builds a `ScriptsHost`, a home directory and the helper
+  checkout the role reads. Its `run()` runs the tasks through ansible-runner
+  and returns a `ScriptsRun` with the changes, failures and reports.
+- `run_captured(script)` — runs an installed script and returns its output.
+- `select_tasks(tasks, names)` — takes the named tasks in file order and raises
+  `ValueError` for a name that is missing or repeated. The tests run only these
+  tasks, so add a new script task's name to `TASK_NAMES`, and rename it there
+  when the role's task is renamed.
 
 ### `tests/ansible_test_utils.py`
 

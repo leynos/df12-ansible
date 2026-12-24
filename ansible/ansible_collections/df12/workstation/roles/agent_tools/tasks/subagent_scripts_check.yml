@@ -1,0 +1,88 @@
+---
+# Check the subagent manifest's declaration of scripts, before the
+# role writes anything but its repository checkouts.
+# subagent_scripts_paths.yml and subagent_scripts_containment.yml then check the
+# files that it names.
+#
+# `agent_tools_subagent_scripts` is an optional top-level key of
+# agents/subagents.yml. Each entry names a file under agents/scripts in the same
+# checkout as the manifest, so an agent and the scripts it calls always match.
+# A missing key or an empty list declares no scripts; anything malformed fails.
+#
+# Inputs: agent_tools_loaded_subagents, agent_tools_repos.agent_helper (for
+# messages), agent_tools_helper_executables, agent_tools_reserved_executables,
+# agent_tools_codegraph_launcher_path and agent_tools_playwright_wrapper_path.
+# Sets: agent_tools_subagent_scripts_declared.
+
+- name: Collect the declared subagent scripts
+  ansible.builtin.set_fact:
+    agent_tools_subagent_scripts_declared: >-
+      {{ agent_tools_loaded_subagents.agent_tools_subagent_scripts
+         if 'agent_tools_subagent_scripts' in agent_tools_loaded_subagents
+         else [] }}
+
+- name: Assert the declared subagent scripts are a list
+  ansible.builtin.assert:
+    that:
+      - agent_tools_subagent_scripts_declared is sequence
+      - agent_tools_subagent_scripts_declared is not string
+      - agent_tools_subagent_scripts_declared is not mapping
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml must be a list.
+    quiet: true
+
+# A name becomes a file name in the owner's ~/.local/bin, so the pattern also
+# keeps every entry inside that directory.
+- name: Assert each declared subagent script is well formed
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.keys() | difference(['name', 'kind', 'state']) | length == 0
+      - item.name is defined
+      - item.name is string
+      - item.name is regex('[a-z][a-z0-9-]*', match_type='fullmatch')
+      - item.kind | default('executable') in ['executable', 'library']
+      - item.state | default('present') in ['present', 'absent']
+    fail_msg: >-
+      Invalid entry {{ item }} in agent_tools_subagent_scripts of
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml. An entry has a
+      name matching ^[a-z][a-z0-9-]*$, an optional kind (executable or library)
+      and an optional state (present or absent), and no other field.
+    quiet: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+
+- name: Assert the declared subagent script names are unique
+  ansible.builtin.assert:
+    that:
+      - >-
+        agent_tools_subagent_scripts_declared | map(attribute='name') | unique
+        | length == agent_tools_subagent_scripts_declared | length
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names a script
+      more than once.
+    quiet: true
+
+# Two owners of one file would overwrite each other on every run, and an
+# `absent` entry would remove the role's executable. The launchers' file names
+# are taken wherever their paths point, since one directory can be written in
+# many ways.
+- name: Assert no subagent script takes the name of an executable the role uses
+  ansible.builtin.assert:
+    that:
+      - item.name not in agent_tools_helper_executables
+      - item.name not in agent_tools_reserved_executables
+      - >-
+        item.name not in
+        [agent_tools_codegraph_launcher_path | basename,
+         agent_tools_playwright_wrapper_path | basename]
+    fail_msg: >-
+      agent_tools_subagent_scripts in
+      {{ agent_tools_repos.agent_helper }}/agents/subagents.yml names
+      {{ item.name }}, the name of an executable that this role already uses.
+      Give the script another name.
+    quiet: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"

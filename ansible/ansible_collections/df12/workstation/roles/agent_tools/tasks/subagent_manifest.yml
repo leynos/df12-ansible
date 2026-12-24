@@ -11,7 +11,11 @@
 #
 # A missing checkout fails loudly with the repository path and the
 # remediation, rather than skipping silently and leaving the Codex,
-# Claude, and goose subagents unconfigured.
+# Claude, and goose subagents unconfigured. main.yml decides when a dry run
+# may skip this file.
+#
+# Inputs: agent_tools_repos.agent_helper.
+# Sets: agent_tools_loaded_subagents.
 
 - name: Check agent-helper-scripts subagent manifest
   ansible.builtin.stat:

@@ -1,4 +1,26 @@
 ---
+# Helper executables copied from the agent-helper-scripts checkout to the
+# owner's ~/.local/bin.
+agent_tools_helper_executables:
+  - get-pr
+  - get-project
+  - markdownlint
+  - mdformat-all
+  - notdeadyet
+
+# Other executables in ~/.local/bin that the role installs or runs by path. A
+# subagent script may not take these names, nor those of the helpers above. The
+# two launchers also have configurable paths, whose file names are reserved too;
+# the names here are those of the files that the role ships, which Ansible keeps
+# when a path turns out to be a directory.
+agent_tools_reserved_executables:
+  - claude
+  - codegraph-mcp
+  - codex
+  - droid
+  - mcp-context-pack
+  - playwright-mcp-podman
+
 # Fixed deployment constants for the dedicated CodeGraph engine.
 #
 # These are not tunable policy: the managed launcher, the systemd unit and the

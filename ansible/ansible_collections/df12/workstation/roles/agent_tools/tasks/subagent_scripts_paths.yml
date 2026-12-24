@@ -1,0 +1,59 @@
+---
+# Check each declared script's destination and source file, before the role
+# writes anything but its repository checkouts.
+#
+# Inputs: agent_tools_subagent_scripts_declared (checked by
+# subagent_scripts_check.yml), agent_tools_repos.agent_helper and
+# ansible_env.HOME.
+# Sets: nothing that a later file reads.
+
+# A directory at a script's path would swallow a copy, and removing it would
+# delete whatever it holds, so it is refused. A copy also writes inside the
+# directory that a link points to, so a present script follows the link here.
+# Retirement only unlinks, so an absent one does not.
+- name: Check the subagent script destinations
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.local/bin/{{ item.name }}"
+    follow: "{{ item.state | default('present') == 'present' }}"
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: agent_tools_subagent_script_destinations
+
+- name: Assert no subagent script destination is a directory
+  ansible.builtin.assert:
+    that:
+      - not (result.stat.isdir | default(false))
+    fail_msg: >-
+      Cannot manage the subagent script {{ result.item.name }}:
+      {{ ansible_env.HOME }}/.local/bin/{{ result.item.name }} is a directory.
+    quiet: true
+  loop: "{{ agent_tools_subagent_script_destinations.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result.item.name }}"
+
+- name: Check the subagent script sources
+  ansible.builtin.stat:
+    path: "{{ agent_tools_repos.agent_helper }}/agents/scripts/{{ item.name }}"
+    follow: true
+  loop: "{{ agent_tools_subagent_scripts_declared }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.state | default('present') == 'present'
+  register: agent_tools_subagent_script_sources
+
+- name: Assert every subagent script source is in the helper checkout
+  ansible.builtin.assert:
+    that:
+      - result.stat.isreg | default(false)
+    fail_msg: >-
+      Cannot install the subagent script {{ result.item.name }}:
+      agents/scripts/{{ result.item.name }} is not a file in the checkout
+      {{ agent_tools_repos.agent_helper }} on the managed host.
+    quiet: true
+  loop: "{{ agent_tools_subagent_script_sources.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result.item.name }}"
+  when: not (result.skipped | default(false))

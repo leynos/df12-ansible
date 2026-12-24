@@ -40,6 +40,83 @@
     path: "{{ agent_tools_repos.agent_helper }}"
   register: agent_tools_agent_helper_repo
 
+# The neutral subagent manifest lives in the public agent-helper-scripts
+# repository (agents/subagents.yml) so the definitions are publicly
+# visible. The included tasks read it from the managed host's checkout
+# with slurp (include_vars would resolve the path on the controller) and
+# fail with a clear message when the checkout is absent. It is loaded here,
+# straight after the checkouts are updated, so that a manifest naming a script
+# the checkout does not hold stops the run before any other file changes.
+#
+# The one exception is a dry run on a host the role has not cloned the checkout
+# to yet: check mode cannot clone it, so the run goes on with an empty manifest
+# and says so.
+- name: Decide whether the dry run precedes the first clone
+  ansible.builtin.set_fact:
+    agent_tools_subagent_manifest_deferred: >-
+      {{ ansible_check_mode
+         and agent_tools_clone_remote_repos | default(true) | bool
+         and not agent_tools_agent_helper_repo.stat.exists | default(false) }}
+
+- name: Report the deferred subagent manifest
+  ansible.builtin.debug:
+    msg: >-
+      Check mode: {{ agent_tools_repos.agent_helper }} is not cloned yet, so the
+      subagent manifest is not read. Subagents and their scripts are left out of
+      this report.
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_subagent_manifest_deferred | bool
+
+- name: Use an empty subagent manifest until the checkout is cloned
+  ansible.builtin.set_fact:
+    agent_tools_loaded_subagents:
+      agent_tools_subagents: []
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_subagent_manifest_deferred | bool
+
+- name: Load agent_tools subagent manifest
+  ansible.builtin.include_tasks: subagent_manifest.yml
+  when:
+    - agent_tools_run_runtime_config | bool
+    - not (agent_tools_subagent_manifest_deferred | bool)
+
+- name: Check the manifest's subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_check.yml
+  when: agent_tools_run_runtime_config | bool
+
+- name: Check the subagent script paths
+  ansible.builtin.include_tasks: subagent_scripts_paths.yml
+  when: agent_tools_run_runtime_config | bool
+
+- name: Check the subagent script sources stay in the checkout
+  ansible.builtin.include_tasks: subagent_scripts_containment.yml
+  when: agent_tools_run_runtime_config | bool
+
+# A dry run cannot create ~/.local/bin, and `copy` with `remote_src` fails when
+# the destination directory is missing, so the copies below are skipped then.
+# The directory may be a link to one.
+- name: Check for the helper executables directory
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.local/bin"
+    follow: true
+  register: agent_tools_local_bin
+
+- name: Record whether the helper executables directory is usable
+  ansible.builtin.set_fact:
+    agent_tools_local_bin_available: >-
+      {{ not ansible_check_mode
+         or agent_tools_local_bin.stat.isdir | default(false) }}
+
+- name: Report the skipped copies
+  ansible.builtin.debug:
+    msg: >-
+      Check mode: {{ ansible_env.HOME }}/.local/bin does not exist, so the
+      copies of helper executables and subagent scripts into it are left out of
+      this report.
+  when: not (agent_tools_local_bin_available | bool)
+
 - name: Ensure ~/.local/bin directory exists for helper executables
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.local/bin"
@@ -54,13 +131,16 @@
     dest: "{{ ansible_env.HOME }}/.local/bin/{{ item }}"
     mode: '0700'
     remote_src: true
-  loop:
-    - get-pr
-    - get-project
-    - markdownlint
-    - mdformat-all
-    - notdeadyet
-  when: agent_tools_agent_helper_repo.stat.isdir | default(false)
+  loop: "{{ agent_tools_helper_executables }}"
+  when:
+    - agent_tools_agent_helper_repo.stat.isdir | default(false)
+    - agent_tools_local_bin_available | bool
+
+- name: Install the manifest's subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_install.yml
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_local_bin_available | bool
 
 # Stat the Cursor skills directory before the ensure-loop runs. Cursor's
 # `enabled` guard in agent_tools_agents inspects this stat to decide whether
@@ -405,15 +485,6 @@
   no_log: true
   when:
     - agent_tools_run_runtime_config | bool
-
-# The neutral subagent manifest lives in the public agent-helper-scripts
-# repository (agents/subagents.yml) so the definitions are publicly
-# visible. The included tasks read it from the managed host's checkout
-# with slurp (include_vars would resolve the path on the controller) and
-# fail with a clear message when the checkout is absent.
-- name: Load agent_tools subagent manifest
-  ansible.builtin.include_tasks: subagent_manifest.yml
-  when: agent_tools_run_runtime_config | bool
 
 - name: Configure Codex CLI subagents
   vars:
@@ -825,6 +896,12 @@
   when:
     - agent_tools_run_runtime_config | bool
     - not (result.skipped | default(false))
+
+# The last agent render loop is above, so no rendered agent still calls a
+# script the manifest has retired.
+- name: Remove retired subagent scripts
+  ansible.builtin.include_tasks: subagent_scripts_retire.yml
+  when: agent_tools_run_runtime_config | bool
 
 - name: Install Factory Droid agent instructions
   ansible.builtin.copy:
