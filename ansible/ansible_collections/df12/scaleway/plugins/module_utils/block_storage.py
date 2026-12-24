@@ -219,18 +219,30 @@ def require_suitable(
         msg = f"{len(matches)} volumes are named {request.name}"
         raise BlockStorageError(msg)
     volume = matches[0]
+    problem = _find_problem(volume, request)
+    if problem is not None:
+        raise BlockStorageError(problem)
+    return volume
+
+
+def _find_problem(volume: Volume, request: VolumeRequest) -> str | None:
+    """Explain why an existing volume cannot serve the request.
+
+    Returns
+    -------
+    str | None
+        The error message, or ``None`` for a suitable volume.
+    """
     if volume.size_gb != request.size_gb:
-        msg = (
+        return (
             f"volume {request.name} holds {volume.size_gb:g} GB, not "
             f"{request.size_gb} GB; this module does not resize volumes"
         )
-        raise BlockStorageError(msg)
     if volume.owners.keys() - {request.server_id}:
-        msg = f"volume {request.name} is attached to another resource"
-        raise BlockStorageError(msg)
+        return f"volume {request.name} is attached to another resource"
     if state_for(volume, request.server_id) == ERROR:
-        raise BlockStorageError(_failure(volume))
-    return volume
+        return _failure(volume)
+    return None
 
 
 def _failure(volume: Volume) -> str:
