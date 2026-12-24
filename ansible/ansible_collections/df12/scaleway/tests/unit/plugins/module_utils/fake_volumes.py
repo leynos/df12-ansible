@@ -59,9 +59,15 @@ class FakeStore:
     """Hold volumes whose states are scripted, and record the changes."""
 
     def __init__(
-        self, *volumes: block_storage.Volume, readings: cabc.Sequence[Reading] = ()
+        self,
+        *volumes: block_storage.Volume,
+        readings: cabc.Sequence[Reading | block_storage.Volume] = (),
     ) -> None:
-        """Hold the volumes and the states that successive reads report."""
+        """Hold the volumes and what successive reads report.
+
+        A reading is a pair of statuses, or a whole volume when something else
+        about the volume changes.
+        """
         self.volumes = list(volumes)
         self.readings = list(readings)
         self.changes: list[str] = []
@@ -85,9 +91,10 @@ class FakeStore:
             The volume in its scripted state.
         """
         volume = next(item for item in self.volumes if item.identifier == identifier)
-        status, attachment = (
-            self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
-        )
+        reading = self.readings.pop(0) if len(self.readings) > 1 else self.readings[0]
+        if isinstance(reading, block_storage.Volume):
+            return reading
+        status, attachment = reading
         owners = {} if attachment is None else {REQUEST.server_id: attachment}
         return dc.replace(volume, status=status, owners=owners)
 

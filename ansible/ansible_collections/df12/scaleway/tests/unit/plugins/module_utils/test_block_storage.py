@@ -77,6 +77,30 @@ def test_failed_attachment_is_reported(failed: Reading) -> None:
     assert not clock.sleeps, "a failed volume does not recover"
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"size_gb": 20}, "holds 20 GB, not 10 GB"),
+        ({"owners": {"server-1": "attached", "server-2": "attached"}}, "another"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("status", "changes"),
+    [("available", []), ("in_use", ["attach volume-1 to server-1"])],
+)
+def test_volume_changed_during_a_wait_is_refused(
+    change: dict[str, typ.Any], message: str, status: str, changes: list[str]
+) -> None:
+    """A volume that suited the request when listed must still suit it."""
+    earlier: list[Reading] = [("available", None)] if changes else []
+    owners = {"server-1": "attached"} if changes else {}
+    changed = dc.replace(DETACHED, **{"status": status, "owners": owners, **change})
+    store = FakeStore(DETACHED, readings=[*earlier, changed])
+    with pytest.raises(block_storage.BlockStorageError, match=message):
+        _provide(store, FakeClock())
+    assert store.changes == changes, "nothing may follow the refusal"
+
+
 def test_concurrent_creation_is_refused_by_the_next_run() -> None:
     """Two runs can each create a volume; a later run does not choose one."""
     store = FakeStore(DETACHED)

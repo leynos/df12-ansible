@@ -6708,7 +6708,9 @@ and a detail of the API in the second.
 
 Scaleway reports a status for the volume and another for each attachment.
 `state_for` combines them, and only its `attached` state means that the
-instance can use the volume.
+instance can use the volume. Every reading taken during a wait must also still
+meet the request, so a volume that someone resizes or attaches elsewhere in the
+meantime is refused.
 
 The policy tests use the in-memory store in `fake_volumes.py` and a clock that
 advances only when the policy sleeps. Hypothesis covers the rules that hold for

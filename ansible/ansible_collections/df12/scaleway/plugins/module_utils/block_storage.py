@@ -84,9 +84,12 @@ class WaitPolicy:
 
 @dc.dataclass(frozen=True, slots=True)
 class Goal:
-    """The state to wait for, as :func:`state_for` names it for one instance."""
+    """The state to wait for, as :func:`state_for` names it.
 
-    server_id: str
+    The volume must stay suitable for ``request`` throughout the wait.
+    """
+
+    request: VolumeRequest
     state: str
 
 
@@ -142,9 +145,9 @@ def provide_volume(
     if volume is None:
         volume = store.create(request)
     if not is_claimed:
-        wait_for_state(store, volume, Goal(request.server_id, AVAILABLE), wait)
+        wait_for_state(store, volume, Goal(request, AVAILABLE), wait)
         store.attach(volume.identifier, request.server_id)
-    attached = wait_for_state(store, volume, Goal(request.server_id, ATTACHED), wait)
+    attached = wait_for_state(store, volume, Goal(request, ATTACHED), wait)
     return Outcome(changed=not is_claimed, volume=attached)
 
 
@@ -241,19 +244,8 @@ def _find_problem(volume: Volume, request: VolumeRequest) -> str | None:
     if volume.owners.keys() - {request.server_id}:
         return f"volume {request.name} is attached to another resource"
     if state_for(volume, request.server_id) == ERROR:
-        return _failure(volume)
+        return f"volume {request.name} or its attachment has the error status"
     return None
-
-
-def _failure(volume: Volume) -> str:
-    """Describe a volume that needs an operator's attention.
-
-    Returns
-    -------
-    str
-        The error message.
-    """
-    return f"volume {volume.name} or its attachment has the error status"
 
 
 def wait_for_state(
@@ -268,7 +260,7 @@ def wait_for_state(
     volume : Volume
         The volume to wait for.
     goal : Goal
-        The state to wait for, and the instance whose attachment counts.
+        The state to wait for, and the request that the volume must meet.
     wait : WaitPolicy
         Limits and times the wait.
 
@@ -280,16 +272,18 @@ def wait_for_state(
     Raises
     ------
     BlockStorageError
-        If the volume or its attachment fails, or the wait times out.
+        If the volume or its attachment fails, the volume no longer suits the
+        request, or the wait times out.
     """
     deadline = wait.now() + wait.timeout
     while True:
         current = store.fetch(volume.identifier)
-        state = state_for(current, goal.server_id)
+        problem = _find_problem(current, goal.request)
+        if problem is not None:
+            raise BlockStorageError(problem)
+        state = state_for(current, goal.request.server_id)
         if state == goal.state:
             return current
-        if state == ERROR:
-            raise BlockStorageError(_failure(current))
         remaining = deadline - wait.now()
         if remaining <= 0:
             msg = (

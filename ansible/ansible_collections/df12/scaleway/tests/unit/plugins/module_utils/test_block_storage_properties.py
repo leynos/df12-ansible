@@ -44,7 +44,7 @@ VOLUMES = st.builds(
 )
 GOALS = st.builds(
     block_storage.Goal,
-    server_id=st.just(REQUEST.server_id),
+    request=st.just(REQUEST),
     state=st.sampled_from([block_storage.AVAILABLE, block_storage.ATTACHED]),
 )
 TIMEOUTS = st.integers(min_value=0, max_value=30)
@@ -75,6 +75,28 @@ def test_wait_returns_only_the_goal_and_keeps_to_the_timeout(
     elif "error status" not in failure:
         assert f"after {timeout} seconds" in failure, failure
         assert waited == timeout, "a wait must not give up early"
+
+
+@given(
+    earlier=st.lists(st.sampled_from(["creating", "updating"]), max_size=5),
+    latest=VOLUMES,
+    goal=GOALS,
+)
+def test_wait_accepts_only_a_suitable_volume(
+    earlier: list[str], latest: block_storage.Volume, goal: block_storage.Goal
+) -> None:
+    """The volume a wait returns meets the request at that moment."""
+    store = FakeStore(
+        DETACHED, readings=[*((status, None) for status in earlier), latest]
+    )
+    returned = None
+    with contextlib.suppress(block_storage.BlockStorageError):
+        returned = block_storage.wait_for_state(
+            store, DETACHED, goal, FakeClock().limit(1000)
+        )
+    is_goal = block_storage.state_for(latest, REQUEST.server_id) == goal.state
+    is_suitable = latest.size_gb == REQUEST.size_gb and "server-2" not in latest.owners
+    assert (returned is latest) == (is_goal and is_suitable), returned
 
 
 @given(status=STATUSES, attachment=st.none() | ATTACHMENTS)
