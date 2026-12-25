@@ -10,6 +10,7 @@ summary states partition the observed targets.
 from __future__ import annotations
 
 import operator
+import string
 import tempfile
 import typing as typ
 from pathlib import Path
@@ -22,7 +23,13 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-_NAME = st.from_regex(r"[a-z][a-z0-9-]{0,9}", fullmatch=True)
+# ``[a-z][a-z0-9-]{0,9}``, built from a head and a tail: the same names as a
+# regular expression strategy gives, for under half the generation time.
+_NAME = st.builds(
+    str.__add__,
+    st.sampled_from(string.ascii_lowercase),
+    st.text(string.ascii_lowercase + string.digits + "-", max_size=9),
+)
 _STATE = st.sampled_from(["absent", "present", "symlink"])
 _LAYOUT = st.lists(st.lists(_STATE, min_size=1, max_size=2), min_size=1, max_size=2)
 
