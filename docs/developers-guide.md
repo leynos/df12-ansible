@@ -962,7 +962,8 @@ shared result types.
 The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
-`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_trust.py` and
+`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_global_report.py`,
+`bun_trust.py`, `bun_trust_policy.py`, `bun_manifest_reads.py` and
 `bun_resolution.py` own Bun metadata, paths, install state, and lifecycle trust
 for both collection entry points. The `agent_configs` Bun utilities re-export
 those helpers. Packaging also owns `uv_package_state.py` for uv queries,
@@ -6863,27 +6864,32 @@ target.
 
 A requested trust step runs only for an untrusted package that may have a
 script to run. Bun records trust only when a script ran, so trusting a package
-without one would recur on every run. The decision has three parts in
-`bun_trust`:
+without one would recur on every run. The decision is in three layers, and
+`bun_trust` re-exports the names of the first two:
 
-- `has_something_to_run` is pure. It takes the recorded target, the `scripts`
-  map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
+- `bun_trust_policy` opens no file and runs no process.
+  `has_something_to_run` takes the recorded target, the `scripts` map and
+  whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
   (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
   `prepare` scripts count only for a git resolution.
   `bun_resolution.may_be_git` infers that from the target, not from `spec`, by
   Bun's own rules, including which paths each git host takes as a repository
   and which as an archive. Where the target is missing, or cannot be taken
-  apart, they count.
-- `read_installed_scripts` reads the installed manifest and says what it found:
-  the scripts, nothing installed, or unclear (malformed, of the wrong shape or
-  unreadable).
-- `may_have_scripts` joins the two, and is the one place that takes what cannot
-  be told as "may", leaving `bun pm trust` to run or to report the failure.
+  apart, they count. `may_need_trust` takes what the readers returned, and is
+  the one place that says what a failed read leads to: an installed manifest
+  that gave no scripts, or a global manifest that is malformed or unreadable,
+  means "ask", leaving `bun pm trust` to run or to report the failure.
+- `bun_manifest_reads` reads the installed manifest and the global one. Each
+  reader returns what it found or a `ManifestState` (not installed, unclear, or
+  of the wrong shape), and raises nothing.
+- `bun_trust` joins them: `is_needed` plans a trust, and `run` carries out one
+  that has been decided, reading no files.
 
 A package about to be installed is decided again from what the install writes,
-so check mode may still plan a trust that the real run then skips. A manifest
-that does not decode, or cannot be read, also fails the module where it reads
-the installed version.
+in a step of `bun_global_state` between the install and the trust, so check
+mode may still plan a trust that the real run then skips. A manifest that does
+not decode, or cannot be read, also fails the module where it reads the
+installed version.
 
 ### Playbook example
 

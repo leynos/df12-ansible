@@ -1,0 +1,120 @@
+"""Call the trust decision's two readers, and its rule, directly.
+
+Each reader answers with a value or with a state, never with an exception, and
+the rule alone says what a state leads to.
+"""
+
+from __future__ import annotations
+
+import json
+import typing as typ
+
+import pytest
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_manifest_reads as reads,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_trust_policy as policy,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+    ManifestState as State,
+)
+from ansible_collections.df12.packaging.tests.unit.plugins.modules.test_bun_trust_manifests import (
+    _spoil,
+)
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _installed_manifest(global_dir: Path) -> Path:
+    """Return where the installed package's manifest goes, making its parent."""
+    manifest = global_dir / "node_modules/tool/package.json"
+    manifest.parent.mkdir(parents=True)
+    return manifest
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("missing", State.NOT_INSTALLED),
+        ("malformed", State.UNCLEAR),
+        ("unreadable", State.UNCLEAR),
+        ("wrong-shape", State.WRONG_SHAPE),
+        ("scripts-not-a-map", State.WRONG_SHAPE),
+    ],
+)
+def test_the_installed_reader_names_its_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    expected: policy.ManifestState,
+) -> None:
+    """A state comes back, not an exception."""
+    manifest = _installed_manifest(tmp_path)
+    if kind != "missing":
+        manifest.write_text("{}")
+        _spoil(manifest, kind, monkeypatch)
+
+    assert reads.read_installed_scripts(str(tmp_path), "tool") is expected, kind
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (None, State.NOT_INSTALLED),
+        ("{", State.UNCLEAR),
+        ("[]", State.WRONG_SHAPE),
+        ('{"dependencies": []}', State.WRONG_SHAPE),
+        ('{"dependencies": {"tool": 1}}', State.WRONG_SHAPE),
+        ("{}", None),
+        ('{"dependencies": {"tool": "^1.0.0"}}', "^1.0.0"),
+    ],
+)
+def test_the_target_reader_names_its_failure(
+    tmp_path: Path, text: str | None, expected: object
+) -> None:
+    """The global manifest is read in the same way."""
+    if text is not None:
+        (tmp_path / "package.json").write_text(text)
+
+    assert reads.read_recorded_target(str(tmp_path), "tool") == expected, text
+
+
+def test_an_unreadable_global_manifest_is_unclear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refusal to open it is a state too."""
+    manifest = tmp_path / "package.json"
+    manifest.write_text(json.dumps({}))
+    _spoil(manifest, "unreadable", monkeypatch)
+
+    assert reads.read_recorded_target(str(tmp_path), "tool") is State.UNCLEAR, (
+        "not reported as unclear"
+    )
+
+
+_IDLE = policy.InstalledScripts({}, has_binding_gyp=False)
+_PREPARING = policy.InstalledScripts({"prepare": "true"}, has_binding_gyp=False)
+
+
+@pytest.mark.parametrize(
+    ("installed", "target", "expected"),
+    [
+        *((state, "^1.0.0", True) for state in State),
+        (_IDLE, State.UNCLEAR, True),
+        # A manifest that holds no target is judged on the scripts.
+        (_IDLE, State.NOT_INSTALLED, False),
+        (_IDLE, State.WRONG_SHAPE, False),
+        (_PREPARING, State.NOT_INSTALLED, True),
+        (_PREPARING, State.WRONG_SHAPE, True),
+        (_PREPARING, "^1.0.0", False),
+    ],
+)
+def test_the_rule_for_what_cannot_be_told(
+    installed: policy.InstalledScripts | policy.ManifestState,
+    target: str | policy.ManifestState,
+    expected: bool,
+) -> None:
+    """Unclear means ask for trust."""
+    assert policy.may_need_trust(installed, target) is expected, (installed, target)

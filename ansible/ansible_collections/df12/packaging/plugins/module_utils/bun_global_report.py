@@ -1,0 +1,126 @@
+"""Hold the plan of a ``state: present`` run, and report it.
+
+The payloads here are what both Bun module entry points return.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import typing as typ
+
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_common as _bun_common,
+)
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+    from ansible_collections.df12.packaging.plugins.module_utils import (
+        bun_trust as _bun_trust,
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _PresentPlan:
+    """What a ``state: present`` run must do, derived before anything runs."""
+
+    name: str
+    global_dir: str
+    global_bin_dir: str
+    env: dict[str, str]
+    pkg_json: pathlib.Path
+    installed_version: str | None
+    target: str
+    install_cmd: list[str]
+    needs_install: bool
+    trust: _bun_trust.TrustRequest | None
+
+
+def _unchanged_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Return the exit payload for a package that needs no work.
+
+    Returns
+    -------
+    dict[str, Any]
+        The module result for an already-converged package.
+    """
+    return {
+        "changed": False,
+        "name": plan.name,
+        "state": "present",
+        "installed_version": plan.installed_version,
+        "global_dir": plan.global_dir,
+        "global_bin_dir": plan.global_bin_dir,
+    }
+
+
+def _changed_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Return the payload keys shared by check mode and an applied change.
+
+    Returns
+    -------
+    dict[str, Any]
+        The module result after a package installation changes state.
+    """
+    return {
+        "changed": True,
+        "name": plan.name,
+        "state": "present",
+        "previous_version": plan.installed_version,
+    }
+
+
+def _planned_commands(plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Return the commands the plan would run, keyed as the module reports them.
+
+    Returns
+    -------
+    dict[str, Any]
+        The command descriptions planned for check mode.
+    """
+    commands: dict[str, typ.Any] = {}
+    if plan.needs_install:
+        commands["cmd"] = plan.install_cmd
+    if plan.trust:
+        commands["trust_cmd"] = plan.trust.cmd
+    return commands
+
+
+def _check_mode_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Return the check-mode payload: the planned change and its commands.
+
+    Returns
+    -------
+    dict[str, Any]
+        The module result describing the check-mode plan.
+    """
+    return {
+        **_changed_result(plan),
+        "target": plan.target,
+        "global_dir": plan.global_dir,
+        "global_bin_dir": plan.global_bin_dir,
+        **_planned_commands(plan),
+    }
+
+
+def _applied_result(
+    plan: _PresentPlan,
+    install_report: dict[str, typ.Any],
+    trust_report: dict[str, typ.Any],
+) -> dict[str, typ.Any]:
+    """Return the payload after the commands ran, re-reading the version.
+
+    Returns
+    -------
+    dict[str, Any]
+        The module result after applying the planned package changes.
+    """
+    return {
+        **_changed_result(plan),
+        "installed_version": _bun_common.read_installed_version(plan.pkg_json),
+        "target": plan.target,
+        "global_dir": plan.global_dir,
+        "global_bin_dir": plan.global_bin_dir,
+        **install_report,
+        **trust_report,
+    }
