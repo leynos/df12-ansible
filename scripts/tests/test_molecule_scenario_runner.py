@@ -1,4 +1,10 @@
-"""Tests for the bounded Molecule scenario scheduler."""
+"""Tests for the bounded Molecule scenario scheduler.
+
+The tests run the scheduler with a fake ``make``, rendered from
+``fixtures/fake_make.py.tmpl``. Each process it starts is a worker that records
+its target in a shared state file instead of running a scenario, so that the
+tests can read what was admitted, finished, signalled and cleaned up.
+"""
 
 import importlib
 import json
