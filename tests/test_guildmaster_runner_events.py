@@ -62,7 +62,8 @@ def test_a_failed_run_with_no_failed_task_keeps_the_results_reasons() -> None:
 _FAILURES = ("runner_on_failed", "runner_on_unreachable")
 _KEYS = ("msg", "exception", "module_stderr")
 # No "t", so that no generated text can spell "no task failed".
-_LINE = st.text(alphabet="abc XY:|()", max_size=8)
+# Every other separator that splitlines() honours is in here too.
+_LINE = st.text(alphabet="abc XY:|()\r\x0b\x0c\x1c\x85\u2028\u2029", max_size=8)
 _EVENTS = st.lists(
     st.fixed_dictionaries({
         "event": st.sampled_from((*_FAILURES, "runner_on_ok", "runner_retry")),
@@ -85,6 +86,7 @@ _EVENTS = st.lists(
 def _entries(report: str) -> list[str]:
     """Split a report at its margin, and remove the continuation indent."""
     entries: list[str] = []
+    assert report.splitlines() == report.split("\n"), "another separator survived"
     for line in report.split("\n"):
         if line.startswith("    "):
             entries[-1] += "\n" + line.removeprefix("    ")
@@ -96,6 +98,9 @@ def _entries(report: str) -> list[str]:
 @given(events=_EVENTS)
 @example(events=[{"event": "runner_on_failed", "event_data": {"res": {}}}])
 @example(events=[_failed("a", msg="b", module_stderr="Xa:\n  Ya\n\nXY\n")])
+@example(events=[_failed("    a", msg="b")])
+@example(events=[_failed("    ", msg="b")])
+@example(events=[_failed("a\r\x0c    b\u2028c", msg="d\x85e")])
 def test_every_failure_has_an_entry_of_its_own(events: list[RunnerEvent]) -> None:
     """Failures alone are reported, in order, with all that each one said."""
     failed = [event for event in events if event["event"] in _FAILURES]
@@ -109,7 +114,8 @@ def test_every_failure_has_an_entry_of_its_own(events: list[RunnerEvent]) -> Non
         data = typ.cast("dict[str, object]", event["event_data"])
         result = event_result(event)
         said = [str(result[key]) for key in _KEYS if result.get(key)]
-        assert entry.startswith(f"{data.get('task') or '(unnamed task)'}: "), entry
+        task = "\n".join(str(data.get("task") or "").strip().splitlines())
+        assert entry.startswith(f"{task or '(unnamed task)'}: "), entry
         for message in said:
-            assert message.rstrip("\n") in entry, entry
+            assert "\n".join(message.splitlines()) in entry, entry
         assert said or entry.endswith(": (no message)"), entry

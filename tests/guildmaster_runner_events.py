@@ -74,7 +74,8 @@ def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
     str
         One entry for each failure, or a statement that there was none. An
         entry starts at the margin, and its further lines, as a traceback has,
-        are indented.
+        are indented. It opens with the task name, stripped of surrounding
+        white space; a blank name counts as none.
     """
     entries = []
     for event in events:
@@ -86,7 +87,7 @@ def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
             for key in ("msg", "exception", "module_stderr")
             if result.get(key)
         )
-        task = _event_data(event).get("task") or "(unnamed task)"
+        task = str(_event_data(event).get("task") or "").strip() or "(unnamed task)"
         entry = f"{task}: {said or '(no message)'}"
         entries.append("\n    ".join(entry.splitlines()))
     return "\n".join(entries) or "no task failed"
