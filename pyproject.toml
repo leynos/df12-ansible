@@ -707,6 +707,9 @@ reason = "The shared lines are the two-line guard that returns None for a missin
 [[tool.duplication_gate.allow]]
 members = ["ansible/ansible_collections/df12/agent_configs/plugins/modules/molecule_rocky_repo_rewrite.py", "ansible/ansible_collections/df12/packaging/plugins/modules/uv_tool_links.py"]
 reason = "Both single-file Ansible modules open with the same standard-library imports and the fixed DOCUMENTATION skeleton, and list matching regular files with the same two-line directory guard. The modules live in different collections, so a shared helper would add a cross-collection dependency for boilerplate that Ansible requires inside each module file."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_validators.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_extension_definition.py", "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_global_report.py"]
+reason = "Only the import headers agree: each imports sibling modules under TYPE_CHECKING, so there is no logic to share."
 [tool.interrogate]
 fail-under = 100
 # `make interrogate` fails on any MISSED row in the detailed report, which only

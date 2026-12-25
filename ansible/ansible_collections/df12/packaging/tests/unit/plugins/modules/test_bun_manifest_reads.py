@@ -11,6 +11,9 @@ from pathlib import Path
 
 import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_common,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_manifest_reads as reads,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -22,6 +25,12 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state 
 from ansible_collections.df12.packaging.tests.unit.plugins.modules.test_bun_trust_manifests import (
     _spoil,
 )
+
+
+def _target_of(global_dir: Path) -> object:
+    """Read the global manifest and take the target ``tool`` records."""
+    data = bun_common.read_global_manifest(global_dir)
+    return reads.recorded_target(data, str(global_dir), "tool")
 
 
 def _state_of(found: object) -> object:
@@ -110,7 +119,7 @@ def test_the_target_reader_names_its_failure(
     if text is not None:
         (tmp_path / "package.json").write_text(text)
 
-    found = reads.read_recorded_target(str(tmp_path), "tool")
+    found = _target_of(tmp_path)
 
     assert _state_of(found) == expected, text
 
@@ -131,7 +140,7 @@ def test_an_unreadable_global_manifest_is_unclear(
     manifest.write_text(json.dumps({}))
     _spoil(manifest, "unreadable", monkeypatch)
 
-    found = reads.read_recorded_target(str(tmp_path), "tool")
+    found = _target_of(tmp_path)
 
     assert _state_of(found) is State.UNCLEAR, "not reported as unclear"
 

@@ -15,7 +15,10 @@ import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_manifest_reads as reads,
 )
-from ansible_collections.df12.packaging.plugins.module_utils import bun_trust
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_manifest_state,
+    bun_trust_policy,
+)
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
@@ -56,7 +59,7 @@ _REPOSITORY = st.tuples(_NAME, _NAME).map("/".join)
 
 def _counts_as_git(target: str) -> bool:
     """Return whether a ``prepare`` script alone asks for trust."""
-    return bun_trust.has_something_to_run(
+    return bun_trust_policy.has_something_to_run(
         reads.git_origin(target), {"prepare": "true"}, has_binding_gyp=False
     )
 
@@ -254,28 +257,31 @@ def test_any_other_host_is_not_git(scheme: str, host: str, path: str) -> None:
 @pytest.mark.parametrize(
     ("target", "expected"),
     [
-        (None, bun_trust.GitOrigin.UNTOLD),
-        ("github:org/tool", bun_trust.GitOrigin.YES),
-        ("^1.0.0", bun_trust.GitOrigin.NO),
+        (None, bun_trust_policy.GitOrigin.UNTOLD),
+        ("github:org/tool", bun_trust_policy.GitOrigin.YES),
+        ("^1.0.0", bun_trust_policy.GitOrigin.NO),
         *(
-            (bun_trust.Unread(state, Path("package.json")), bun_trust.GitOrigin.UNTOLD)
+            (
+                bun_manifest_state.Unread(state, Path("package.json")),
+                bun_trust_policy.GitOrigin.UNTOLD,
+            )
             for state in (
-                bun_trust.ManifestState.NOT_INSTALLED,
-                bun_trust.ManifestState.WRONG_SHAPE,
+                bun_manifest_state.ManifestState.NOT_INSTALLED,
+                bun_manifest_state.ManifestState.WRONG_SHAPE,
             )
         ),
     ],
 )
 def test_a_target_becomes_a_domain_value(
-    target: str | bun_trust.Unread | None, expected: bun_trust.GitOrigin
+    target: str | bun_manifest_state.Unread | None, expected: bun_trust_policy.GitOrigin
 ) -> None:
     """A manifest with no target leaves the origin untold.
 
     Parameters
     ----------
-    target : str | bun_trust.Unread | None
+    target : str | bun_manifest_state.Unread | None
         What the reader returned.
-    expected : bun_trust.GitOrigin
+    expected : bun_trust_policy.GitOrigin
         The value handed to the policy.
     """
     assert reads.git_origin(target) is expected, target
@@ -283,6 +289,8 @@ def test_a_target_becomes_a_domain_value(
 
 def test_an_unclear_manifest_stays_unread() -> None:
     """The policy asks for trust when the manifest is malformed or unreadable."""
-    unclear = bun_trust.Unread(bun_trust.ManifestState.UNCLEAR, Path("package.json"))
+    unclear = bun_manifest_state.Unread(
+        bun_manifest_state.ManifestState.UNCLEAR, Path("package.json")
+    )
 
     assert reads.git_origin(unclear) is unclear, "the fault was lost"

@@ -15,10 +15,16 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_manifest_state as _bun_manifest_state,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_paths as _bun_paths,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_trust as _bun_trust,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_trust_policy as _bun_trust_policy,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
     PresentPlan as _PresentPlan,
@@ -211,7 +217,7 @@ def _planned_trust(
         If the global manifest leaves it untold, naming the path and cause.
     """
     match _bun_trust.plan(global_dir, name, installs_first=installs_first):
-        case _bun_trust.Unread(cause=cause):
+        case _bun_manifest_state.Unread(cause=cause):
             raise ValueError(cause)
         case verdict:
             return verdict
@@ -308,7 +314,7 @@ def _trust_after_install(
     _PresentPlan
         The plan with its decision made, and no trust when none is asked for.
     """
-    decided_later = _bun_trust.TrustDecision.DECIDED_AFTER_INSTALL
+    decided_later = _bun_trust_policy.TrustDecision.DECIDED_AFTER_INSTALL
     if plan.verdict is None or plan.verdict.decision is not decided_later:
         return plan
     verdict = decide(plan.global_dir, plan.name)

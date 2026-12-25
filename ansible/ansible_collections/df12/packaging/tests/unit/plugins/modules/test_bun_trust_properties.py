@@ -11,7 +11,10 @@ import json
 import typing as typ
 
 import pytest
-from ansible_collections.df12.packaging.plugins.module_utils import bun_trust
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_trust,
+    bun_trust_policy,
+)
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -33,24 +36,24 @@ _NOT_A_SCRIPT = st.one_of(
 
 
 @given(
-    origin=st.sampled_from(bun_trust.GitOrigin),
+    origin=st.sampled_from(bun_trust_policy.GitOrigin),
     scripts=st.dictionaries(st.sampled_from(_SCRIPT_NAMES), _NOT_A_SCRIPT),
 )
 def test_empty_or_non_string_scripts_never_ask_for_trust(
-    origin: bun_trust.GitOrigin, scripts: dict[str, object]
+    origin: bun_trust_policy.GitOrigin, scripts: dict[str, object]
 ) -> None:
     """Bun takes neither for a script.
 
     Parameters
     ----------
-    origin : bun_trust.GitOrigin
+    origin : bun_trust_policy.GitOrigin
         Whether the package may have come from git.
     scripts : dict[str, object]
         A generated ``scripts`` map.
     """
-    assert not bun_trust.has_something_to_run(origin, scripts, has_binding_gyp=False), (
-        f"{scripts!r} has no script"
-    )
+    assert not bun_trust_policy.has_something_to_run(
+        origin, scripts, has_binding_gyp=False
+    ), f"{scripts!r} has no script"
 
 
 @pytest.mark.parametrize(

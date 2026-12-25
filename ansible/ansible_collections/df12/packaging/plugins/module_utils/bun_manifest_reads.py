@@ -80,27 +80,6 @@ def read_installed_scripts(global_dir: str, name: str) -> InstalledScripts | Unr
     return InstalledScripts(scripts, has_binding_gyp)
 
 
-def read_recorded_target(global_dir: str, name: str) -> str | Unread | None:
-    """Read the target Bun's global manifest records for a package.
-
-    Parameters
-    ----------
-    global_dir : str
-        Bun global installation directory.
-    name : str
-        Installed package name.
-
-    Returns
-    -------
-    str | Unread | None
-        The target, ``None`` when there is no entry, or why the manifest cannot
-        give one.
-    """
-    return recorded_target(
-        _bun_common.read_global_manifest(global_dir), global_dir, name
-    )
-
-
 def recorded_target(
     data: dict[str, typ.Any] | Unread, global_dir: str, name: str
 ) -> str | Unread | None:
@@ -137,7 +116,7 @@ def git_origin(target: str | Unread | None) -> GitOrigin | Unread:
     Parameters
     ----------
     target : str | Unread | None
-        What ``read_recorded_target`` returned.
+        What ``recorded_target`` returned.
 
     Returns
     -------

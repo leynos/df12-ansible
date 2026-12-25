@@ -6892,8 +6892,8 @@ target.
 
 A requested trust step runs only for an untrusted package that may have a
 script to run. Bun records trust only when a script ran, so trusting a package
-without one would recur on every run. The decision is in three layers, and
-`bun_trust` re-exports the names of the first two:
+without one would recur on every run. The decision is in three layers, and each
+name is imported from the module that defines it:
 
 - `bun_trust_policy` opens no file, runs no process and reads no target.
   `has_something_to_run` takes a `GitOrigin` (yes, no or untold), the `scripts`

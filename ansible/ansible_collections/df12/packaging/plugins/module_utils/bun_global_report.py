@@ -16,6 +16,9 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ansible_collections.df12.packaging.plugins.module_utils import (
+        bun_manifest_state as _bun_manifest_state,
+    )
+    from ansible_collections.df12.packaging.plugins.module_utils import (
         bun_trust as _bun_trust,
     )
 
@@ -51,7 +54,7 @@ def trust_fields(plan: PresentPlan) -> dict[str, str]:
 
 
 def manifest_warning(
-    faults: tuple[_bun_trust.Unread, ...],
+    faults: tuple[_bun_manifest_state.Unread, ...],
 ) -> str | None:
     """Name each manifest that could not be made out, never its contents.
 

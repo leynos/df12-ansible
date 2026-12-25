@@ -14,7 +14,12 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from ansible_collections.df12.packaging.plugins.module_utils import bun_trust
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_manifest_reads,
+    bun_manifest_state,
+    bun_trust,
+    bun_trust_policy,
+)
 from ansible_collections.df12.packaging.tests.unit.plugins.modules.module_test_utils import (
     AnsibleFailJsonError,
 )
@@ -153,20 +158,24 @@ def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
     tmp_path : Path
         Scratch directory for this case.
     """
-    absent = bun_trust.read_installed_scripts(str(tmp_path), "tool")
+    absent = bun_manifest_reads.read_installed_scripts(str(tmp_path), "tool")
     package = _write_package(tmp_path, {"scripts": {"install": "true"}})
     (package / "binding.gyp").write_text("{}")
-    found = bun_trust.read_installed_scripts(str(tmp_path), "tool")
+    found = bun_manifest_reads.read_installed_scripts(str(tmp_path), "tool")
     (package / "package.json").write_text("{")
-    unclear = bun_trust.read_installed_scripts(str(tmp_path), "tool")
+    unclear = bun_manifest_reads.read_installed_scripts(str(tmp_path), "tool")
 
-    assert isinstance(absent, bun_trust.Unread), absent
-    assert absent.state is bun_trust.ManifestState.NOT_INSTALLED, "nothing is there"
-    assert found == bun_trust.InstalledScripts({"install": "true"}, True), (
+    assert isinstance(absent, bun_manifest_state.Unread), absent
+    assert absent.state is bun_manifest_state.ManifestState.NOT_INSTALLED, (
+        "nothing is there"
+    )
+    assert found == bun_trust_policy.InstalledScripts({"install": "true"}, True), (
         "the scripts were not read"
     )
-    assert isinstance(unclear, bun_trust.Unread), unclear
-    assert unclear.state is bun_trust.ManifestState.UNCLEAR, "it does not decode"
+    assert isinstance(unclear, bun_manifest_state.Unread), unclear
+    assert unclear.state is bun_manifest_state.ManifestState.UNCLEAR, (
+        "it does not decode"
+    )
 
 
 @pytest.mark.parametrize("check", [False, True], ids=["normal", "check"])
