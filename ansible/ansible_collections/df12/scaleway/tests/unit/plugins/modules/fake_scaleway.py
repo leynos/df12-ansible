@@ -29,6 +29,7 @@ class FakeScaleway(http.server.ThreadingHTTPServer):
         self.reads_until_ready = 0
         self.refuse_attach = False
         self.garble = False
+        self.listing: Json | None = None
 
     @property
     def url(self) -> str:
@@ -123,7 +124,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 reference["status"] = "attached"
 
     def _list(self, query: dict[str, str]) -> None:
-        """Return one page of the project's volumes."""
+        """Return one page of the project's volumes, or the scripted listing."""
+        if self.server.listing is not None:
+            self._answer(200, self.server.listing)
+            return
         owned = [
             volume
             for volume in self.server.volumes.values()

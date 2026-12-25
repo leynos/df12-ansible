@@ -5,20 +5,17 @@
 :class:`ScalewayVolumes` is the only place that knows Scaleway's paths, field
 names and pagination. It translates them to and from the types of
 ``block_storage``, and sends requests through the :class:`Send` it is given. An
-answer that lacks what it reads is a ``BlockStorageError``.
+answer that lacks a field it reads, or gives one another type, is a
+``BlockStorageError``.
 """
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 import urllib.parse
 
 from ansible_collections.df12.scaleway.plugins.module_utils import block_storage
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 BYTES_PER_GB = 1_000_000_000
 PAGE_SIZE = 100
@@ -64,12 +61,14 @@ class ScalewayVolumes:
                 "page_size": PAGE_SIZE,
             })
             answer = self.send("GET", f"{self._collection_path}?{query}")
-            with _expected_shape():
-                listed.extend(answer["volumes"])
-                if not answer["volumes"] or len(listed) >= answer["total_count"]:
-                    return [
-                        _parse_volume(item) for item in listed if item["name"] == name
-                    ]
+            volumes = _read(answer, "volumes", list)
+            listed.extend(volumes)
+            if not volumes or len(listed) >= _read(answer, "total_count", int):
+                return [
+                    _parse_volume(item)
+                    for item in listed
+                    if _read(item, "name", str) == name
+                ]
             page += 1
 
     def fetch(self, identifier: str) -> block_storage.Volume:
@@ -108,25 +107,39 @@ class ScalewayVolumes:
         )
 
 
-@contextlib.contextmanager
-def _expected_shape() -> cabc.Iterator[None]:
-    """Report an answer that lacks an expected field or has a wrong type.
+def _read[T](answer: object, field: str, kind: type[T]) -> T:
+    """Read a field of an answer, and check its type.
 
-    Yields
-    ------
-    None
-        Control, while an answer is read.
+    Parameters
+    ----------
+    answer : object
+        The decoded JSON value that should be an object with the field.
+    field : str
+        The field's name.
+    kind : type
+        The type that decoding must have given the field.
+
+    Returns
+    -------
+    T
+        The field's value.
 
     Raises
     ------
     BlockStorageError
-        If reading the answer fails.
+        If the field is missing or has another type.
+
+    Examples
+    --------
+    >>> _read({"size": 10}, "size", int)
+    10
     """
-    try:
-        yield
-    except (KeyError, TypeError) as error:
-        msg = f"the Scaleway API gave an answer of an unexpected shape: {error!r}"
-        raise block_storage.BlockStorageError(msg) from error
+    value: typ.Any = answer.get(field) if isinstance(answer, dict) else None
+    # An exact match, because a boolean is an instance of ``int``.
+    if type(value) is not kind:
+        msg = f"the Scaleway API gave an answer without a usable {field!r} field"
+        raise block_storage.BlockStorageError(msg)
+    return value
 
 
 def _parse_volume(answer: Json) -> block_storage.Volume:
@@ -160,18 +173,19 @@ def _parse_volume(answer: Json) -> block_storage.Volume:
     >>> volume.size_gb, volume.owners
     (10.0, {'server-1': 'attached'})
     """
-    with _expected_shape():
-        return block_storage.Volume(
-            identifier=answer["id"],
-            name=answer["name"],
-            size_gb=answer["size"] / BYTES_PER_GB,
-            status=answer["status"],
-            owners={
-                reference["product_resource_id"]: reference["status"]
-                for reference in answer.get("references", [])
-                if reference["status"] != DETACHED
-            },
-        )
+    identifier = _read(answer, "id", str)
+    references = _read(answer, "references", list) if "references" in answer else []
+    return block_storage.Volume(
+        identifier=identifier,
+        name=_read(answer, "name", str),
+        size_gb=_read(answer, "size", int) / BYTES_PER_GB,
+        status=_read(answer, "status", str),
+        owners={
+            _read(reference, "product_resource_id", str): status
+            for reference in references
+            if (status := _read(reference, "status", str)) != DETACHED
+        },
+    )
 
 
 def device_path(volume: block_storage.Volume) -> str:

@@ -202,8 +202,18 @@ def test_answer_without_an_expected_field_is_reported(scaleway: FakeScaleway) ->
     """A volume without a size fails without a traceback, and is left alone."""
     del scaleway.add_volume("data")["size"]
     result = fail_module(block_volume, _args(scaleway))
-    assert "unexpected shape: KeyError('size')" in str(result["msg"]), result
+    assert "without a usable 'size' field" in str(result["msg"]), result
     assert not scaleway.changes, "nothing is changed after an unreadable answer"
+
+
+def test_malformed_listing_creates_nothing(
+    scaleway: FakeScaleway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing that cannot be read is not taken for an empty project."""
+    monkeypatch.setattr(scaleway, "listing", {"volumes": {}, "total_count": 0})
+    result = fail_module(block_volume, _args(scaleway))
+    assert "without a usable 'volumes' field" in str(result["msg"]), result
+    assert not scaleway.changes, "no volume is requested"
 
 
 def test_unreachable_api_is_reported(scaleway: FakeScaleway) -> None:

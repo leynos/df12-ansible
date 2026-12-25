@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import typing as typ
 
 import pytest
@@ -9,6 +10,8 @@ from ansible_collections.df12.scaleway.plugins.module_utils import (
     block_storage,
     scaleway_volumes,
 )
+from hypothesis import given
+from hypothesis import strategies as st
 
 VOLUME = {
     "id": "volume-1",
@@ -83,6 +86,10 @@ def _without(field: str) -> dict[str, typ.Any]:
     [
         *(_without(field) for field in ("id", "name", "size", "status")),
         {**VOLUME, "size": "10 GB"},
+        {**VOLUME, "size": True},
+        {**VOLUME, "status": []},
+        {**VOLUME, "references": None},
+        {**VOLUME, "references": ["server-1"]},
         {**VOLUME, "references": [{"status": "attached"}]},
         {**VOLUME, "references": [{"product_resource_id": "server-1"}]},
         [VOLUME],
@@ -90,7 +97,7 @@ def _without(field: str) -> dict[str, typ.Any]:
 )
 def test_malformed_volume_is_reported(answer: dict[str, typ.Any]) -> None:
     """A volume that cannot be read is an error of the storage policy."""
-    with pytest.raises(block_storage.BlockStorageError, match="unexpected shape"):
+    with pytest.raises(block_storage.BlockStorageError, match="without a usable"):
         _store(Recorder(answer)).fetch("volume-1")
 
 
@@ -100,11 +107,32 @@ def test_malformed_volume_is_reported(answer: dict[str, typ.Any]) -> None:
         {},
         {"volumes": [VOLUME]},
         {"volumes": None, "total_count": 1},
+        {"volumes": {}, "total_count": 0},
+        {"volumes": ["data"], "total_count": 1},
         {"volumes": [VOLUME], "total_count": "1"},
         {"volumes": [_without("name")], "total_count": 1},
     ],
 )
 def test_malformed_listing_is_reported(answer: dict[str, typ.Any]) -> None:
     """A listing that cannot be read is never taken for an empty one."""
-    with pytest.raises(block_storage.BlockStorageError, match="unexpected shape"):
+    with pytest.raises(block_storage.BlockStorageError, match="without a usable"):
         _store(Recorder(answer)).fetch_named("data")
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=3),
+    lambda inner: (
+        st.lists(inner, max_size=2)
+        | st.dictionaries(st.sampled_from(["status", "id"]), inner, max_size=2)
+    ),
+    max_leaves=4,
+)
+
+
+@given(field=st.sampled_from(sorted(VOLUME)), value=JSON)
+def test_any_answer_is_understood_or_reported(field: str, value: object) -> None:
+    """No JSON value, whole or in a field, escapes as another exception."""
+    for answer in (value, {**VOLUME, field: value}):
+        store = _store(Recorder(typ.cast("dict[str, typ.Any]", answer)))
+        with contextlib.suppress(block_storage.BlockStorageError):
+            block_storage.state_for(store.fetch("volume-1"), "server-1")
