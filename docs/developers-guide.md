@@ -1101,7 +1101,10 @@ from, and a site that moves it sets both. `tests/test_shared_path_modes.py`
 runs the writers in every order and alone. `tests/test_helper_writers.py` reads
 every role's tasks and fails when two writers give one `~/.local/bin` name
 different modes, or when a destination it cannot resolve is missing from its
-`UNRESOLVED` list.
+`UNRESOLVED` list. `tests/test_shared_directory_modes.py` does the same for
+directories, such as `~/.local/bin`, which many roles create with mode `0755`.
+The change to `0700` has a
+[migration note](migration-0.2.0-shared-path-modes.md).
 
 This checkout supplies helper executables and `agents/subagents.yml`. The
 per-agent `*_skill_repos` modules install configured repository skill packs

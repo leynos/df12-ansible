@@ -365,7 +365,8 @@ mode `0700`, and `agent_tools` and `sccache_user` both install
 mode, so whichever roles run, and in whichever order, a repeated run changes
 neither. Earlier releases left the `agent_tools` skills directories and the
 `sccache_user` copy of `notdeadyet` at `0755`; the next run tightens them once.
-Only the owner reads or runs either.
+Only the owner reads or runs either. See the
+[migration note](migration-0.2.0-shared-path-modes.md).
 
 Each role copies `notdeadyet` from its own setting for the
 `agent-helper-scripts` checkout, so a site that moves the `agent_tools`
