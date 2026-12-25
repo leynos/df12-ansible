@@ -13,23 +13,17 @@ import typing as typ
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_resolution as _bun_resolution,
 )
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
+    ManifestState,
+    Unread,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
 _INSTALL_SCRIPTS = frozenset({"preinstall", "install", "postinstall"})
 # Bun runs these too for a package it resolved from a git repository.
 _SOURCE_SCRIPTS = frozenset({"preprepare", "prepare", "postprepare"})
-
-
-class ManifestState(enum.Enum):
-    """Why a manifest gave nothing to judge."""
-
-    NOT_INSTALLED = enum.auto()
-    # Malformed or unreadable.
-    UNCLEAR = enum.auto()
-    WRONG_SHAPE = enum.auto()
 
 
 class TrustDecision(enum.Enum):
@@ -48,16 +42,6 @@ class TrustDecision(enum.Enum):
             TrustDecision.ALREADY_TRUSTED,
             TrustDecision.NO_SCRIPTS,
         }
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class Unread:
-    """A manifest that gave nothing to judge, and the path at fault."""
-
-    state: ManifestState
-    path: pathlib.Path
-    # What to warn of; nothing for a manifest that is simply absent.
-    problem: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ existing shared Bun utilities; both adapters reuse the packaging-owned implement
 from __future__ import annotations
 
 import dataclasses
+import functools
 import typing as typ
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -20,25 +21,19 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_trust as _bun_trust,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _applied_result as _applied_result,
+    PresentPlan as _PresentPlan,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _changed_result as _changed_result,
+    applied_result as _applied_result,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _check_mode_result as _check_mode_result,
+    check_mode_result as _check_mode_result,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _planned_commands as _planned_commands,
+    trust_fields as _trust_fields,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _PresentPlan as _PresentPlan,
-)
-from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _trust_fields as _trust_fields,
-)
-from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
-    _unchanged_result as _unchanged_result,
+    unchanged_result as _unchanged_result,
 )
 
 if typ.TYPE_CHECKING:
@@ -291,6 +286,24 @@ def _trust_after_install(plan: _PresentPlan) -> _PresentPlan:
     return dataclasses.replace(plan, trust=trust, verdict=verdict)
 
 
+def _run_trust(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Run the trust the plan holds, failing the module when Bun does.
+
+    Returns
+    -------
+    dict[str, Any]
+        The trust command and its output, or nothing without a trust.
+    """
+    report: dict[str, typ.Any] = {}
+    if plan.trust is not None:
+        runner = functools.partial(_bun_common.run, module)
+        try:
+            report = _bun_trust.run(plan.trust, runner)
+        except _bun_trust.TrustFailedError as exc:
+            module.fail_json(**exc.result)
+    return report
+
+
 def _warn_of_manifests(module: AnsibleModule, plan: _PresentPlan) -> None:
     """Warn once of a manifest the decision could not make out."""
     if plan.verdict is not None and plan.verdict.warning:
@@ -331,6 +344,6 @@ def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
     install_report = _run_install(module, plan)
     plan = _trust_after_install(plan)
     _warn_of_manifests(module, plan)
-    trust_report = _bun_trust.run(module, plan.trust) if plan.trust else {}
+    trust_report = _run_trust(module, plan)
     result = _applied_result(plan, install_report, trust_report)
     module.exit_json(**result, **_trust_fields(plan))

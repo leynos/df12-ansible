@@ -10,12 +10,25 @@ reported, and the ones known to exist are listed here.
 from __future__ import annotations
 
 import collections
+import tempfile
 import textwrap
 import typing as typ
 from pathlib import Path
 
 import pytest
 from helper_writer_scan import expand, loop_scopes, role_context
+from helper_writer_strategies import (
+    HOMES,
+    MODE_PAIRS,
+    NAMES,
+    SECTIONS,
+    SPELLINGS,
+    UNSETTLED,
+    spell,
+)
+from helper_writer_strategies import task as written_task
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from test_helper_writers import COLLECTIONS
 
 UNRESOLVED: typ.Final[frozenset[tuple[str, str]]] = frozenset({
@@ -202,6 +215,129 @@ def test_a_name_registered_twice_is_reported(tmp_path: Path) -> None:
         {},
         {("planted", "{{ scratch.path }}/work")},
     ), modes
+
+
+def _plant_tasks(root: Path, role: str, tasks: str, defaults: str = "") -> None:
+    """Write a role with ``tasks`` and ``defaults`` under ``root``."""
+    for name, text in (("tasks", tasks), ("defaults", defaults)):
+        path = root / "planted/roles" / role / name
+        path.mkdir(parents=True)
+        (path / "main.yml").write_text(text, encoding="utf-8")
+
+
+def _create(path: str, mode: str, section: str, loop: str = "") -> str:
+    """Return a task that creates the directory ``path`` with ``mode``."""
+    arguments = {"path": path, "state": "directory", "mode": mode}
+    return written_task("file", arguments, section, loop)
+
+
+_DIRECTORY_SHAPE = st.tuples(
+    st.sampled_from(SPELLINGS), st.sampled_from(SECTIONS), st.sampled_from(HOMES)
+)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    name=st.sampled_from(NAMES),
+    shapes=st.tuples(_DIRECTORY_SHAPE, _DIRECTORY_SHAPE),
+    modes=MODE_PAIRS,
+)
+def test_two_modes_for_one_directory_always_conflict(
+    name: str, shapes: tuple[tuple[str, str, str], ...], modes: list[str]
+) -> None:
+    """However two roles spell one directory, their modes are compared.
+
+    Parameters
+    ----------
+    name : str
+        The directory's last part.
+    shapes : tuple[tuple[str, str, str], ...]
+        Each role's spelling, task section and home directory spelling.
+    modes : list[str]
+        Two different modes.
+    """
+    with tempfile.TemporaryDirectory() as root:
+        for role, (kind, section, home), mode in zip(
+            ("first", "second"), shapes, modes, strict=True
+        ):
+            spelled = spell(kind, f"{home}/.local", name)
+            written = _create(spelled.destination, mode, section, spelled.loop)
+            _plant_tasks(Path(root), role, written, spelled.defaults)
+        found, unresolved = scan_directories(Path(root))
+
+    writers = {("first", modes[0]), ("second", modes[1])}
+    assert _conflicts(found) == {f"~/.local/{name}": writers}, (
+        f"{shapes} hid a conflict"
+    )
+    assert not unresolved, unresolved
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    sections=st.tuples(st.sampled_from(SECTIONS), st.sampled_from(SECTIONS)),
+    modes=MODE_PAIRS,
+    shared=st.booleans(),
+)
+def test_a_temporary_directory_conflicts_only_with_itself(
+    sections: tuple[str, str], modes: list[str], shared: bool
+) -> None:
+    """One role's allocation is one path; two roles' allocations are two.
+
+    Parameters
+    ----------
+    sections : tuple[str, str]
+        The task section of each creation.
+    modes : list[str]
+        Two different modes.
+    shared : bool
+        Whether one role makes both directories under its one allocation.
+    """
+    created = [
+        _create("{{ scratch.path }}/work", mode, section)
+        for mode, section in zip(modes, sections, strict=True)
+    ]
+    roles = (
+        {"first": "".join(created)}
+        if shared
+        else dict(zip(("first", "second"), created, strict=True))
+    )
+    with tempfile.TemporaryDirectory() as root:
+        for role, tasks in roles.items():
+            _plant_tasks(Path(root), role, _SCRATCH + tasks)
+        found, unresolved = scan_directories(Path(root))
+
+    assert bool(_conflicts(found)) is shared, dict(found)
+    assert not unresolved, unresolved
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    name=st.sampled_from(NAMES),
+    unsettled=st.sampled_from(UNSETTLED),
+    section=st.sampled_from(SECTIONS),
+)
+def test_a_directory_that_is_not_settled_is_always_reported(
+    name: str, unsettled: tuple[str, str], section: str
+) -> None:
+    """An unknown part is never skipped and never read as some other path.
+
+    Parameters
+    ----------
+    name : str
+        The last part of the path, where the form has one.
+    unsettled : tuple[str, str]
+        A path that cannot be settled and the defaults behind it.
+    section : str
+        The task section.
+    """
+    form, defaults = unsettled
+    path = form % name if "%s" in form else form
+    with tempfile.TemporaryDirectory() as root:
+        _plant_tasks(Path(root), "planted", _create(path, "0755", section), defaults)
+        found, unresolved = scan_directories(Path(root))
+
+    assert unresolved == {("planted", path)}, path
+    assert not found, dict(found)
 
 
 def test_no_two_roles_give_a_directory_different_modes() -> None:

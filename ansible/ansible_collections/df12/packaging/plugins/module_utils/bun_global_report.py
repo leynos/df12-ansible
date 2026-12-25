@@ -21,7 +21,7 @@ if typ.TYPE_CHECKING:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _PresentPlan:
+class PresentPlan:
     """What a ``state: present`` run must do, derived before anything runs."""
 
     name: str
@@ -37,7 +37,7 @@ class _PresentPlan:
     verdict: _bun_trust.TrustVerdict | None
 
 
-def _trust_fields(plan: _PresentPlan) -> dict[str, str]:
+def trust_fields(plan: PresentPlan) -> dict[str, str]:
     """Return why trust is or is not asked for, when it was requested.
 
     Returns
@@ -50,7 +50,7 @@ def _trust_fields(plan: _PresentPlan) -> dict[str, str]:
     return {"trust_decision": plan.verdict.decision.value}
 
 
-def _unchanged_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+def unchanged_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the exit payload for a package that needs no work.
 
     Returns
@@ -68,7 +68,7 @@ def _unchanged_result(plan: _PresentPlan) -> dict[str, typ.Any]:
     }
 
 
-def _changed_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+def _changed_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the payload keys shared by check mode and an applied change.
 
     Returns
@@ -84,7 +84,7 @@ def _changed_result(plan: _PresentPlan) -> dict[str, typ.Any]:
     }
 
 
-def _planned_commands(plan: _PresentPlan) -> dict[str, typ.Any]:
+def _planned_commands(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the commands the plan would run, keyed as the module reports them.
 
     Returns
@@ -100,7 +100,7 @@ def _planned_commands(plan: _PresentPlan) -> dict[str, typ.Any]:
     return commands
 
 
-def _check_mode_result(plan: _PresentPlan) -> dict[str, typ.Any]:
+def check_mode_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the check-mode payload: the planned change and its commands.
 
     Returns
@@ -117,8 +117,8 @@ def _check_mode_result(plan: _PresentPlan) -> dict[str, typ.Any]:
     }
 
 
-def _applied_result(
-    plan: _PresentPlan,
+def applied_result(
+    plan: PresentPlan,
     install_report: dict[str, typ.Any],
     trust_report: dict[str, typ.Any],
 ) -> dict[str, typ.Any]:

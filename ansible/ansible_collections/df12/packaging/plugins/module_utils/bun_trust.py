@@ -14,6 +14,9 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
+    describe_faults,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
     read_installed_scripts as read_installed_scripts,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
@@ -39,9 +42,14 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy im
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
-    from ansible.module_utils.basic import AnsibleModule
+    class CommandRunner(typ.Protocol):
+        """Run one command, returning its exit status and output."""
+
+        def __call__(
+            self, cmd: list[str], *, env: dict[str, str], cwd: str
+        ) -> tuple[int, str, str]:
+            """Run ``cmd``."""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -60,29 +68,6 @@ class TrustVerdict:
 
     decision: TrustDecision
     warning: str | None = None
-
-
-def _warning(reads: cabc.Iterable[object]) -> str | None:
-    """Name each path that could not be made out, never its contents.
-
-    Parameters
-    ----------
-    reads : collections.abc.Iterable[object]
-        What each reader returned.
-
-    Returns
-    -------
-    str | None
-        One warning for them all, or ``None`` when none was at fault.
-    """
-    faults = [
-        f"{found.path} {found.problem}"
-        for found in reads
-        if isinstance(found, Unread) and found.problem
-    ]
-    if not faults:
-        return None
-    return f"Bun manifest not understood: {'; '.join(faults)}"
 
 
 def decide(global_dir: str, name: str) -> TrustVerdict:
@@ -107,7 +92,8 @@ def decide(global_dir: str, name: str) -> TrustVerdict:
     """
     installed = read_installed_scripts(global_dir, name)
     target = read_recorded_target(global_dir, name)
-    return TrustVerdict(decide_trust(installed, target), _warning((installed, target)))
+    warning = describe_faults(installed, target)
+    return TrustVerdict(decide_trust(installed, target), warning)
 
 
 def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict:
@@ -115,6 +101,10 @@ def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict:
 
     Before an install there is no manifest for the new version, so an untrusted
     package is left to be decided once it is installed.
+
+    Failure contract: a global manifest that cannot be read or decoded is a
+    ``ValueError`` naming the path and cause, because whether the package is
+    already trusted cannot then be told. ``decide`` raises nothing.
 
     Parameters
     ----------
@@ -137,32 +127,47 @@ def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict:
     return decide(global_dir, name)
 
 
-def run(module: AnsibleModule, request: TrustRequest) -> dict[str, typ.Any]:
+class TrustFailedError(Exception):
+    """``bun pm trust`` exited with a failure that is not Bun's idempotent one."""
+
+    def __init__(self, result: dict[str, typ.Any]) -> None:
+        """Keep the module result that reports the failure."""
+        super().__init__(result["msg"])
+        self.result = result
+
+
+def run(request: TrustRequest, runner: CommandRunner) -> dict[str, typ.Any]:
     """Run ``bun pm trust``, tolerating Bun's idempotent failure.
 
     Whether to trust has been decided by then; this reads no files.
 
     Parameters
     ----------
-    module : AnsibleModule
-        The running module, used for command execution and failure.
     request : TrustRequest
         The trust that was decided on.
+    runner : CommandRunner
+        Runs a command with an environment and a working directory, returning
+        its exit status and output.
 
     Returns
     -------
     dict[str, Any]
         The trust command and its output.
+
+    Raises
+    ------
+    TrustFailedError
+        If the command fails, carrying what the module is to report.
     """
-    rc, stdout, stderr = _bun_common.run(
-        module, request.cmd, env=request.env, cwd=request.global_dir
-    )
+    rc, stdout, stderr = runner(request.cmd, env=request.env, cwd=request.global_dir)
     if rc != 0 and not _bun_common.trust_result_is_idempotent(stderr):
-        module.fail_json(
-            msg=f"Failed to trust Bun post-install scripts for package {request.name}",
-            rc=rc,
-            stdout=stdout,
-            stderr=stderr,
-            cmd=request.cmd,
-        )
+        raise TrustFailedError({
+            "msg": (
+                f"Failed to trust Bun post-install scripts for package {request.name}"
+            ),
+            "rc": rc,
+            "stdout": stdout,
+            "stderr": stderr,
+            "cmd": request.cmd,
+        })
     return {"trust_cmd": request.cmd, "trust_stdout": stdout, "trust_stderr": stderr}

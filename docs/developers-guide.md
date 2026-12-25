@@ -963,15 +963,15 @@ The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
 `bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_global_report.py`,
-`bun_trust.py`, `bun_trust_policy.py`, `bun_manifest_reads.py` and
-`bun_resolution.py` own Bun metadata, paths, install state, and lifecycle trust
-for both collection entry points. The `agent_configs` Bun utilities re-export
-those helpers. Packaging also owns `uv_package_state.py` for uv queries,
-convergence, and structured result logging; both uv modules delegate their
-complete operations to it. The public command/helper imports remain available,
-while the unused private uv result shim is retired. Keep shared package-manager
-behaviour in packaging and retain `agent_configs` facades only for established
-import compatibility.
+`bun_trust.py`, `bun_trust_policy.py`, `bun_manifest_reads.py`,
+`bun_manifest_state.py` and `bun_resolution.py` own Bun metadata, paths,
+install state, and lifecycle trust for both collection entry points. The
+`agent_configs` Bun utilities re-export those helpers. Packaging also owns
+`uv_package_state.py` for uv queries, convergence, and structured result
+logging; both uv modules delegate their complete operations to it. The public
+command/helper imports remain available, while the unused private uv result
+shim is retired. Keep shared package-manager behaviour in packaging and retain
+`agent_configs` facades only for established import compatibility.
 
 Packaging-specific helpers also include `cargo_package_metadata.py`, which
 describes and parses Cargo install requests and installed-package metadata, and
@@ -1104,10 +1104,12 @@ every role's tasks, through `tests/helper_writer_scan.py`, and fails when two
 writers give one `~/.local/bin` name different modes, or when a destination it
 cannot resolve is missing from its `UNRESOLVED` list.
 `tests/test_shared_directory_modes.py` does the same for directories, such as
-`~/.local/bin`, which many roles create with mode `0755`. Each temporary
-directory a role registers is a path of its own; a name that one role registers
-twice is left unresolved, because the scan does not follow the order of a run.
-The change to `0700` has a
+`~/.local/bin`, which many roles create with mode `0755`. Both scans have
+Hypothesis properties, over the spellings in
+`tests/helper_writer_strategies.py`, beside their planted examples. Each
+temporary directory a role registers is a path of its own; a name that one role
+registers twice is left unresolved, because the scan does not follow the order
+of a run. The change to `0700` has a
 [migration note](migration-0.2.0-shared-path-modes.md).
 
 This checkout supplies helper executables and `agents/subagents.yml`. The
@@ -6837,26 +6839,40 @@ correct location.
 
 #### Bun planning abstractions
 
-The packaging-owned `bun_global_state.py` contains the present and absent state
-transitions used by both module entry points. Its helpers divide parameter
-typing, planning, command execution, and result construction:
+The packaging-owned `bun_global_state.py` holds the present and absent state
+transitions used by both module entry points, and `bun_global_report.py` holds
+the plan of a present run and the result payloads built from it.
+
+In `bun_global_state.py`:
 
 - `BunModuleParams` types the module parameter mapping, including package
   selectors, executable path, directory overrides, and lifecycle options.
-- `_PresentPlan` carries resolved directories and environment, package
-  metadata, the install command, whether to install, and any pending trust.
 - `_install_target` and `_install_command` construct the requested target and
   install argv. `_needs_install` compares installed version and recorded target
   with the request.
 - `_plan_present(params)` reads the installed package version, the recorded
   global-manifest target for a `spec` request, and trust state. It resolves the
   Bun executable only when installation or trust work is needed.
-- `_run_install` and `bun_trust.run` execute their planned commands;
-  `bun_trust.run` accepts Bun's already-trusted result through
-  `trust_result_is_idempotent`. `ensure_present` and `ensure_absent` own the
-  module-facing transition and exit payload.
-- The `_*_result` helpers build unchanged, changed, check-mode, and applied
-  result payloads from the plan and command outcomes.
+- `_run_install` runs the planned install. `_trust_after_install` makes the
+  trust decision that a plan left until the package was written.
+- `_run_trust` gives `bun_trust.run` a command runner and fails the module with
+  the result carried by `TrustFailedError`. `_warn_of_manifests` issues the
+  decision's warning.
+- `ensure_present` and `ensure_absent` own the module-facing transition and
+  exit.
+
+In `bun_global_report.py`:
+
+- `PresentPlan` carries resolved directories and environment, package metadata,
+  the install command, whether to install, any pending trust, and the trust
+  decision.
+- `unchanged_result`, `check_mode_result` and `applied_result` build the result
+  payloads from the plan and command outcomes, with `trust_fields` adding
+  `trust_decision`. `_changed_result` and `_planned_commands` are the parts
+  they share, private to the module.
+
+`bun_trust.run` accepts Bun's already-trusted result through
+`trust_result_is_idempotent`.
 
 A supplied `spec` requires installation while it differs from the recorded
 target. Bun records a Git or URL target in the form it was given, so an
@@ -6884,15 +6900,24 @@ without one would recur on every run. The decision is in three layers, and
   malformed or unreadable, is `could_not_tell`, leaving `bun pm trust` to run
   or to report the failure.
 - `bun_manifest_reads` reads the installed manifest and the global one. Each
-  reader returns what it found or an `Unread` value: a `ManifestState` (not
-  installed, unclear, or of the wrong shape), the path at fault and what to
-  warn of. It raises nothing. It looks files up with `stat`, not `Path.exists`,
-  which answers `False` for a refused lookup from Python 3.14.
+  reader returns what it found or an `Unread` value, and raises nothing.
+  `Unread` and `ManifestState` (not installed, unclear, or of the wrong shape)
+  live in `bun_manifest_state`; an `Unread` carries the path at fault, what to
+  warn of, and the error text for a caller that cannot go on. `describe_faults`
+  words the one warning.
 - `bun_trust` joins them: `plan` and `decide` return a `TrustVerdict`, the
   decision with any warning about a manifest, and `run` carries out a trust
   that has been decided, reading no files. The module reports the decision as
   `trust_decision` and warns once for each package whose manifests were at
   fault.
+
+The global manifest has one reader, `bun_common.read_global_manifest`, which
+never raises. `read_installed_target` and `is_trusted_dependency`, and so
+`plan`, raise `ValueError` with the path and cause when it cannot be opened or
+decoded, and take an absent or wrongly shaped one to hold nothing. `decide`
+keeps the report and asks for trust. Files are looked up with `stat`
+(`bun_common.look_up`), not `Path.exists`, which answers `False` for a refused
+lookup from Python 3.14.
 
 A package about to be installed is decided again from what the install writes,
 in a step of `bun_global_state` between the install and the trust, so check

@@ -8,12 +8,25 @@ exist are listed here.
 
 from __future__ import annotations
 
+import tempfile
 import textwrap
 import typing as typ
 from pathlib import Path
 
 import pytest
 from helper_writer_scan import scan
+from helper_writer_strategies import (
+    HOMES,
+    MODE_PAIRS,
+    NAMES,
+    SECTIONS,
+    SPELLINGS,
+    UNSETTLED,
+    spell,
+    task,
+)
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COLLECTIONS = REPO_ROOT / "ansible/ansible_collections/df12"
@@ -282,6 +295,81 @@ def test_an_archive_unpacked_into_the_directory_is_reported(tmp_path: Path) -> N
     assert scan(tmp_path).unresolved == {("planted", destination)}, (
         "the archive was skipped"
     )
+
+
+_WRITER_SHAPE = st.tuples(
+    st.sampled_from(SPELLINGS), st.sampled_from(SECTIONS), st.sampled_from(HOMES)
+)
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    name=st.sampled_from(NAMES),
+    shapes=st.tuples(_WRITER_SHAPE, _WRITER_SHAPE),
+    modes=MODE_PAIRS,
+)
+def test_two_modes_for_one_helper_always_conflict(
+    name: str, shapes: tuple[tuple[str, str, str], ...], modes: list[str]
+) -> None:
+    """However two roles spell one destination, their modes are compared.
+
+    Parameters
+    ----------
+    name : str
+        The helper both roles write.
+    shapes : tuple[tuple[str, str, str], ...]
+        Each role's spelling, task section and home directory spelling.
+    modes : list[str]
+        Two different modes.
+    """
+    with tempfile.TemporaryDirectory() as root:
+        for role, (kind, section, home), mode in zip(
+            ("first", "second"), shapes, modes, strict=True
+        ):
+            spelled = spell(kind, f"{home}/.local/bin", name)
+            arguments = {"src": "source", "dest": spelled.destination, "mode": mode}
+            written = task("copy", arguments, section, spelled.loop)
+            _plant(Path(root), role, written, spelled.defaults)
+        found = scan(Path(root))
+
+    assert found.conflicts() == {name: {("first", modes[0]), ("second", modes[1])}}, (
+        f"{shapes} hid a conflict"
+    )
+    assert not found.unresolved, found.unresolved
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    name=st.sampled_from(NAMES),
+    unsettled=st.sampled_from(UNSETTLED),
+    section=st.sampled_from(SECTIONS),
+    module=st.sampled_from(["copy", "template"]),
+)
+def test_a_destination_that_is_not_settled_is_always_reported(
+    name: str, unsettled: tuple[str, str], section: str, module: str
+) -> None:
+    """An unknown part is never skipped and never read as some other path.
+
+    Parameters
+    ----------
+    name : str
+        The last part of the path, where the form has one.
+    unsettled : tuple[str, str]
+        A destination that cannot be settled and the defaults behind it.
+    section : str
+        The task section.
+    module : str
+        The writing module.
+    """
+    form, defaults = unsettled
+    destination = form % name if "%s" in form else form
+    arguments = {"src": "source", "dest": destination, "mode": "0755"}
+    with tempfile.TemporaryDirectory() as root:
+        _plant(Path(root), "planted", task(module, arguments, section), defaults)
+        found = scan(Path(root))
+
+    assert found.unresolved == {("planted", destination)}, destination
+    assert not found.modes, dict(found.modes)
 
 
 def test_no_two_roles_write_a_helper_with_different_modes() -> None:

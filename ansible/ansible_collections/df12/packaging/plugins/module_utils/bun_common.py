@@ -1,11 +1,16 @@
 """Shared helpers for Bun global package Ansible modules."""
 
+import dataclasses
 import json
 import os
 from pathlib import Path
 
 from ansible_collections.df12.packaging.plugins.module_utils.binary_common import (
     resolve_binary as resolve_binary,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
+    ManifestState,
+    Unread,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.package_commands import (
     package_install_target as package_install_target,
@@ -114,8 +119,73 @@ def read_installed_version(pkg_json: Path) -> str | None:
     return version if isinstance(version, str) else None
 
 
-def _read_global_manifest(global_dir: str | Path) -> dict | None:
-    """Read Bun's global ``package.json`` when it holds a JSON object.
+def look_up(path: Path) -> bool | Unread:
+    """Say whether ``path`` is there, on every Python version alike.
+
+    ``Path.exists`` answers ``False`` for any ``OSError`` from Python 3.14, so
+    it would take a refused lookup for absence.
+
+    Parameters
+    ----------
+    path : Path
+        The file to look for.
+
+    Returns
+    -------
+    bool | Unread
+        Whether it is there, or that this cannot be told.
+    """
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return Unread(ManifestState.UNCLEAR, path, "could not be looked up")
+    return True
+
+
+def read_manifest(path: Path) -> dict | Unread:
+    """Read a manifest that should hold a JSON object, raising nothing.
+
+    Parameters
+    ----------
+    path : Path
+        The ``package.json`` to read.
+
+    Returns
+    -------
+    dict | Unread
+        The object, or why there is none. ``cause`` is set whenever opening or
+        decoding the file failed for another reason than that it is not there.
+    """
+    found = look_up(path)
+    try:
+        data = read_json_document(path)
+    except ValueError as exc:
+        cause = None if isinstance(exc.__cause__, FileNotFoundError) else str(exc)
+        if isinstance(found, Unread):
+            return dataclasses.replace(found, cause=cause)
+        if not found:
+            return Unread(ManifestState.NOT_INSTALLED, path, cause=cause)
+        problem = "could not be read or is not valid JSON"
+        return Unread(ManifestState.UNCLEAR, path, problem, cause)
+    # A refused lookup leaves the answer unsettled, whatever was then read.
+    if isinstance(found, Unread):
+        return found
+    if isinstance(data, dict):
+        return data
+    return Unread(ManifestState.WRONG_SHAPE, path, "does not have the expected shape")
+
+
+def read_global_manifest(global_dir: str | Path) -> dict | Unread:
+    """Read Bun's global ``package.json``, the one reader of that file.
+
+    The failure rule: this reports, and never raises. A caller whose answer the
+    run cannot do without, ``read_installed_target`` and
+    ``is_trusted_dependency``, raises ``ValueError`` with the path and cause
+    when opening or decoding the manifest failed, and otherwise takes a failed
+    read to hold nothing: an absent manifest, or one of another shape. The
+    trust decision keeps the report and asks ``bun pm trust``.
 
     Parameters
     ----------
@@ -124,15 +194,46 @@ def _read_global_manifest(global_dir: str | Path) -> dict | None:
 
     Returns
     -------
-    dict | None
-        The decoded manifest, or ``None`` when it is absent or not an object.
+    dict | Unread
+        The decoded object, or why there is none.
     """
-    data = read_json_document(Path(global_dir) / "package.json", missing_ok=True)
-    return data if isinstance(data, dict) else None
+    return read_manifest(Path(global_dir) / "package.json")
+
+
+def _required_member(global_dir: str | Path, key: str) -> object:
+    """Return a member of the global manifest that the run cannot do without.
+
+    Parameters
+    ----------
+    global_dir : str | Path
+        Bun's global installation directory.
+    key : str
+        The member to take.
+
+    Returns
+    -------
+    object
+        The member, or ``None`` when the manifest is absent, is not an object
+        or has no such member.
+
+    Raises
+    ------
+    ValueError
+        If the manifest cannot be read or decoded.
+    """
+    data = read_global_manifest(global_dir)
+    if isinstance(data, Unread):
+        if data.cause is not None:
+            raise ValueError(data.cause)
+        return None
+    return data.get(key)
 
 
 def read_installed_target(global_dir: str | Path, package_name: str) -> str | None:
     """Read a package's recorded install target from Bun's global manifest.
+
+    A global manifest that cannot be read or decoded is a ``ValueError``, by the
+    failure rule of ``read_global_manifest``.
 
     Parameters
     ----------
@@ -146,10 +247,7 @@ def read_installed_target(global_dir: str | Path, package_name: str) -> str | No
     str | None
         Recorded target, or None if it is absent or is not a string.
     """
-    data = _read_global_manifest(global_dir)
-    if data is None:
-        return None
-    dependencies = data.get("dependencies")
+    dependencies = _required_member(global_dir, "dependencies")
     if not isinstance(dependencies, dict):
         return None
     target = dependencies.get(package_name)
@@ -158,6 +256,9 @@ def read_installed_target(global_dir: str | Path, package_name: str) -> str | No
 
 def is_trusted_dependency(global_dir: str | Path, package_name: str) -> bool:
     """Return whether a package is trusted for post-install scripts.
+
+    A global manifest that cannot be read or decoded is a ``ValueError``, by the
+    failure rule of ``read_global_manifest``.
 
     Parameters
     ----------
@@ -171,13 +272,8 @@ def is_trusted_dependency(global_dir: str | Path, package_name: str) -> bool:
     bool
         ``True`` when the package is listed as trusted.
     """
-    data = _read_global_manifest(global_dir)
-    if data is None:
-        return False
-    trusted_dependencies = data.get("trustedDependencies", [])
-    return (
-        isinstance(trusted_dependencies, list) and package_name in trusted_dependencies
-    )
+    trusted = _required_member(global_dir, "trustedDependencies")
+    return isinstance(trusted, list) and package_name in trusted
 
 
 def trust_result_is_idempotent(stderr: str) -> bool:
