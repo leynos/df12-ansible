@@ -509,6 +509,12 @@
 
     # An earlier verify of the same container leaves its warning in the journal,
     # so only entries after this point count.
+    #
+    # The reads below match the warning's identifier, not its unit. journald
+    # looks a writer's unit up in /proc when it processes the line, so a line
+    # from a process that has already exited gets no _SYSTEMD_USER_UNIT field,
+    # for good. SYSLOG_IDENTIFIER comes with the stream and is always there. The
+    # asserted line names the path, so only the unit under test can write it.
     - name: Mark where the journal stands before the sweep
       ansible.builtin.command:
         argv: [journalctl, --quiet, -n, '0', --show-cursor]
@@ -523,6 +529,11 @@
       environment:
         XDG_RUNTIME_DIR: /run/user/0
 
+    - name: Wait for journald to store the sweep's warning
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
     - name: Read the warnings of the sweep's service
       ansible.builtin.command:
         argv:
@@ -532,7 +543,7 @@
           - warning
           - -o
           - cat
-          - _SYSTEMD_USER_UNIT=rust-cleanup.service
+          - --identifier=sh
       register: rust_cleanup_fx_drift
       changed_when: false
 
@@ -605,6 +616,11 @@
             src: /tmp/rust-cleanup-odd-argv
           register: rust_cleanup_fx_odd_argv
 
+        - name: Wait for journald to store the unit's warning
+          ansible.builtin.command:
+            argv: [journalctl, --sync]
+          changed_when: false
+
         - name: Read the unit's warnings
           ansible.builtin.command:
             argv:
@@ -614,7 +630,7 @@
               - warning
               - -o
               - cat
-              - "_SYSTEMD_USER_UNIT={{ rust_cleanup_fx_odd_unit }}"
+              - --identifier=sh
           register: rust_cleanup_fx_odd_warnings
           changed_when: false
 
