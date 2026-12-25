@@ -31,6 +31,24 @@ class ManifestState(enum.Enum):
     WRONG_SHAPE = enum.auto()
 
 
+class TrustDecision(enum.Enum):
+    """Why trust is or is not asked for, as the module reports it."""
+
+    ALREADY_TRUSTED = "already_trusted"
+    NO_SCRIPTS = "no_scripts"
+    HAS_SCRIPTS = "has_scripts"
+    COULD_NOT_TELL = "could_not_tell"
+    DECIDED_AFTER_INSTALL = "decided_after_install"
+
+    @property
+    def asks_for_trust(self) -> bool:
+        """Whether a run plans or runs ``bun pm trust``."""
+        return self not in {
+            TrustDecision.ALREADY_TRUSTED,
+            TrustDecision.NO_SCRIPTS,
+        }
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class InstalledScripts:
     """What an installed package declares for Bun to run."""
@@ -79,13 +97,13 @@ def has_something_to_run(
     return has_binding_gyp or bool(wanted & declared)
 
 
-def may_need_trust(
+def decide_trust(
     installed: InstalledScripts | ManifestState,
     target: str | ManifestState | None,
-) -> bool:
-    """Return whether trust is to be asked for, given what could be read.
+) -> TrustDecision:
+    """Say whether trust is to be asked for, given what could be read.
 
-    What cannot be told is taken as "may": an installed manifest that gave no
+    What cannot be told is asked for: an installed manifest that gave no
     scripts, or a global manifest that is malformed or unreadable. ``bun pm
     trust`` is then left to run, or to fail with its own report. A global
     manifest that is absent or of the wrong shape records no target, and the
@@ -101,18 +119,20 @@ def may_need_trust(
 
     Returns
     -------
-    bool
-        ``False`` when there is certainly nothing to trust.
+    TrustDecision
+        ``COULD_NOT_TELL``, ``HAS_SCRIPTS`` or ``NO_SCRIPTS``.
 
     Examples
     --------
-    >>> may_need_trust(ManifestState.UNCLEAR, "^1.0.0")
-    True
+    >>> decide_trust(ManifestState.UNCLEAR, "^1.0.0").value
+    'could_not_tell'
     """
     if isinstance(installed, ManifestState) or target is ManifestState.UNCLEAR:
-        return True
-    return has_something_to_run(
+        return TrustDecision.COULD_NOT_TELL
+    if has_something_to_run(
         None if isinstance(target, ManifestState) else target,
         installed.scripts,
         has_binding_gyp=installed.has_binding_gyp,
-    )
+    ):
+        return TrustDecision.HAS_SCRIPTS
+    return TrustDecision.NO_SCRIPTS

@@ -7,6 +7,7 @@ existing shared Bun utilities; both adapters reuse the packaging-owned implement
 
 from __future__ import annotations
 
+import dataclasses
 import typing as typ
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -32,6 +33,9 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report i
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
     _PresentPlan as _PresentPlan,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    _trust_fields as _trust_fields,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
     _unchanged_result as _unchanged_result,
@@ -180,6 +184,17 @@ def _needs_install(
     )
 
 
+def _asks_for_trust(verdict: _bun_trust.TrustVerdict | None) -> bool:
+    """Return whether a requested trust is to be planned or run.
+
+    Returns
+    -------
+    bool
+        ``False`` without ``trust_postinstall``, and when nothing is asked for.
+    """
+    return verdict is not None and verdict.decision.asks_for_trust
+
+
 def _plan_present(params: BunModuleParams) -> _PresentPlan:
     """Resolve Bun paths and installed state into a plan, running no command.
 
@@ -206,12 +221,14 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
         installed_version, params["version"], params["spec"], installed_target
     )
     bun_env = _bun_common.build_bun_env(global_dir, global_bin_dir)
-    wants_trust = params["trust_postinstall"] and _bun_trust.is_needed(
-        global_dir, params["name"], installs_first=needs_install
+    verdict = (
+        _bun_trust.plan(global_dir, params["name"], installs_first=needs_install)
+        if params["trust_postinstall"]
+        else None
     )
     bun_bin = (
         _bun_common.resolve_binary(params["bun_path"])
-        if needs_install or wants_trust
+        if needs_install or _asks_for_trust(verdict)
         else ""
     )
     return _PresentPlan(
@@ -230,8 +247,9 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
             env=bun_env,
             global_dir=global_dir,
         )
-        if wants_trust
+        if _asks_for_trust(verdict)
         else None,
+        verdict=verdict,
     )
 
 
@@ -257,19 +275,26 @@ def _run_install(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any
     return {"cmd": plan.install_cmd, "stdout": stdout, "stderr": stderr}
 
 
-def _trust_after_install(plan: _PresentPlan) -> _bun_trust.TrustRequest | None:
-    """Decide again on a planned trust, once an install has written the package.
+def _trust_after_install(plan: _PresentPlan) -> _PresentPlan:
+    """Make the decision a plan left until the install had written the package.
 
     Returns
     -------
-    _bun_trust.TrustRequest | None
-        The trust to run, or ``None`` when there is nothing to trust.
+    _PresentPlan
+        The plan with its decision made, and no trust when none is asked for.
     """
-    if plan.trust is None or not plan.needs_install:
-        return plan.trust
-    if _bun_trust.may_have_scripts(plan.global_dir, plan.name):
-        return plan.trust
-    return None
+    decided_later = _bun_trust.TrustDecision.DECIDED_AFTER_INSTALL
+    if plan.verdict is None or plan.verdict.decision is not decided_later:
+        return plan
+    verdict = _bun_trust.decide(plan.global_dir, plan.name)
+    trust = plan.trust if _asks_for_trust(verdict) else None
+    return dataclasses.replace(plan, trust=trust, verdict=verdict)
+
+
+def _warn_of_manifests(module: AnsibleModule, plan: _PresentPlan) -> None:
+    """Warn once of a manifest the decision could not make out."""
+    if plan.verdict is not None and plan.verdict.warning:
+        module.warn(plan.verdict.warning)
 
 
 def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
@@ -298,11 +323,14 @@ def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
     and exits with ``changed=True``.
     """
     plan = _plan_present(params)
-    if not plan.needs_install and plan.trust is None:
-        module.exit_json(**_unchanged_result(plan))
-    if module.check_mode:
-        module.exit_json(**_check_mode_result(plan))
+    unchanged = not plan.needs_install and plan.trust is None
+    if unchanged or module.check_mode:
+        _warn_of_manifests(module, plan)
+        report = _unchanged_result if unchanged else _check_mode_result
+        module.exit_json(**report(plan), **_trust_fields(plan))
     install_report = _run_install(module, plan)
-    trust = _trust_after_install(plan)
-    trust_report = _bun_trust.run(module, trust) if trust else {}
-    module.exit_json(**_applied_result(plan, install_report, trust_report))
+    plan = _trust_after_install(plan)
+    _warn_of_manifests(module, plan)
+    trust_report = _bun_trust.run(module, plan.trust) if plan.trust else {}
+    result = _applied_result(plan, install_report, trust_report)
+    module.exit_json(**result, **_trust_fields(plan))

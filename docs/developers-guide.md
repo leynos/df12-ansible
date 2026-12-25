@@ -6875,15 +6875,19 @@ without one would recur on every run. The decision is in three layers, and
   `bun_resolution.may_be_git` infers that from the target, not from `spec`, by
   Bun's own rules, including which paths each git host takes as a repository
   and which as an archive. Where the target is missing, or cannot be taken
-  apart, they count. `may_need_trust` takes what the readers returned, and is
-  the one place that says what a failed read leads to: an installed manifest
-  that gave no scripts, or a global manifest that is malformed or unreadable,
-  means "ask", leaving `bun pm trust` to run or to report the failure.
+  apart, they count. `decide_trust` takes what the readers returned and gives a
+  `TrustDecision`. It is the one place that says what a failed read leads to:
+  an installed manifest that gave no scripts, or a global manifest that is
+  malformed or unreadable, is `could_not_tell`, leaving `bun pm trust` to run
+  or to report the failure.
 - `bun_manifest_reads` reads the installed manifest and the global one. Each
   reader returns what it found or a `ManifestState` (not installed, unclear, or
   of the wrong shape), and raises nothing.
-- `bun_trust` joins them: `is_needed` plans a trust, and `run` carries out one
-  that has been decided, reading no files.
+- `bun_trust` joins them: `plan` and `decide` return a `TrustVerdict`, the
+  decision with any warning about a manifest, and `run` carries out a trust
+  that has been decided, reading no files. The module reports the decision as
+  `trust_decision` and warns once for each package whose manifests were at
+  fault.
 
 A package about to be installed is decided again from what the install writes,
 in a step of `bun_global_state` between the install and the trust, so check

@@ -117,4 +117,6 @@ def test_the_rule_for_what_cannot_be_told(
     expected: bool,
 ) -> None:
     """Unclear means ask for trust."""
-    assert policy.may_need_trust(installed, target) is expected, (installed, target)
+    asks = policy.decide_trust(installed, target).asks_for_trust
+
+    assert asks is expected, (installed, target)

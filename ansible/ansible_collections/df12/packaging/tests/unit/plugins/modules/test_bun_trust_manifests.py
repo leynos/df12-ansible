@@ -133,7 +133,9 @@ def test_a_binding_gyp_that_cannot_be_looked_for_is_unclear(
 
     monkeypatch.setattr(Path, "exists", refuse)
 
-    assert bun_trust.may_have_scripts(str(tmp_path), "tool"), "trust was ruled out"
+    decision = bun_trust.decide(str(tmp_path), "tool").decision
+
+    assert decision.value == "could_not_tell", "trust was ruled out"
 
 
 def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
@@ -170,7 +172,7 @@ def test_deciding_changes_nothing_on_disk(
     bun = _Bun(tmp_path, {})
 
     _run(monkeypatch, bun, _ansible_check_mode=check)
-    bun_trust.is_needed(str(tmp_path), "absent", installs_first=False)
+    bun_trust.plan(str(tmp_path), "absent", installs_first=False)
 
     assert snapshot() == before, "deciding touched the disk"
     assert not bun.calls, "a command ran"

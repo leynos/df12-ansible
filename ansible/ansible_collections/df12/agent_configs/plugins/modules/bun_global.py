@@ -160,6 +160,21 @@ stderr:
   description: Command standard error.
   returned: when a command is executed
   type: str
+trust_decision:
+  description: >-
+    Why C(bun pm trust) is or is not asked for. C(already_trusted) and
+    C(no_scripts) ask for nothing. C(has_scripts) asks. C(could_not_tell) asks
+    because a manifest gave no answer. C(decided_after_install) is the check
+    mode answer for a package still to be installed. A manifest that cannot be
+    read, or has the wrong shape, is also warned of by path.
+  returned: when trust_postinstall is true and state is present
+  type: str
+  choices:
+    - already_trusted
+    - no_scripts
+    - has_scripts
+    - could_not_tell
+    - decided_after_install
 trust_cmd:
   description: >-
     Command executed, or that would be executed in check mode, to trust

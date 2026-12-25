@@ -8,6 +8,7 @@ so would be repeated, and reported as a change, on every run.
 from __future__ import annotations
 
 import dataclasses
+import pathlib
 import typing as typ
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -26,13 +27,18 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy im
     ManifestState as ManifestState,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
-    has_something_to_run as has_something_to_run,
+    TrustDecision as TrustDecision,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
-    may_need_trust as may_need_trust,
+    decide_trust as decide_trust,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+    has_something_to_run as has_something_to_run,
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ansible.module_utils.basic import AnsibleModule
 
 
@@ -46,8 +52,45 @@ class TrustRequest:
     global_dir: str
 
 
-def may_have_scripts(global_dir: str, name: str) -> bool:
-    """Read the two manifests and judge them with ``may_need_trust``.
+_FAULTS: typ.Final = {
+    ManifestState.UNCLEAR: "could not be read or is not valid JSON",
+    ManifestState.WRONG_SHAPE: "does not have the expected shape",
+}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TrustVerdict:
+    """A trust decision, and what to warn of in reaching it."""
+
+    decision: TrustDecision
+    warning: str | None = None
+
+
+def _warning(reads: cabc.Iterable[tuple[pathlib.Path, object]]) -> str | None:
+    """Name each manifest that could not be made out, never its contents.
+
+    Parameters
+    ----------
+    reads : collections.abc.Iterable[tuple[pathlib.Path, object]]
+        Each manifest's path, with what its reader returned.
+
+    Returns
+    -------
+    str | None
+        One warning for them all, or ``None`` when none was at fault.
+    """
+    faults = [
+        f"{path} {_FAULTS[found]}"
+        for path, found in reads
+        if isinstance(found, ManifestState) and found in _FAULTS
+    ]
+    if not faults:
+        return None
+    return f"Bun manifest not understood: {'; '.join(faults)}"
+
+
+def decide(global_dir: str, name: str) -> TrustVerdict:
+    """Read the two manifests and judge them with ``decide_trust``.
 
     Parameters
     ----------
@@ -58,25 +101,30 @@ def may_have_scripts(global_dir: str, name: str) -> bool:
 
     Returns
     -------
-    bool
-        ``False`` when there is certainly nothing to trust.
+    TrustVerdict
+        The decision, with a warning for a manifest that was at fault.
 
     Examples
     --------
-    >>> may_have_scripts("/nonexistent", "tool")
-    True
+    >>> decide("/nonexistent", "tool").decision.value
+    'could_not_tell'
     """
-    return may_need_trust(
-        read_installed_scripts(global_dir, name),
-        read_recorded_target(global_dir, name),
+    installed = read_installed_scripts(global_dir, name)
+    target = read_recorded_target(global_dir, name)
+    return TrustVerdict(
+        decide_trust(installed, target),
+        _warning((
+            (_bun_common.package_json_path(global_dir, name), installed),
+            (pathlib.Path(global_dir) / "package.json", target),
+        )),
     )
 
 
-def is_needed(global_dir: str, name: str, *, installs_first: bool) -> bool:
-    """Return whether a run should plan to trust the package.
+def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict:
+    """Decide what a run should plan for a requested trust.
 
     Before an install there is no manifest for the new version, so an untrusted
-    package is planned for and decided again once it is installed.
+    package is left to be decided once it is installed.
 
     Parameters
     ----------
@@ -89,12 +137,14 @@ def is_needed(global_dir: str, name: str, *, installs_first: bool) -> bool:
 
     Returns
     -------
-    bool
-        Whether the package is untrusted and may have scripts.
+    TrustVerdict
+        The decision the plan starts from.
     """
     if _bun_common.is_trusted_dependency(global_dir, name):
-        return False
-    return installs_first or may_have_scripts(global_dir, name)
+        return TrustVerdict(TrustDecision.ALREADY_TRUSTED)
+    if installs_first:
+        return TrustVerdict(TrustDecision.DECIDED_AFTER_INSTALL)
+    return decide(global_dir, name)
 
 
 def run(module: AnsibleModule, request: TrustRequest) -> dict[str, typ.Any]:

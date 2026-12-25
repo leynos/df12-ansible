@@ -34,6 +34,20 @@ class _PresentPlan:
     install_cmd: list[str]
     needs_install: bool
     trust: _bun_trust.TrustRequest | None
+    verdict: _bun_trust.TrustVerdict | None
+
+
+def _trust_fields(plan: _PresentPlan) -> dict[str, str]:
+    """Return why trust is or is not asked for, when it was requested.
+
+    Returns
+    -------
+    dict[str, str]
+        ``trust_decision``, or nothing without ``trust_postinstall``.
+    """
+    if plan.verdict is None:
+        return {}
+    return {"trust_decision": plan.verdict.decision.value}
 
 
 def _unchanged_result(plan: _PresentPlan) -> dict[str, typ.Any]:

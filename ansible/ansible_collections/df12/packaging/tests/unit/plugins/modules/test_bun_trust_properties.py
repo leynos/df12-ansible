@@ -204,4 +204,6 @@ def test_the_decision_through_the_files_is_the_same(
         json.dumps({"dependencies": {"tool": target}})
     )
 
-    assert bun_trust.may_have_scripts(str(tmp_path), "tool") is expected, target
+    assert (
+        bun_trust.decide(str(tmp_path), "tool").decision.asks_for_trust is expected
+    ), target
