@@ -63,6 +63,8 @@ def _install_package(argv: list[str]) -> int:
             {
                 "name": "deepseek-tui",
                 "version": PACKAGE_VERSION,
+                # As published for this version; without it there is no trust.
+                "scripts": {"postinstall": "node scripts/install.js --optional"},
                 "bin": {
                     "deepseek": "bin/deepseek.js",
                     "deepseek-tui": "bin/deepseek-tui.js",
