@@ -17,7 +17,12 @@ import re
 KIB = 1024
 MIB = 1024 * KIB
 GIB = 1024 * MIB
-SIZE_TERM = re.compile(r"\s*(\d+(?:\.\d*)?)\s*([BKMGTPE]?)")
+# systemd's WHITESPACE. Python's str.strip() and \s take off more, and \d takes
+# digits of every script, so none of them is used on journald's text.
+WHITESPACE = " \t\n\r"
+SIZE_TERM = re.compile(r"[ \t\n\r]*([0-9]+(?:\.[0-9]*)?)[ \t\n\r]*([BKMGTPE]?)")
+# The line ends of systemd's configuration reader.
+LINE_END = re.compile(r"[\n\r\0]")
 UNITS = {
     "": 1,
     "B": 1,
@@ -54,7 +59,7 @@ def parse_size(text: str) -> int:
     text : str
         Terms of digits, an optional ``.`` with any digits after it, and an optional
         ``B``, ``K``, ``M``, ``G``, ``T``, ``P`` or ``E`` suffix. A bare number
-        is bytes. Whitespace may separate terms.
+        is bytes. Spaces, tabs, newlines and carriage returns may separate terms.
 
     Returns
     -------
@@ -69,7 +74,7 @@ def parse_size(text: str) -> int:
     position = 0
     total = decimal.Decimal(0)
     terms = 0
-    while position < len(text) and text[position:].strip():
+    while position < len(text) and text[position:].strip(WHITESPACE):
         match = SIZE_TERM.match(text, position)
         if match is None:
             message = f"invalid size {text!r}"
@@ -123,15 +128,15 @@ def _journal_assignments(text: str) -> dict[str, str]:
     """
     values: dict[str, str] = {}
     in_journal = False
-    for raw in text.splitlines():
-        line = raw.strip()
+    for raw in LINE_END.split(text):
+        line = raw.strip(WHITESPACE)
         if not line or line[0] in "#;":
             continue
         if line.startswith("["):
             in_journal = line == "[Journal]"
         elif in_journal and "=" in line:
             key, _, value = line.partition("=")
-            values[key.strip()] = value.strip()
+            values[key.strip(WHITESPACE)] = value.strip(WHITESPACE)
     return values
 
 
