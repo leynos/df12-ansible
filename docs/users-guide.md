@@ -357,6 +357,16 @@ always use native template types and ignore the setting.
 The `agent_tools` and `sccache_user` roles configure user-scoped agent files
 under the owner user's home directory.
 
+### Shared path modes
+
+The goose, DeepSeek-TUI and `agent_tools` roles create skills directories with
+mode `0700`, and `agent_tools` and `sccache_user` both install
+`~/.local/bin/notdeadyet` with mode `0700`. Each writer of a path uses the same
+mode, so whichever roles run, and in whichever order, a repeated run changes
+neither. Earlier releases left the `agent_tools` skills directories and the
+`sccache_user` copy of `notdeadyet` at `0755`; the next run tightens them once.
+Only the owner reads or runs either.
+
 ### Concurrent configuration updates
 
 Lock-aware JSON and TOML configuration modules use a sibling `.lock` file to
@@ -4015,6 +4025,13 @@ survives a playbook run. The global manifest is consulted only for the install
 target a `spec` request compares against and for the `trustedDependencies`
 list, so a package whose manifest entry is absent is still inspected through
 its own metadata.
+
+A package marked `trust_postinstall` is trusted once, and only if there is
+something to run. A package whose manifest declares no `preinstall`, `install`
+or `postinstall` script, and has no `binding.gyp`, needs no trust, so no
+command runs and no change is reported. For a `spec` request the `prepare`
+scripts count as well. If the manifest does not settle the question, the module
+trusts the package.
 
 A request that names a `spec` is re-applied whenever the target recorded in the
 global manifest differs from the requested one. Bun records a Git or URL target

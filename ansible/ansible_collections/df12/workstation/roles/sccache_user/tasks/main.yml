@@ -15,7 +15,8 @@
   ansible.builtin.copy:
     src: "{{ ansible_env.HOME }}/git/agent-helper-scripts/notdeadyet"
     dest: "{{ ansible_env.HOME }}/.local/bin/notdeadyet"
-    mode: '0755'
+    # The agent tools role installs this file too, with this mode.
+    mode: '0700'
     remote_src: true
 
 # The Codex config can hold MCP server definitions as well as the variables

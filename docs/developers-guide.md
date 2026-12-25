@@ -962,14 +962,15 @@ shared result types.
 The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
-`bun_common.py`, `bun_paths.py`, and `bun_global_state.py` own Bun metadata,
-paths, and install state for both collection entry points. The `agent_configs`
-Bun utilities re-export those helpers. Packaging also owns
-`uv_package_state.py` for uv queries, convergence, and structured result
-logging; both uv modules delegate their complete operations to it. The public
-command/helper imports remain available, while the unused private uv result
-shim is retired. Keep shared package-manager behaviour in packaging and retain
-`agent_configs` facades only for established import compatibility.
+`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, and `bun_trust.py` own
+Bun metadata, paths, install state, and lifecycle trust for both collection
+entry points. The `agent_configs` Bun utilities re-export those helpers.
+Packaging also owns `uv_package_state.py` for uv queries, convergence, and
+structured result logging; both uv modules delegate their complete operations
+to it. The public command/helper imports remain available, while the unused
+private uv result shim is retired. Keep shared package-manager behaviour in
+packaging and retain `agent_configs` facades only for established import
+compatibility.
 
 Packaging-specific helpers also include `cargo_package_metadata.py`, which
 describes and parses Cargo install requests and installed-package metadata, and
@@ -1090,11 +1091,19 @@ The `agent_tools` role installs helper executables from the cloned
 `get-project`, `markdownlint`, `mdformat-all`, and `notdeadyet`. That directory
 must be created before any copy task writes those helpers, otherwise a fresh
 managed host can fail before later roles have had a chance to create the
-user-local binary path. This checkout supplies helper executables and
-`agents/subagents.yml`. The per-agent `*_skill_repos` modules install
-configured repository skill packs from bare caches under
-`~/.cache/agent-skills-git/<repo-slug>`. The role no longer copies packs from
-the helper checkout's `skills/` directory.
+user-local binary path.
+
+A path that more than one role manages has one mode, written in each writer: a
+role reads only its own variables, so there is no shared default to read.
+Skills directories and `notdeadyet` are `0700`.
+`tests/test_shared_path_modes.py` runs the writers in every order and alone,
+and fails when two `df12` roles install one `~/.local/bin` name with different
+modes.
+
+This checkout supplies helper executables and `agents/subagents.yml`. The
+per-agent `*_skill_repos` modules install configured repository skill packs
+from bare caches under `~/.cache/agent-skills-git/<repo-slug>`. The role no
+longer copies packs from the helper checkout's `skills/` directory.
 
 The shared agent instructions (`ansible/site_files/agent-instructions.md`,
 which the site passes to the role as `agent_tools_agent_instructions_src`) also
@@ -6825,15 +6834,15 @@ typing, planning, command execution, and result construction:
 - `BunModuleParams` types the module parameter mapping, including package
   selectors, executable path, directory overrides, and lifecycle options.
 - `_PresentPlan` carries resolved directories and environment, package
-  metadata, install and trust commands, and the two work decisions.
+  metadata, the install command, whether to install, and any pending trust.
 - `_install_target` and `_install_command` construct the requested target and
   install argv. `_needs_install` compares installed version and recorded target
   with the request.
 - `_plan_present(params)` reads the installed package version, the recorded
   global-manifest target for a `spec` request, and trust state. It resolves the
   Bun executable only when installation or trust work is needed.
-- `_run_install` and `_run_trust` execute their planned commands;
-  `_run_trust` accepts Bun's already-trusted result through
+- `_run_install` and `bun_trust.run` execute their planned commands;
+  `bun_trust.run` accepts Bun's already-trusted result through
   `trust_result_is_idempotent`. `ensure_present` and `ensure_absent` own the
   module-facing transition and exit payload.
 - The `_*_result` helpers build unchanged, changed, check-mode, and applied
@@ -6844,7 +6853,16 @@ target. Bun records a Git or URL target in the form it was given, so an
 unchanged pin plans no install, a pin that moved to a new revision installs
 again, and a target Bun normalizes is recorded normalized. Such a `spec` never
 matches and installs on every run, which errs towards honouring the operator's
-target. A requested trust step remains independent of the install decision.
+target.
+
+A requested trust step runs only for an untrusted package that may have a
+script to run. Bun records trust only when a script ran, so trusting a package
+without one would recur on every run. `bun_trust.may_have_scripts` rules
+scripts out only from a readable manifest that declares no `preinstall`,
+`install` or `postinstall` script (nor, for a `spec` request, a `prepare` one)
+beside no `binding.gyp`, for which Bun supplies an install script of its own. A
+package about to be installed is decided again from the manifest the install
+writes, so check mode may still plan a trust that the real run then skips.
 
 ### Playbook example
 

@@ -73,7 +73,8 @@ options:
         type: str
       trust_postinstall:
         description:
-          - Run C(bun pm trust) for this package after ensuring it is installed.
+          - Run C(bun pm trust) for this package after ensuring it is installed,
+            as for the single-package option.
         type: bool
         default: false
       trust_postinstall_reason:
@@ -131,6 +132,10 @@ options:
     description:
       - Run C(bun pm trust) for this package after ensuring it is installed.
       - Use this only for packages whose post-install scripts should be trusted.
+      - A package whose manifest declares no C(preinstall), C(install) or
+        C(postinstall) script, and has no C(binding.gyp), has nothing to trust,
+        so no command runs and no change is reported. With C(spec), the
+        C(prepare) scripts count as well.
     type: bool
     default: false
 author:
