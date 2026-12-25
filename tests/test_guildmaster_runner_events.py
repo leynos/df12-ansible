@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from guildmaster_runner_events import RunnerEvent, failure_report, run_report
+import typing as typ
+
+from guildmaster_runner_events import (
+    RunnerEvent,
+    event_result,
+    failure_report,
+    run_report,
+)
+from hypothesis import example, given
+from hypothesis import strategies as st
 from role_harness import FailedRoleResult, RoleFailure, RoleFailureKind
 
 
@@ -48,3 +57,59 @@ def test_a_failed_run_with_no_failed_task_keeps_the_results_reasons() -> None:
 
     assert reason.message in report, report
     assert report.endswith("\nno task failed"), report
+
+
+_FAILURES = ("runner_on_failed", "runner_on_unreachable")
+_KEYS = ("msg", "exception", "module_stderr")
+# No "t", so that no generated text can spell "no task failed".
+_LINE = st.text(alphabet="abc XY:|()", max_size=8)
+_EVENTS = st.lists(
+    st.fixed_dictionaries({
+        "event": st.sampled_from((*_FAILURES, "runner_on_ok", "runner_retry")),
+        "event_data": st.fixed_dictionaries(
+            {
+                "res": st.fixed_dictionaries(
+                    {},
+                    optional=dict.fromkeys(
+                        _KEYS, st.lists(_LINE, max_size=4).map("\n".join)
+                    ),
+                )
+            },
+            optional={"task": _LINE},
+        ),
+    }),
+    max_size=5,
+)
+
+
+def _entries(report: str) -> list[str]:
+    """Split a report at its margin, and remove the continuation indent."""
+    entries: list[str] = []
+    for line in report.split("\n"):
+        if line.startswith("    "):
+            entries[-1] += "\n" + line.removeprefix("    ")
+        else:
+            entries.append(line)
+    return entries
+
+
+@given(events=_EVENTS)
+@example(events=[{"event": "runner_on_failed", "event_data": {"res": {}}}])
+@example(events=[_failed("a", msg="b", module_stderr="Xa:\n  Ya\n\nXY\n")])
+def test_every_failure_has_an_entry_of_its_own(events: list[RunnerEvent]) -> None:
+    """Failures alone are reported, in order, with all that each one said."""
+    failed = [event for event in events if event["event"] in _FAILURES]
+
+    report = failure_report(events)
+
+    assert ("no task failed" in report) == (not failed), report
+    entries = _entries(report) if failed else []
+    assert len(entries) == len(failed), report
+    for entry, event in zip(entries, failed, strict=True):
+        data = typ.cast("dict[str, object]", event["event_data"])
+        result = event_result(event)
+        said = [str(result[key]) for key in _KEYS if result.get(key)]
+        assert entry.startswith(f"{data.get('task') or '(unnamed task)'}: "), entry
+        for message in said:
+            assert message.rstrip("\n") in entry, entry
+        assert said or entry.endswith(": (no message)"), entry

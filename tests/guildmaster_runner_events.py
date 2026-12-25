@@ -72,9 +72,11 @@ def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
     Returns
     -------
     str
-        One line for each failure, or a statement that there was none.
+        One entry for each failure, or a statement that there was none. An
+        entry starts at the margin, and its further lines, as a traceback has,
+        are indented.
     """
-    lines = []
+    entries = []
     for event in events:
         if event.get("event") not in {"runner_on_failed", "runner_on_unreachable"}:
             continue
@@ -84,8 +86,10 @@ def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
             for key in ("msg", "exception", "module_stderr")
             if result.get(key)
         )
-        lines.append(f"{_event_data(event).get('task')}: {said}")
-    return "\n".join(lines) or "no task failed"
+        task = _event_data(event).get("task") or "(unnamed task)"
+        entry = f"{task}: {said or '(no message)'}"
+        entries.append("\n    ".join(entry.splitlines()))
+    return "\n".join(entries) or "no task failed"
 
 
 def run_report(result: object, events: cabc.Iterable[RunnerEvent]) -> str:
@@ -104,7 +108,7 @@ def run_report(result: object, events: cabc.Iterable[RunnerEvent]) -> str:
     Returns
     -------
     str
-        The result, then one line for each failed task.
+        The result, then one entry for each failed task.
     """
     return f"{result}\n{failure_report(events)}"
 
