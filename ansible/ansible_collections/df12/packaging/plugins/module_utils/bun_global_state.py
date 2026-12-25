@@ -30,6 +30,9 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report i
     check_mode_result as _check_mode_result,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    manifest_warning as _manifest_warning,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
     trust_fields as _trust_fields,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
@@ -37,6 +40,8 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report i
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ansible.module_utils.basic import AnsibleModule
 
 
@@ -190,12 +195,34 @@ def _asks_for_trust(verdict: _bun_trust.TrustVerdict | None) -> bool:
     return verdict is not None and verdict.decision.asks_for_trust
 
 
+def _planned_trust(
+    global_dir: str, name: str, *, installs_first: bool
+) -> _bun_trust.TrustVerdict:
+    """Return the decision a plan starts from, where one can be made.
+
+    Returns
+    -------
+    TrustVerdict
+        What ``bun_trust.plan`` decided.
+
+    Raises
+    ------
+    ValueError
+        If the global manifest leaves it untold, naming the path and cause.
+    """
+    match _bun_trust.plan(global_dir, name, installs_first=installs_first):
+        case _bun_trust.Unread(cause=cause):
+            raise ValueError(cause)
+        case verdict:
+            return verdict
+
+
 def _plan_present(params: BunModuleParams) -> _PresentPlan:
     """Resolve Bun paths and installed state into a plan, running no command.
 
-    A global manifest that cannot be read raises ``ValueError`` here, unlike in
-    the trust decision's readers: the run cannot compare ``spec`` without it,
-    and the module reports the path and the cause.
+    A global manifest that cannot be read is a ``ValueError`` here, unlike in
+    the trust decision: the run cannot compare ``spec`` or tell what is already
+    trusted without it, and the module reports the path and the cause.
 
     Returns
     -------
@@ -217,7 +244,7 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
     )
     bun_env = _bun_common.build_bun_env(global_dir, global_bin_dir)
     verdict = (
-        _bun_trust.plan(global_dir, params["name"], installs_first=needs_install)
+        _planned_trust(global_dir, params["name"], installs_first=needs_install)
         if params["trust_postinstall"]
         else None
     )
@@ -270,7 +297,10 @@ def _run_install(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any
     return {"cmd": plan.install_cmd, "stdout": stdout, "stderr": stderr}
 
 
-def _trust_after_install(plan: _PresentPlan) -> _PresentPlan:
+def _trust_after_install(
+    plan: _PresentPlan,
+    decide: cabc.Callable[[str, str], _bun_trust.TrustVerdict],
+) -> _PresentPlan:
     """Make the decision a plan left until the install had written the package.
 
     Returns
@@ -281,7 +311,7 @@ def _trust_after_install(plan: _PresentPlan) -> _PresentPlan:
     decided_later = _bun_trust.TrustDecision.DECIDED_AFTER_INSTALL
     if plan.verdict is None or plan.verdict.decision is not decided_later:
         return plan
-    verdict = _bun_trust.decide(plan.global_dir, plan.name)
+    verdict = decide(plan.global_dir, plan.name)
     trust = plan.trust if _asks_for_trust(verdict) else None
     return dataclasses.replace(plan, trust=trust, verdict=verdict)
 
@@ -300,14 +330,21 @@ def _run_trust(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any]:
         try:
             report = _bun_trust.run(plan.trust, runner)
         except _bun_trust.TrustFailedError as exc:
-            module.fail_json(**exc.result)
+            module.fail_json(
+                msg=f"Failed to trust Bun post-install scripts for package {exc.name}",
+                rc=exc.rc,
+                stdout=exc.stdout,
+                stderr=exc.stderr,
+                cmd=exc.cmd,
+            )
     return report
 
 
 def _warn_of_manifests(module: AnsibleModule, plan: _PresentPlan) -> None:
     """Warn once of a manifest the decision could not make out."""
-    if plan.verdict is not None and plan.verdict.warning:
-        module.warn(plan.verdict.warning)
+    warning = None if plan.verdict is None else _manifest_warning(plan.verdict.faults)
+    if warning:
+        module.warn(warning)
 
 
 def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
@@ -342,7 +379,7 @@ def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
         report = _unchanged_result if unchanged else _check_mode_result
         module.exit_json(**report(plan), **_trust_fields(plan))
     install_report = _run_install(module, plan)
-    plan = _trust_after_install(plan)
+    plan = _trust_after_install(plan, _bun_trust.decide)
     _warn_of_manifests(module, plan)
     trust_report = _run_trust(module, plan)
     result = _applied_result(plan, install_report, trust_report)

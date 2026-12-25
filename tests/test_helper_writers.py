@@ -362,7 +362,7 @@ def test_a_destination_that_is_not_settled_is_always_reported(
         The writing module.
     """
     form, defaults = unsettled
-    destination = form % name if "%s" in form else form
+    destination = form.replace("%s", name)
     arguments = {"src": "source", "dest": destination, "mode": "0755"}
     with tempfile.TemporaryDirectory() as root:
         _plant(Path(root), "planted", task(module, arguments, section), defaults)

@@ -50,6 +50,27 @@ def trust_fields(plan: PresentPlan) -> dict[str, str]:
     return {"trust_decision": plan.verdict.decision.value}
 
 
+def manifest_warning(
+    faults: tuple[_bun_trust.Unread, ...],
+) -> str | None:
+    """Name each manifest that could not be made out, never its contents.
+
+    Parameters
+    ----------
+    faults : tuple[Unread, ...]
+        The manifests at fault in the trust decision.
+
+    Returns
+    -------
+    str | None
+        One warning for them all, or ``None`` without a fault.
+    """
+    if not faults:
+        return None
+    named = "; ".join(f"{fault.path} {fault.problem}" for fault in faults)
+    return f"Bun manifest not understood: {named}"
+
+
 def unchanged_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the exit payload for a package that needs no work.
 

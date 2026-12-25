@@ -1,6 +1,5 @@
 """Shared helpers for Bun global package Ansible modules."""
 
-import dataclasses
 import json
 import os
 from pathlib import Path
@@ -147,6 +146,9 @@ def look_up(path: Path) -> bool | Unread:
 def read_manifest(path: Path) -> dict | Unread:
     """Read a manifest that should hold a JSON object, raising nothing.
 
+    What happened is told by the read itself, so that a file that appears or
+    goes between a look and a read is not misjudged.
+
     Parameters
     ----------
     path : Path
@@ -158,23 +160,39 @@ def read_manifest(path: Path) -> dict | Unread:
         The object, or why there is none. ``cause`` is set whenever opening or
         decoding the file failed for another reason than that it is not there.
     """
-    found = look_up(path)
     try:
         data = read_json_document(path)
     except ValueError as exc:
-        cause = None if isinstance(exc.__cause__, FileNotFoundError) else str(exc)
-        if isinstance(found, Unread):
-            return dataclasses.replace(found, cause=cause)
-        if not found:
-            return Unread(ManifestState.NOT_INSTALLED, path, cause=cause)
-        problem = "could not be read or is not valid JSON"
-        return Unread(ManifestState.UNCLEAR, path, problem, cause)
-    # A refused lookup leaves the answer unsettled, whatever was then read.
-    if isinstance(found, Unread):
-        return found
+        return _unread(path, exc)
     if isinstance(data, dict):
         return data
     return Unread(ManifestState.WRONG_SHAPE, path, "does not have the expected shape")
+
+
+def _unread(path: Path, failure: ValueError) -> Unread:
+    """Classify a manifest by why ``read_json_document`` could not read it.
+
+    Parameters
+    ----------
+    path : Path
+        The manifest.
+    failure : ValueError
+        What the read raised.
+
+    Returns
+    -------
+    Unread
+        Absent for a path that leads nowhere, and otherwise unclear.
+    """
+    match failure.__cause__:
+        case FileNotFoundError():
+            return Unread(ManifestState.NOT_INSTALLED, path)
+        case NotADirectoryError():
+            return Unread(ManifestState.NOT_INSTALLED, path, cause=str(failure))
+    # A refused lookup is worded as one; the read has already settled the state.
+    refused = isinstance(look_up(path), Unread)
+    problem = "looked up" if refused else "read or is not valid JSON"
+    return Unread(ManifestState.UNCLEAR, path, f"could not be {problem}", str(failure))
 
 
 def read_global_manifest(global_dir: str | Path) -> dict | Unread:

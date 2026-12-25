@@ -50,29 +50,6 @@ def _member_map(
     return Unread(ManifestState.WRONG_SHAPE, manifest, _WRONG_SHAPE)
 
 
-def describe_faults(*reads: object) -> str | None:
-    """Name each path that could not be made out, never its contents.
-
-    Parameters
-    ----------
-    *reads : object
-        What each reader returned.
-
-    Returns
-    -------
-    str | None
-        One warning for them all, or ``None`` when none was at fault.
-    """
-    faults = [
-        f"{found.path} {found.problem}"
-        for found in reads
-        if isinstance(found, Unread) and found.problem
-    ]
-    if not faults:
-        return None
-    return f"Bun manifest not understood: {'; '.join(faults)}"
-
-
 def read_installed_scripts(global_dir: str, name: str) -> InstalledScripts | Unread:
     """Read the scripts of the installed package.
 

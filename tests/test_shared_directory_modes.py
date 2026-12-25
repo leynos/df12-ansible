@@ -16,7 +16,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from helper_writer_scan import expand, loop_scopes, role_context
+from helper_writer_scan import expand, is_unsettled, loop_scopes, role_context
 from helper_writer_strategies import (
     HOMES,
     MODE_PAIRS,
@@ -62,7 +62,7 @@ def scan_directories(
             written = str(arguments.get("path", arguments.get("dest", "")))
             for scope in loop_scopes(task, variables):
                 path = expand(written, scope).rstrip("/")
-                if "{{" in path:
+                if is_unsettled(path):
                     unresolved.add((role.name, written))
                 else:
                     mode = expand(str(arguments["mode"]), scope)
@@ -331,7 +331,7 @@ def test_a_directory_that_is_not_settled_is_always_reported(
         The task section.
     """
     form, defaults = unsettled
-    path = form % name if "%s" in form else form
+    path = form.replace("%s", name)
     with tempfile.TemporaryDirectory() as root:
         _plant_tasks(Path(root), "planted", _create(path, "0755", section), defaults)
         found, unresolved = scan_directories(Path(root))

@@ -1104,12 +1104,14 @@ every role's tasks, through `tests/helper_writer_scan.py`, and fails when two
 writers give one `~/.local/bin` name different modes, or when a destination it
 cannot resolve is missing from its `UNRESOLVED` list.
 `tests/test_shared_directory_modes.py` does the same for directories, such as
-`~/.local/bin`, which many roles create with mode `0755`. Both scans have
-Hypothesis properties, over the spellings in
-`tests/helper_writer_strategies.py`, beside their planted examples. Each
-temporary directory a role registers is a path of its own; a name that one role
-registers twice is left unresolved, because the scan does not follow the order
-of a run. The change to `0700` has a
+`~/.local/bin`, which many roles create with mode `0755`. A destination with an
+unsettled part is reported wherever that part is, if some value of it could
+lead to `~/.local/bin` (`tests/helper_writer_paths.py`); a temporary, and a
+literal directory that is no home, stay quiet. Both scans have Hypothesis
+properties, over the spellings in `tests/helper_writer_strategies.py`, beside
+their planted examples. Each temporary directory a role registers is a path of
+its own; a name that one role registers twice is left unresolved, because the
+scan does not follow the order of a run. The change to `0700` has a
 [migration note](migration-0.2.0-shared-path-modes.md).
 
 This checkout supplies helper executables and `agents/subagents.yml`. The
@@ -6854,10 +6856,11 @@ In `bun_global_state.py`:
   global-manifest target for a `spec` request, and trust state. It resolves the
   Bun executable only when installation or trust work is needed.
 - `_run_install` runs the planned install. `_trust_after_install` makes the
-  trust decision that a plan left until the package was written.
-- `_run_trust` gives `bun_trust.run` a command runner and fails the module with
-  the result carried by `TrustFailedError`. `_warn_of_manifests` issues the
-  decision's warning.
+  trust decision that a plan left until the package was written, with the
+  decision function passed to it.
+- `_run_trust` gives `bun_trust.run` a command runner and words the module
+  failure from the fields of `TrustFailedError`. `_warn_of_manifests` issues
+  the warning for the decision's faults.
 - `ensure_present` and `ensure_absent` own the module-facing transition and
   exit.
 
@@ -6870,6 +6873,7 @@ In `bun_global_report.py`:
   payloads from the plan and command outcomes, with `trust_fields` adding
   `trust_decision`. `_changed_result` and `_planned_commands` are the parts
   they share, private to the module.
+- `manifest_warning` words the one warning for the manifests at fault.
 
 `bun_trust.run` accepts Bun's already-trusted result through
 `trust_result_is_idempotent`.
@@ -6903,21 +6907,27 @@ without one would recur on every run. The decision is in three layers, and
   reader returns what it found or an `Unread` value, and raises nothing.
   `Unread` and `ManifestState` (not installed, unclear, or of the wrong shape)
   live in `bun_manifest_state`; an `Unread` carries the path at fault, what to
-  warn of, and the error text for a caller that cannot go on. `describe_faults`
-  words the one warning.
-- `bun_trust` joins them: `plan` and `decide` return a `TrustVerdict`, the
-  decision with any warning about a manifest, and `run` carries out a trust
-  that has been decided, reading no files. The module reports the decision as
+  warn of, and the error text for a caller that cannot go on.
+- `bun_trust` joins them. `decide` returns a `TrustVerdict`, the decision with
+  the manifests at fault. `plan` returns a `TrustVerdict`, or an `Unread` when
+  the global manifest leaves it untold whether the package is trusted, which
+  `_planned_trust` raises as a `ValueError`. `run` carries out a trust that has
+  been decided, reading no files. The module reports the decision as
   `trust_decision` and warns once for each package whose manifests were at
   fault.
 
+A manifest is classified from the read itself, not from an earlier look, so a
+file that appears or goes in between is not misjudged: a path that leads
+nowhere is absent, and any other failure is unclear. `bun_common.look_up`, a
+`stat`, is used only for `binding.gyp`, which is never read, and to word a
+refused lookup. `Path.exists` is not used, as it answers `False` for a refusal
+from Python 3.14.
+
 The global manifest has one reader, `bun_common.read_global_manifest`, which
-never raises. `read_installed_target` and `is_trusted_dependency`, and so
-`plan`, raise `ValueError` with the path and cause when it cannot be opened or
-decoded, and take an absent or wrongly shaped one to hold nothing. `decide`
-keeps the report and asks for trust. Files are looked up with `stat`
-(`bun_common.look_up`), not `Path.exists`, which answers `False` for a refused
-lookup from Python 3.14.
+never raises. `read_installed_target` and `is_trusted_dependency` raise
+`ValueError` with the path and cause when it cannot be opened or decoded, and
+take an absent or wrongly shaped one to hold nothing. `decide` keeps the report
+and asks for trust.
 
 A package about to be installed is decided again from what the install writes,
 in a step of `bun_global_state` between the install and the trust, so check

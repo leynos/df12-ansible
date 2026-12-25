@@ -14,6 +14,7 @@ import re
 import typing as typ
 
 import yaml
+from helper_writer_paths import could_reach_helpers, is_unsettled
 from test_yaml_task_utils import load_yaml_tasks
 
 if typ.TYPE_CHECKING:
@@ -228,9 +229,9 @@ def _helper_name(destination: str, source: object) -> str | None:
         destination += "/"
     _, found, name = destination.partition("/.local/bin/")
     if not found:
-        return ""
+        return None if could_reach_helpers(destination) else ""
     name = name or str(source or "").rsplit("/", 1)[-1]
-    return None if not name or "{{" in name else name
+    return None if not name or is_unsettled(name) else name
 
 
 def _temporaries(role: Path, tasks: list[dict[str, object]]) -> dict[str, str]:

@@ -38,6 +38,15 @@ UNSETTLED = (
         'planted_a: "{{ planted_b }}"\nplanted_b: "{{ planted_a }}"\n',
     ),
     ("{{ planted_a | lower }}/%s", 'planted_a: "~/.local/bin"\n'),
+    # The unsettled part sits inside the path, where it may still name a part
+    # of ``~/.local/bin``.
+    ("~/.{{ planted_unknown }}/bin/%s", ""),
+    ("{{ ansible_env.HOME }}/.loc{{ planted_unknown }}/bin/%s", ""),
+    ("~/.local/b{{ planted_unknown }}/%s", ""),
+    ("/root/.{{ planted_unknown }}/%s", ""),
+    ("/home/someone/{{ planted_unknown }}/bin/%s", ""),
+    ("~/.{% if planted_flag %}local{% endif %}/bin/%s", ""),
+    ("~/.{{ planted_a }}/bin/%s", 'planted_a: "{{ planted_unknown }}"\n'),
 )
 
 

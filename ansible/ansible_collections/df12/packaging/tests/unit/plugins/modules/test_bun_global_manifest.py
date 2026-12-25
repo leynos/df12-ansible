@@ -55,8 +55,8 @@ def test_the_reader_reports_and_never_raises(
     assert found.state is expected, text
 
 
-def test_planning_raises_on_a_malformed_global_manifest(tmp_path: Path) -> None:
-    """``plan`` cannot tell whether the package is trusted without it.
+def test_planning_returns_a_malformed_global_manifest_as_unread(tmp_path: Path) -> None:
+    """``plan`` cannot tell whether the package is trusted, and says why.
 
     Parameters
     ----------
@@ -65,16 +65,17 @@ def test_planning_raises_on_a_malformed_global_manifest(tmp_path: Path) -> None:
     """
     (tmp_path / "package.json").write_text("{")
 
-    with pytest.raises(ValueError, match="does not contain valid JSON") as failure:
-        bun_trust.plan(str(tmp_path), "tool", installs_first=False)
+    planned = bun_trust.plan(str(tmp_path), "tool", installs_first=False)
 
-    assert str(tmp_path / "package.json") in str(failure.value), "no path"
+    assert isinstance(planned, Unread), planned
+    cause = f"{tmp_path / 'package.json'} does not contain valid JSON"
+    assert str(planned.cause).startswith(cause), planned
 
 
 def test_deciding_on_a_malformed_global_manifest_does_not_raise(
     tmp_path: Path,
 ) -> None:
-    """``decide`` asks for trust and warns.
+    """``decide`` asks for trust and names the file.
 
     Parameters
     ----------
@@ -86,5 +87,22 @@ def test_deciding_on_a_malformed_global_manifest_does_not_raise(
     verdict = bun_trust.decide(str(tmp_path), "tool")
 
     assert verdict.decision.value == "could_not_tell", verdict
-    assert verdict.warning is not None, "nothing was warned of"
-    assert str(tmp_path / "package.json") in verdict.warning, verdict.warning
+    faulted = [fault.path for fault in verdict.faults]
+    assert faulted == [tmp_path / "package.json"], verdict
+
+
+def test_a_failed_trust_carries_typed_fields() -> None:
+    """The error says what failed, leaving the module result to the caller."""
+    request = bun_trust.TrustRequest("tool", ["bun"], {}, "/global")
+
+    with pytest.raises(bun_trust.TrustFailedError) as failure:
+        bun_trust.run(request, lambda cmd, *, env, cwd: (2, "out", "err"))
+
+    error = failure.value
+    assert (error.name, error.rc, error.stdout, error.stderr, error.cmd) == (
+        "tool",
+        2,
+        "out",
+        "err",
+        ["bun"],
+    ), "the error lost a field"
