@@ -956,9 +956,12 @@ reason = "module_file_lock emits through the observer returned by LockRuntime.ob
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = ["ansible.ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes._parse_volume"]
+full_name = [
+    "ansible.ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes._expected_shape",
+    "ansible.ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes._parse_volume",
+]
 path = ["ansible/ansible_collections/df12/scaleway/plugins/module_utils/scaleway_volumes.py"]
-reason = "ScalewayVolumes.fetch_named, fetch and create call _parse_volume, and provide_volume reaches those methods only through the injected VolumeStore protocol, which hides the edge from Skylos. tests/unit/plugins/module_utils/test_scaleway_volumes.py and the module tests exercise the translation."
+reason = "ScalewayVolumes.fetch_named, fetch and create call _parse_volume, which reads an answer inside _expected_shape, and provide_volume reaches those methods only through the injected VolumeStore protocol, which hides the edge from Skylos. tests/unit/plugins/module_utils/test_scaleway_volumes.py and the module tests exercise the translation."
 
 [tool.skylos.whitelist]
 names = []

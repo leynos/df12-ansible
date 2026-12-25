@@ -6699,7 +6699,8 @@ boundary. `block_volume` is the only one, and has three parts:
   nor HTTP, and reaches the volumes through its `VolumeStore` protocol and the
   time through its `WaitPolicy`.
 - `module_utils/scaleway_volumes.py` implements `VolumeStore`. It alone knows
-  Scaleway's paths, field names and pagination.
+  Scaleway's paths, field names and pagination, and reports an answer that
+  lacks what it reads as a `BlockStorageError`.
 - `modules/block_volume.py` maps Ansible's parameters, HTTP client and return
   values onto the other two.
 

@@ -5,7 +5,10 @@ from __future__ import annotations
 import typing as typ
 
 import pytest
-from ansible_collections.df12.scaleway.plugins.module_utils import scaleway_volumes
+from ansible_collections.df12.scaleway.plugins.module_utils import (
+    block_storage,
+    scaleway_volumes,
+)
 
 VOLUME = {
     "id": "volume-1",
@@ -68,3 +71,40 @@ def test_fractional_size_is_kept() -> None:
     """A size between whole units is read without rounding."""
     volume = _store(Recorder(VOLUME)).fetch("volume-1")
     assert volume.size_gb == pytest.approx(10.5), volume
+
+
+def _without(field: str) -> dict[str, typ.Any]:
+    """Return the volume's description without one field."""
+    return {key: value for key, value in VOLUME.items() if key != field}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *(_without(field) for field in ("id", "name", "size", "status")),
+        {**VOLUME, "size": "10 GB"},
+        {**VOLUME, "references": [{"status": "attached"}]},
+        {**VOLUME, "references": [{"product_resource_id": "server-1"}]},
+        [VOLUME],
+    ],
+)
+def test_malformed_volume_is_reported(answer: dict[str, typ.Any]) -> None:
+    """A volume that cannot be read is an error of the storage policy."""
+    with pytest.raises(block_storage.BlockStorageError, match="unexpected shape"):
+        _store(Recorder(answer)).fetch("volume-1")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"volumes": [VOLUME]},
+        {"volumes": None, "total_count": 1},
+        {"volumes": [VOLUME], "total_count": "1"},
+        {"volumes": [_without("name")], "total_count": 1},
+    ],
+)
+def test_malformed_listing_is_reported(answer: dict[str, typ.Any]) -> None:
+    """A listing that cannot be read is never taken for an empty one."""
+    with pytest.raises(block_storage.BlockStorageError, match="unexpected shape"):
+        _store(Recorder(answer)).fetch_named("data")

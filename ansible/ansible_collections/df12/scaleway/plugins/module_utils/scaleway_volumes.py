@@ -4,16 +4,21 @@
 
 :class:`ScalewayVolumes` is the only place that knows Scaleway's paths, field
 names and pagination. It translates them to and from the types of
-``block_storage``, and sends requests through the :class:`Send` it is given.
+``block_storage``, and sends requests through the :class:`Send` it is given. An
+answer that lacks what it reads is a ``BlockStorageError``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses as dc
 import typing as typ
 import urllib.parse
 
 from ansible_collections.df12.scaleway.plugins.module_utils import block_storage
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 BYTES_PER_GB = 1_000_000_000
 PAGE_SIZE = 100
@@ -59,9 +64,12 @@ class ScalewayVolumes:
                 "page_size": PAGE_SIZE,
             })
             answer = self.send("GET", f"{self._collection_path}?{query}")
-            listed.extend(answer["volumes"])
-            if not answer["volumes"] or len(listed) >= answer["total_count"]:
-                return [_parse_volume(item) for item in listed if item["name"] == name]
+            with _expected_shape():
+                listed.extend(answer["volumes"])
+                if not answer["volumes"] or len(listed) >= answer["total_count"]:
+                    return [
+                        _parse_volume(item) for item in listed if item["name"] == name
+                    ]
             page += 1
 
     def fetch(self, identifier: str) -> block_storage.Volume:
@@ -100,6 +108,27 @@ class ScalewayVolumes:
         )
 
 
+@contextlib.contextmanager
+def _expected_shape() -> cabc.Iterator[None]:
+    """Report an answer that lacks an expected field or has a wrong type.
+
+    Yields
+    ------
+    None
+        Control, while an answer is read.
+
+    Raises
+    ------
+    BlockStorageError
+        If reading the answer fails.
+    """
+    try:
+        yield
+    except (KeyError, TypeError) as error:
+        msg = f"the Scaleway API gave an answer of an unexpected shape: {error!r}"
+        raise block_storage.BlockStorageError(msg) from error
+
+
 def _parse_volume(answer: Json) -> block_storage.Volume:
     """Translate Scaleway's description of a volume.
 
@@ -131,17 +160,18 @@ def _parse_volume(answer: Json) -> block_storage.Volume:
     >>> volume.size_gb, volume.owners
     (10.0, {'server-1': 'attached'})
     """
-    return block_storage.Volume(
-        identifier=answer["id"],
-        name=answer["name"],
-        size_gb=answer["size"] / BYTES_PER_GB,
-        status=answer["status"],
-        owners={
-            reference["product_resource_id"]: reference["status"]
-            for reference in answer.get("references", [])
-            if reference["status"] != DETACHED
-        },
-    )
+    with _expected_shape():
+        return block_storage.Volume(
+            identifier=answer["id"],
+            name=answer["name"],
+            size_gb=answer["size"] / BYTES_PER_GB,
+            status=answer["status"],
+            owners={
+                reference["product_resource_id"]: reference["status"]
+                for reference in answer.get("references", [])
+                if reference["status"] != DETACHED
+            },
+        )
 
 
 def device_path(volume: block_storage.Volume) -> str:

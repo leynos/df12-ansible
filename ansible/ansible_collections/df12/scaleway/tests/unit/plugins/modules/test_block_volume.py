@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import typing as typ
 
 import pytest
@@ -195,6 +196,24 @@ def test_answer_that_is_not_json_is_reported(scaleway: FakeScaleway) -> None:
     scaleway.garble = True
     result = fail_module(block_volume, _args(scaleway))
     assert "was not answered in JSON" in str(result["msg"]), result
+
+
+def test_answer_without_an_expected_field_is_reported(scaleway: FakeScaleway) -> None:
+    """A volume without a size fails without a traceback, and is left alone."""
+    del scaleway.add_volume("data")["size"]
+    result = fail_module(block_volume, _args(scaleway))
+    assert "unexpected shape: KeyError('size')" in str(result["msg"]), result
+    assert not scaleway.changes, "nothing is changed after an unreadable answer"
+
+
+def test_unreachable_api_is_reported(scaleway: FakeScaleway) -> None:
+    """A closed port fails with the request that could not be sent."""
+    args = _args(scaleway)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+    result = fail_module(block_volume, {**args, "api_url": f"http://127.0.0.1:{port}"})
+    assert f"GET {BLOCK}" in str(result["msg"]), result
+    assert "failed with status -1" in str(result["msg"]), result
 
 
 def test_api_errors_carry_the_reason_but_not_the_token(scaleway: FakeScaleway) -> None:
