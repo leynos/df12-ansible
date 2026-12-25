@@ -9,6 +9,9 @@ from pathlib import Path
 
 state_path = Path(os.environ["FAKE_STATE"])
 lock_path = state_path.with_suffix(".lock")
+# Written by a cleanup, so that a worker can wait for the scheduler to have
+# reacted to a failure.
+cleanup_seen_path = state_path.with_suffix(".cleanup-seen")
 target = sys.argv[-1]
 is_active = False
 
@@ -64,6 +67,16 @@ def cleaned(state):
     state["cleanup_suffix_by_target"][target] = os.environ["MOLECULE_INSTANCE_SUFFIX"]
 
 
+def wait_until(condition, what):
+    # An order between workers that no load can change. The bound only turns a
+    # scheduler that never gets there into a failure instead of a hang.
+    deadline = time.monotonic() + 60
+    while not condition():
+        if time.monotonic() > deadline:
+            raise SystemExit(f"{target}: gave up waiting for {what}")
+        time.sleep(0.01)
+
+
 def interrupted(_signum, _frame):
     update(lambda state: state["signalled"].append(target))
     raise SystemExit(143)
@@ -73,6 +86,7 @@ signal.signal(signal.SIGTERM, interrupted)
 signal.signal(signal.SIGINT, interrupted)
 if target.startswith("molecule-cleanup-"):
     update(cleaned)
+    cleanup_seen_path.touch()
     print(f"cleanup evidence for {target}")
     raise SystemExit(0)
 try:
@@ -86,6 +100,16 @@ try:
     delay = float(os.environ.get("FAKE_DELAY", "0.15"))
     if target == os.environ.get("FAKE_FAIL_TARGET"):
         delay = float(os.environ.get("FAKE_FAIL_DELAY", "0.03"))
+    rendezvous = int(os.environ.get("FAKE_RENDEZVOUS", "0"))
+    wait_until(
+        lambda: len(json.loads(state_path.read_text(encoding="utf-8"))["started"])
+        >= rendezvous,
+        f"{rendezvous} workers to start",
+    )
+    if target != os.environ.get("FAKE_FAIL_TARGET") and os.environ.get(
+        "FAKE_WAIT_FOR_CLEANUP"
+    ):
+        wait_until(cleanup_seen_path.exists, "the failure's cleanup")
     time.sleep(delay)
     print(f"evidence for {target}")
     if target == os.environ.get("FAKE_FAIL_TARGET"):

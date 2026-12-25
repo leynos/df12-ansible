@@ -151,7 +151,14 @@ def test_scheduler_bounds_concurrency_and_separates_logs(tmp_path: Path) -> None
     fake_make = _write_fake_make(tmp_path)
     state_path = _initial_state(tmp_path)
     log_directory = tmp_path / "logs"
-    env = {**os.environ, "FAKE_STATE": str(state_path), "FAKE_DELAY": "0.5"}
+    # No worker finishes before two have started, so the two do overlap; the
+    # delay then keeps workers alive long enough for a third to be seen.
+    env = {
+        **os.environ,
+        "FAKE_STATE": str(state_path),
+        "FAKE_RENDEZVOUS": "2",
+        "FAKE_DELAY": "0.5",
+    }
     targets = tuple(f"molecule-scenario-{number}" for number in range(5))
 
     result = subprocess.run(
@@ -183,12 +190,16 @@ def test_scheduler_stops_admission_after_first_failure(tmp_path: Path) -> None:
     fake_make = _write_fake_make(tmp_path)
     state_path = _initial_state(tmp_path)
     targets = tuple(f"molecule-scenario-{number}" for number in range(5))
+    # The successful worker ends only once the failed one is being cleaned up.
+    # The scheduler cleans up and records the failure before it looks for a
+    # free slot again, so no load can let a third target in first.
     env = {
         **os.environ,
         "FAKE_STATE": str(state_path),
-        "FAKE_DELAY": "0.15",
+        "FAKE_DELAY": "0",
         "FAKE_FAIL_TARGET": targets[0],
-        "FAKE_FAIL_DELAY": "0.02",
+        "FAKE_FAIL_DELAY": "0",
+        "FAKE_WAIT_FOR_CLEANUP": "1",
     }
 
     result = subprocess.run(
@@ -233,7 +244,8 @@ def test_scheduler_signals_and_waits_for_active_workers(tmp_path: Path) -> None:
     fake_make = _write_fake_make(tmp_path)
     state_path = _initial_state(tmp_path)
     targets = tuple(f"molecule-scenario-{number}" for number in range(4))
-    env = {**os.environ, "FAKE_STATE": str(state_path), "FAKE_DELAY": "10"}
+    # The workers outlast any wait below, so only the signal ends them.
+    env = {**os.environ, "FAKE_STATE": str(state_path), "FAKE_DELAY": "300"}
     with subprocess.Popen(
         _runner_command(fake_make, tmp_path / "logs", *targets, jobs=2),
         env=env,
@@ -241,7 +253,7 @@ def test_scheduler_signals_and_waits_for_active_workers(tmp_path: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as process:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             state = json.loads(state_path.read_text(encoding="utf-8"))
             if state["active"] == 2:
@@ -252,7 +264,7 @@ def test_scheduler_signals_and_waits_for_active_workers(tmp_path: Path) -> None:
             pytest.fail("fake workers did not start before the deadline")
 
         process.send_signal(signal.SIGTERM)
-        stdout, stderr = process.communicate(timeout=5)
+        stdout, stderr = process.communicate(timeout=60)
         state = json.loads(state_path.read_text(encoding="utf-8"))
 
         assert process.returncode == 143, stderr

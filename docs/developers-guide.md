@@ -10162,6 +10162,23 @@ directory allocates a `tempfile.TemporaryDirectory()` inside each example
 instead, as the `claude_code_mcp` properties do. This local choice does not set
 a repository-wide Hypothesis policy or make a performance claim.
 
+#### Suppressing `HealthCheck.too_slow`
+
+The check times the drawing of the first examples, so on a shared machine it
+can measure a stall instead of the strategy. Suppress it only when all of these
+hold:
+
+- a kept run shows the time in one or two draws, with the others in
+  milliseconds;
+- the one-time costs a draw can pay, such as loading Hypothesis's Unicode table
+  or reading the constants of newly imported modules, had already been paid by
+  earlier tests in that process; and
+- the strategy draws quickly on an idle machine.
+
+Suppress only `HealthCheck.too_slow`, only on the test that was seen to fail,
+and give the evidence in a comment there. A strategy that is slow on every draw
+is made cheaper instead.
+
 Property-based tests live in
 `tests/test_coderabbit_cli_installer_properties.py`,
 `tests/test_coderabbit_cli_installer_home_paths_properties.py`, and
