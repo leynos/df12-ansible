@@ -149,11 +149,9 @@ def may_have_scripts(global_dir: str, name: str) -> bool:
     declared = {
         key for key, value in scripts.items() if isinstance(value, str) and value
     }
-    wanted = (
-        _INSTALL_SCRIPTS | _SOURCE_SCRIPTS
-        if _may_be_git(target)
-        else (_INSTALL_SCRIPTS)
-    )
+    wanted = _INSTALL_SCRIPTS
+    if _may_be_git(target):
+        wanted |= _SOURCE_SCRIPTS
     return bool(wanted & declared) or (manifest.parent / "binding.gyp").exists()
 
 
