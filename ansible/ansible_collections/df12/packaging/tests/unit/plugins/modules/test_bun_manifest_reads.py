@@ -16,7 +16,7 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_trust_policy as policy,
 )
-from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
     ManifestState as State,
 )
 from ansible_collections.df12.packaging.tests.unit.plugins.modules.test_bun_trust_manifests import (
@@ -143,19 +143,19 @@ _PREPARING = policy.InstalledScripts({"prepare": "true"}, has_binding_gyp=False)
 @pytest.mark.parametrize(
     ("installed", "target", "expected"),
     [
-        *((_unread(state), "^1.0.0", True) for state in State),
+        *((_unread(state), policy.GitOrigin.NO, True) for state in State),
         (_IDLE, _unread(State.UNCLEAR), True),
         # A manifest that holds no target is judged on the scripts.
         (_IDLE, _unread(State.NOT_INSTALLED), False),
         (_IDLE, _unread(State.WRONG_SHAPE), False),
         (_PREPARING, _unread(State.NOT_INSTALLED), True),
         (_PREPARING, _unread(State.WRONG_SHAPE), True),
-        (_PREPARING, "^1.0.0", False),
+        (_PREPARING, policy.GitOrigin.NO, False),
     ],
 )
 def test_the_rule_for_what_cannot_be_told(
     installed: policy.InstalledScripts | policy.Unread,
-    target: str | policy.Unread,
+    target: str | policy.GitOrigin | policy.Unread,
     expected: bool,
 ) -> None:
     """Unclear means ask for trust.
@@ -164,11 +164,14 @@ def test_the_rule_for_what_cannot_be_told(
     ----------
     installed : policy.InstalledScripts | policy.Unread
         What the installed package declares, or why that cannot be told.
-    target : str | policy.Unread
-        The target recorded in the global manifest.
+    target : policy.GitOrigin | policy.Unread
+        The origin, or the global manifest's state for the adapter to judge.
     expected : bool
         The answer the case must give.
     """
-    asks = policy.decide_trust(installed, target).asks_for_trust
+    origin = (
+        target if isinstance(target, policy.GitOrigin) else reads.git_origin(target)
+    )
+    asks = policy.decide_trust(installed, origin).asks_for_trust
 
     assert asks is expected, (installed, target)

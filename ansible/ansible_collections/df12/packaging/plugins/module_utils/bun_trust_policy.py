@@ -10,11 +10,7 @@ import dataclasses
 import enum
 import typing as typ
 
-from ansible_collections.df12.packaging.plugins.module_utils import (
-    bun_resolution as _bun_resolution,
-)
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
-    ManifestState,
     Unread,
 )
 
@@ -24,6 +20,14 @@ if typ.TYPE_CHECKING:
 _INSTALL_SCRIPTS = frozenset({"preinstall", "install", "postinstall"})
 # Bun runs these too for a package it resolved from a git repository.
 _SOURCE_SCRIPTS = frozenset({"preprepare", "prepare", "postprepare"})
+
+
+class GitOrigin(enum.Enum):
+    """Whether an installed package may have come from a git repository."""
+
+    YES = enum.auto()
+    NO = enum.auto()
+    UNTOLD = enum.auto()
 
 
 class TrustDecision(enum.Enum):
@@ -53,7 +57,7 @@ class InstalledScripts:
 
 
 def has_something_to_run(
-    target: str | None,
+    origin: GitOrigin,
     scripts: cabc.Mapping[str, object],
     *,
     has_binding_gyp: bool,
@@ -61,13 +65,13 @@ def has_something_to_run(
     """Return whether Bun would have a script to run for a package.
 
     As for Bun, an empty script is none. The ``prepare`` scripts count unless
-    ``target`` shows that the package did not come from git. A package with a
+    the package is known not to have come from git. A package with a
     ``binding.gyp`` has an install script of Bun's own even so.
 
     Parameters
     ----------
-    target : str | None
-        The target recorded in the global manifest, if any.
+    origin : GitOrigin
+        Whether the package may have come from git.
     scripts : collections.abc.Mapping[str, object]
         The installed manifest's ``scripts`` map.
     has_binding_gyp : bool
@@ -80,37 +84,36 @@ def has_something_to_run(
 
     Examples
     --------
-    >>> has_something_to_run("^1.0.0", {"prepare": "x"}, has_binding_gyp=False)
+    >>> has_something_to_run(GitOrigin.NO, {"prepare": "x"}, has_binding_gyp=False)
     False
     """
     declared = {
         key for key, value in scripts.items() if isinstance(value, str) and value
     }
     wanted = _INSTALL_SCRIPTS
-    if _bun_resolution.may_be_git(target):
+    if origin is not GitOrigin.NO:
         wanted |= _SOURCE_SCRIPTS
     return has_binding_gyp or bool(wanted & declared)
 
 
 def decide_trust(
     installed: InstalledScripts | Unread,
-    target: str | Unread | None,
+    origin: GitOrigin | Unread,
 ) -> TrustDecision:
     """Say whether trust is to be asked for, given what could be read.
 
     What cannot be told is asked for: an installed manifest that gave no
-    scripts, or a global manifest that is malformed or unreadable. ``bun pm
-    trust`` is then left to run, or to fail with its own report. A global
-    manifest that is absent or of the wrong shape records no target, and the
-    scripts are judged without one.
+    scripts, or a global manifest that left the origin unread. ``bun pm trust``
+    is then left to run, or to fail with its own report. An origin that is only
+    untold is judged on the scripts.
 
     Parameters
     ----------
     installed : InstalledScripts | Unread
         What the installed package declares, or why that cannot be told.
-    target : str | Unread | None
-        The recorded target, ``None`` when there is no entry, or why the global
-        manifest gave none.
+    origin : GitOrigin | Unread
+        Whether the package may have come from git, or why the global manifest
+        could not be made out.
 
     Returns
     -------
@@ -119,19 +122,14 @@ def decide_trust(
 
     Examples
     --------
-    >>> from pathlib import Path
-    >>> unread = Unread(ManifestState.UNCLEAR, Path("package.json"))
-    >>> decide_trust(unread, "^1.0.0").value
-    'could_not_tell'
+    >>> idle = InstalledScripts({}, has_binding_gyp=False)
+    >>> decide_trust(idle, GitOrigin.NO).value
+    'no_scripts'
     """
-    recorded = None if isinstance(target, Unread) else target
-    unclear_target = isinstance(target, Unread) and target.state is (
-        ManifestState.UNCLEAR
-    )
-    if isinstance(installed, Unread) or unclear_target:
+    if isinstance(installed, Unread) or isinstance(origin, Unread):
         return TrustDecision.COULD_NOT_TELL
     if has_something_to_run(
-        recorded,
+        origin,
         installed.scripts,
         has_binding_gyp=installed.has_binding_gyp,
     ):

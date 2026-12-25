@@ -12,11 +12,15 @@ from pathlib import Path
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
 )
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_resolution as _bun_resolution,
+)
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
     ManifestState,
     Unread,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+    GitOrigin,
     InstalledScripts,
 )
 
@@ -92,8 +96,32 @@ def read_recorded_target(global_dir: str, name: str) -> str | Unread | None:
         The target, ``None`` when there is no entry, or why the manifest cannot
         give one.
     """
+    return recorded_target(
+        _bun_common.read_global_manifest(global_dir), global_dir, name
+    )
+
+
+def recorded_target(
+    data: dict[str, typ.Any] | Unread, global_dir: str, name: str
+) -> str | Unread | None:
+    """Take the recorded target from a global manifest already read.
+
+    Parameters
+    ----------
+    data : dict[str, Any] | Unread
+        What ``bun_common.read_global_manifest`` returned.
+    global_dir : str
+        Bun global installation directory.
+    name : str
+        Installed package name.
+
+    Returns
+    -------
+    str | Unread | None
+        The target, ``None`` when there is no entry, or why the manifest cannot
+        give one.
+    """
     manifest = Path(global_dir) / "package.json"
-    data = _bun_common.read_global_manifest(global_dir)
     dependencies = _member_map(data, "dependencies", manifest)
     if isinstance(dependencies, Unread):
         return dependencies
@@ -101,3 +129,31 @@ def read_recorded_target(global_dir: str, name: str) -> str | Unread | None:
     if target is None or isinstance(target, str):
         return target
     return Unread(ManifestState.WRONG_SHAPE, manifest, _WRONG_SHAPE)
+
+
+def git_origin(target: str | Unread | None) -> GitOrigin | Unread:
+    """Turn a recorded target into what the trust policy judges.
+
+    Parameters
+    ----------
+    target : str | Unread | None
+        What ``read_recorded_target`` returned.
+
+    Returns
+    -------
+    GitOrigin | Unread
+        Whether the package may have come from git. A malformed or unreadable
+        manifest is returned as it came; one with no target to give leaves the
+        origin untold.
+
+    Examples
+    --------
+    >>> git_origin("^1.0.0").name
+    'NO'
+    """
+    if isinstance(target, Unread):
+        unclear = target.state is ManifestState.UNCLEAR
+        return target if unclear else GitOrigin.UNTOLD
+    if target is None:
+        return GitOrigin.UNTOLD
+    return GitOrigin.YES if _bun_resolution.may_be_git(target) else GitOrigin.NO

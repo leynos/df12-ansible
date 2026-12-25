@@ -1105,13 +1105,18 @@ writers give one `~/.local/bin` name different modes, or when a destination it
 cannot resolve is missing from its `UNRESOLVED` list.
 `tests/test_shared_directory_modes.py` does the same for directories, such as
 `~/.local/bin`, which many roles create with mode `0755`. A destination with an
-unsettled part is reported wherever that part is, if some value of it could
-lead to `~/.local/bin` (`tests/helper_writer_paths.py`); a temporary, and a
-literal directory that is no home, stay quiet. Both scans have Hypothesis
-properties, over the spellings in `tests/helper_writer_strategies.py`, beside
-their planted examples. Each temporary directory a role registers is a path of
-its own; a name that one role registers twice is left unresolved, because the
-scan does not follow the order of a run. The change to `0700` has a
+unsettled part is reported when some text in that part could give
+`<home>/.local/bin/<name>`, or that directory, where `<home>` is `~` or any
+absolute directory (`tests/helper_writer_paths.py`). A part stands for any
+text, separators included, but is assumed never to produce `..`; and no home is
+assumed to lie under `/boot`, `/dev`, `/etc`, `/proc`, `/run`, `/sys`, `/tmp`,
+`/usr`, `/var/cache` or `/var/log`. So a temporary, and a literal path that
+cannot lead there, stay quiet. Only a plain reference to the home directory is
+read as `~`. Both scans have Hypothesis properties, over the spellings in
+`tests/helper_writer_strategies.py`, beside their planted examples. Each
+temporary directory a role registers is a path of its own; a name that one role
+registers twice is left unresolved, because the scan does not follow the order
+of a run. The change to `0700` has a
 [migration note](migration-0.2.0-shared-path-modes.md).
 
 This checkout supplies helper executables and `agents/subagents.yml`. The
@@ -6890,24 +6895,25 @@ script to run. Bun records trust only when a script ran, so trusting a package
 without one would recur on every run. The decision is in three layers, and
 `bun_trust` re-exports the names of the first two:
 
-- `bun_trust_policy` opens no file and runs no process.
-  `has_something_to_run` takes the recorded target, the `scripts` map and
-  whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
+- `bun_trust_policy` opens no file, runs no process and reads no target.
+  `has_something_to_run` takes a `GitOrigin` (yes, no or untold), the `scripts`
+  map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
   (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
-  `prepare` scripts count only for a git resolution.
-  `bun_resolution.may_be_git` infers that from the target, not from `spec`, by
-  Bun's own rules, including which paths each git host takes as a repository
-  and which as an archive. Where the target is missing, or cannot be taken
-  apart, they count. `decide_trust` takes what the readers returned and gives a
-  `TrustDecision`. It is the one place that says what a failed read leads to:
-  an installed manifest that gave no scripts, or a global manifest that is
-  malformed or unreadable, is `could_not_tell`, leaving `bun pm trust` to run
-  or to report the failure.
+  `prepare` scripts count unless the origin is no. `decide_trust` takes what
+  the adapter returned and gives a `TrustDecision`. It is the one place that
+  says what a failed read leads to: an installed manifest that gave no scripts,
+  or a global manifest that is malformed or unreadable, is `could_not_tell`,
+  leaving `bun pm trust` to run or to report the failure.
 - `bun_manifest_reads` reads the installed manifest and the global one. Each
   reader returns what it found or an `Unread` value, and raises nothing.
   `Unread` and `ManifestState` (not installed, unclear, or of the wrong shape)
   live in `bun_manifest_state`; an `Unread` carries the path at fault, what to
-  warn of, and the error text for a caller that cannot go on.
+  warn of, and the error text for a caller that cannot go on. `git_origin`
+  turns the recorded target into the policy's `GitOrigin`, with
+  `bun_resolution.may_be_git`, which infers it from the target, not from
+  `spec`, by Bun's own rules, including which paths each git host takes as a
+  repository and which as an archive. No target, or an absent or wrongly shaped
+  manifest, leaves it untold.
 - `bun_trust` joins them. `decide` returns a `TrustVerdict`, the decision with
   the manifests at fault. `plan` returns a `TrustVerdict`, or an `Unread` when
   the global manifest leaves it untold whether the package is trusted, which
@@ -6926,8 +6932,8 @@ from Python 3.14.
 The global manifest has one reader, `bun_common.read_global_manifest`, which
 never raises. `read_installed_target` and `is_trusted_dependency` raise
 `ValueError` with the path and cause when it cannot be opened or decoded, and
-take an absent or wrongly shaped one to hold nothing. `decide` keeps the report
-and asks for trust.
+take an absent or wrongly shaped one to hold nothing. `plan` reads it once and
+judges that reading. `decide` keeps the report and asks for trust.
 
 A package about to be installed is decided again from what the install writes,
 in a step of `bun_global_state` between the install and the trust, so check

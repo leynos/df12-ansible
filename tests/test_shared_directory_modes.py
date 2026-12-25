@@ -16,7 +16,8 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from helper_writer_scan import expand, is_unsettled, loop_scopes, role_context
+from helper_writer_paths import is_unsettled
+from helper_writer_scan import expand, loop_scopes, role_context
 from helper_writer_strategies import (
     HOMES,
     MODE_PAIRS,

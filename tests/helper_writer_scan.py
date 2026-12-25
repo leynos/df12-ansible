@@ -14,7 +14,7 @@ import re
 import typing as typ
 
 import yaml
-from helper_writer_paths import could_reach_helpers, is_unsettled
+from helper_writer_paths import ANY, could_reach_helpers, mask
 from test_yaml_task_utils import load_yaml_tasks
 
 if typ.TYPE_CHECKING:
@@ -25,8 +25,14 @@ _WRITERS = ("copy", "template", "get_url", "file", "unarchive")
 _REFERENCE = re.compile(
     r"\{\{\s*(?P<name>[A-Za-z_][\w.]*)\s*(?P<filter>\|\s*dirname\s*)?\}\}"
 )
-# The home directory, however the role spells it.
-_HOME = re.compile(r"\{\{(?:(?!\}\}).)*?\b(?:HOME|user_dir)\b(?:(?!\}\}).)*\}\}")
+# The home directory, however the role spells it. An expression that does more
+# than name it may give something else, and is left unsettled.
+_HOME = re.compile(
+    r"\{\{\s*(?:ansible_user_dir|ansible_(?:env|facts)(?:\.env)?"
+    r"(?:\.(?:HOME|user_dir)|\[['\"](?:HOME|user_dir)['\"]\])"
+    r"|\(ansible_env \| default\(\{\}\)\)\.get\('HOME', ''\))"
+    r"(?:\s*\|\s*default\(\s*['\"]~['\"]\s*\))?\s*\}\}"
+)
 
 
 @dataclasses.dataclass(slots=True)
@@ -223,15 +229,17 @@ def _helper_name(destination: str, source: object) -> str | None:
         The name, an empty string for a destination elsewhere, or ``None`` when it
         cannot be told.
     """
-    if destination.startswith(("{{", "~/{{", "~/.local/{{")):
-        return None
-    if destination.endswith("/.local/bin"):
-        destination += "/"
-    _, found, name = destination.partition("/.local/bin/")
+    masked = mask(destination)
+    if masked.endswith("/.local/bin"):
+        masked += "/"
+    _, found, name = masked.partition("/.local/bin/")
     if not found:
-        return None if could_reach_helpers(destination) else ""
-    name = name or str(source or "").rsplit("/", 1)[-1]
-    return None if not name or is_unsettled(name) else name
+        return None if ANY in masked and could_reach_helpers(masked) else ""
+    # What leads up to the directory is unknown altogether.
+    if masked.startswith((ANY, f"~/{ANY}", f"~/.local/{ANY}")):
+        return None
+    name = mask(name or str(source or "").rsplit("/", 1)[-1])
+    return None if not name or ANY in name else name
 
 
 def _temporaries(role: Path, tasks: list[dict[str, object]]) -> dict[str, str]:

@@ -35,7 +35,6 @@ UNRESOLVED: typ.Final[frozenset[tuple[str, str]]] = frozenset({
     ("agent_tools", "{{ ansible_env.HOME }}/.local/bin/{{ item.name }}"),
     # Set while the play runs; the CodeGraph engine lives under its own prefix.
     ("agent_tools", "{{ agent_tools_codegraph_engine_executable }}"),
-    ("coderabbit_cli", "{{ coderabbit_cli_install.home_dir }}/.coderabbit/auth.json"),
     ("rust_glancer", "{{ rust_glancer_archive }}"),
     ("rust_glancer", "{{ rust_glancer_staging_dir }}/extracted"),
     ("system", "{{ system_psi_source.path }}"),

@@ -7,6 +7,7 @@ decision. A member that is absent or of another shape holds nothing.
 
 from __future__ import annotations
 
+import pathlib
 import typing as typ
 
 import pytest
@@ -106,3 +107,41 @@ def test_a_failed_trust_carries_typed_fields() -> None:
         "err",
         ["bun"],
     ), "the error lost a field"
+
+
+@pytest.mark.parametrize("installs_first", [False, True])
+@pytest.mark.parametrize("text", ["{}", "{", '{"trustedDependencies": ["tool"]}'])
+def test_a_plan_opens_the_global_manifest_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    installs_first: bool,
+) -> None:
+    """One plan judges one reading of the file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The global directory.
+    monkeypatch : pytest.MonkeyPatch
+        Counts the opening of files.
+    text : str
+        The global manifest's text.
+    installs_first : bool
+        Whether the run installs before it could trust.
+    """
+    manifest = tmp_path / "package.json"
+    manifest.write_text(text)
+    opened: list[Path] = []
+    real_open = pathlib.Path.open
+
+    def count(self: Path, *args: str, **kwargs: str) -> object:
+        """Record the path and open it."""
+        opened.append(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", count)
+
+    bun_trust.plan(str(tmp_path), "tool", installs_first=installs_first)
+
+    assert opened.count(manifest) == 1, opened

@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import dataclasses
 import typing as typ
-from pathlib import Path
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
+    git_origin,
+    recorded_target,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
     read_installed_scripts as read_installed_scripts,
@@ -20,11 +23,14 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads 
 from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_reads import (
     read_recorded_target as read_recorded_target,
 )
-from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
-    InstalledScripts as InstalledScripts,
+from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
+    ManifestState as ManifestState,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
-    ManifestState as ManifestState,
+    GitOrigin as GitOrigin,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+    InstalledScripts as InstalledScripts,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
     TrustDecision as TrustDecision,
@@ -88,14 +94,37 @@ def decide(global_dir: str, name: str) -> TrustVerdict:
     >>> decide("/nonexistent", "tool").decision.value
     'could_not_tell'
     """
+    manifest = _bun_common.read_global_manifest(global_dir)
+    return _judge(global_dir, name, manifest)
+
+
+def _judge(
+    global_dir: str, name: str, manifest: dict[str, typ.Any] | Unread
+) -> TrustVerdict:
+    """Judge a package with the global manifest already read.
+
+    Parameters
+    ----------
+    global_dir : str
+        Bun global installation directory.
+    name : str
+        Installed package name.
+    manifest : dict[str, Any] | Unread
+        What ``bun_common.read_global_manifest`` returned.
+
+    Returns
+    -------
+    TrustVerdict
+        The decision, with each manifest that was at fault.
+    """
     installed = read_installed_scripts(global_dir, name)
-    target = read_recorded_target(global_dir, name)
+    target = recorded_target(manifest, global_dir, name)
     faults = tuple(
         found
         for found in (installed, target)
         if isinstance(found, Unread) and found.problem
     )
-    return TrustVerdict(decide_trust(installed, target), faults)
+    return TrustVerdict(decide_trust(installed, git_origin(target)), faults)
 
 
 def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict | Unread:
@@ -122,16 +151,15 @@ def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict | 
     TrustVerdict | Unread
         The decision the plan starts from, or why none can be made.
     """
-    try:
-        trusted = _bun_common.is_trusted_dependency(global_dir, name)
-    except ValueError as exc:
-        manifest = Path(global_dir) / "package.json"
-        return Unread(ManifestState.UNCLEAR, manifest, cause=str(exc))
-    if trusted:
+    manifest = _bun_common.read_global_manifest(global_dir)
+    if isinstance(manifest, Unread):
+        if manifest.cause is not None:
+            return manifest
+    elif _bun_common.lists_as_trusted(manifest, name):
         return TrustVerdict(TrustDecision.ALREADY_TRUSTED)
     if installs_first:
         return TrustVerdict(TrustDecision.DECIDED_AFTER_INSTALL)
-    return decide(global_dir, name)
+    return _judge(global_dir, name, manifest)
 
 
 @dataclasses.dataclass(slots=True, eq=False)

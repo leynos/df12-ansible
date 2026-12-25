@@ -2,6 +2,7 @@
 
 import json
 import os
+import typing as typ
 from pathlib import Path
 
 from ansible_collections.df12.packaging.plugins.module_utils.binary_common import (
@@ -291,6 +292,42 @@ def is_trusted_dependency(global_dir: str | Path, package_name: str) -> bool:
         ``True`` when the package is listed as trusted.
     """
     trusted = _required_member(global_dir, "trustedDependencies")
+    return _names(trusted, package_name)
+
+
+def lists_as_trusted(manifest: dict[str, typ.Any], package_name: str) -> bool:
+    """Return whether a global manifest already read trusts a package.
+
+    Parameters
+    ----------
+    manifest : dict[str, Any]
+        The decoded global manifest.
+    package_name : str
+        Package name to look for.
+
+    Returns
+    -------
+    bool
+        ``True`` when the package is listed as trusted.
+    """
+    return _names(manifest.get("trustedDependencies"), package_name)
+
+
+def _names(trusted: object, package_name: str) -> bool:
+    """Return whether a ``trustedDependencies`` member names a package.
+
+    Parameters
+    ----------
+    trusted : object
+        The member, as decoded.
+    package_name : str
+        Package name to look for.
+
+    Returns
+    -------
+    bool
+        ``False`` for anything but a list that holds the name.
+    """
     return isinstance(trusted, list) and package_name in trusted
 
 

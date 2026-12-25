@@ -1,14 +1,48 @@
-"""Say whether a path with an unsettled part may lie in ``~/.local/bin``."""
+"""Say whether a path with unsettled parts may lie in ``~/.local/bin``.
+
+An unsettled part stands for any text, separators included, so a path is
+literal text with gaps in it. It may be a helper's when some text in the gaps
+gives ``<home>/.local/bin/<name>``, or that directory, where ``<home>`` is
+``~`` or any absolute directory. Two assumptions bound it: no part produces
+``..``, so literal text before a part is never climbed out of, and no home lies
+in the trees the system keeps to itself (``_NO_HOMES``).
+"""
 
 from __future__ import annotations
 
+import functools
 import re
 
-# A part the scan could not settle; it may stand for any text.
-_UNSETTLED = re.compile(r"\{\{.*?\}\}")
-# A directory in which an unsettled last part could name what is missing.
-_HOMES = re.compile(r"~|/root|/home/[^/]+|.*/\.local")
-_HELPER_DIRECTORY = "/.local/bin"
+# Stands in a masked path for one unsettled part.
+ANY = "\0"
+# Stand in a helper path's shape for a name, which has no separator in it, and
+# for the rest of a home, which may have some.
+_NAME = "\1"
+_DEEP = "\2"
+_EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+# A statement can drop or repeat what it encloses, so all of it is one part.
+_STATEMENTS = re.compile(r"\{%.*%\}", re.DOTALL)
+_NO_HOMES = tuple(
+    f"/{tree}/"
+    for tree in [
+        "boot",
+        "dev",
+        "etc",
+        "proc",
+        "run",
+        "sys",
+        "tmp",
+        "usr",
+        "var/cache",
+        "var/log",
+    ]
+)
+# A helper itself, or its directory as a destination, under either kind of home.
+_SHAPES = tuple(
+    home + ending
+    for home in ("~", f"/{_DEEP}")
+    for ending in ("/.local/bin", "/.local/bin/", f"/.local/bin/{_NAME}")
+)
 
 
 def is_unsettled(path: str) -> bool:
@@ -27,33 +61,77 @@ def is_unsettled(path: str) -> bool:
     return "{{" in path or "{%" in path
 
 
-def could_reach_helpers(destination: str) -> bool:
-    """Return whether an unsettled destination may lie in ``~/.local/bin``.
-
-    A temporary directory and a literal directory that is no home are
-    provably elsewhere: an unsettled last part names a file there.
+def mask(path: str) -> str:
+    """Replace each unsettled part of a path with ``ANY``.
 
     Parameters
     ----------
-    destination : str
-        The destination, expanded, with no literal ``/.local/bin/``.
+    path : str
+        The path, expanded.
+
+    Returns
+    -------
+    str
+        The literal text, with ``ANY`` where a part stood.
+    """
+    return _EXPRESSION.sub(ANY, _STATEMENTS.sub(ANY, path))
+
+
+def _overlaps(masked: str, shape: str) -> bool:
+    """Return whether some one text fits both the masked path and the shape.
+
+    Parameters
+    ----------
+    masked : str
+        Literal text and ``ANY``.
+    shape : str
+        Literal text, names and the rest of a home.
 
     Returns
     -------
     bool
-        Whether some value of the unsettled parts could lead there.
+        Whether the two have a text in common.
     """
-    if destination.startswith("<temporary:") or not is_unsettled(destination):
-        return False
-    # A statement can drop or repeat the text around it.
-    if "{%" in destination:
-        return True
-    parent, _, name = destination.rpartition("/")
-    if is_unsettled(name) and _HOMES.fullmatch(parent):
-        return True
-    # The directory can end as wanted if the text after its last unsettled
-    # part does not contradict that.
-    *unsettled, tail = _UNSETTLED.split(parent)
-    return bool(unsettled) and (
-        _HELPER_DIRECTORY.endswith(tail) or tail.endswith(_HELPER_DIRECTORY)
+
+    @functools.cache
+    def match(i: int, j: int) -> bool:
+        """Match the rest of the path from ``i`` against the shape from ``j``.
+
+        Returns
+        -------
+        bool
+            Whether the two remainders have a text in common.
+        """
+        if shape[j : j + 1] == _DEEP:
+            return match(i, j + 1) or (i < len(masked) and match(i + 1, j))
+        if i == len(masked):
+            return j == len(shape)
+        if masked[i] == ANY:
+            return match(i + 1, j) or (j < len(shape) and match(i, j + 1))
+        if j == len(shape):
+            return False
+        if shape[j] == _NAME:
+            # The name takes this character, and may take more.
+            return masked[i] != "/" and (match(i + 1, j + 1) or match(i + 1, j))
+        return masked[i] == shape[j] and match(i + 1, j + 1)
+
+    return match(0, 0)
+
+
+def could_reach_helpers(masked: str) -> bool:
+    """Return whether some value of the unsettled parts gives a helper path.
+
+    Parameters
+    ----------
+    masked : str
+        A destination as ``mask`` gives it.
+
+    Returns
+    -------
+    bool
+        Whether it may lie in a home's ``.local/bin``, or be that directory.
+    """
+    # Literal text that names such a tree settles where the path is.
+    return not masked.startswith(_NO_HOMES) and any(
+        _overlaps(masked, shape) for shape in _SHAPES
     )
