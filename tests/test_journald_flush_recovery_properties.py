@@ -11,7 +11,7 @@ from __future__ import annotations
 import typing as typ
 
 import pytest
-from hypothesis import assume, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 from journald_flush_recovery_support import GIB, load_script
 
@@ -20,7 +20,7 @@ SCRIPT = load_script()
 type Scripted = typ.Any
 SIZES = st.integers(min_value=0, max_value=1024 * GIB)
 UNIT_FACTORS = {"": 1, "B": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
-GRAMMAR = frozenset("0123456789. \tBKMGTPE")
+GRAMMAR = frozenset("0123456789. \t\n\rBKMGTPE")
 
 
 @st.composite
@@ -200,6 +200,11 @@ def test_a_fraction_is_truncated_to_whole_bytes(whole: int, tenths: int) -> None
 
 
 @given(st.text(min_size=1, max_size=12).filter(lambda t: not set(t) <= GRAMMAR))
+@example(text="0\x1f")
+@example(text="0\x0b")
+@example(text="0\x0c")
+@example(text="0\x1c")
+@example(text="0\xa0")
 def test_text_outside_the_grammar_is_rejected(text: str) -> None:
     """A character that is not a digit, point, suffix or space is an error."""
     with pytest.raises(SCRIPT.SizeError):
