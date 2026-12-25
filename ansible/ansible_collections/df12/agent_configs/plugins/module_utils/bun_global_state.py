@@ -31,9 +31,6 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state im
     _needs_install as _needs_install,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
-    _pending_trust as _pending_trust,
-)
-from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
     _plan_present as _plan_present,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (

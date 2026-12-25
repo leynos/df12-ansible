@@ -181,32 +181,6 @@ def _needs_install(
     )
 
 
-def _pending_trust(
-    params: BunModuleParams,
-    global_dir: str,
-    env: dict[str, str],
-    *,
-    installs_first: bool,
-) -> _bun_trust.TrustRequest | None:
-    """Return the trust this run has to plan, without its command yet.
-
-    Returns
-    -------
-    bun_trust.TrustRequest | None
-        ``None`` when trust was not requested or there is nothing to trust.
-    """
-    if not params["trust_postinstall"]:
-        return None
-    request = _bun_trust.TrustRequest(
-        name=params["name"],
-        cmd=[],
-        env=env,
-        global_dir=global_dir,
-        installs_first=installs_first,
-    )
-    return request if _bun_trust.is_needed(request) else None
-
-
 def _plan_present(params: BunModuleParams) -> _PresentPlan:
     """Resolve Bun paths and installed state into a plan, running no command.
 
@@ -229,9 +203,13 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
         installed_version, params["version"], params["spec"], installed_target
     )
     bun_env = _bun_common.build_bun_env(global_dir, global_bin_dir)
-    trust = _pending_trust(params, global_dir, bun_env, installs_first=needs_install)
+    wants_trust = params["trust_postinstall"] and _bun_trust.is_needed(
+        global_dir, params["name"], installs_first=needs_install
+    )
     bun_bin = (
-        _bun_common.resolve_binary(params["bun_path"]) if needs_install or trust else ""
+        _bun_common.resolve_binary(params["bun_path"])
+        if needs_install or wants_trust
+        else ""
     )
     return _PresentPlan(
         name=params["name"],
@@ -243,8 +221,15 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
         target=target,
         install_cmd=_install_command(bun_bin, params, target),
         needs_install=needs_install,
-        trust=trust
-        and dataclasses.replace(trust, cmd=[bun_bin, "pm", "trust", params["name"]]),
+        trust=_bun_trust.TrustRequest(
+            name=params["name"],
+            cmd=[bun_bin, "pm", "trust", params["name"]],
+            env=bun_env,
+            global_dir=global_dir,
+            installs_first=needs_install,
+        )
+        if wants_trust
+        else None,
     )
 
 

@@ -6863,16 +6863,25 @@ target.
 
 A requested trust step runs only for an untrusted package that may have a
 script to run. Bun records trust only when a script ran, so trusting a package
-without one would recur on every run. `bun_trust.may_have_scripts` follows the
-selection in Bun 1.4.3 (`src/install/lockfile/Package/Scripts.rs`): an empty
-script is none, and the `prepare` scripts count only for a git resolution,
-which the module infers from the target recorded in the global manifest, not
-from `spec`. Where that target may be either, or is missing, they count.
-Scripts are ruled out only from a readable manifest that declares none of those
-that count, beside no `binding.gyp`, for which Bun supplies an install script
-of its own. A package about to be installed is decided again from what the
-install writes, so check mode may still plan a trust that the real run then
-skips.
+without one would recur on every run. The decision has three parts in
+`bun_trust`:
+
+- `has_something_to_run` is pure. It takes the recorded target, the `scripts`
+  map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
+  (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
+  `prepare` scripts count only for a git resolution, which it infers from the
+  target, not from `spec`. Where the target may be either, or is missing, they
+  count.
+- `read_installed_scripts` reads the installed manifest and says what it found:
+  the scripts, nothing installed, or unclear (malformed, of the wrong shape or
+  unreadable).
+- `may_have_scripts` joins the two, and is the one place that takes what cannot
+  be told as "may", leaving `bun pm trust` to run or to report the failure.
+
+A package about to be installed is decided again from what the install writes,
+so check mode may still plan a trust that the real run then skips. A manifest
+that does not decode, or cannot be read, also fails the module where it reads
+the installed version.
 
 ### Playbook example
 

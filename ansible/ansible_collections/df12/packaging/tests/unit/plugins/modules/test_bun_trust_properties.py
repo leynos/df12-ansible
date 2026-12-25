@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import json
 import string
-import tempfile
-from pathlib import Path
+import typing as typ
 
+import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import bun_trust
 from hypothesis import assume, given
 from hypothesis import strategies as st
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 _GIT_PREFIXES = (
     "git://",
@@ -54,22 +57,11 @@ _NOT_A_SCRIPT = st.one_of(
 )
 
 
-def _may_have_scripts(target: str, scripts: dict[str, object]) -> bool:
-    """Decide for ``tool``, recorded as ``target``, declaring ``scripts``."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        package = root / "node_modules/tool"
-        package.mkdir(parents=True)
-        (package / "package.json").write_text(json.dumps({"scripts": scripts}))
-        (root / "package.json").write_text(
-            json.dumps({"dependencies": {"tool": target}})
-        )
-        return bun_trust.may_have_scripts(directory, "tool")
-
-
 def _counts_as_git(target: str) -> bool:
     """Return whether a ``prepare`` script alone asks for trust."""
-    return _may_have_scripts(target, {"prepare": "true"})
+    return bun_trust.has_something_to_run(
+        target, {"prepare": "true"}, has_binding_gyp=False
+    )
 
 
 @given(prefix=st.sampled_from(_GIT_PREFIXES), rest=_TEXT)
@@ -155,4 +147,23 @@ def test_empty_or_non_string_scripts_never_ask_for_trust(
     target: str, scripts: dict[str, object]
 ) -> None:
     """Bun takes neither for a script."""
-    assert not _may_have_scripts(target, scripts), f"{scripts!r} has no script"
+    assert not bun_trust.has_something_to_run(target, scripts, has_binding_gyp=False), (
+        f"{scripts!r} has no script"
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"), [("github:org/tool", True), ("^1.0.0", False)]
+)
+def test_the_decision_through_the_files_is_the_same(
+    tmp_path: Path, target: str, expected: bool
+) -> None:
+    """The recorded target and the script map are read from where Bun puts them."""
+    package = tmp_path / "node_modules/tool"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({"scripts": {"prepare": "true"}}))
+    (tmp_path / "package.json").write_text(
+        json.dumps({"dependencies": {"tool": target}})
+    )
+
+    assert bun_trust.may_have_scripts(str(tmp_path), "tool") is expected, target
