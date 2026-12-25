@@ -31,6 +31,7 @@ SCRIPT = load_script()
         ("1G512M", GIB + 512 * MIB),
         ("2B", 2),
         ("1.G", GIB),
+        ("\t1\r\nG\n", GIB),
     ],
 )
 def test_parse_size_reads_journald_sizes(text: str, expected: int) -> None:
@@ -39,7 +40,14 @@ def test_parse_size_reads_journald_sizes(text: str, expected: int) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["", "  ", "G", "-1G", "ten", "1X", ".5G", "1G!", "1,5G", "1 G X"]
+    "text",
+    [
+        *["", "  ", "G", "-1G", "ten", "1X", ".5G", "1G!", "1,5G", "1 G X"],
+        # Python's str.strip() and \s take these for spaces; systemd does not.
+        *["0\x0b", "0\x0c", "0\x1c", "0\x1f", "0\xa0", "1\x1fG", "\x1c1", "\x0b"],
+        # str.isdigit(), \d and Decimal take these for digits; systemd does not.
+        *["\u0661G", "1\u0661", "1.\u0661", "\uff11"],
+    ],
 )
 def test_parse_size_rejects_anything_else(text: str) -> None:
     """A malformed size is an error, not zero."""
@@ -63,6 +71,32 @@ def test_fractional_settings_are_read_as_journald_reads_them() -> None:
 
     assert settings.keep_free == GIB + 512 * MIB, "fractions are accepted"
     assert settings.file_size == GIB + 512 * MIB, "terms are added"
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "SystemKeepFree=1G\x1f",
+        "SystemKeepFree=\xa01G",
+        # One line to systemd, two to str.splitlines().
+        "SystemKeepFree=1G\x0cSystemMaxFileSize=2G",
+        "SystemKeepFree=1G\u2028SystemMaxFileSize=2G",
+    ],
+)
+def test_a_setting_keeps_the_characters_systemd_would(assignment: str) -> None:
+    """Only systemd's line ends and whitespace are taken off a value."""
+    with pytest.raises(SCRIPT.SizeError, match="SystemKeepFree"):
+        SCRIPT.effective_settings(f"[Journal]\n{assignment}\n", filesystem_bytes=GIB)
+
+
+def test_a_key_that_only_looks_indented_is_not_the_setting() -> None:
+    """A key behind a no-break space is one that journald does not know."""
+    config = "[Journal]\n\xa0SystemMaxFileSize=1G\n\tSystemKeepFree = 2G \r\n"
+
+    settings = SCRIPT.effective_settings(config, filesystem_bytes=GIB)
+
+    assert settings.keep_free == 2 * GIB, "systemd's own whitespace is taken off"
+    assert settings.file_size == 128 * MIB, "the unknown key was applied"
 
 
 def test_effective_settings_take_the_last_assignment() -> None:
