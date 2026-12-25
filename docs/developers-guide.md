@@ -1095,10 +1095,13 @@ user-local binary path.
 
 A path that more than one role manages has one mode, written in each writer: a
 role reads only its own variables, so there is no shared default to read.
-Skills directories and `notdeadyet` are `0700`.
-`tests/test_shared_path_modes.py` runs the writers in every order and alone,
-and fails when two `df12` roles install one `~/.local/bin` name with different
-modes.
+Skills directories and `notdeadyet` are `0700`. For the same reason
+`agent_tools` and `sccache_user` each name the checkout they copy `notdeadyet`
+from, and a site that moves it sets both. `tests/test_shared_path_modes.py`
+runs the writers in every order and alone. `tests/test_helper_writers.py` reads
+every role's tasks and fails when two writers give one `~/.local/bin` name
+different modes, or when a destination it cannot resolve is missing from its
+`UNRESOLVED` list.
 
 This checkout supplies helper executables and `agents/subagents.yml`. The
 per-agent `*_skill_repos` modules install configured repository skill packs
@@ -6857,12 +6860,16 @@ target.
 
 A requested trust step runs only for an untrusted package that may have a
 script to run. Bun records trust only when a script ran, so trusting a package
-without one would recur on every run. `bun_trust.may_have_scripts` rules
-scripts out only from a readable manifest that declares no `preinstall`,
-`install` or `postinstall` script (nor, for a `spec` request, a `prepare` one)
-beside no `binding.gyp`, for which Bun supplies an install script of its own. A
-package about to be installed is decided again from the manifest the install
-writes, so check mode may still plan a trust that the real run then skips.
+without one would recur on every run. `bun_trust.may_have_scripts` follows the
+selection in Bun 1.4.3 (`src/install/lockfile/Package/Scripts.rs`): an empty
+script is none, and the `prepare` scripts count only for a git resolution,
+which the module infers from the target recorded in the global manifest, not
+from `spec`. Where that target may be either, or is missing, they count.
+Scripts are ruled out only from a readable manifest that declares none of those
+that count, beside no `binding.gyp`, for which Bun supplies an install script
+of its own. A package about to be installed is decided again from what the
+install writes, so check mode may still plan a trust that the real run then
+skips.
 
 ### Playbook example
 

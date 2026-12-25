@@ -367,6 +367,12 @@ neither. Earlier releases left the `agent_tools` skills directories and the
 `sccache_user` copy of `notdeadyet` at `0755`; the next run tightens them once.
 Only the owner reads or runs either.
 
+Each role copies `notdeadyet` from its own setting for the
+`agent-helper-scripts` checkout, so a site that moves the `agent_tools`
+checkout sets both `agent_tools_repos.agent_helper` and
+`sccache_user_agent_helper_checkout` to the new directory. Otherwise the two
+roles replace each other's copy on every run.
+
 ### Concurrent configuration updates
 
 Lock-aware JSON and TOML configuration modules use a sibling `.lock` file to
@@ -4028,10 +4034,12 @@ its own metadata.
 
 A package marked `trust_postinstall` is trusted once, and only if there is
 something to run. A package whose manifest declares no `preinstall`, `install`
-or `postinstall` script, and has no `binding.gyp`, needs no trust, so no
-command runs and no change is reported. For a `spec` request the `prepare`
-scripts count as well. If the manifest does not settle the question, the module
-trusts the package.
+or `postinstall` script (an empty one is none), and has no `binding.gyp`, needs
+no trust, so no command runs and no change is reported. The `prepare` scripts
+count as well for a git package, judged by the target Bun recorded in its
+global manifest, whether or not the request names a `spec`. A registry version,
+a local path or a tarball does not count them. If the manifest or the recorded
+target does not settle the question, the module trusts the package.
 
 A request that names a `spec` is re-applied whenever the target recorded in the
 global manifest differs from the requested one. Bun records a Git or URL target

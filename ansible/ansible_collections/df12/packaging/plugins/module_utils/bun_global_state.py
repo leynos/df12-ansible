@@ -202,7 +202,6 @@ def _pending_trust(
         cmd=[],
         env=env,
         global_dir=global_dir,
-        from_spec=params["spec"] is not None,
         installs_first=installs_first,
     )
     return request if _bun_trust.is_needed(request) else None

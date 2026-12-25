@@ -13,7 +13,7 @@
 
 - name: Copy notdeadyet script to ~/.local/bin
   ansible.builtin.copy:
-    src: "{{ ansible_env.HOME }}/git/agent-helper-scripts/notdeadyet"
+    src: "{{ sccache_user_agent_helper_checkout }}/notdeadyet"
     dest: "{{ ansible_env.HOME }}/.local/bin/notdeadyet"
     # The agent tools role installs this file too, with this mode.
     mode: '0700'

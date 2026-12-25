@@ -133,9 +133,11 @@ options:
       - Run C(bun pm trust) for this package after ensuring it is installed.
       - Use this only for packages whose post-install scripts should be trusted.
       - A package whose manifest declares no C(preinstall), C(install) or
-        C(postinstall) script, and has no C(binding.gyp), has nothing to trust,
-        so no command runs and no change is reported. With C(spec), the
-        C(prepare) scripts count as well.
+        C(postinstall) script (an empty one is none), and has no
+        C(binding.gyp), has nothing to trust, so no command runs and no change
+        is reported. The C(prepare) scripts count as well for a git package,
+        judged by the target Bun recorded, not by whether C(spec) is given,
+        and whenever that target does not show where the package came from.
     type: bool
     default: false
 author:

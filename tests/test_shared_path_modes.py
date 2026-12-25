@@ -1,15 +1,14 @@
-"""Hold the modes of paths that more than one role manages.
+"""Hold the modes and contents of paths that more than one role manages.
 
-The goose and agent tools roles both create the shared skills directory, and the
-agent tools and sccache user roles both install ``notdeadyet``. When two
-writers disagree on a mode, every run changes it twice and a repeated run is
-never clean. The roles' own tasks run here, from their own defaults, in every
-order and alone.
+The goose, DeepSeek-TUI and agent tools roles create skills directories that
+overlap, and the agent tools and sccache user roles both install
+``notdeadyet``. When two writers disagree, every run changes the path twice and
+a repeated run is never clean. The roles' own tasks run here, from their own
+defaults, in every order and alone.
 """
 
 from __future__ import annotations
 
-import collections
 import getpass
 import itertools
 import stat
@@ -27,6 +26,10 @@ COLLECTIONS = REPO_ROOT / "ansible/ansible_collections/df12"
 OWNER_ONLY = 0o700
 
 ROLES: typ.Final = {
+    "deepseek_tui": (
+        COLLECTIONS / "agent_configs/roles/deepseek_tui",
+        ("Ensure DeepSeek-TUI skills directory exists",),
+    ),
     "goose": (
         COLLECTIONS / "agent_configs/roles/goose",
         ("Ensure goose skills directory exists",),
@@ -47,8 +50,9 @@ ROLES: typ.Final = {
     ),
 }
 SHARED_PATHS: typ.Final = {
+    "deepseek_tui": (".deepseek/skills",),
     "goose": (".agents/skills",),
-    "agent_tools": (".agents/skills", ".local/bin/notdeadyet"),
+    "agent_tools": (".agents/skills", ".deepseek/skills", ".local/bin/notdeadyet"),
     "sccache_user": (".local/bin/notdeadyet",),
 }
 ORDERS: typ.Final = [
@@ -57,13 +61,26 @@ ORDERS: typ.Final = [
 ]
 
 
-def _apply(root: Path, order: tuple[str, ...]) -> int:
-    """Run the roles' tasks once in ``order`` and return how many changed."""
-    home = root / "home"
-    checkout = home / "git/agent-helper-scripts"
+def _write_checkout(checkout: Path, content: str) -> Path:
+    """Write every helper to ``checkout`` with ``content``."""
     checkout.mkdir(parents=True, exist_ok=True)
     for name in HELPERS:
-        (checkout / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        (checkout / name).write_text(content, encoding="utf-8")
+    return checkout
+
+
+def _apply(root: Path, order: tuple[str, ...], *, moved: bool = False) -> int:
+    """Run the roles' tasks once in ``order`` and return how many changed.
+
+    With ``moved``, the site keeps its checkout away from the default path,
+    where a stale one remains, and tells both roles.
+    """
+    home = root / "home"
+    checkout = _write_checkout(home / "git/agent-helper-scripts", "#!/bin/sh\n")
+    overrides: dict[str, str] = {}
+    if moved:
+        checkout = _write_checkout(root / "elsewhere", "#!/bin/sh\n# moved\n")
+        overrides["sccache_user_agent_helper_checkout"] = str(checkout)
     vars_files: list[str] = []
     tasks: list[dict[str, object]] = []
     for name in order:
@@ -94,6 +111,7 @@ def _apply(root: Path, order: tuple[str, ...]) -> int:
             "agent_tools_repos": {"agent_helper": str(checkout)},
             "agent_tools_agent_helper_repo": {"stat": {"isdir": True}},
             "agent_tools_local_bin_available": True,
+            **overrides,
         },
         envvars={
             "ANSIBLE_HOME": str(root / ".ansible"),
@@ -129,40 +147,20 @@ def test_each_shared_path_ends_owner_only_and_stays_so(
     assert changed_again == 0, "a repeated run changed something"
 
 
-def _installed_names(task: dict[str, object]) -> list[str]:
-    """Return the ``~/.local/bin`` names a copy or template task writes."""
-    for module in ("ansible.builtin.copy", "ansible.builtin.template"):
-        arguments = task.get(module)
-        if not isinstance(arguments, dict):
-            continue
-        destination = str(arguments.get("dest", ""))
-        if "/.local/bin/" not in destination:
-            continue
-        name = destination.rsplit("/", 1)[1]
-        if name != "{{ item }}":
-            return [name]
-        return sorted(HELPERS) if "helper_executables" in str(task.get("loop")) else []
-    return []
+@pytest.mark.parametrize(
+    "order",
+    list(itertools.permutations(("agent_tools", "sccache_user"))),
+    ids="-".join,
+)
+def test_a_moved_checkout_gives_both_writers_one_helper(
+    tmp_path: Path, order: tuple[str, ...]
+) -> None:
+    """Two checkouts would make the two roles replace each other's copy."""
+    _apply(tmp_path, order, moved=True)
+    helper = tmp_path / "home/.local/bin/notdeadyet"
 
+    installed = helper.read_text(encoding="utf-8")
+    changed_again = _apply(tmp_path, order, moved=True)
 
-def test_no_two_roles_install_a_helper_with_different_modes() -> None:
-    """Every writer of one ``~/.local/bin`` name agrees on its mode."""
-    modes: dict[str, dict[str, str]] = collections.defaultdict(dict)
-    for tasks_file in sorted(COLLECTIONS.glob("*/roles/*/tasks/*.yml")):
-        role = tasks_file.parents[1].name
-        for task in load_yaml_tasks(tasks_file):
-            for name in _installed_names(task):
-                module = task.get("ansible.builtin.copy") or task.get(
-                    "ansible.builtin.template"
-                )
-                modes[name][role] = str(typ.cast("dict[str, object]", module)["mode"])
-
-    assert {"agent_tools", "sccache_user"} <= set(modes["notdeadyet"]), (
-        "the scan no longer sees both writers of notdeadyet"
-    )
-    conflicting = {
-        name: writers
-        for name, writers in modes.items()
-        if len(set(writers.values())) > 1
-    }
-    assert not conflicting, f"writers disagree: {conflicting}"
+    assert installed.endswith("# moved\n"), "a role copied from the other checkout"
+    assert changed_again == 0, "a repeated run changed something"

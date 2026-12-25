@@ -26,8 +26,42 @@ NO_SCRIPTS: tuple[dict[str, object], ...] = (
     {},
     {"scripts": {}},
     {"scripts": {"test": "true", "build": "true"}},
-    # Bun runs ``prepare`` only for a package it builds from source.
-    {"scripts": {"prepare": "true"}},
+    # Bun takes an empty value for no script at all.
+    {"scripts": {"preinstall": "", "install": "", "postinstall": ""}},
+)
+# What Bun records for a dependency, and whether it runs ``prepare`` for it.
+BUILT_FROM_SOURCE = (
+    "git+https://example.com/tool",
+    "git+ssh://git@example.com/tool.git",
+    "git://example.com/tool",
+    "ssh://git@example.com/tool.git",
+    "git@example.com:org/tool.git",
+    "github:org/tool",
+    "gitlab:org/tool",
+    "org/tool#main",
+    "https://github.com/org/tool",
+    "npm:other@github:org/tool",
+)
+PUBLISHED = (
+    "^1.0.0",
+    "1.0.0",
+    "latest",
+    "npm:other@^1.0.0",
+    "npm:@scope/other",
+    "https://example.com/tool-1.0.0.tgz",
+    "https://example.com/download/tool",
+    "https://github.com/org/tool/tarball/main",
+    "https://github.com/org/tool/releases/download/v1/tool.tgz",
+    "file:../tool",
+    "./tool-1.0.0.tgz",
+    "/srv/tool",
+    "link:tool",
+)
+# Bun parses these further than the module does.
+UNTOLD: tuple[str | None, ...] = (
+    None,
+    "https://gitlab.com/org/tool/-/archive/main/tool.tar.gz",
+    "https://github.com/org/tool/releases/latest",
 )
 
 
@@ -51,6 +85,8 @@ class _Bun:
         self.calls.append(cmd)
         if cmd[1] == "install":
             _write_package(self.global_dir, self.manifest)
+            target = cmd[-1] if "://" in cmd[-1] else "^1.0.0"
+            _record_target(self.global_dir, target)
         return 0, "", ""
 
 
@@ -62,6 +98,13 @@ def _write_package(global_dir: Path, manifest: dict[str, object]) -> Path:
         json.dumps({"name": "tool", "version": "1.0.0", **manifest})
     )
     return package
+
+
+def _record_target(global_dir: Path, target: str) -> None:
+    """Record ``tool`` in the global manifest as Bun does."""
+    (global_dir / "package.json").write_text(
+        json.dumps({"dependencies": {"tool": target}})
+    )
 
 
 def _run(
@@ -159,20 +202,63 @@ def test_a_native_addon_without_a_script_is_still_trusted(
     assert bun.calls == [TRUST_CMD], "a native addon was left unbuilt"
 
 
+def _trusts_for_prepare(
+    global_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str | None,
+    script: str = "prepare",
+) -> bool:
+    """Request ``tool`` by name alone, installed from ``target``."""
+    manifest: dict[str, object] = {"scripts": {script: "true"}}
+    _write_package(global_dir, manifest)
+    if target is not None:
+        _record_target(global_dir, target)
+    bun = _Bun(global_dir, manifest)
+
+    _run(monkeypatch, bun)
+
+    assert bun.calls in ([], [TRUST_CMD]), "an unexpected command ran"
+    return bool(bun.calls)
+
+
 @pytest.mark.parametrize("script", ["preprepare", "prepare", "postprepare"])
-def test_a_package_from_a_spec_is_trusted_for_its_prepare_scripts(
+def test_every_prepare_script_counts_for_a_git_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
 ) -> None:
-    """A git or path install is built from source by its prepare scripts."""
-    spec = "git+https://example.com/tool"
-    manifest: dict[str, object] = {"scripts": {script: "true"}}
-    _write_package(tmp_path, manifest)
-    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"tool": spec}}))
-    bun = _Bun(tmp_path, manifest)
+    """Bun builds a git package from source by its prepare scripts."""
+    assert _trusts_for_prepare(tmp_path, monkeypatch, "github:org/tool", script), (
+        "the source build was not trusted"
+    )
 
-    _run(monkeypatch, bun, spec=spec)
 
-    assert bun.calls == [TRUST_CMD], "the source build was not trusted"
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        *((target, True) for target in (*BUILT_FROM_SOURCE, *UNTOLD)),
+        *((target, False) for target in PUBLISHED),
+    ],
+)
+def test_prepare_scripts_count_by_where_the_package_came_from(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str | None,
+    expected: bool,
+) -> None:
+    """The recorded target decides, and trust is kept when it cannot."""
+    assert _trusts_for_prepare(tmp_path, monkeypatch, target) is expected, (
+        f"wrong decision for {target!r}"
+    )
+
+
+def test_a_tarball_spec_is_not_trusted_for_its_prepare_scripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Giving a ``spec`` does not by itself make Bun build from source."""
+    bun = _Bun(tmp_path, {"scripts": {"prepare": "true"}})
+
+    _run(monkeypatch, bun, spec="https://example.com/tool-1.0.0.tgz")
+
+    assert [cmd[1] for cmd in bun.calls] == ["install"], "trust ran for nothing"
 
 
 @pytest.mark.parametrize(
