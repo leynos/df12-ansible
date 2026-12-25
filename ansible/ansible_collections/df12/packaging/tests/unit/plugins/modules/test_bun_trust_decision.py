@@ -69,7 +69,19 @@ def test_an_installed_package_reports_why(
     case: _Installed,
     check: bool,
 ) -> None:
-    """The unchanged, check and applied results all name the decision."""
+    """The unchanged, check and applied results all name the decision.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    case : _Installed
+        The arrangement and what it must lead to.
+    check : bool
+        Whether the module runs in check mode.
+    """
     _write_package(tmp_path, case.manifest)
     if case.trusted:
         (tmp_path / "package.json").write_text(
@@ -96,7 +108,17 @@ def test_an_install_decides_once_it_has_written_the_package(
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[dict[str, object], bool, str],
 ) -> None:
-    """Check mode does not guess; a real run reports what it found."""
+    """Check mode does not guess; a real run reports what it found.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    case : tuple[dict[str, object], bool, str]
+        The arrangement and what it must lead to.
+    """
     manifest, check, expected = case
     bun = _Bun(tmp_path, manifest)
 
@@ -109,7 +131,17 @@ def test_an_install_decides_once_it_has_written_the_package(
 def test_no_decision_is_reported_when_trust_is_not_requested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: bool
 ) -> None:
-    """The field belongs to a requested trust step."""
+    """The field belongs to a requested trust step.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    check : bool
+        Whether the module runs in check mode.
+    """
     _write_package(tmp_path, _SCRIPTED)
     bun = _Bun(tmp_path, _SCRIPTED)
 
@@ -141,7 +173,19 @@ def test_a_manifest_of_the_wrong_shape_is_warned_of_once(
     case: _Shape,
     check: bool,
 ) -> None:
-    """The path and the fault are named, and nothing that the file holds."""
+    """The path and the fault are named, and nothing that the file holds.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    case : _Shape
+        The arrangement and what it must lead to.
+    check : bool
+        Whether the module runs in check mode.
+    """
     seen = _collect_warnings(monkeypatch)
     _write_package(tmp_path, case.installed)
     if case.recorded is not None:
@@ -159,7 +203,17 @@ def test_a_manifest_of_the_wrong_shape_is_warned_of_once(
 def test_a_warning_does_not_make_a_repeated_run_report_a_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warnings: list[str]
 ) -> None:
-    """Warning of a manifest changes nothing."""
+    """Warning of a manifest changes nothing.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    warnings : list[str]
+        What the module warned of.
+    """
     _write_package(tmp_path, {})
     (tmp_path / "package.json").write_text('{"dependencies": []}')
     bun = _Bun(tmp_path, {})
@@ -199,7 +253,19 @@ def test_an_unclear_manifest_is_warned_of_once(
     warnings: list[str],
     spoilt: str,
 ) -> None:
-    """A manifest that does not decode is named, without its contents."""
+    """A manifest that does not decode is named, without its contents.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    warnings : list[str]
+        What the module warned of.
+    spoilt : str
+        The manifest, relative to the global directory, that the install spoils.
+    """
     bun = _SpoilingBun(tmp_path, spoilt)
 
     # A spoilt installed manifest then fails the read of its version.
@@ -219,7 +285,19 @@ def test_an_absent_manifest_is_not_warned_of(
     warnings: list[str],
     check: bool,
 ) -> None:
-    """Nothing is wrong with a file that is not there yet."""
+    """Nothing is wrong with a file that is not there yet.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    warnings : list[str]
+        What the module warned of.
+    check : bool
+        Whether the module runs in check mode.
+    """
     _run(monkeypatch, _Bun(tmp_path, {}), _ansible_check_mode=check)
 
     assert not warnings, warnings

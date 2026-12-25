@@ -1100,10 +1100,13 @@ Skills directories and `notdeadyet` are `0700`. For the same reason
 `agent_tools` and `sccache_user` each name the checkout they copy `notdeadyet`
 from, and a site that moves it sets both. `tests/test_shared_path_modes.py`
 runs the writers in every order and alone. `tests/test_helper_writers.py` reads
-every role's tasks and fails when two writers give one `~/.local/bin` name
-different modes, or when a destination it cannot resolve is missing from its
-`UNRESOLVED` list. `tests/test_shared_directory_modes.py` does the same for
-directories, such as `~/.local/bin`, which many roles create with mode `0755`.
+every role's tasks, through `tests/helper_writer_scan.py`, and fails when two
+writers give one `~/.local/bin` name different modes, or when a destination it
+cannot resolve is missing from its `UNRESOLVED` list.
+`tests/test_shared_directory_modes.py` does the same for directories, such as
+`~/.local/bin`, which many roles create with mode `0755`. Each temporary
+directory a role registers is a path of its own; a name that one role registers
+twice is left unresolved, because the scan does not follow the order of a run.
 The change to `0700` has a
 [migration note](migration-0.2.0-shared-path-modes.md).
 

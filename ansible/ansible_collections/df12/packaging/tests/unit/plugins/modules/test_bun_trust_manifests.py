@@ -81,6 +81,15 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
 
     A manifest that does not decode then fails the module, which reads the
     installed version from it to report the result.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    kind : str
+        How the manifest is spoilt.
     """
     bun = _SpoilingBun(tmp_path, kind, monkeypatch)
 
@@ -94,7 +103,17 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
 def test_an_installed_manifest_that_cannot_be_read_fails_the_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """The version cannot be read either, so nothing is decided or run."""
+    """The version cannot be read either, so nothing is decided or run.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    kind : str
+        How the manifest is spoilt.
+    """
     manifest = _write_package(tmp_path, {}) / "package.json"
     _spoil(manifest, kind, monkeypatch)
     bun = _Bun(tmp_path, {})
@@ -109,7 +128,15 @@ def test_an_installed_manifest_that_cannot_be_read_fails_the_module(
 def test_an_installed_manifest_of_the_wrong_shape_is_installed_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """It names no version, so the package is installed and then decided."""
+    """It names no version, so the package is installed and then decided.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    """
     (_write_package(tmp_path, {}) / "package.json").write_text("[]")
     bun = _Bun(tmp_path, {})
 
@@ -119,7 +146,13 @@ def test_an_installed_manifest_of_the_wrong_shape_is_installed_again(
 
 
 def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
-    """Scripts, nothing installed and unclear are three answers."""
+    """Scripts, nothing installed and unclear are three answers.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    """
     absent = bun_trust.read_installed_scripts(str(tmp_path), "tool")
     package = _write_package(tmp_path, {"scripts": {"install": "true"}})
     (package / "binding.gyp").write_text("{}")
@@ -140,7 +173,17 @@ def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
 def test_deciding_changes_nothing_on_disk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: bool
 ) -> None:
-    """Reading a manifest, to any answer, writes and removes nothing."""
+    """Reading a manifest, to any answer, writes and removes nothing.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    check : bool
+        Whether the module runs in check mode.
+    """
     _write_package(tmp_path, {})
 
     def snapshot() -> dict[str, tuple[int, int]]:

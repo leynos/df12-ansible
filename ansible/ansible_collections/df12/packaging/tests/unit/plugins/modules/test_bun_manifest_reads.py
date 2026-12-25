@@ -57,7 +57,19 @@ def test_the_installed_reader_names_its_failure(
     kind: str,
     expected: policy.ManifestState,
 ) -> None:
-    """A state comes back, not an exception."""
+    """A state comes back, not an exception.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    kind : str
+        How the manifest is spoilt.
+    expected : policy.ManifestState
+        The answer the case must give.
+    """
     manifest = _installed_manifest(tmp_path)
     if kind != "missing":
         manifest.write_text("{}")
@@ -84,7 +96,17 @@ def test_the_installed_reader_names_its_failure(
 def test_the_target_reader_names_its_failure(
     tmp_path: Path, text: str | None, expected: object
 ) -> None:
-    """The global manifest is read in the same way."""
+    """The global manifest is read in the same way.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    text : str | None
+        The global manifest's text, or ``None`` for no file.
+    expected : object
+        The answer the case must give.
+    """
     if text is not None:
         (tmp_path / "package.json").write_text(text)
 
@@ -96,7 +118,15 @@ def test_the_target_reader_names_its_failure(
 def test_an_unreadable_global_manifest_is_unclear(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Refusal to open it is a state too."""
+    """Refusal to open it is a state too.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    """
     manifest = tmp_path / "package.json"
     manifest.write_text(json.dumps({}))
     _spoil(manifest, "unreadable", monkeypatch)
@@ -128,7 +158,17 @@ def test_the_rule_for_what_cannot_be_told(
     target: str | policy.Unread,
     expected: bool,
 ) -> None:
-    """Unclear means ask for trust."""
+    """Unclear means ask for trust.
+
+    Parameters
+    ----------
+    installed : policy.InstalledScripts | policy.Unread
+        What the installed package declares, or why that cannot be told.
+    target : str | policy.Unread
+        The target recorded in the global manifest.
+    expected : bool
+        The answer the case must give.
+    """
     asks = policy.decide_trust(installed, target).asks_for_trust
 
     assert asks is expected, (installed, target)

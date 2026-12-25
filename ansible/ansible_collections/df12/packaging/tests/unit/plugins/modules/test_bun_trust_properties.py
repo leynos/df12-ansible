@@ -77,7 +77,15 @@ def _counts_as_git(target: str) -> bool:
 
 @given(prefix=st.sampled_from(_GIT_PREFIXES), rest=_TEXT)
 def test_any_git_prefix_is_git(prefix: str, rest: str) -> None:
-    """The prefix settles it, whatever follows."""
+    """The prefix settles it, whatever follows.
+
+    Parameters
+    ----------
+    prefix : str
+        The start of the generated target.
+    rest : str
+        The generated remainder of the target.
+    """
     assert _counts_as_git(prefix + rest), f"{prefix + rest!r} is git"
 
 
@@ -85,7 +93,15 @@ def test_any_git_prefix_is_git(prefix: str, rest: str) -> None:
 def test_a_host_shortcut_is_git_unless_it_ends_as_a_tarball(
     prefix: str, rest: str
 ) -> None:
-    """A hosted shorthand names a repository."""
+    """A hosted shorthand names a repository.
+
+    Parameters
+    ----------
+    prefix : str
+        The start of the generated target.
+    rest : str
+        The generated remainder of the target.
+    """
     target = prefix + rest
     # ``github:owner/repo`` is git whatever the repository is called.
     assume(not (prefix == "github:" and "/" in rest))
@@ -99,19 +115,41 @@ def test_a_host_shortcut_is_git_unless_it_ends_as_a_tarball(
 def test_a_github_shorthand_is_git_whatever_its_name(
     repository: str, suffix: str
 ) -> None:
-    """An owner and a repository are enough."""
+    """An owner and a repository are enough.
+
+    Parameters
+    ----------
+    repository : str
+        A generated ``owner/repository``.
+    suffix : str
+        A tarball suffix, or none.
+    """
     assert _counts_as_git(f"github:{repository}{suffix}"), repository
 
 
 @given(rest=st.text(alphabet="abcxyz019-.", min_size=3, max_size=12))
 def test_a_longer_name_starting_ssh_is_git(rest: str) -> None:
-    """Bun tries it as a repository."""
+    """Bun tries it as a repository.
+
+    Parameters
+    ----------
+    rest : str
+        The generated remainder of the target.
+    """
     assert _counts_as_git(f"ssh{rest}"), rest
 
 
 @given(prefix=st.sampled_from(_OTHER_PREFIXES), rest=_TEXT)
 def test_any_other_source_prefix_is_not_git(prefix: str, rest: str) -> None:
-    """A range, a version or a local path is not built from source."""
+    """A range, a version or a local path is not built from source.
+
+    Parameters
+    ----------
+    prefix : str
+        The start of the generated target.
+    rest : str
+        The generated remainder of the target.
+    """
     assert not _counts_as_git(prefix + rest), f"{prefix + rest!r} is not git"
 
 
@@ -120,7 +158,15 @@ def test_any_other_source_prefix_is_not_git(prefix: str, rest: str) -> None:
     suffix=st.sampled_from(_TARBALL_SUFFIXES),
 )
 def test_a_tarball_without_a_git_prefix_is_not_git(stem: str, suffix: str) -> None:
-    """A tarball is unpacked, unless Bun takes its name for ``ssh``."""
+    """A tarball is unpacked, unless Bun takes its name for ``ssh``.
+
+    Parameters
+    ----------
+    stem : str
+        The generated name before the suffix.
+    suffix : str
+        A tarball suffix, or none.
+    """
     target = stem + suffix
     # URLs, shortcuts and aliases have rules of their own.
     assume(not target.startswith((*_GIT_PREFIXES, *_HOST_SHORTCUTS)))
@@ -136,7 +182,17 @@ def test_a_tarball_without_a_git_prefix_is_not_git(stem: str, suffix: str) -> No
     tail=st.sampled_from(["", ".git", "/tree/main", "#v1"]),
 )
 def test_a_github_url_is_git(scheme: str, repository: str, tail: str) -> None:
-    """A repository URL resolves from git."""
+    """A repository URL resolves from git.
+
+    Parameters
+    ----------
+    scheme : str
+        ``http`` or ``https``.
+    repository : str
+        A generated ``owner/repository``.
+    tail : str
+        What follows the repository in the URL.
+    """
     target = f"{scheme}://github.com/{repository}{tail}"
 
     assert _counts_as_git(target), f"{target!r} is git"
@@ -151,7 +207,19 @@ def test_a_github_url_is_git(scheme: str, repository: str, tail: str) -> None:
 def test_a_github_tarball_path_is_not_git(
     scheme: str, repository: str, ref: str, suffix: str
 ) -> None:
-    """GitHub's two tarball forms are unpacked, not built."""
+    """GitHub's two tarball forms are unpacked, not built.
+
+    Parameters
+    ----------
+    scheme : str
+        ``http`` or ``https``.
+    repository : str
+        A generated ``owner/repository``.
+    ref : str
+        A generated Git reference.
+    suffix : str
+        A tarball suffix, or none.
+    """
     base = f"{scheme}://github.com/{repository}"
 
     for target in (f"{base}/tarball/{ref}", f"{base}/archive/{ref}{suffix}"):
@@ -162,7 +230,17 @@ def test_a_github_tarball_path_is_not_git(
 def test_each_host_tells_a_repository_from_an_archive(
     scheme: str, repository: str, forms: tuple[str, str]
 ) -> None:
-    """The path, not the suffix alone, says what the address is."""
+    """The path, not the suffix alone, says what the address is.
+
+    Parameters
+    ----------
+    scheme : str
+        ``http`` or ``https``.
+    repository : str
+        A generated ``owner/repository``.
+    forms : tuple[str, str]
+        A host's repository address and its archive address.
+    """
     cloned, unpacked = (f"{scheme}://{form.format(repository)}" for form in forms)
 
     assert _counts_as_git(cloned), f"{cloned!r} is git"
@@ -171,7 +249,17 @@ def test_each_host_tells_a_repository_from_an_archive(
 
 @given(scheme=_SCHEME, host=_NAME, path=_TEXT)
 def test_any_other_host_is_not_git(scheme: str, host: str, path: str) -> None:
-    """An ordinary web address is a tarball."""
+    """An ordinary web address is a tarball.
+
+    Parameters
+    ----------
+    scheme : str
+        ``http`` or ``https``.
+    host : str
+        A generated host name.
+    path : str
+        The planted path.
+    """
     target = f"{scheme}://{host}.example/{path}"
 
     assert not _counts_as_git(target), f"{target!r} is a tarball"
@@ -184,7 +272,15 @@ def test_any_other_host_is_not_git(scheme: str, host: str, path: str) -> None:
 def test_empty_or_non_string_scripts_never_ask_for_trust(
     target: str, scripts: dict[str, object]
 ) -> None:
-    """Bun takes neither for a script."""
+    """Bun takes neither for a script.
+
+    Parameters
+    ----------
+    target : str
+        The target recorded in the global manifest.
+    scripts : dict[str, object]
+        A generated ``scripts`` map.
+    """
     assert not bun_trust.has_something_to_run(target, scripts, has_binding_gyp=False), (
         f"{scripts!r} has no script"
     )
@@ -196,7 +292,17 @@ def test_empty_or_non_string_scripts_never_ask_for_trust(
 def test_the_decision_through_the_files_is_the_same(
     tmp_path: Path, target: str, expected: bool
 ) -> None:
-    """The recorded target and the script map are read from where Bun puts them."""
+    """The recorded target and the script map are read from where Bun puts them.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    target : str
+        The target recorded in the global manifest.
+    expected : bool
+        The answer the case must give.
+    """
     package = tmp_path / "node_modules/tool"
     package.mkdir(parents=True)
     (package / "package.json").write_text(json.dumps({"scripts": {"prepare": "true"}}))

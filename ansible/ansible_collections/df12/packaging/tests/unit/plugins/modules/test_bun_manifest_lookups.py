@@ -63,7 +63,19 @@ def test_a_refused_lookup_is_not_taken_for_absence(
     case: _Lookup,
     check: bool,
 ) -> None:
-    """Trust is asked for, and the warning names the path that was refused."""
+    """Trust is asked for, and the warning names the path that was refused.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    case : _Lookup
+        The arrangement and what it must lead to.
+    check : bool
+        Whether the module runs in check mode.
+    """
     seen = _collect_warnings(monkeypatch)
     _write_package(tmp_path, {})
     (tmp_path / "package.json").write_text("{}")
@@ -84,7 +96,17 @@ def test_a_refused_lookup_is_not_taken_for_absence(
 def test_a_missing_installed_manifest_is_not_warned_of(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: bool
 ) -> None:
-    """A package still to be installed is decided later, without complaint."""
+    """A package still to be installed is decided later, without complaint.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    check : bool
+        Whether the module runs in check mode.
+    """
     seen = _collect_warnings(monkeypatch)
 
     result = _run(monkeypatch, _Bun(tmp_path, {}), _ansible_check_mode=check)

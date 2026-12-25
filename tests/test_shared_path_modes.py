@@ -134,7 +134,15 @@ def _apply(root: Path, order: tuple[str, ...], *, moved: bool = False) -> int:
 def test_each_shared_path_ends_owner_only_and_stays_so(
     tmp_path: Path, order: tuple[str, ...]
 ) -> None:
-    """Every order, and each role alone, gives one mode and a clean rerun."""
+    """Every order, and each role alone, gives one mode and a clean rerun.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    order : tuple[str, ...]
+        The roles to apply, in this order.
+    """
     _apply(tmp_path, order)
     paths = {path for name in order for path in SHARED_PATHS[name]}
 
@@ -155,7 +163,15 @@ def test_each_shared_path_ends_owner_only_and_stays_so(
 def test_a_moved_checkout_gives_both_writers_one_helper(
     tmp_path: Path, order: tuple[str, ...]
 ) -> None:
-    """Two checkouts would make the two roles replace each other's copy."""
+    """Two checkouts would make the two roles replace each other's copy.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    order : tuple[str, ...]
+        The roles to apply, in this order.
+    """
     _apply(tmp_path, order, moved=True)
     helper = tmp_path / "home/.local/bin/notdeadyet"
 

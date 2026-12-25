@@ -2,7 +2,7 @@
 
 Several roles create the same directory, ``~/.local/bin`` above all. When two of
 them set different modes, every run changes it twice. The roles' task files are
-read as in ``test_helper_writers.py``, so this covers the ``file`` tasks that
+read with ``helper_writer_scan``, so this covers the ``file`` tasks that
 create a directory and give it a mode. A path the scan cannot resolve is
 reported, and the ones known to exist are listed here.
 """
@@ -15,7 +15,8 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from test_helper_writers import COLLECTIONS, _expand, _loop_scopes, _role_context
+from helper_writer_scan import expand, loop_scopes, role_context
+from test_helper_writers import COLLECTIONS
 
 UNRESOLVED: typ.Final[frozenset[tuple[str, str]]] = frozenset({
     # Temporary, installer or mount paths that are set while the play runs.
@@ -38,7 +39,7 @@ def scan_directories(
     modes: dict[str, set[tuple[str, str]]] = collections.defaultdict(set)
     unresolved: set[tuple[str, str]] = set()
     for role in sorted(root.glob("*/roles/*")):
-        tasks, variables = _role_context(role)
+        tasks, variables = role_context(role)
         for task in tasks:
             arguments = task.get("ansible.builtin.file", task.get("file"))
             if not isinstance(arguments, dict):
@@ -46,12 +47,12 @@ def scan_directories(
             if arguments.get("state") != "directory" or "mode" not in arguments:
                 continue
             written = str(arguments.get("path", arguments.get("dest", "")))
-            for scope in _loop_scopes(task, variables):
-                path = _expand(written, scope).rstrip("/")
+            for scope in loop_scopes(task, variables):
+                path = expand(written, scope).rstrip("/")
                 if "{{" in path:
                     unresolved.add((role.name, written))
                 else:
-                    mode = _expand(str(arguments["mode"]), scope)
+                    mode = expand(str(arguments["mode"]), scope)
                     modes[path].add((role.name, mode))
     return modes, unresolved
 
@@ -88,7 +89,13 @@ def _plant(root: Path, role: str, path: str, mode: str) -> None:
 
 
 def test_a_planted_directory_conflict_is_found(tmp_path: Path) -> None:
-    """Two spellings of one directory with two modes are reported."""
+    """Two spellings of one directory with two modes are reported.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    """
     _plant(tmp_path, "first", "{{ ansible_env.HOME }}/.local/bin", "0755")
     _plant(tmp_path, "second", "{{ ansible_facts['user_dir'] }}/.local/bin/", "0700")
 
@@ -103,12 +110,98 @@ def test_a_planted_directory_conflict_is_found(tmp_path: Path) -> None:
     "path", ["{{ planted_unknown }}", "/home/{{ planted_unknown }}/bin"]
 )
 def test_an_unresolved_directory_is_reported(tmp_path: Path, path: str) -> None:
-    """Nothing is skipped silently."""
+    """Nothing is skipped silently.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    path : str
+        The planted path.
+    """
     _plant(tmp_path, "planted", path, "0755")
 
     assert scan_directories(tmp_path)[1] == {("planted", path)}, (
         "an unresolved directory was skipped"
     )
+
+
+_SCRATCH = """\
+- name: Make a scratch directory
+  ansible.builtin.tempfile:
+    state: directory
+  register: scratch
+"""
+
+
+def _plant_scratch(root: Path, role: str, *modes: str, registrations: int = 1) -> None:
+    """Write a role that makes ``scratch`` and creates ``work`` under it."""
+    tasks = root / "planted/roles" / role / "tasks"
+    tasks.mkdir(parents=True)
+    created = "".join(
+        textwrap.dedent(
+            f"""\
+            - name: Create the work directory
+              ansible.builtin.file:
+                path: "{{{{ scratch.path }}}}/work"
+                state: directory
+                mode: '{mode}'
+            """
+        )
+        for mode in modes
+    )
+    (tasks / "main.yml").write_text(_SCRATCH * registrations + created)
+
+
+def test_temporary_directories_of_two_roles_are_not_one_path(tmp_path: Path) -> None:
+    """One registered name in two roles is two allocations.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    """
+    _plant_scratch(tmp_path, "first", "0700")
+    _plant_scratch(tmp_path, "second", "0755")
+
+    modes, unresolved = scan_directories(tmp_path)
+
+    assert (len(modes), _conflicts(modes), unresolved) == (2, {}, set()), modes
+
+
+def test_references_to_one_temporary_directory_match(tmp_path: Path) -> None:
+    """Two modes for a directory under one allocation still conflict.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    """
+    _plant_scratch(tmp_path, "planted", "0700", "0755")
+
+    modes, _ = scan_directories(tmp_path)
+
+    assert list(_conflicts(modes).values()) == [
+        {("planted", "0700"), ("planted", "0755")}
+    ], modes
+
+
+def test_a_name_registered_twice_is_reported(tmp_path: Path) -> None:
+    """The scan cannot tell which allocation a later reference means.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    """
+    _plant_scratch(tmp_path, "planted", "0700", registrations=2)
+
+    modes, unresolved = scan_directories(tmp_path)
+
+    assert (dict(modes), unresolved) == (
+        {},
+        {("planted", "{{ scratch.path }}/work")},
+    ), modes
 
 
 def test_no_two_roles_give_a_directory_different_modes() -> None:

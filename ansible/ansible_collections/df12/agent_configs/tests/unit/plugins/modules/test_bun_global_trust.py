@@ -36,7 +36,15 @@ def _refuse_to_open(manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_package_without_install_scripts_needs_no_trust(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing runs and nothing changes."""
+    """Nothing runs and nothing changes.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    """
     package = tmp_path / "node_modules/tool"
     package.mkdir(parents=True)
     (package / "package.json").write_text(
@@ -60,7 +68,17 @@ def test_a_package_without_install_scripts_needs_no_trust(
 def test_an_unclear_manifest_after_an_install_asks_for_trust(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """What cannot be told is left to ``bun pm trust``."""
+    """What cannot be told is left to ``bun pm trust``.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    kind : str
+        How the manifest is spoilt.
+    """
     manifest = tmp_path / "node_modules/tool/package.json"
     calls: list[str] = []
 
@@ -96,7 +114,17 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
 def test_an_installed_manifest_that_cannot_be_read_fails_the_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """The version cannot be read either, so nothing is decided or run."""
+    """The version cannot be read either, so nothing is decided or run.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    kind : str
+        How the manifest is spoilt.
+    """
     manifest = tmp_path / "node_modules/tool/package.json"
     manifest.parent.mkdir(parents=True)
     manifest.write_text("{}" if kind == "unreadable" else kind)

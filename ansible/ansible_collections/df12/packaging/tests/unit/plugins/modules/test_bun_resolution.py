@@ -86,7 +86,19 @@ ARCHIVE = "https://gitlab.com/group/tool/-/archive/main/tool-main.tar.gz"
 def test_the_target_is_read_as_bun_resolves_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, expected: bool
 ) -> None:
-    """``prepare`` asks for trust exactly where Bun would run it."""
+    """``prepare`` asks for trust exactly where Bun would run it.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    target : str
+        The target recorded in the global manifest.
+    expected : bool
+        The answer the case must give.
+    """
     assert _trusts_for_prepare(tmp_path, monkeypatch, target) is expected, target
 
 
@@ -94,7 +106,17 @@ def test_the_target_is_read_as_bun_resolves_it(
 def test_an_installed_gitlab_archive_stays_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: bool
 ) -> None:
-    """Bun runs nothing for it and records no trust, so none is asked for."""
+    """Bun runs nothing for it and records no trust, so none is asked for.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    monkeypatch : pytest.MonkeyPatch
+        Replaces the commands or calls the case intercepts.
+    check : bool
+        Whether the module runs in check mode.
+    """
     manifest: dict[str, object] = {"scripts": {"prepare": "true"}}
     _write_package(tmp_path, manifest)
     _record_target(tmp_path, ARCHIVE)
