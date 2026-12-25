@@ -7,7 +7,7 @@ the rule alone says what a state leads to.
 from __future__ import annotations
 
 import json
-import typing as typ
+from pathlib import Path
 
 import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -23,8 +23,15 @@ from ansible_collections.df12.packaging.tests.unit.plugins.modules.test_bun_trus
     _spoil,
 )
 
-if typ.TYPE_CHECKING:
-    from pathlib import Path
+
+def _state_of(found: object) -> object:
+    """Return a failed read's state, and anything else as it is."""
+    return found.state if isinstance(found, policy.Unread) else found
+
+
+def _unread(state: policy.ManifestState) -> policy.Unread:
+    """Return a failed read in ``state``."""
+    return policy.Unread(state, Path("package.json"))
 
 
 def _installed_manifest(global_dir: Path) -> Path:
@@ -56,7 +63,10 @@ def test_the_installed_reader_names_its_failure(
         manifest.write_text("{}")
         _spoil(manifest, kind, monkeypatch)
 
-    assert reads.read_installed_scripts(str(tmp_path), "tool") is expected, kind
+    found = reads.read_installed_scripts(str(tmp_path), "tool")
+
+    assert isinstance(found, policy.Unread), kind
+    assert (found.state, found.path) == (expected, manifest), kind
 
 
 @pytest.mark.parametrize(
@@ -78,7 +88,9 @@ def test_the_target_reader_names_its_failure(
     if text is not None:
         (tmp_path / "package.json").write_text(text)
 
-    assert reads.read_recorded_target(str(tmp_path), "tool") == expected, text
+    found = reads.read_recorded_target(str(tmp_path), "tool")
+
+    assert _state_of(found) == expected, text
 
 
 def test_an_unreadable_global_manifest_is_unclear(
@@ -89,9 +101,9 @@ def test_an_unreadable_global_manifest_is_unclear(
     manifest.write_text(json.dumps({}))
     _spoil(manifest, "unreadable", monkeypatch)
 
-    assert reads.read_recorded_target(str(tmp_path), "tool") is State.UNCLEAR, (
-        "not reported as unclear"
-    )
+    found = reads.read_recorded_target(str(tmp_path), "tool")
+
+    assert _state_of(found) is State.UNCLEAR, "not reported as unclear"
 
 
 _IDLE = policy.InstalledScripts({}, has_binding_gyp=False)
@@ -101,19 +113,19 @@ _PREPARING = policy.InstalledScripts({"prepare": "true"}, has_binding_gyp=False)
 @pytest.mark.parametrize(
     ("installed", "target", "expected"),
     [
-        *((state, "^1.0.0", True) for state in State),
-        (_IDLE, State.UNCLEAR, True),
+        *((_unread(state), "^1.0.0", True) for state in State),
+        (_IDLE, _unread(State.UNCLEAR), True),
         # A manifest that holds no target is judged on the scripts.
-        (_IDLE, State.NOT_INSTALLED, False),
-        (_IDLE, State.WRONG_SHAPE, False),
-        (_PREPARING, State.NOT_INSTALLED, True),
-        (_PREPARING, State.WRONG_SHAPE, True),
+        (_IDLE, _unread(State.NOT_INSTALLED), False),
+        (_IDLE, _unread(State.WRONG_SHAPE), False),
+        (_PREPARING, _unread(State.NOT_INSTALLED), True),
+        (_PREPARING, _unread(State.WRONG_SHAPE), True),
         (_PREPARING, "^1.0.0", False),
     ],
 )
 def test_the_rule_for_what_cannot_be_told(
-    installed: policy.InstalledScripts | policy.ManifestState,
-    target: str | policy.ManifestState,
+    installed: policy.InstalledScripts | policy.Unread,
+    target: str | policy.Unread,
     expected: bool,
 ) -> None:
     """Unclear means ask for trust."""

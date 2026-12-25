@@ -1,6 +1,7 @@
 """Read what the trust decision judges, changing nothing.
 
-Both readers report a failure as a ``ManifestState`` rather than raising.
+Both readers report a failure as an ``Unread`` value, naming the path at fault,
+rather than raising.
 """
 
 from __future__ import annotations
@@ -14,10 +15,40 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
     InstalledScripts,
     ManifestState,
+    Unread,
 )
 
+_NOT_LOOKED_UP = "could not be looked up"
+_NOT_READ = "could not be read or is not valid JSON"
+_WRONG_SHAPE = "does not have the expected shape"
 
-def _read_map(manifest: Path, key: str) -> dict[str, typ.Any] | ManifestState:
+
+def _look_up(path: Path) -> bool | Unread:
+    """Say whether ``path`` is there, on every Python version alike.
+
+    ``Path.exists`` answers ``False`` for any ``OSError`` from Python 3.14, so
+    it would take a refused lookup for absence.
+
+    Parameters
+    ----------
+    path : Path
+        The file to look for.
+
+    Returns
+    -------
+    bool | Unread
+        Whether it is there, or that this cannot be told.
+    """
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return Unread(ManifestState.UNCLEAR, path, _NOT_LOOKED_UP)
+    return True
+
+
+def _read_map(manifest: Path, key: str) -> dict[str, typ.Any] | Unread:
     """Read the map a manifest holds under ``key``, empty when it has none.
 
     Parameters
@@ -29,22 +60,25 @@ def _read_map(manifest: Path, key: str) -> dict[str, typ.Any] | ManifestState:
 
     Returns
     -------
-    dict[str, Any] | ManifestState
+    dict[str, Any] | Unread
         The map, or why there is none.
     """
+    found = _look_up(manifest)
+    if isinstance(found, Unread):
+        return found
+    if not found:
+        return Unread(ManifestState.NOT_INSTALLED, manifest)
     try:
-        if not manifest.exists():
-            return ManifestState.NOT_INSTALLED
         data = _bun_common.read_json_document(manifest)
-    except (OSError, ValueError):
-        return ManifestState.UNCLEAR
+    except ValueError:
+        return Unread(ManifestState.UNCLEAR, manifest, _NOT_READ)
     member = data.get(key, {}) if isinstance(data, dict) else None
-    return member if isinstance(member, dict) else ManifestState.WRONG_SHAPE
+    if isinstance(member, dict):
+        return member
+    return Unread(ManifestState.WRONG_SHAPE, manifest, _WRONG_SHAPE)
 
 
-def read_installed_scripts(
-    global_dir: str, name: str
-) -> InstalledScripts | ManifestState:
+def read_installed_scripts(global_dir: str, name: str) -> InstalledScripts | Unread:
     """Read the scripts of the installed package.
 
     Parameters
@@ -56,22 +90,21 @@ def read_installed_scripts(
 
     Returns
     -------
-    InstalledScripts | ManifestState
+    InstalledScripts | Unread
         The script map and whether a ``binding.gyp`` sits beside it, or why
         neither can be told.
     """
     manifest: Path = _bun_common.package_json_path(global_dir, name)
     scripts = _read_map(manifest, "scripts")
-    if isinstance(scripts, ManifestState):
+    if isinstance(scripts, Unread):
         return scripts
-    try:
-        has_binding_gyp = (manifest.parent / "binding.gyp").exists()
-    except OSError:
-        return ManifestState.UNCLEAR
+    has_binding_gyp = _look_up(manifest.parent / "binding.gyp")
+    if isinstance(has_binding_gyp, Unread):
+        return has_binding_gyp
     return InstalledScripts(scripts, has_binding_gyp)
 
 
-def read_recorded_target(global_dir: str, name: str) -> str | ManifestState | None:
+def read_recorded_target(global_dir: str, name: str) -> str | Unread | None:
     """Read the target Bun's global manifest records for a package.
 
     Parameters
@@ -83,14 +116,15 @@ def read_recorded_target(global_dir: str, name: str) -> str | ManifestState | No
 
     Returns
     -------
-    str | ManifestState | None
+    str | Unread | None
         The target, ``None`` when there is no entry, or why the manifest cannot
         give one.
     """
-    dependencies = _read_map(Path(global_dir) / "package.json", "dependencies")
-    if isinstance(dependencies, ManifestState):
+    manifest = Path(global_dir) / "package.json"
+    dependencies = _read_map(manifest, "dependencies")
+    if isinstance(dependencies, Unread):
         return dependencies
     target = dependencies.get(name)
     if target is None or isinstance(target, str):
         return target
-    return ManifestState.WRONG_SHAPE
+    return Unread(ManifestState.WRONG_SHAPE, manifest, _WRONG_SHAPE)

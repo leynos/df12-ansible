@@ -118,26 +118,6 @@ def test_an_installed_manifest_of_the_wrong_shape_is_installed_again(
     assert [cmd[1] for cmd in bun.calls] == ["install"], "the wrong commands ran"
 
 
-def test_a_binding_gyp_that_cannot_be_looked_for_is_unclear(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An ``OSError`` takes the same path as a manifest that does not decode."""
-    _write_package(tmp_path, {})
-    real_exists = Path.exists
-
-    def refuse(path: Path, *, follow_symlinks: bool = True) -> bool:
-        """Refuse to look for ``binding.gyp``."""
-        if path.name == "binding.gyp":
-            raise PermissionError(13, "Permission denied", str(path))
-        return real_exists(path, follow_symlinks=follow_symlinks)
-
-    monkeypatch.setattr(Path, "exists", refuse)
-
-    decision = bun_trust.decide(str(tmp_path), "tool").decision
-
-    assert decision.value == "could_not_tell", "trust was ruled out"
-
-
 def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
     """Scripts, nothing installed and unclear are three answers."""
     absent = bun_trust.read_installed_scripts(str(tmp_path), "tool")
@@ -147,11 +127,13 @@ def test_the_reader_tells_apart_what_it_found(tmp_path: Path) -> None:
     (package / "package.json").write_text("{")
     unclear = bun_trust.read_installed_scripts(str(tmp_path), "tool")
 
-    assert absent is bun_trust.ManifestState.NOT_INSTALLED, "nothing is there"
+    assert isinstance(absent, bun_trust.Unread), absent
+    assert absent.state is bun_trust.ManifestState.NOT_INSTALLED, "nothing is there"
     assert found == bun_trust.InstalledScripts({"install": "true"}, True), (
         "the scripts were not read"
     )
-    assert unclear is bun_trust.ManifestState.UNCLEAR, "it does not decode"
+    assert isinstance(unclear, bun_trust.Unread), unclear
+    assert unclear.state is bun_trust.ManifestState.UNCLEAR, "it does not decode"
 
 
 @pytest.mark.parametrize("check", [False, True], ids=["normal", "check"])

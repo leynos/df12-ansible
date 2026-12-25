@@ -8,7 +8,6 @@ so would be repeated, and reported as a change, on every run.
 from __future__ import annotations
 
 import dataclasses
-import pathlib
 import typing as typ
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -28,6 +27,9 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy im
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
     TrustDecision as TrustDecision,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
+    Unread as Unread,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_trust_policy import (
     decide_trust as decide_trust,
@@ -52,12 +54,6 @@ class TrustRequest:
     global_dir: str
 
 
-_FAULTS: typ.Final = {
-    ManifestState.UNCLEAR: "could not be read or is not valid JSON",
-    ManifestState.WRONG_SHAPE: "does not have the expected shape",
-}
-
-
 @dataclasses.dataclass(frozen=True, slots=True)
 class TrustVerdict:
     """A trust decision, and what to warn of in reaching it."""
@@ -66,13 +62,13 @@ class TrustVerdict:
     warning: str | None = None
 
 
-def _warning(reads: cabc.Iterable[tuple[pathlib.Path, object]]) -> str | None:
-    """Name each manifest that could not be made out, never its contents.
+def _warning(reads: cabc.Iterable[object]) -> str | None:
+    """Name each path that could not be made out, never its contents.
 
     Parameters
     ----------
-    reads : collections.abc.Iterable[tuple[pathlib.Path, object]]
-        Each manifest's path, with what its reader returned.
+    reads : collections.abc.Iterable[object]
+        What each reader returned.
 
     Returns
     -------
@@ -80,9 +76,9 @@ def _warning(reads: cabc.Iterable[tuple[pathlib.Path, object]]) -> str | None:
         One warning for them all, or ``None`` when none was at fault.
     """
     faults = [
-        f"{path} {_FAULTS[found]}"
-        for path, found in reads
-        if isinstance(found, ManifestState) and found in _FAULTS
+        f"{found.path} {found.problem}"
+        for found in reads
+        if isinstance(found, Unread) and found.problem
     ]
     if not faults:
         return None
@@ -111,13 +107,7 @@ def decide(global_dir: str, name: str) -> TrustVerdict:
     """
     installed = read_installed_scripts(global_dir, name)
     target = read_recorded_target(global_dir, name)
-    return TrustVerdict(
-        decide_trust(installed, target),
-        _warning((
-            (_bun_common.package_json_path(global_dir, name), installed),
-            (pathlib.Path(global_dir) / "package.json", target),
-        )),
-    )
+    return TrustVerdict(decide_trust(installed, target), _warning((installed, target)))
 
 
 def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict:

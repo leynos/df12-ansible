@@ -4052,8 +4052,9 @@ A requested trust step reports why it did or did not ask in `trust_decision`:
 | `could_not_tell`        | A manifest gave no answer, so trust is asked for.       |
 | `decided_after_install` | Check mode only: the package has still to be installed. |
 
-A manifest that cannot be read, or has the wrong shape, also draws a warning
-that names its path and the fault, never its contents. An absent one does not.
+A manifest or `binding.gyp` that cannot be looked up, a manifest that cannot be
+read, or one of the wrong shape also draws a warning that names the path and
+the fault, never the contents. An absent file does not.
 
 A request that names a `spec` is re-applied whenever the target recorded in the
 global manifest differs from the requested one. Bun records a Git or URL target

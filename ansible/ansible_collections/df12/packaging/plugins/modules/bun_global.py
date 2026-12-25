@@ -234,9 +234,10 @@ trust_decision:
   description: >-
     Why C(bun pm trust) is or is not asked for. C(already_trusted) and
     C(no_scripts) ask for nothing. C(has_scripts) asks. C(could_not_tell) asks
-    because a manifest gave no answer. C(decided_after_install) is the check
-    mode answer for a package still to be installed. A manifest that cannot be
-    read, or has the wrong shape, is also warned of by path.
+    because a manifest, or the C(binding.gyp) beside it, gave no answer.
+    C(decided_after_install) is the check mode answer for a package still to be
+    installed. A path that cannot be looked up or read, or a manifest of the
+    wrong shape, is also warned of.
   returned: when trust_postinstall is true and state is present
   type: str
   choices:

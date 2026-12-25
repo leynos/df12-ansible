@@ -6881,8 +6881,10 @@ without one would recur on every run. The decision is in three layers, and
   malformed or unreadable, is `could_not_tell`, leaving `bun pm trust` to run
   or to report the failure.
 - `bun_manifest_reads` reads the installed manifest and the global one. Each
-  reader returns what it found or a `ManifestState` (not installed, unclear, or
-  of the wrong shape), and raises nothing.
+  reader returns what it found or an `Unread` value: a `ManifestState` (not
+  installed, unclear, or of the wrong shape), the path at fault and what to
+  warn of. It raises nothing. It looks files up with `stat`, not `Path.exists`,
+  which answers `False` for a refused lookup from Python 3.14.
 - `bun_trust` joins them: `plan` and `decide` return a `TrustVerdict`, the
   decision with any warning about a manifest, and `run` carries out a trust
   that has been decided, reading no files. The module reports the decision as

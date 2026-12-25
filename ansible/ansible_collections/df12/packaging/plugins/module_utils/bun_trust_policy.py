@@ -16,6 +16,7 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
 _INSTALL_SCRIPTS = frozenset({"preinstall", "install", "postinstall"})
 # Bun runs these too for a package it resolved from a git repository.
@@ -47,6 +48,16 @@ class TrustDecision(enum.Enum):
             TrustDecision.ALREADY_TRUSTED,
             TrustDecision.NO_SCRIPTS,
         }
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Unread:
+    """A manifest that gave nothing to judge, and the path at fault."""
+
+    state: ManifestState
+    path: pathlib.Path
+    # What to warn of; nothing for a manifest that is simply absent.
+    problem: str | None = None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -98,8 +109,8 @@ def has_something_to_run(
 
 
 def decide_trust(
-    installed: InstalledScripts | ManifestState,
-    target: str | ManifestState | None,
+    installed: InstalledScripts | Unread,
+    target: str | Unread | None,
 ) -> TrustDecision:
     """Say whether trust is to be asked for, given what could be read.
 
@@ -111,11 +122,11 @@ def decide_trust(
 
     Parameters
     ----------
-    installed : InstalledScripts | ManifestState
+    installed : InstalledScripts | Unread
         What the installed package declares, or why that cannot be told.
-    target : str | ManifestState | None
-        The recorded target, ``None`` when there is no entry, or the state of
-        the global manifest.
+    target : str | Unread | None
+        The recorded target, ``None`` when there is no entry, or why the global
+        manifest gave none.
 
     Returns
     -------
@@ -124,13 +135,19 @@ def decide_trust(
 
     Examples
     --------
-    >>> decide_trust(ManifestState.UNCLEAR, "^1.0.0").value
+    >>> from pathlib import Path
+    >>> unread = Unread(ManifestState.UNCLEAR, Path("package.json"))
+    >>> decide_trust(unread, "^1.0.0").value
     'could_not_tell'
     """
-    if isinstance(installed, ManifestState) or target is ManifestState.UNCLEAR:
+    recorded = None if isinstance(target, Unread) else target
+    unclear_target = isinstance(target, Unread) and target.state is (
+        ManifestState.UNCLEAR
+    )
+    if isinstance(installed, Unread) or unclear_target:
         return TrustDecision.COULD_NOT_TELL
     if has_something_to_run(
-        None if isinstance(target, ManifestState) else target,
+        recorded,
         installed.scripts,
         has_binding_gyp=installed.has_binding_gyp,
     ):
