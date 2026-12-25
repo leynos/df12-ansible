@@ -26,24 +26,35 @@ _GIT_PREFIXES = (
     "git+http://",
     "git+https://",
     "git+ssh:",
-    "ssh:",
-    "github:",
 )
-# Bun reads these as git too, unless the target ends as a tarball does.
-_HOST_SHORTCUTS = ("bitbucket:", "gist:", "gitlab:", "sourcehut:")
+# Bun reads these as git, unless the target ends as a tarball does.
+_HOST_SHORTCUTS = ("bitbucket:", "gist:", "github:", "gitlab:", "sourcehut:")
 _OTHER_PREFIXES = (
     *("file:", "link:", "workspace:", "./", "../", "/", "~/", "~"),
     *("=", "<", ">", "^", "*", "|"),
     *string.digits,
 )
 _TARBALL_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".TGZ")
-_OTHER_HOSTS = ("bitbucket.org", "gist.github.com", "git.sr.ht", "gitlab.com")
+# Each host's repository address, and one that it serves as an archive.
+_HOST_FORMS = (
+    ("gitlab.com/{}", "gitlab.com/{}/-/archive/main/x.tar.gz"),
+    ("gitlab.com/{}.git", "gitlab.com/{}/repository/archive.tar.gz"),
+    ("github.com/{}", "github.com/{}/releases/latest"),
+    ("www.github.com/{}/tree/main", "www.github.com/{}/archive/main.tar.gz"),
+    ("bitbucket.org/{}/src/main", "bitbucket.org/{}/get/main.tar.gz"),
+    ("gist.github.com/{}", "gist.github.com/{}/raw/x.tar.gz"),
+    ("git.sr.ht/~{}", "git.sr.ht/~{}/archive/v1.tar.gz"),
+)
 _SCRIPT_NAMES = (
     *("preinstall", "install", "postinstall"),
     *("preprepare", "prepare", "postprepare", "test"),
 )
 
 _TEXT = st.text(alphabet="abcXYZ019-_./#@:", max_size=20)
+# Arbitrary text, half of it ending as a tarball does.
+_REST = st.one_of(
+    _TEXT, st.tuples(_TEXT, st.sampled_from(_TARBALL_SUFFIXES)).map("".join)
+)
 _NAME = st.from_regex(r"[a-z][a-z0-9-]{0,8}", fullmatch=True)
 _SCHEME = st.sampled_from(["http", "https"])
 _REPOSITORY = st.tuples(_NAME, _NAME).map("/".join)
@@ -70,12 +81,32 @@ def test_any_git_prefix_is_git(prefix: str, rest: str) -> None:
     assert _counts_as_git(prefix + rest), f"{prefix + rest!r} is git"
 
 
-@given(prefix=st.sampled_from(_HOST_SHORTCUTS), rest=_TEXT)
-def test_a_host_shortcut_is_git(prefix: str, rest: str) -> None:
+@given(prefix=st.sampled_from(_HOST_SHORTCUTS), rest=_REST)
+def test_a_host_shortcut_is_git_unless_it_ends_as_a_tarball(
+    prefix: str, rest: str
+) -> None:
     """A hosted shorthand names a repository."""
-    assume(not rest.lower().endswith(_TARBALL_SUFFIXES))
+    target = prefix + rest
+    # ``github:owner/repo`` is git whatever the repository is called.
+    assume(not (prefix == "github:" and "/" in rest))
 
-    assert _counts_as_git(prefix + rest), f"{prefix + rest!r} is git"
+    assert _counts_as_git(target) is (not target.lower().endswith(_TARBALL_SUFFIXES)), (
+        target
+    )
+
+
+@given(repository=_REPOSITORY, suffix=st.sampled_from(("", *_TARBALL_SUFFIXES)))
+def test_a_github_shorthand_is_git_whatever_its_name(
+    repository: str, suffix: str
+) -> None:
+    """An owner and a repository are enough."""
+    assert _counts_as_git(f"github:{repository}{suffix}"), repository
+
+
+@given(rest=st.text(alphabet="abcxyz019-.", min_size=3, max_size=12))
+def test_a_longer_name_starting_ssh_is_git(rest: str) -> None:
+    """Bun tries it as a repository."""
+    assert _counts_as_git(f"ssh{rest}"), rest
 
 
 @given(prefix=st.sampled_from(_OTHER_PREFIXES), rest=_TEXT)
@@ -84,15 +115,19 @@ def test_any_other_source_prefix_is_not_git(prefix: str, rest: str) -> None:
     assert not _counts_as_git(prefix + rest), f"{prefix + rest!r} is not git"
 
 
-@given(stem=_TEXT, suffix=st.sampled_from(_TARBALL_SUFFIXES))
+@given(
+    stem=st.one_of(_TEXT, _TEXT.map("ssh".__add__)),
+    suffix=st.sampled_from(_TARBALL_SUFFIXES),
+)
 def test_a_tarball_without_a_git_prefix_is_not_git(stem: str, suffix: str) -> None:
-    """A tarball is unpacked, not built."""
+    """A tarball is unpacked, unless Bun takes its name for ``ssh``."""
     target = stem + suffix
-    # URLs and aliases have rules of their own; Bun takes a bare ``ssh`` for git.
+    # URLs, shortcuts and aliases have rules of their own.
     assume(not target.startswith((*_GIT_PREFIXES, *_HOST_SHORTCUTS)))
-    assume(not target.startswith(("http://", "https://", "npm:", "ssh")))
+    assume(not target.startswith(("http://", "https://", "npm:", "ssh:")))
 
-    assert not _counts_as_git(target), f"{target!r} is a tarball"
+    taken_for_ssh = target.startswith("ssh") and len(target) > len("ssh:x")
+    assert _counts_as_git(target) is taken_for_ssh, target
 
 
 @given(
@@ -123,12 +158,15 @@ def test_a_github_tarball_path_is_not_git(
         assert not _counts_as_git(target), f"{target!r} is a tarball"
 
 
-@given(scheme=_SCHEME, host=st.sampled_from(_OTHER_HOSTS), path=_TEXT)
-def test_another_git_host_may_be_git(scheme: str, host: str, path: str) -> None:
-    """Their URLs cannot be told apart here, so trust is kept."""
-    target = f"{scheme}://{host}/{path}"
+@given(scheme=_SCHEME, repository=_REPOSITORY, forms=st.sampled_from(_HOST_FORMS))
+def test_each_host_tells_a_repository_from_an_archive(
+    scheme: str, repository: str, forms: tuple[str, str]
+) -> None:
+    """The path, not the suffix alone, says what the address is."""
+    cloned, unpacked = (f"{scheme}://{form.format(repository)}" for form in forms)
 
-    assert _counts_as_git(target), f"{target!r} may be git"
+    assert _counts_as_git(cloned), f"{cloned!r} is git"
+    assert not _counts_as_git(unpacked), f"{unpacked!r} is a tarball"
 
 
 @given(scheme=_SCHEME, host=_NAME, path=_TEXT)

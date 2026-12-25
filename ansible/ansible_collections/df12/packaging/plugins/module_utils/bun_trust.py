@@ -10,10 +10,12 @@ from __future__ import annotations
 import dataclasses
 import enum
 import typing as typ
-import urllib.parse
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_resolution as _bun_resolution,
 )
 
 if typ.TYPE_CHECKING:
@@ -25,30 +27,6 @@ if typ.TYPE_CHECKING:
 _INSTALL_SCRIPTS = frozenset({"preinstall", "install", "postinstall"})
 # Bun runs these too for a package it resolved from a git repository.
 _SOURCE_SCRIPTS = frozenset({"preprepare", "prepare", "postprepare"})
-# How Bun 1.4.3 infers a resolution from a recorded target (``dependency.rs``).
-_GIT_PREFIXES = (
-    "git://",
-    "git+file:",
-    "git+http://",
-    "git+https://",
-    "git+ssh:",
-    "ssh:",
-    "bitbucket:",
-    "gist:",
-    "github:",
-    "gitlab:",
-    "sourcehut:",
-)
-# A registry range or version, or a local folder or tarball.
-_OTHER_PREFIXES = ("file:", "link:", "workspace:", *"./~=<>^*|0123456789")
-_TARBALL_SUFFIXES = (".tar", ".tar.gz", ".tgz")
-_GIT_HOSTS = frozenset({
-    "bitbucket.org",
-    "gist.github.com",
-    "git.sr.ht",
-    "github.com",
-    "gitlab.com",
-})
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -60,56 +38,6 @@ class TrustRequest:
     env: dict[str, str]
     global_dir: str
     installs_first: bool
-
-
-def _url_may_be_git(url: str) -> bool:
-    """Return whether Bun may resolve an ``http`` URL as a git repository.
-
-    Parameters
-    ----------
-    url : str
-        The recorded ``http`` or ``https`` target.
-
-    Returns
-    -------
-    bool
-        ``False`` for a URL that Bun takes as a tarball.
-    """
-    parts = urllib.parse.urlsplit(url)
-    if (parts.hostname or "").removeprefix("www.") not in _GIT_HOSTS:
-        return False
-    if parts.netloc != "github.com":
-        return True
-    is_tarball = parts.path.lower().endswith(_TARBALL_SUFFIXES)
-    return not (is_tarball or parts.path.split("/")[3:4] == ["tarball"])
-
-
-def _may_be_git(target: str | None) -> bool:
-    """Return ``False`` only when Bun certainly did not resolve a git package.
-
-    Parameters
-    ----------
-    target : str | None
-        The target recorded in the global manifest.
-
-    Returns
-    -------
-    bool
-        ``True`` for a git target and for one that cannot be told.
-    """
-    if target is None:
-        return True
-    if target.startswith("npm:"):
-        _, _, aliased = target.removeprefix("npm:").removeprefix("@").partition("@")
-        return bool(aliased) and _may_be_git(aliased)
-    if target.startswith(_GIT_PREFIXES):
-        return True
-    if target.startswith(("http://", "https://")):
-        return _url_may_be_git(target)
-    if target.startswith(_OTHER_PREFIXES) or target.lower().endswith(_TARBALL_SUFFIXES):
-        return False
-    # What remains is ``owner/repo``, ``user@host:path`` or a distribution tag.
-    return "/" in target or ":" in target
 
 
 class ManifestState(enum.Enum):
@@ -195,7 +123,7 @@ def has_something_to_run(
         key for key, value in scripts.items() if isinstance(value, str) and value
     }
     wanted = _INSTALL_SCRIPTS
-    if _may_be_git(target):
+    if _bun_resolution.may_be_git(target):
         wanted |= _SOURCE_SCRIPTS
     return has_binding_gyp or bool(wanted & declared)
 

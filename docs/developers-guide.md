@@ -962,15 +962,15 @@ shared result types.
 The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
-`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, and `bun_trust.py` own
-Bun metadata, paths, install state, and lifecycle trust for both collection
-entry points. The `agent_configs` Bun utilities re-export those helpers.
-Packaging also owns `uv_package_state.py` for uv queries, convergence, and
-structured result logging; both uv modules delegate their complete operations
-to it. The public command/helper imports remain available, while the unused
-private uv result shim is retired. Keep shared package-manager behaviour in
-packaging and retain `agent_configs` facades only for established import
-compatibility.
+`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_trust.py` and
+`bun_resolution.py` own Bun metadata, paths, install state, and lifecycle trust
+for both collection entry points. The `agent_configs` Bun utilities re-export
+those helpers. Packaging also owns `uv_package_state.py` for uv queries,
+convergence, and structured result logging; both uv modules delegate their
+complete operations to it. The public command/helper imports remain available,
+while the unused private uv result shim is retired. Keep shared package-manager
+behaviour in packaging and retain `agent_configs` facades only for established
+import compatibility.
 
 Packaging-specific helpers also include `cargo_package_metadata.py`, which
 describes and parses Cargo install requests and installed-package metadata, and
@@ -6869,9 +6869,11 @@ without one would recur on every run. The decision has three parts in
 - `has_something_to_run` is pure. It takes the recorded target, the `scripts`
   map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
   (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
-  `prepare` scripts count only for a git resolution, which it infers from the
-  target, not from `spec`. Where the target may be either, or is missing, they
-  count.
+  `prepare` scripts count only for a git resolution.
+  `bun_resolution.may_be_git` infers that from the target, not from `spec`, by
+  Bun's own rules, including which paths each git host takes as a repository
+  and which as an archive. Where the target is missing, or cannot be taken
+  apart, they count.
 - `read_installed_scripts` reads the installed manifest and says what it found:
   the scripts, nothing installed, or unclear (malformed, of the wrong shape or
   unreadable).

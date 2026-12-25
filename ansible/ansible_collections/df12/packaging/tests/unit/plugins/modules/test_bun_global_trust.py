@@ -51,18 +51,16 @@ PUBLISHED = (
     "https://example.com/tool-1.0.0.tgz",
     "https://example.com/download/tool",
     "https://github.com/org/tool/tarball/main",
+    "https://github.com/org/tool/releases/latest",
+    "https://gitlab.com/org/tool/-/archive/main/tool.tar.gz",
     "https://github.com/org/tool/releases/download/v1/tool.tgz",
     "file:../tool",
     "./tool-1.0.0.tgz",
     "/srv/tool",
     "link:tool",
 )
-# Bun parses these further than the module does.
-UNTOLD: tuple[str | None, ...] = (
-    None,
-    "https://gitlab.com/org/tool/-/archive/main/tool.tar.gz",
-    "https://github.com/org/tool/releases/latest",
-)
+# Without a recorded target there is nothing to tell from.
+UNTOLD: tuple[str | None, ...] = (None,)
 
 
 class _Bun:
