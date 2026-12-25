@@ -9,10 +9,83 @@ from __future__ import annotations
 
 import typing as typ
 
+from ansible_runner import interface
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 type RunnerEvent = dict[str, object]
+
+
+def recording_runner(
+    events: list[RunnerEvent],
+) -> cabc.Callable[..., typ.Any]:
+    """Build a ``runner_run`` that keeps each event of the real run.
+
+    Parameters
+    ----------
+    events : list[RunnerEvent]
+        Receives the events in the order they occurred.
+
+    Returns
+    -------
+    collections.abc.Callable
+        A stand-in for ``ansible_runner.interface.run``.
+    """
+
+    def record(event: RunnerEvent) -> bool:
+        """Append one event.
+
+        Returns
+        -------
+        bool
+            ``True``, so that the runner keeps handling events.
+        """
+        events.append(event)
+        return True
+
+    def run(**arguments: object) -> object:
+        """Run the real runner with the recording handler.
+
+        Returns
+        -------
+        object
+            The real runner's result.
+        """
+        return interface.run(event_handler=record, **arguments)
+
+    return run
+
+
+def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
+    """Name every task that failed, rescued ones included, and say why.
+
+    A rescue replaces a module's failure with its own, so the last failure
+    alone can hide the cause; a module that crashes leaves it in ``exception``
+    or ``module_stderr``.
+
+    Parameters
+    ----------
+    events : collections.abc.Iterable[RunnerEvent]
+        Runner events from one run.
+
+    Returns
+    -------
+    str
+        One line for each failure, or a statement that there was none.
+    """
+    lines = []
+    for event in events:
+        if event.get("event") not in {"runner_on_failed", "runner_on_unreachable"}:
+            continue
+        result = event_result(event)
+        said = " | ".join(
+            str(result[key])
+            for key in ("msg", "exception", "module_stderr")
+            if result.get(key)
+        )
+        lines.append(f"{_event_data(event).get('task')}: {said}")
+    return "\n".join(lines) or "no task failed"
 
 
 def task_events(

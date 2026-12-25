@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 from guildmaster_command_doubles import Answers, commands, install, spawn_daemon
+from guildmaster_runner_events import RunnerEvent, failure_report, recording_runner
 from guildmaster_verify_role_fixtures import show
 from role_harness import RoleHarness, RoleHarnessConfig
 
@@ -178,7 +179,7 @@ def _activation_harness(
     pool: FixturePool,
     *,
     with_restart_handler: bool = False,
-) -> tuple[RoleHarness, Path]:
+) -> tuple[RoleHarness, Path, list[RunnerEvent]]:
     """Copy the production task boundary and supply read-only service probes.
 
     Parameters
@@ -193,8 +194,8 @@ def _activation_harness(
 
     Returns
     -------
-    tuple[RoleHarness, Path]
-        The harness and the fixture's command log.
+    tuple[RoleHarness, Path, list[RunnerEvent]]
+        The harness, the fixture's command log and the run's events.
     """
     collections, tasks = _copy_role(tmp_path, with_restart_handler=with_restart_handler)
     (tasks / "main.yml").write_text(
@@ -206,12 +207,17 @@ def _activation_harness(
     bin_dir.mkdir()
     answers = _fixture_answers(pool.capacity, pool.is_active, spawn_daemon(pool.argv))
     install(bin_dir, answers, command_log)
+    events: list[RunnerEvent] = []
     harness = RoleHarness(
         tmp_path / "runner",
         "dev_env_rocky_tests.role_harness.guildmaster",
-        config=RoleHarnessConfig(collections_path=collections, repo_root=tmp_path),
+        config=RoleHarnessConfig(
+            collections_path=collections,
+            repo_root=tmp_path,
+            runner_run=recording_runner(events),
+        ),
     )
-    return harness, command_log
+    return harness, command_log, events
 
 
 def _role_variables(tmp_path: Path) -> dict[str, object]:
@@ -272,12 +278,12 @@ def test_check_mode_queries_service_state_without_mutating_it(
     is_change_planned : bool
         Whether the dry run must report a planned start and enable.
     """
-    harness, command_log = _activation_harness(
+    harness, command_log, events = _activation_harness(
         tmp_path, FixturePool(capacity=None, is_active=is_active)
     )
     result = harness.check(_role_variables(tmp_path))
     assert result.is_successful(), (
-        f"check mode must succeed when {expectation}: {result}"
+        f"check mode must succeed when {expectation}: {failure_report(events)}"
     )
     assert (result.changed_count > 0) is is_change_planned, (
         f"{expectation}: unexpected planned changes {result.changed_count}"
@@ -297,14 +303,14 @@ def test_check_mode_handler_reads_state_without_draining_or_verifying(
     tmp_path : Path
         Isolated collection, command fixtures and runner state.
     """
-    harness, command_log = _activation_harness(
+    harness, command_log, events = _activation_harness(
         tmp_path, FixturePool(capacity=None), with_restart_handler=True
     )
     result = harness.check(_role_variables(tmp_path))
     # The fixture journal has no capacity line, so an assert on capacity would
     # fail: success proves the dry run planned the restart instead of verifying.
     assert result.is_successful(), (
-        f"a planned restart must not fail a dry run: {result}"
+        f"a planned restart must not fail a dry run: {failure_report(events)}"
     )
     calls = commands(command_log)
     assert calls, "the notified handler must read the pool"
@@ -364,12 +370,13 @@ def test_actual_activation_requires_the_configured_argv_capacity(
     is_accepted : bool
         Whether activation must succeed.
     """
-    harness, command_log = _activation_harness(
+    harness, command_log, events = _activation_harness(
         tmp_path, FixturePool(capacity=journal_capacity, argv=argv)
     )
     result = harness.converge(_role_variables(tmp_path))
     assert result.is_successful() == is_accepted, (
-        f"journal {journal_capacity} and argv {argv} must give {is_accepted}: {result}"
+        f"journal {journal_capacity} and argv {argv} must give {is_accepted}: "
+        f"{result}\n{failure_report(events)}"
     )
     calls = commands(command_log)
     assert any(call[0] == "journalctl" for call in calls), (

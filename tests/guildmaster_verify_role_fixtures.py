@@ -20,7 +20,6 @@ import pathlib
 import shutil
 import typing as typ
 
-from ansible_runner import interface
 from guildmaster_command_doubles import (
     MAIN_PID,
     Answers,
@@ -29,6 +28,7 @@ from guildmaster_command_doubles import (
     spawn_daemon,
     vacant_pid,
 )
+from guildmaster_runner_events import recording_runner
 from role_harness import RoleHarness, RoleHarnessConfig
 
 if typ.TYPE_CHECKING:
@@ -226,36 +226,13 @@ def verification_case(tmp_path: pathlib.Path, evidence: Evidence) -> Verificatio
     install(bin_dir, _answers(evidence), command_log)
     events: list[RunnerEvent] = []
 
-    def runner_run(**arguments: object) -> object:
-        """Capture ordered Ansible events and run the real runner.
-
-        Returns
-        -------
-        object
-            The real Ansible Runner result.
-        """
-
-        def record_event(event: RunnerEvent) -> bool:
-            """Append one runner event to the captured sequence.
-
-            Returns
-            -------
-            bool
-                Whether the runner should keep handling events.
-            """
-            events.append(event)
-            return True
-
-        arguments["event_handler"] = record_event
-        return interface.run(**arguments)
-
     harness = RoleHarness(
         tmp_path / "runner",
         "dev_env_rocky_tests.role_harness.guildmaster",
         config=RoleHarnessConfig(
             collections_path=collections,
             repo_root=tmp_path,
-            runner_run=typ.cast("typ.Any", runner_run),
+            runner_run=recording_runner(events),
         ),
     )
     return Verification(
