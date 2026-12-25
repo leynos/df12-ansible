@@ -70,6 +70,13 @@ def test_listing_that_shrinks_ends() -> None:
     assert len(_store(send).fetch_named("data")) == 1, send.requests
 
 
+def test_size_out_of_range_is_reported() -> None:
+    """A size that no float can hold is an error of the storage policy."""
+    store = _store(Recorder({**VOLUME, "size": 10**320}))
+    with pytest.raises(block_storage.BlockStorageError, match="out of range"):
+        store.fetch("volume-1")
+
+
 def test_fractional_size_is_kept() -> None:
     """A size between whole units is read without rounding."""
     volume = _store(Recorder(VOLUME)).fetch("volume-1")
@@ -120,7 +127,7 @@ def test_malformed_listing_is_reported(answer: dict[str, typ.Any]) -> None:
 
 
 JSON = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.text(max_size=3),
+    st.none() | st.booleans() | st.integers() | st.just(10**320) | st.text(max_size=3),
     lambda inner: (
         st.lists(inner, max_size=2)
         | st.dictionaries(st.sampled_from(["status", "id"]), inner, max_size=2)

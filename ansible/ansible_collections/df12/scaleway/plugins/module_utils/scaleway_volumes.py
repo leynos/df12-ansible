@@ -158,6 +158,11 @@ def _parse_volume(answer: Json) -> block_storage.Volume:
     Volume
         The same volume in the terms of ``block_storage``.
 
+    Raises
+    ------
+    BlockStorageError
+        If the size is too large to convert, or a field cannot be read.
+
     Examples
     --------
     >>> volume = _parse_volume({
@@ -174,11 +179,16 @@ def _parse_volume(answer: Json) -> block_storage.Volume:
     (10.0, {'server-1': 'attached'})
     """
     identifier = _read(answer, "id", str)
+    try:
+        size_gb = _read(answer, "size", int) / BYTES_PER_GB
+    except OverflowError as error:
+        msg = "the Scaleway API gave a volume size that is out of range"
+        raise block_storage.BlockStorageError(msg) from error
     references = _read(answer, "references", list) if "references" in answer else []
     return block_storage.Volume(
         identifier=identifier,
         name=_read(answer, "name", str),
-        size_gb=_read(answer, "size", int) / BYTES_PER_GB,
+        size_gb=size_gb,
         status=_read(answer, "status", str),
         owners={
             _read(reference, "product_resource_id", str): status
