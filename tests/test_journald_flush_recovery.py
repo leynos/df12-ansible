@@ -89,6 +89,17 @@ def test_a_setting_keeps_the_characters_systemd_would(assignment: str) -> None:
         SCRIPT.effective_settings(f"[Journal]\n{assignment}\n", filesystem_bytes=GIB)
 
 
+@pytest.mark.parametrize("line_end", ["\n", "\r", "\0", "\r\n"])
+def test_each_of_systemds_line_ends_separates_settings(line_end: str) -> None:
+    """A newline, a carriage return and a NUL each end a line, alone or together."""
+    lines = ["[Journal]", "SystemKeepFree=1G", "SystemMaxFileSize=2G", ""]
+
+    settings = SCRIPT.effective_settings(line_end.join(lines), filesystem_bytes=GIB)
+
+    assert settings.keep_free == GIB, "the first setting was misread"
+    assert settings.file_size == 2 * GIB, "the second setting was misread"
+
+
 def test_a_key_that_only_looks_indented_is_not_the_setting() -> None:
     """A key behind a no-break space is one that journald does not know."""
     config = "[Journal]\n\xa0SystemMaxFileSize=1G\n\tSystemKeepFree = 2G \r\n"
