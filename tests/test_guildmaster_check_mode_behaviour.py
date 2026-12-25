@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 from guildmaster_command_doubles import Answers, commands, install, spawn_daemon
-from guildmaster_runner_events import RunnerEvent, failure_report, recording_runner
+from guildmaster_runner_events import RunnerEvent, recording_runner, run_report
 from guildmaster_verify_role_fixtures import show
 from role_harness import RoleHarness, RoleHarnessConfig
 
@@ -283,7 +283,7 @@ def test_check_mode_queries_service_state_without_mutating_it(
     )
     result = harness.check(_role_variables(tmp_path))
     assert result.is_successful(), (
-        f"check mode must succeed when {expectation}: {failure_report(events)}"
+        f"check mode must succeed when {expectation}: {run_report(result, events)}"
     )
     assert (result.changed_count > 0) is is_change_planned, (
         f"{expectation}: unexpected planned changes {result.changed_count}"
@@ -310,7 +310,7 @@ def test_check_mode_handler_reads_state_without_draining_or_verifying(
     # The fixture journal has no capacity line, so an assert on capacity would
     # fail: success proves the dry run planned the restart instead of verifying.
     assert result.is_successful(), (
-        f"a planned restart must not fail a dry run: {failure_report(events)}"
+        f"a planned restart must not fail a dry run: {run_report(result, events)}"
     )
     calls = commands(command_log)
     assert calls, "the notified handler must read the pool"
@@ -376,7 +376,7 @@ def test_actual_activation_requires_the_configured_argv_capacity(
     result = harness.converge(_role_variables(tmp_path))
     assert result.is_successful() == is_accepted, (
         f"journal {journal_capacity} and argv {argv} must give {is_accepted}: "
-        f"{result}\n{failure_report(events)}"
+        f"{run_report(result, events)}"
     )
     calls = commands(command_log)
     assert any(call[0] == "journalctl" for call in calls), (

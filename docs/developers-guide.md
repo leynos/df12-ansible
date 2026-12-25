@@ -5721,8 +5721,10 @@ Reads the ordered Ansible runner events a guildmaster role run emits:
 - `recording_runner(events)` — a `runner_run` for `RoleHarnessConfig` that
   appends each event of the real run to `events`.
 - `failure_report(events)` — one line for each failed task, rescued ones
-  included, with its message and any module crash output. Put it in a role
-  test's assertion message: the role result alone names no task.
+  included, with its message and any module crash output.
+- `run_report(result, events)` — the role result followed by that report. Put
+  it in a role test's assertion message: the result alone names no task, and a
+  run can fail with no failed task, when only the result gives a reason.
 - `task_events(events, kind, task)` — the events of one kind naming one task.
 - `terminal_failure(events)` — the name and message of the last failed task.
 - `task_messages(events, task)` — every failure message a task recorded.

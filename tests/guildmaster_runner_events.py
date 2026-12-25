@@ -88,6 +88,27 @@ def failure_report(events: cabc.Iterable[RunnerEvent]) -> str:
     return "\n".join(lines) or "no task failed"
 
 
+def run_report(result: object, events: cabc.Iterable[RunnerEvent]) -> str:
+    """Say what a run's result and its failed tasks say.
+
+    Use this, not :func:`failure_report` alone, in an assertion message: a run
+    can fail with no failed task, and only the result then carries a reason.
+
+    Parameters
+    ----------
+    result : object
+        The role result of the run.
+    events : collections.abc.Iterable[RunnerEvent]
+        Runner events from the same run.
+
+    Returns
+    -------
+    str
+        The result, then one line for each failed task.
+    """
+    return f"{result}\n{failure_report(events)}"
+
+
 def task_events(
     events: cabc.Iterable[RunnerEvent], kind: str, task: str
 ) -> list[RunnerEvent]:
