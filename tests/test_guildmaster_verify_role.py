@@ -11,6 +11,7 @@ import pytest
 from guildmaster_command_doubles import MAIN_PID
 from guildmaster_runner_events import (
     event_result,
+    run_report,
     task_events,
     task_messages,
     terminal_failure,
@@ -62,7 +63,7 @@ def test_a_rotated_journal_does_not_stop_a_long_running_pool(tmp_path) -> None:
         ),
     )
     result = case.run(tokens=4, start_timeout=1)
-    assert result.is_successful(), terminal_failure(case.events)
+    assert result.is_successful(), run_report(result, case.events)
     assert case.sentinel.exists(), "a rotated journal must not stop verification"
     assert not task_events(case.events, "runner_retry", WAIT), (
         "an absent start-up line must not be waited for"
@@ -118,7 +119,7 @@ def test_every_accepted_argv_form_verifies_without_a_journal(tmp_path, argv) -> 
     """The forms the daemon accepts all establish the capacity on their own."""
     case = verification_case(tmp_path, Evidence(daemon_argv=argv))
     result = case.run()
-    assert result.is_successful(), terminal_failure(case.events)
+    assert result.is_successful(), run_report(result, case.events)
     assert case.sentinel.exists(), "an unrotated-journal-free pool must continue"
 
 

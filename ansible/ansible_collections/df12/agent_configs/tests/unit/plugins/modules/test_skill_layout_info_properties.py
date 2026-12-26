@@ -20,7 +20,7 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
     skill_layout_matrix,
     skill_layout_request,
 )
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 # ``[a-z][a-z0-9-]{0,9}``, built from a head and a tail: the same names as a
@@ -89,6 +89,10 @@ def _observed(
     return result, groups
 
 
+# A single draw has stalled for 2.7 s on a loaded machine where the others took
+# milliseconds, after many earlier text draws in the same process, so the time
+# was not the strategy's. Only that one health check is off, and only here.
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(groups=_groups())
 def test_validate_groups_preserves_order_and_uniqueness(
     groups: list[tuple[str, tuple[str, ...]]],

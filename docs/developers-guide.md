@@ -5746,6 +5746,14 @@ tests share:
 Reads the ordered Ansible runner events a guildmaster role run emits:
 
 - `RunnerEvent` — the event mapping type.
+- `recording_runner(events)` — a `runner_run` for `RoleHarnessConfig` that
+  appends each event of the real run to `events`.
+- `failure_report(events)` — one entry for each failed task, rescued ones
+  included, with its message and any module crash output. An entry starts at
+  the margin and indents its further lines, so a traceback stays with its task.
+- `run_report(result, events)` — the role result followed by that report. Put
+  it in a role test's assertion message: the result alone names no task, and a
+  run can fail with no failed task, when only the result gives a reason.
 - `task_events(events, kind, task)` — the events of one kind naming one task.
 - `terminal_failure(events)` — the name and message of the last failed task.
 - `task_messages(events, task)` — every failure message a task recorded.
@@ -10256,6 +10264,23 @@ the named-entry and custom-model properties do. A test that needs a clean
 directory allocates a `tempfile.TemporaryDirectory()` inside each example
 instead, as the `claude_code_mcp` properties do. This local choice does not set
 a repository-wide Hypothesis policy or make a performance claim.
+
+#### Suppressing `HealthCheck.too_slow`
+
+The check times the drawing of the first examples, so on a shared machine it
+can measure a stall instead of the strategy. Suppress it only when all of these
+hold:
+
+- a kept run shows the time in one or two draws, with the others in
+  milliseconds;
+- the one-time costs a draw can pay, such as loading Hypothesis's Unicode table
+  or reading the constants of newly imported modules, had already been paid by
+  earlier tests in that process; and
+- the strategy draws quickly on an idle machine.
+
+Suppress only `HealthCheck.too_slow`, only on the test that was seen to fail,
+and give the evidence in a comment there. A strategy that is slow on every draw
+is made cheaper instead.
 
 Property-based tests live in
 `tests/test_coderabbit_cli_installer_properties.py`,
