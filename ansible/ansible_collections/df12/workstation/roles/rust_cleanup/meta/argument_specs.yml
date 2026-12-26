@@ -63,6 +63,7 @@ argument_specs:
             defaults apply only when that file holds no effective C(scan.roots)
             list. A list written by an earlier managed run keeps overriding
             them until it is edited or removed by hand.
+          - Needs C(tomlkit) for the host's Python. The role does not install it.
       rust_cleanup_scan_roots:
         type: list
         elements: str
