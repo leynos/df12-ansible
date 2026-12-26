@@ -67,6 +67,9 @@ grep -xF '# rust-cleanup-lease cargo shim: managed by Ansible, do not edit' \
   ~/.cargo/bin/cargo
 ```
 
+`~/.cargo/bin/cargo` is the default entry. If `rust_cleanup_cargo_shim_path`
+names another one, check that path instead.
+
 The start command returns when that sweep has finished. `grep` prints the
 marker line when the shim is back, and prints nothing and fails when the entry
 is anything else. Make that check: the service ignores a failed repair, so a
