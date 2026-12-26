@@ -63,6 +63,74 @@ def test_a_provably_separate_destination_stays_quiet(
     assert not found.modes, dict(found.modes)
 
 
+def _plant_writer(root: Path, role: str, destination: str, mode: str) -> None:
+    """Write a role that copies ``tool`` to ``destination`` with ``mode``."""
+    tasks = root / "planted/roles" / role / "tasks"
+    tasks.mkdir(parents=True)
+    arguments = {"src": "files/tool", "dest": destination, "mode": mode}
+    (tasks / "main.yml").write_text(
+        _SCRATCH + task("copy", arguments, ""), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "{{ ansible_env.HOME }}/.local/bin//tool",
+        "{{ ansible_env.HOME }}/.local/./bin/tool",
+        "{{ ansible_env.HOME }}//.local/bin/tool",
+        "{{ ansible_env.HOME }}/.local//bin/",
+    ],
+)
+def test_equivalent_spellings_of_one_helper_are_compared(
+    tmp_path: Path, destination: str
+) -> None:
+    """A doubled separator or a ``.`` part names the same file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    destination : str
+        The second role's spelling.
+    """
+    _plant_writer(tmp_path, "first", "{{ ansible_env.HOME }}/.local/bin/tool", "0700")
+    _plant_writer(tmp_path, "second", destination, "0755")
+
+    assert scan(tmp_path).conflicts() == {
+        "tool": {("first", "0700"), ("second", "0755")}
+    }, "the second spelling was not compared"
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "{{ scratch.path }}/.local/bin/tool",
+        "/etc/.local/bin/tool",
+        "/var/cache/planted/.local/bin/tool",
+    ],
+)
+def test_a_local_bin_outside_a_home_is_not_a_helper(
+    tmp_path: Path, destination: str
+) -> None:
+    """Such a writer neither conflicts with a helper nor goes unresolved.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    destination : str
+        A ``.local/bin`` path that lies in no home.
+    """
+    _plant_writer(tmp_path, "first", "{{ ansible_env.HOME }}/.local/bin/tool", "0700")
+    _plant_writer(tmp_path, "second", destination, "0755")
+
+    found = scan(tmp_path)
+
+    assert dict(found.modes) == {"tool": {("first", "0700")}}, dict(found.modes)
+    assert not found.unresolved, found.unresolved
+
+
 _HOME_PATHS = (
     "~",
     "/root",

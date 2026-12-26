@@ -13,7 +13,7 @@ import collections
 import tempfile
 import textwrap
 import typing as typ
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from helper_writer_paths import is_unsettled
@@ -62,12 +62,13 @@ def scan_directories(
                 continue
             written = str(arguments.get("path", arguments.get("dest", "")))
             for scope in loop_scopes(task, variables):
-                path = expand(written, scope).rstrip("/")
+                path = expand(written, scope)
                 if is_unsettled(path):
                     unresolved.add((role.name, written))
                 else:
                     mode = expand(str(arguments["mode"]), scope)
-                    modes[path].add((role.name, mode))
+                    # ``..`` is kept: PurePosixPath does not resolve it.
+                    modes[str(PurePosixPath(path))].add((role.name, mode))
     return modes, unresolved
 
 
@@ -118,6 +119,35 @@ def test_a_planted_directory_conflict_is_found(tmp_path: Path) -> None:
     assert _conflicts(modes) == {
         "~/.local/bin": {("first", "0755"), ("second", "0700")}
     }, "the planted writer was missed"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "{{ ansible_env.HOME }}/.local/./bin",
+        "{{ ansible_env.HOME }}/.local//bin",
+    ],
+)
+def test_equivalent_spellings_of_one_directory_are_compared(
+    tmp_path: Path, path: str
+) -> None:
+    """A doubled separator or a ``.`` part names the same directory.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    path : str
+        The second role's spelling.
+    """
+    _plant(tmp_path, "first", "{{ ansible_env.HOME }}/.local/bin", "0755")
+    _plant(tmp_path, "second", path, "0700")
+
+    modes, _ = scan_directories(tmp_path)
+
+    assert _conflicts(modes) == {
+        "~/.local/bin": {("first", "0755"), ("second", "0700")}
+    }, "the second spelling was not compared"
 
 
 @pytest.mark.parametrize(

@@ -12,9 +12,9 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from ansible_collections.df12.packaging.plugins.module_utils import bun_trust
-from ansible_collections.df12.packaging.plugins.module_utils.bun_manifest_state import (
-    Unread,
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_common,
+    bun_trust,
 )
 from ansible_collections.df12.packaging.tests.unit.plugins.modules.test_bun_global_trust import (
     _Bun,
@@ -131,10 +131,10 @@ def test_a_refused_manifest_is_asked_of_bun(
     assert problems == ["could not be looked up"], decided
 
 
-def test_a_refused_global_manifest_is_unread_to_the_planner(
+def test_a_refused_global_manifest_stops_a_plan_that_needs_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``plan`` returns why it cannot tell whether the package is trusted.
+    """The run cannot tell whether the package is trusted, and says why.
 
     Parameters
     ----------
@@ -145,10 +145,10 @@ def test_a_refused_global_manifest_is_unread_to_the_planner(
     """
     refuse_lookup(monkeypatch, tmp_path / "package.json")
 
-    planned = bun_trust.plan(str(tmp_path), "tool", installs_first=False)
+    with pytest.raises(ValueError, match="could not be read") as failure:
+        bun_common.require_global_manifest(tmp_path)
 
-    assert isinstance(planned, Unread), planned
-    assert str(tmp_path / "package.json") in str(planned.cause), planned
+    assert str(tmp_path / "package.json") in str(failure.value), "no path"
 
 
 @pytest.mark.parametrize("check", [False, True], ids=["normal", "check"])

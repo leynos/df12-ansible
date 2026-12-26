@@ -208,14 +208,10 @@ class _BunFixture:
         )
         patch.setattr(
             bun_common,
-            "read_installed_target",
-            lambda path, name: self.installed_target,
-        )
-        patch.setattr(
-            bun_common,
             "read_global_manifest",
             lambda path: {
-                "trustedDependencies": (["tool"] if self.state.trusted else [])
+                "dependencies": {"tool": self.installed_target},
+                "trustedDependencies": (["tool"] if self.state.trusted else []),
             },
         )
         patch.setattr(bun_common, "run", self._execute)

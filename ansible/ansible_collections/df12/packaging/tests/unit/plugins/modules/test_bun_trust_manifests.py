@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_common,
     bun_manifest_reads,
     bun_manifest_state,
     bun_trust,
@@ -206,7 +207,8 @@ def test_deciding_changes_nothing_on_disk(
     bun = _Bun(tmp_path, {})
 
     _run(monkeypatch, bun, _ansible_check_mode=check)
-    bun_trust.plan(str(tmp_path), "absent", installs_first=False)
+    manifest = bun_common.read_global_manifest(tmp_path)
+    bun_trust.plan(str(tmp_path), "absent", manifest, installs_first=False)
 
     assert snapshot() == before, "deciding touched the disk"
     assert not bun.calls, "a command ran"

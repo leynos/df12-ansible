@@ -108,15 +108,17 @@ def _judge(
     return TrustVerdict(decide_trust(installed, git_origin(target)), faults)
 
 
-def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict | Unread:
+def plan(
+    global_dir: str,
+    name: str,
+    manifest: dict[str, typ.Any] | Unread,
+    *,
+    installs_first: bool,
+) -> TrustVerdict:
     """Decide what a run should plan for a requested trust.
 
     Before an install there is no manifest for the new version, so an untrusted
     package is left to be decided once it is installed.
-
-    A global manifest that cannot be read or decoded leaves it untold whether
-    the package is already trusted; that comes back as an ``Unread`` whose
-    ``cause`` names the path. Nothing is raised.
 
     Parameters
     ----------
@@ -124,19 +126,19 @@ def plan(global_dir: str, name: str, *, installs_first: bool) -> TrustVerdict | 
         Bun global installation directory.
     name : str
         Package name.
+    manifest : dict[str, Any] | Unread
+        The global manifest, as ``bun_common.require_global_manifest`` gave it.
     installs_first : bool
         Whether the run installs the package before it could trust it.
 
     Returns
     -------
-    TrustVerdict | Unread
-        The decision the plan starts from, or why none can be made.
+    TrustVerdict
+        The decision the plan starts from.
     """
-    manifest = _bun_common.read_global_manifest(global_dir)
-    if isinstance(manifest, Unread):
-        if manifest.cause is not None:
-            return manifest
-    elif _bun_common.lists_as_trusted(manifest, name):
+    if not isinstance(manifest, Unread) and _bun_common.lists_as_trusted(
+        manifest, name
+    ):
         return TrustVerdict(TrustDecision.ALREADY_TRUSTED)
     if installs_first:
         return TrustVerdict(TrustDecision.DECIDED_AFTER_INSTALL)

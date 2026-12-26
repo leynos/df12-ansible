@@ -12,6 +12,7 @@ import dataclasses
 import posixpath
 import re
 import typing as typ
+from pathlib import PurePosixPath
 
 import yaml
 from helper_writer_paths import ANY, could_reach_helpers, mask
@@ -216,6 +217,9 @@ def _writes(task: dict[str, object]) -> tuple[str, dict[str, object]] | None:
 def _helper_name(destination: str, source: object) -> str | None:
     """Return the ``~/.local/bin`` name an expanded destination writes.
 
+    Doubled separators and ``.`` parts are dropped before comparing. ``..`` is
+    kept as written, so two spellings that differ by it are not matched.
+
     Parameters
     ----------
     destination : str
@@ -230,14 +234,20 @@ def _helper_name(destination: str, source: object) -> str | None:
         cannot be told.
     """
     masked = mask(destination)
+    # A trailing separator marks a directory destination, so it is kept.
+    slash = "/" if masked.endswith("/") else ""
+    masked = f"{PurePosixPath(masked)}{slash}"
     if masked.endswith("/.local/bin"):
         masked += "/"
-    _, found, name = masked.partition("/.local/bin/")
+    head, found, name = masked.partition("/.local/bin/")
     if not found:
         return None if ANY in masked and could_reach_helpers(masked) else ""
     # What leads up to the directory is unknown altogether.
     if masked.startswith((ANY, f"~/{ANY}", f"~/.local/{ANY}")):
         return None
+    # Only a home holds helpers: not a temporary directory, nor ``/etc``.
+    if not could_reach_helpers(f"{head}/.local/bin/"):
+        return ""
     name = mask(name or str(source or "").rsplit("/", 1)[-1])
     return None if not name or ANY in name else name
 

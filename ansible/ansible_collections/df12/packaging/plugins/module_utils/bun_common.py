@@ -199,12 +199,8 @@ def _unread(path: Path, failure: ValueError) -> Unread:
 def read_global_manifest(global_dir: str | Path) -> dict | Unread:
     """Read Bun's global ``package.json``, the one reader of that file.
 
-    The failure rule: this reports, and never raises. A caller whose answer the
-    run cannot do without, ``read_installed_target`` and
-    ``is_trusted_dependency``, raises ``ValueError`` with the path and cause
-    when opening or decoding the manifest failed, and otherwise takes a failed
-    read to hold nothing: an absent manifest, or one of another shape. The
-    trust decision keeps the report and asks ``bun pm trust``.
+    This reports, and never raises. ``require_global_manifest`` says when a
+    report stops a run.
 
     Parameters
     ----------
@@ -219,40 +215,63 @@ def read_global_manifest(global_dir: str | Path) -> dict | Unread:
     return read_manifest(Path(global_dir) / "package.json")
 
 
-def _required_member(global_dir: str | Path, key: str) -> object:
-    """Return a member of the global manifest that the run cannot do without.
+def require_global_manifest(global_dir: str | Path) -> dict | Unread:
+    """Read the global manifest for an answer the run cannot do without.
+
+    This is the failure rule. Opening or decoding that failed stops the run;
+    an absent manifest, or one of another shape, holds nothing. Only the trust
+    decision after an install reads past it, and asks ``bun pm trust``.
 
     Parameters
     ----------
     global_dir : str | Path
         Bun's global installation directory.
-    key : str
-        The member to take.
 
     Returns
     -------
-    object
-        The member, or ``None`` when the manifest is absent, is not an object
-        or has no such member.
+    dict | Unread
+        The decoded object, or why it holds nothing.
 
     Raises
     ------
     ValueError
-        If the manifest cannot be read or decoded.
+        If the manifest cannot be read or decoded, naming the path and cause.
     """
     data = read_global_manifest(global_dir)
-    if isinstance(data, Unread):
-        if data.cause is not None:
-            raise ValueError(data.cause)
+    if isinstance(data, Unread) and data.cause is not None:
+        raise ValueError(data.cause)
+    return data
+
+
+def installed_target(manifest: dict | Unread, package_name: str) -> str | None:
+    """Take a package's install target from a global manifest already read.
+
+    Parameters
+    ----------
+    manifest : dict | Unread
+        The global manifest.
+    package_name : str
+        Package whose dependency entry is inspected.
+
+    Returns
+    -------
+    str | None
+        Recorded target, or None if it is absent or is not a string.
+    """
+    if isinstance(manifest, Unread):
         return None
-    return data.get(key)
+    dependencies = manifest.get("dependencies")
+    if not isinstance(dependencies, dict):
+        return None
+    target = dependencies.get(package_name)
+    return target if isinstance(target, str) else None
 
 
 def read_installed_target(global_dir: str | Path, package_name: str) -> str | None:
     """Read a package's recorded install target from Bun's global manifest.
 
-    A global manifest that cannot be read or decoded is a ``ValueError``, by the
-    failure rule of ``read_global_manifest``.
+    A manifest that cannot be read is a ``ValueError``, by the rule of
+    ``require_global_manifest``.
 
     Parameters
     ----------
@@ -266,18 +285,14 @@ def read_installed_target(global_dir: str | Path, package_name: str) -> str | No
     str | None
         Recorded target, or None if it is absent or is not a string.
     """
-    dependencies = _required_member(global_dir, "dependencies")
-    if not isinstance(dependencies, dict):
-        return None
-    target = dependencies.get(package_name)
-    return target if isinstance(target, str) else None
+    return installed_target(require_global_manifest(global_dir), package_name)
 
 
 def is_trusted_dependency(global_dir: str | Path, package_name: str) -> bool:
     """Return whether a package is trusted for post-install scripts.
 
-    A global manifest that cannot be read or decoded is a ``ValueError``, by the
-    failure rule of ``read_global_manifest``.
+    A manifest that cannot be read is a ``ValueError``, by the rule of
+    ``require_global_manifest``.
 
     Parameters
     ----------
@@ -291,8 +306,10 @@ def is_trusted_dependency(global_dir: str | Path, package_name: str) -> bool:
     bool
         ``True`` when the package is listed as trusted.
     """
-    trusted = _required_member(global_dir, "trustedDependencies")
-    return _names(trusted, package_name)
+    manifest = require_global_manifest(global_dir)
+    if isinstance(manifest, Unread):
+        return False
+    return lists_as_trusted(manifest, package_name)
 
 
 def lists_as_trusted(manifest: dict[str, typ.Any], package_name: str) -> bool:
@@ -310,24 +327,7 @@ def lists_as_trusted(manifest: dict[str, typ.Any], package_name: str) -> bool:
     bool
         ``True`` when the package is listed as trusted.
     """
-    return _names(manifest.get("trustedDependencies"), package_name)
-
-
-def _names(trusted: object, package_name: str) -> bool:
-    """Return whether a ``trustedDependencies`` member names a package.
-
-    Parameters
-    ----------
-    trusted : object
-        The member, as decoded.
-    package_name : str
-        Package name to look for.
-
-    Returns
-    -------
-    bool
-        ``False`` for anything but a list that holds the name.
-    """
+    trusted = manifest.get("trustedDependencies")
     return isinstance(trusted, list) and package_name in trusted
 
 

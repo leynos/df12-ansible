@@ -1112,7 +1112,10 @@ text, separators included, but is assumed never to produce `..`; and no home is
 assumed to lie under `/boot`, `/dev`, `/etc`, `/proc`, `/run`, `/sys`, `/tmp`,
 `/usr`, `/var/cache` or `/var/log`. So a temporary, and a literal path that
 cannot lead there, stay quiet. Only a plain reference to the home directory is
-read as `~`. Both scans have Hypothesis properties, over the spellings in
+read as `~`. A `.local/bin` outside such a home holds no helper. Both scans
+drop doubled separators and `.` parts before comparing, but keep `..` as
+written, so two spellings that differ by it are not matched. Both scans have
+Hypothesis properties, over the spellings in
 `tests/helper_writer_strategies.py`, beside their planted examples. Each
 temporary directory a role registers is a path of its own; a name that one role
 registers twice is left unresolved, because the scan does not follow the order
@@ -6865,9 +6868,9 @@ In `bun_global_state.py`:
 - `_install_target` and `_install_command` construct the requested target and
   install argv. `_needs_install` compares installed version and recorded target
   with the request.
-- `_plan_present(params)` reads the installed package version, the recorded
-  global-manifest target for a `spec` request, and trust state. It resolves the
-  Bun executable only when installation or trust work is needed.
+- `_plan_present(params)` reads the installed package version and, for a
+  `spec` or a requested trust, the global manifest, once. It resolves the Bun
+  executable only when installation or trust work is needed.
 - `_run_install` runs the planned install. `_trust_after_install` makes the
   trust decision that a plan left until the package was written, with the
   decision function passed to it.
@@ -6923,12 +6926,11 @@ name is imported from the module that defines it:
   repository and which as an archive. No target, or an absent or wrongly shaped
   manifest, leaves it untold.
 - `bun_trust` joins them. `decide` returns a `TrustVerdict`, the decision with
-  the manifests at fault. `plan` returns a `TrustVerdict`, or an `Unread` when
-  the global manifest leaves it untold whether the package is trusted, which
-  `_planned_trust` raises as a `ValueError`. `run` carries out a trust that has
-  been decided, reading no files. The module reports the decision as
-  `trust_decision` and warns once for each package whose manifests were at
-  fault.
+  the manifests at fault. `plan` takes the global manifest the run has already
+  read and returns the `TrustVerdict` a plan starts from. `run` carries out a
+  trust that has been decided, reading no files. The module reports the
+  decision as `trust_decision` and warns once for each package whose manifests
+  were at fault.
 
 A manifest is classified from the read itself, not from an earlier look, so a
 file that appears or goes in between is not misjudged: a path that leads
@@ -6938,10 +6940,12 @@ refused lookup. `Path.exists` is not used, as it answers `False` for a refusal
 from Python 3.14.
 
 The global manifest has one reader, `bun_common.read_global_manifest`, which
-never raises. `read_installed_target` and `is_trusted_dependency` raise
-`ValueError` with the path and cause when it cannot be opened or decoded, and
-take an absent or wrongly shaped one to hold nothing. `plan` reads it once and
-judges that reading. `decide` keeps the report and asks for trust.
+never raises. The failure rule is `bun_common.require_global_manifest`: a
+manifest that cannot be opened or decoded is a `ValueError` with the path and
+cause, and an absent or wrongly shaped one holds nothing. A plan applies it to
+one reading, and takes both the recorded target (`installed_target`) and the
+trusted names from that. `decide`, after an install, reads the file again,
+since it has changed; it keeps the report and asks for trust.
 
 A package about to be installed is decided again from what the install writes,
 in a step of `bun_global_state` between the install and the trust, so check

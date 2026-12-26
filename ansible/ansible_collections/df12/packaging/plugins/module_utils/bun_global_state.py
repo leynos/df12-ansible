@@ -15,9 +15,6 @@ from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
-    bun_manifest_state as _bun_manifest_state,
-)
-from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_paths as _bun_paths,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -201,34 +198,11 @@ def _asks_for_trust(verdict: _bun_trust.TrustVerdict | None) -> bool:
     return verdict is not None and verdict.decision.asks_for_trust
 
 
-def _planned_trust(
-    global_dir: str, name: str, *, installs_first: bool
-) -> _bun_trust.TrustVerdict:
-    """Return the decision a plan starts from, where one can be made.
-
-    Returns
-    -------
-    TrustVerdict
-        What ``bun_trust.plan`` decided.
-
-    Raises
-    ------
-    ValueError
-        If the global manifest leaves it untold, naming the path and cause.
-    """
-    match _bun_trust.plan(global_dir, name, installs_first=installs_first):
-        case _bun_manifest_state.Unread(cause=cause):
-            raise ValueError(cause)
-        case verdict:
-            return verdict
-
-
 def _plan_present(params: BunModuleParams) -> _PresentPlan:
     """Resolve Bun paths and installed state into a plan, running no command.
 
-    A global manifest that cannot be read is a ``ValueError`` here, unlike in
-    the trust decision: the run cannot compare ``spec`` or tell what is already
-    trusted without it, and the module reports the path and the cause.
+    The global manifest is read once, and only for a ``spec`` or a requested
+    trust; ``bun_common.require_global_manifest`` says when it stops the run.
 
     Returns
     -------
@@ -240,17 +214,22 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
     pkg_json = _bun_common.package_json_path(global_dir, params["name"])
     installed_version = _bun_common.read_installed_version(pkg_json)
     target = _install_target(params)
-    installed_target = (
-        _bun_common.read_installed_target(global_dir, params["name"])
-        if params["spec"] is not None
-        else None
+    manifest = (
+        _bun_common.require_global_manifest(global_dir)
+        if params["spec"] is not None or params["trust_postinstall"]
+        else {}
     )
     needs_install = _needs_install(
-        installed_version, params["version"], params["spec"], installed_target
+        installed_version,
+        params["version"],
+        params["spec"],
+        _bun_common.installed_target(manifest, params["name"]),
     )
     bun_env = _bun_common.build_bun_env(global_dir, global_bin_dir)
     verdict = (
-        _planned_trust(global_dir, params["name"], installs_first=needs_install)
+        _bun_trust.plan(
+            global_dir, params["name"], manifest, installs_first=needs_install
+        )
         if params["trust_postinstall"]
         else None
     )
