@@ -13,8 +13,10 @@ IOSchedulingClass=idle
 {#- `+%}` keeps each newline whether or not the renderer trims blocks. #}
 {%- if rust_cleanup_lease_cargo | bool +%}
 # `rustup self update` puts its own proxy back over the Cargo lease shim, after
-# which builds run without a lease. Say so before each sweep; <4> is the
-# journal's warning priority, and the leading `-` keeps the sweep running.
+# which builds run without a lease. Before each sweep put the shim back where
+# the entry is that proxy, then warn if the entry is still not the shim; <4> is
+# the journal's warning priority, and the leading `-` keeps the sweep running.
+ExecStartPre=-/bin/sh {{ systemd_arg(rust_cleanup_shim_repair) }}
 ExecStartPre=-/bin/sh -c 'grep -qsxF -e "$$1" -- "$$2" || printf "<4>rust-cleanup: WARNING: cargo lease shim replaced at %%s: builds run without a lease; rerun provisioning\\n" "$$2"' check {{ systemd_arg(rust_cleanup_cargo_shim_marker) }} {{ systemd_arg(rust_cleanup_cargo_shim_path) }}
 {%- endif +%}
 # The sweep resolves its own roots, so no positional root is passed and no

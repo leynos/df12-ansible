@@ -1,0 +1,31 @@
+#!/bin/sh
+# Managed by Ansible, do not edit.
+#
+# Puts the Cargo lease shim back where rustup has put its own proxy, and does
+# nothing otherwise. The cleaner's service runs this before each sweep. The
+# entry is the proxy only when it is the same file as the configured rustup, by
+# device and inode, so a wrapper, a copy or a missing entry is left alone. The
+# new shim is staged beside the entry and renamed over it: whatever else is
+# happening, `cargo` is never missing.
+set -eu
+
+entry={{ rust_cleanup_cargo_shim_path | quote }}
+rustup={{ rust_cleanup_rustup | quote }}
+shim={{ rust_cleanup_shim_source | quote }}
+lock={{ rust_cleanup_shim_repair_lock | quote }}
+
+[ "$entry" -ef "$rustup" ] || exit 0
+
+# Held so that switching leasing off can wait for a repair in progress before
+# it removes the shim copy; no repair starts without that copy.
+exec 9>>"$lock"
+flock -w 60 9
+[ -f "$shim" ] || exit 0
+[ "$entry" -ef "$rustup" ] || exit 0
+
+staged=$(mktemp -- "$entry.XXXXXX")
+trap 'rm -f -- "$staged"' EXIT
+cp -- "$shim" "$staged"
+chmod 0755 -- "$staged"
+mv -f -T -- "$staged" "$entry"
+printf '<4>rust-cleanup: restored the cargo lease shim at %s: rustup had put its proxy back\n' "$entry"

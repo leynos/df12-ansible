@@ -4,6 +4,24 @@
 # install the shim, and with it false they put rustup's proxy back, but only
 # when the file there is the shim this role wrote. A file that is neither the
 # proxy nor the shim is left exactly as it is.
+#
+# Switching off starts by removing the shim copy the repair works from, under
+# the repair's own lock, so no repair is in progress when the entry is inspected
+# and none can put the shim back afterwards.
+- name: Disarm the Cargo shim repair
+  ansible.builtin.command:
+    argv:
+      - flock
+      - -w
+      - '120'
+      - "{{ rust_cleanup_shim_repair_lock }}"
+      - rm
+      - -f
+      - --
+      - "{{ rust_cleanup_shim_source }}"
+    removes: "{{ rust_cleanup_shim_source }}"
+  when: not (rust_cleanup_lease_cargo | bool)
+
 - name: Inspect the Cargo entry the shim takes over
   ansible.builtin.stat:
     path: "{{ rust_cleanup_cargo_shim_path }}"
@@ -114,6 +132,10 @@
     mode: '0755'
   when: rust_cleanup_lease_cargo | bool
 
+# Before the shim is laid, so that nothing rustup does on its own removes it.
+- name: Keep rustup from relinking Cargo on its own
+  ansible.builtin.import_tasks: self_update.yml
+
 # The link is written before the shim so the shim never points at nothing.
 - name: Link rustup's Cargo proxy where the shim can reach it
   ansible.builtin.file:
@@ -132,6 +154,9 @@
     dest: "{{ rust_cleanup_cargo_shim_path }}"
     mode: '0755'
   when: rust_cleanup_lease_cargo | bool
+
+- name: Arm or remove the Cargo shim repair
+  ansible.builtin.import_tasks: shim_repair.yml
 
 # Restoring is a rename too, so there is no moment without a ``cargo``.
 - name: Stage rustup's Cargo proxy for the restore

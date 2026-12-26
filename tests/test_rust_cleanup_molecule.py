@@ -45,8 +45,12 @@ REQUIRED_VERIFICATION = (
     "Require a command that writes no build tree to skip the lease",
     "Require a refused command to run unleased and say so",
     "Require a second lease run to change nothing",
-    "Require the replaced shim to be reported",
+    "Require a toolchain install to leave the shim in place",
+    "Require the sweep to put the shim back and say so",
+    "Require a foreign entry to be left and reported",
     "Require switching the lease off to restore rustup's proxy",
+    "Require a real toolchain install to leave the shim in place",
+    "Require the real proxy to be replaced by the shim again",
 )
 
 

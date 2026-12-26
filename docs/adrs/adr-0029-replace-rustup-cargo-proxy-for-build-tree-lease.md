@@ -156,3 +156,36 @@ The admission role's default pin satisfies the dependency from
 `0c5490aaccd5507548def0f8d5f2af1ca21f8435`. The `rust_cleanup` role does not
 check it, because it can run on hosts without compile admission; a site that
 overrides the pin has to keep the fix. The decision above is unchanged.
+
+## Addendum: 2026-12-26 (the shim is kept in place)
+
+The previous addendum treated `rustup self update` as the way the shim is lost,
+and left the repair to provisioning. That understated the problem. With
+rustup's automatic self-update on, its default, `rustup toolchain install` and
+`rustup update` look for a newer rustup and recreate the proxies even when
+there is none (rustup 1.29, `src/cli/self_update.rs`). On a host that used the
+role, a toolchain installed by an ordinary build target removed the shim little
+more than an hour after provisioning, and it stayed away for more than a day:
+the warning was written before every sweep, and nobody read it. A lease that
+any build can switch off, and that only a person reading the journal can switch
+back on, does not protect the trees it was chosen to protect.
+
+This supersedes "It does not repair the entry: replacing `cargo` stays a
+provisioning decision." The decision to replace `cargo` is still
+provisioning's, taken by `rust_cleanup_lease_cargo`; keeping that decision in
+force is now the role's job between runs as well.
+
+- While the variable is true, the role sets rustup's `auto-self-update` to
+  `disable` with rustup's own command, and restores the earlier mode when the
+  variable is false. Rustup is then updated only when somebody asks for it.
+- The cleaner's service puts the shim back before a sweep when the entry is the
+  configured rustup's proxy, by device and inode, by a staged file and a
+  rename. It touches nothing else, and logs one line when it acts. If it
+  cannot, the warning stands and the sweep goes on.
+- Turning the variable off removes the repair, under the repair's lock, before
+  it restores the proxy, so the repair cannot undo the operator.
+
+Between a `rustup self update` and the next sweep, builds are still unleased. A
+path unit watching the entry would narrow that window at the cost of another
+unit to reason about; it was not needed for the ordinary cause, which the first
+measure removes.
