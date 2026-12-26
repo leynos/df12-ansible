@@ -534,11 +534,11 @@
 
     - name: Install a toolchain with a temporary rustup home
       ansible.builtin.command:
-        argv: [/root/.cargo/bin/rustup, toolchain, install, stable]
+        # Rustup never updates itself where `CI` is set, even to nothing.
+        argv: [/usr/bin/env, -u, CI, /root/.cargo/bin/rustup, toolchain, install, stable]
       environment:
         <<: *rust_cleanup_fx_lease_environment
         RUSTUP_HOME: /tmp/lease-other-rustup-home
-        CI: ''
       changed_when: true
 
     - name: Inspect the entry after the install elsewhere

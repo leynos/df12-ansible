@@ -31,7 +31,8 @@ after_toolchain_change() {
     case $* in
         *--no-self-update*) return 0 ;;
     esac
-    if [ -z "${CI:-}" ] && [ "$(self_update_mode)" = enable ]; then
+    # Rustup asks whether `CI` is set, so an empty value counts.
+    if [ -z "${CI+set}" ] && [ "$(self_update_mode)" = enable ]; then
         relink_proxy
     fi
 }
