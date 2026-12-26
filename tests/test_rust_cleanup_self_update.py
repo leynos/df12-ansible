@@ -8,13 +8,20 @@ against a stand-in rustup.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import typing as typ
 from pathlib import Path
 
 import pytest
 from rust_cleanup_lease_cargo_support import Home, build_home, is_shim
 from rust_cleanup_role_support import ROLE
-from test_yaml_task_utils import load_yaml_mapping
+from test_yaml_task_utils import (
+    find_yaml_task,
+    load_yaml_mapping,
+    load_yaml_tasks,
+    task_module,
+)
 
 
 @pytest.fixture
@@ -171,3 +178,33 @@ def test_the_rustup_home_requirement_is_documented(path: str) -> None:
 
     words = " ".join(text.split()).replace("C(RUSTUP_HOME)", "`RUSTUP_HOME`")
     assert "must equal the `RUSTUP_HOME`" in words, "the requirement is not stated"
+
+
+def test_a_python_without_tomllib_is_refused_by_name(tmp_path: Path) -> None:
+    """A host older than Python 3.11 is told what is needed, not shown a trace.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Per-test directory, holding no settings file.
+    """
+    task = find_yaml_task(
+        load_yaml_tasks(ROLE / "tasks/self_update.yml"),
+        "Read rustup's automatic self-update mode",
+    )
+    argv = typ.cast("list[str]", task_module(task, "ansible.builtin.command")["argv"])
+    # A None entry makes the import fail as it does before Python 3.11.
+    older = f"import sys\nsys.modules['tomllib'] = None\nexec({argv[2]!r})"
+
+    result = subprocess.run(
+        [sys.executable, "-c", older, str(tmp_path / "settings.toml")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.startswith(
+        "rust_cleanup_lease_cargo needs python3 3.11 or newer"
+    ), result.stderr
+    assert "Traceback" not in result.stderr, result.stderr

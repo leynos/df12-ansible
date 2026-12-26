@@ -3915,6 +3915,8 @@ scenario. Operator behaviour is in the
 [migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md), with later
 changes in the
 [partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md).
+The [Cargo lease migration note](migration-0.2.0-rust-cleanup-cargo-lease.md)
+covers the change to rustup's self-update on leasing hosts.
 
 ### The pin
 

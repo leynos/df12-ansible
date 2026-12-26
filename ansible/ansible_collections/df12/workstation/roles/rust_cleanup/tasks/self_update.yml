@@ -29,7 +29,15 @@
       - -c
       - |
         import sys
-        import tomllib
+
+        try:
+            import tomllib
+        except ImportError:
+            sys.exit(
+                "rust_cleanup_lease_cargo needs python3 3.11 or newer on the host"
+                " to read rustup's settings; this python3 is "
+                + sys.version.split()[0]
+            )
 
         path = sys.argv[1]
         try:

@@ -37,7 +37,9 @@ With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy
 runs building commands under `rust-cleanup-lease`, so the cleaner cannot delete
 the tree of a running or queued build. It is off by default. See the users'
 guide for the behaviour, the journal of unleased runs, and the rehearsal
-checks; this section records the mechanics.
+checks; this section records the mechanics. Hosts that already lease should
+read the
+[Cargo lease migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-cargo-lease.md).
 
 - The role checks, before changing anything, that the launcher
   (`rust_cleanup_lease_launcher`) and rustup (`rust_cleanup_rustup`) exist and

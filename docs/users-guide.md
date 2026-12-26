@@ -210,6 +210,10 @@ proxy, so a sweep cannot put the shim back afterwards. It also restores the
 earlier `auto-self-update` mode (`enable` where rustup had none stored). A mode
 other than `disable` that somebody set in the meantime is kept.
 
+Hosts that already lease should read the
+[Cargo lease migration note](migration-0.2.0-rust-cleanup-cargo-lease.md)
+before upgrading.
+
 Left unset, nothing changes: the variable is `false`, so an upgrade neither
 touches `cargo` nor writes the shim. A host that does not use rustup, or whose
 `cargo` is some other program, is left alone and the role stops with the
