@@ -16,6 +16,13 @@
     rust_cleanup_fx_managed: >-
       {{ rust_cleanup_fx_seed
          | replace('["/old/only"]', '["~/.lody/repos", "~/Projects"]') }}
+    # What the writing task itself reported in the last run. The recap counts
+    # the whole play, where the service unit changes too. A run without that
+    # task, or one the pattern cannot read, matches no expected value.
+    rust_cleanup_fx_roots_result: >-
+      {{ rust_cleanup_fx_play.stdout | regex_findall(
+           'TASK \[[^\]]*Configure the rust-cleanup scan roots\][^\n]*\n'
+           ~ '(?:(?!TASK )[^\n]*\n)*?(changed|ok|skipping|fatal): ') }}
   block:
     - name: Create the configuration directory
       ansible.builtin.file:
@@ -44,7 +51,7 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_play.rc == 0
-          - rust_cleanup_fx_play.stdout is not search('changed=0\s')
+          - rust_cleanup_fx_roots_result == ['changed']
           - (rust_cleanup_fx_previewed.content | b64decode) == rust_cleanup_fx_seed
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
@@ -63,6 +70,7 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_roots_result == ['changed']
           - (rust_cleanup_fx_written.content | b64decode) == rust_cleanup_fx_managed
         fail_msg: >-
           {{ rust_cleanup_fx_play.stdout }}
@@ -78,6 +86,7 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_roots_result == ['ok']
           - rust_cleanup_fx_play.stdout is search('changed=0\s')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
@@ -92,6 +101,7 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_roots_result == ['ok']
           - rust_cleanup_fx_play.stdout is search('changed=0\s')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
