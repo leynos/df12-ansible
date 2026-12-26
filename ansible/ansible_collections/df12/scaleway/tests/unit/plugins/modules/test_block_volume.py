@@ -206,13 +206,24 @@ def test_answer_without_an_expected_field_is_reported(scaleway: FakeScaleway) ->
     assert not scaleway.changes, "nothing is changed after an unreadable answer"
 
 
+@pytest.mark.parametrize(
+    ("listing", "field"),
+    [
+        ({"volumes": {}, "total_count": 0}, "volumes"),
+        ({"volumes": []}, "total_count"),
+        ({"volumes": [], "total_count": "1"}, "total_count"),
+    ],
+)
 def test_malformed_listing_creates_nothing(
-    scaleway: FakeScaleway, monkeypatch: pytest.MonkeyPatch
+    scaleway: FakeScaleway,
+    monkeypatch: pytest.MonkeyPatch,
+    listing: dict[str, object],
+    field: str,
 ) -> None:
     """A listing that cannot be read is not taken for an empty project."""
-    monkeypatch.setattr(scaleway, "listing", {"volumes": {}, "total_count": 0})
+    monkeypatch.setattr(scaleway, "listing", listing)
     result = fail_module(block_volume, _args(scaleway))
-    assert "without a usable 'volumes' field" in str(result["msg"]), result
+    assert f"without a usable {field!r} field" in str(result["msg"]), result
     assert not scaleway.changes, "no volume is requested"
 
 

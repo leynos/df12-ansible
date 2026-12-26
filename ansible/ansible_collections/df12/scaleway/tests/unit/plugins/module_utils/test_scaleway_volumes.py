@@ -112,6 +112,8 @@ def test_malformed_volume_is_reported(answer: dict[str, typ.Any]) -> None:
     "answer",
     [
         {},
+        {"volumes": []},
+        {"volumes": [], "total_count": "1"},
         {"volumes": [VOLUME]},
         {"volumes": None, "total_count": 1},
         {"volumes": {}, "total_count": 0},

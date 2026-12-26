@@ -62,8 +62,9 @@ class ScalewayVolumes:
             })
             answer = self.send("GET", f"{self._collection_path}?{query}")
             volumes = _read(answer, "volumes", list)
+            total = _read(answer, "total_count", int)
             listed.extend(volumes)
-            if not volumes or len(listed) >= _read(answer, "total_count", int):
+            if not volumes or len(listed) >= total:
                 return [
                     _parse_volume(item)
                     for item in listed
