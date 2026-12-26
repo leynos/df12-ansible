@@ -18,6 +18,27 @@
           - git
         state: present
 
+    # `toml_file` writes the managed scan roots with tomlkit, from EPEL.
+    - name: Install the DNF config-manager plugin
+      ansible.builtin.dnf:
+        name: dnf-plugins-core
+        state: present
+
+    - name: Enable the CRB repository for EPEL dependencies
+      ansible.builtin.command:
+        argv: [dnf, config-manager, --set-enabled, crb]
+      changed_when: true
+
+    - name: Install the EPEL release
+      ansible.builtin.dnf:
+        name: epel-release
+        state: present
+
+    - name: Install the TOML module's runtime dependency
+      ansible.builtin.dnf:
+        name: python3-tomlkit
+        state: present
+
     - name: Install uv for the owner
       ansible.builtin.command:
         argv: [python3, -m, pip, install, --user, uv]
