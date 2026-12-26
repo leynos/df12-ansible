@@ -1,4 +1,18 @@
-"""What a guildmaster role test says about a run that failed."""
+"""What a guildmaster role test says about a run that failed.
+
+When a guildmaster role test fails, it shows the text that
+``guildmaster_runner_events`` builds from the events of the Ansible run. If that
+text drops a failure or its cause, the test cannot be diagnosed from its output,
+so the text is tested here without running a role.
+
+``failure_report`` must give every failed task one entry of its own, rescued
+failures included, with its message and any module crash output, and must label
+a task that has no name or no message. ``run_report`` must put the role result
+before that report, because a run can fail without a failed task.
+
+The events here are written by hand or generated. ``role_harness``, which runs
+the real roles elsewhere, supplies only the shape of a failed role result.
+"""
 
 from __future__ import annotations
 
