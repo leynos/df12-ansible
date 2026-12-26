@@ -73,7 +73,8 @@ options:
         type: str
       trust_postinstall:
         description:
-          - Run C(bun pm trust) for this package after ensuring it is installed.
+          - Run C(bun pm trust) for this package after ensuring it is installed,
+            as for the single-package option.
         type: bool
         default: false
       trust_postinstall_reason:
@@ -131,6 +132,12 @@ options:
     description:
       - Run C(bun pm trust) for this package after ensuring it is installed.
       - Use this only for packages whose post-install scripts should be trusted.
+      - A package whose manifest declares no C(preinstall), C(install) or
+        C(postinstall) script (an empty one is none), and has no
+        C(binding.gyp), has nothing to trust, so no command runs and no change
+        is reported. The C(prepare) scripts count as well for a git package,
+        judged by the target Bun recorded, not by whether C(spec) is given,
+        and whenever that target does not show where the package came from.
     type: bool
     default: false
 author:
@@ -223,6 +230,22 @@ stderr:
   description: Command standard error.
   returned: when a command is executed
   type: str
+trust_decision:
+  description: >-
+    Why C(bun pm trust) is or is not asked for. C(already_trusted) and
+    C(no_scripts) ask for nothing. C(has_scripts) asks. C(could_not_tell) asks
+    because a manifest, or the C(binding.gyp) beside it, gave no answer.
+    C(decided_after_install) is the check mode answer for a package still to be
+    installed. A path that cannot be looked up or read, or a manifest of the
+    wrong shape, is also warned of.
+  returned: when trust_postinstall is true and state is present
+  type: str
+  choices:
+    - already_trusted
+    - no_scripts
+    - has_scripts
+    - could_not_tell
+    - decided_after_install
 trust_cmd:
   description: >-
     Command executed, or that would be executed in check mode, to trust

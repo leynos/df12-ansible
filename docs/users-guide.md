@@ -359,6 +359,23 @@ always use native template types and ignore the setting.
 The `agent_tools` and `sccache_user` roles configure user-scoped agent files
 under the owner user's home directory.
 
+### Shared path modes
+
+The goose, DeepSeek-TUI and `agent_tools` roles create skills directories with
+mode `0700`, and `agent_tools` and `sccache_user` both install
+`~/.local/bin/notdeadyet` with mode `0700`. Each writer of a path uses the same
+mode, so whichever roles run, and in whichever order, a repeated run changes
+neither. Earlier releases left the `agent_tools` skills directories and the
+`sccache_user` copy of `notdeadyet` at `0755`; the next run tightens them once.
+Only the owner reads or runs either. See the
+[migration note](migration-0.2.0-shared-path-modes.md).
+
+Each role copies `notdeadyet` from its own setting for the
+`agent-helper-scripts` checkout, so a site that moves the `agent_tools`
+checkout sets both `agent_tools_repos.agent_helper` and
+`sccache_user_agent_helper_checkout` to the new directory. Otherwise the two
+roles replace each other's copy on every run.
+
 ### Concurrent configuration updates
 
 Lock-aware JSON and TOML configuration modules use a sibling `.lock` file to
@@ -4017,6 +4034,29 @@ survives a playbook run. The global manifest is consulted only for the install
 target a `spec` request compares against and for the `trustedDependencies`
 list, so a package whose manifest entry is absent is still inspected through
 its own metadata.
+
+A package marked `trust_postinstall` is trusted once, and only if there is
+something to run. A package whose manifest declares no `preinstall`, `install`
+or `postinstall` script (an empty one is none), and has no `binding.gyp`, needs
+no trust, so no command runs and no change is reported. The `prepare` scripts
+count as well for a git package, judged by the target Bun recorded in its
+global manifest, whether or not the request names a `spec`. A registry version,
+a local path or a tarball does not count them. If the manifest or the recorded
+target does not settle the question, the module trusts the package.
+
+A requested trust step reports why it did or did not ask in `trust_decision`:
+
+| Value                   | Meaning                                                 |
+| ----------------------- | ------------------------------------------------------- |
+| `already_trusted`       | Bun already records trust for the package.              |
+| `no_scripts`            | There is nothing to run.                                |
+| `has_scripts`           | There are scripts, so trust is asked for.               |
+| `could_not_tell`        | A manifest gave no answer, so trust is asked for.       |
+| `decided_after_install` | Check mode only: the package has still to be installed. |
+
+A manifest or `binding.gyp` that cannot be looked up, a manifest that cannot be
+read, or one of the wrong shape also draws a warning that names the path and
+the fault, never the contents. An absent file does not.
 
 A request that names a `spec` is re-applied whenever the target recorded in the
 global manifest differs from the requested one. Bun records a Git or URL target

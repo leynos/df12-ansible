@@ -9,8 +9,8 @@ reinstalled when the recorded target differs from the requested one, so a pin
 that has moved to a new revision or commit is applied on the next convergence. A
 `spec` whose recorded form matches the request plans no install, so an
 unchanged pin does not reinstall the package. A separate requested trust step
-may still run when `trust_postinstall` is enabled and the package is not yet
-trusted.
+may still run when `trust_postinstall` is enabled, the package is not yet
+trusted and it has a script to run.
 
 A request that supplies no `spec` is unaffected: it is still satisfied by any
 installed version, and a user-installed update still survives a playbook run.

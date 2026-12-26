@@ -32,8 +32,9 @@ scenario:
 provisioner:
   name: ansible
   # The role adds no package beyond its built-in set, so the scenario supplies
-  # the Git-sourced package the verify play inspects. Both the converge and the
-  # verify play's role re-applications read it.
+  # the Git-sourced package and the script-less package the verify play
+  # inspects. Both the converge and the verify play's role re-applications read
+  # them.
   inventory:
     group_vars:
       all:
@@ -42,6 +43,10 @@ provisioner:
             spec: "git+https://github.com/leynos/css-view#26b79e8ab739b7a8bcd80341ae7fc2d18600ce85"
             trust_postinstall: true
             trust_postinstall_reason: "Downloads Playwright browser binaries, including Chromium."
+          # Trust is requested for a package that declares no script to run.
+          - name: fixture-without-scripts
+            trust_postinstall: true
+            trust_postinstall_reason: "Shows that nothing is trusted without a script."
   config_options:
     defaults:
       interpreter_python: /usr/bin/python3

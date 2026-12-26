@@ -8,17 +8,45 @@ existing shared Bun utilities; both adapters reuse the packaging-owned implement
 from __future__ import annotations
 
 import dataclasses
+import functools
 import typing as typ
 
 from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_common as _bun_common,
 )
 from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_manifest_state as _bun_manifest_state,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
     bun_paths as _bun_paths,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_trust as _bun_trust,
+)
+from ansible_collections.df12.packaging.plugins.module_utils import (
+    bun_trust_policy as _bun_trust_policy,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    PresentPlan as _PresentPlan,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    applied_result as _applied_result,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    check_mode_result as _check_mode_result,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    manifest_warning as _manifest_warning,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    trust_fields as _trust_fields,
+)
+from ansible_collections.df12.packaging.plugins.module_utils.bun_global_report import (
+    unchanged_result as _unchanged_result,
 )
 
 if typ.TYPE_CHECKING:
-    import pathlib
+    import collections.abc as cabc
 
     from ansible.module_utils.basic import AnsibleModule
 
@@ -114,23 +142,6 @@ def ensure_absent(module: AnsibleModule, params: BunModuleParams) -> None:
     )
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _PresentPlan:
-    """What a ``state: present`` run must do, derived before anything runs."""
-
-    name: str
-    global_dir: str
-    global_bin_dir: str
-    env: dict[str, str]
-    pkg_json: pathlib.Path
-    installed_version: str | None
-    target: str
-    install_cmd: list[str]
-    trust_cmd: list[str]
-    needs_install: bool
-    trust_needed: bool
-
-
 def _install_target(params: BunModuleParams) -> str:
     """Return the install target: ``spec``, ``name@version`` or the bare name.
 
@@ -179,8 +190,45 @@ def _needs_install(
     )
 
 
+def _asks_for_trust(verdict: _bun_trust.TrustVerdict | None) -> bool:
+    """Return whether a requested trust is to be planned or run.
+
+    Returns
+    -------
+    bool
+        ``False`` without ``trust_postinstall``, and when nothing is asked for.
+    """
+    return verdict is not None and verdict.decision.asks_for_trust
+
+
+def _planned_trust(
+    global_dir: str, name: str, *, installs_first: bool
+) -> _bun_trust.TrustVerdict:
+    """Return the decision a plan starts from, where one can be made.
+
+    Returns
+    -------
+    TrustVerdict
+        What ``bun_trust.plan`` decided.
+
+    Raises
+    ------
+    ValueError
+        If the global manifest leaves it untold, naming the path and cause.
+    """
+    match _bun_trust.plan(global_dir, name, installs_first=installs_first):
+        case _bun_manifest_state.Unread(cause=cause):
+            raise ValueError(cause)
+        case verdict:
+            return verdict
+
+
 def _plan_present(params: BunModuleParams) -> _PresentPlan:
     """Resolve Bun paths and installed state into a plan, running no command.
+
+    A global manifest that cannot be read is a ``ValueError`` here, unlike in
+    the trust decision: the run cannot compare ``spec`` or tell what is already
+    trusted without it, and the module reports the path and the cause.
 
     Returns
     -------
@@ -200,94 +248,37 @@ def _plan_present(params: BunModuleParams) -> _PresentPlan:
     needs_install = _needs_install(
         installed_version, params["version"], params["spec"], installed_target
     )
-    trust_needed = params[
-        "trust_postinstall"
-    ] and not _bun_common.is_trusted_dependency(global_dir, params["name"])
+    bun_env = _bun_common.build_bun_env(global_dir, global_bin_dir)
+    verdict = (
+        _planned_trust(global_dir, params["name"], installs_first=needs_install)
+        if params["trust_postinstall"]
+        else None
+    )
     bun_bin = (
         _bun_common.resolve_binary(params["bun_path"])
-        if needs_install or trust_needed
+        if needs_install or _asks_for_trust(verdict)
         else ""
     )
     return _PresentPlan(
         name=params["name"],
         global_dir=global_dir,
         global_bin_dir=global_bin_dir,
-        env=_bun_common.build_bun_env(global_dir, global_bin_dir),
+        env=bun_env,
         pkg_json=pkg_json,
         installed_version=installed_version,
         target=target,
         install_cmd=_install_command(bun_bin, params, target),
-        trust_cmd=[bun_bin, "pm", "trust", params["name"]],
         needs_install=needs_install,
-        trust_needed=trust_needed,
+        trust=_bun_trust.TrustRequest(
+            name=params["name"],
+            cmd=[bun_bin, "pm", "trust", params["name"]],
+            env=bun_env,
+            global_dir=global_dir,
+        )
+        if _asks_for_trust(verdict)
+        else None,
+        verdict=verdict,
     )
-
-
-def _unchanged_result(plan: _PresentPlan) -> dict[str, typ.Any]:
-    """Return the exit payload for a package that needs no work.
-
-    Returns
-    -------
-    dict[str, Any]
-        The module result for an already-converged package.
-    """
-    return {
-        "changed": False,
-        "name": plan.name,
-        "state": "present",
-        "installed_version": plan.installed_version,
-        "global_dir": plan.global_dir,
-        "global_bin_dir": plan.global_bin_dir,
-    }
-
-
-def _changed_result(plan: _PresentPlan) -> dict[str, typ.Any]:
-    """Return the payload keys shared by check mode and an applied change.
-
-    Returns
-    -------
-    dict[str, Any]
-        The module result after a package installation changes state.
-    """
-    return {
-        "changed": True,
-        "name": plan.name,
-        "state": "present",
-        "previous_version": plan.installed_version,
-    }
-
-
-def _planned_commands(plan: _PresentPlan) -> dict[str, typ.Any]:
-    """Return the commands the plan would run, keyed as the module reports them.
-
-    Returns
-    -------
-    dict[str, Any]
-        The command descriptions planned for check mode.
-    """
-    commands: dict[str, typ.Any] = {}
-    if plan.needs_install:
-        commands["cmd"] = plan.install_cmd
-    if plan.trust_needed:
-        commands["trust_cmd"] = plan.trust_cmd
-    return commands
-
-
-def _check_mode_result(plan: _PresentPlan) -> dict[str, typ.Any]:
-    """Return the check-mode payload: the planned change and its commands.
-
-    Returns
-    -------
-    dict[str, Any]
-        The module result describing the check-mode plan.
-    """
-    return {
-        **_changed_result(plan),
-        "target": plan.target,
-        "global_dir": plan.global_dir,
-        "global_bin_dir": plan.global_bin_dir,
-        **_planned_commands(plan),
-    }
 
 
 def _run_install(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any]:
@@ -312,62 +303,61 @@ def _run_install(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any
     return {"cmd": plan.install_cmd, "stdout": stdout, "stderr": stderr}
 
 
-def _run_trust(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any]:
-    """Run ``bun pm trust`` when needed, tolerating Bun's idempotent failure.
-
-    Returns
-    -------
-    dict[str, Any]
-        The result of trusting the installed package.
-    """
-    if not plan.trust_needed:
-        return {}
-    rc, stdout, stderr = _bun_common.run(
-        module, plan.trust_cmd, env=plan.env, cwd=plan.global_dir
-    )
-    if rc != 0 and not _bun_common.trust_result_is_idempotent(stderr):
-        module.fail_json(
-            msg=f"Failed to trust Bun post-install scripts for package {plan.name}",
-            rc=rc,
-            stdout=stdout,
-            stderr=stderr,
-            cmd=plan.trust_cmd,
-        )
-    return {
-        "trust_cmd": plan.trust_cmd,
-        "trust_stdout": stdout,
-        "trust_stderr": stderr,
-    }
-
-
-def _applied_result(
+def _trust_after_install(
     plan: _PresentPlan,
-    install_report: dict[str, typ.Any],
-    trust_report: dict[str, typ.Any],
-) -> dict[str, typ.Any]:
-    """Return the payload after the commands ran, re-reading the version.
+    decide: cabc.Callable[[str, str], _bun_trust.TrustVerdict],
+) -> _PresentPlan:
+    """Make the decision a plan left until the install had written the package.
+
+    Returns
+    -------
+    _PresentPlan
+        The plan with its decision made, and no trust when none is asked for.
+    """
+    decided_later = _bun_trust_policy.TrustDecision.DECIDED_AFTER_INSTALL
+    if plan.verdict is None or plan.verdict.decision is not decided_later:
+        return plan
+    verdict = decide(plan.global_dir, plan.name)
+    trust = plan.trust if _asks_for_trust(verdict) else None
+    return dataclasses.replace(plan, trust=trust, verdict=verdict)
+
+
+def _run_trust(module: AnsibleModule, plan: _PresentPlan) -> dict[str, typ.Any]:
+    """Run the trust the plan holds, failing the module when Bun does.
 
     Returns
     -------
     dict[str, Any]
-        The module result after applying the planned package changes.
+        The trust command and its output, or nothing without a trust.
     """
-    return {
-        **_changed_result(plan),
-        "installed_version": _bun_common.read_installed_version(plan.pkg_json),
-        "target": plan.target,
-        "global_dir": plan.global_dir,
-        "global_bin_dir": plan.global_bin_dir,
-        **install_report,
-        **trust_report,
-    }
+    report: dict[str, typ.Any] = {}
+    if plan.trust is not None:
+        runner = functools.partial(_bun_common.run, module)
+        try:
+            report = _bun_trust.run(plan.trust, runner)
+        except _bun_trust.TrustFailedError as exc:
+            module.fail_json(
+                msg=f"Failed to trust Bun post-install scripts for package {exc.name}",
+                rc=exc.rc,
+                stdout=exc.stdout,
+                stderr=exc.stderr,
+                cmd=exc.cmd,
+            )
+    return report
+
+
+def _warn_of_manifests(module: AnsibleModule, plan: _PresentPlan) -> None:
+    """Warn once of a manifest the decision could not make out."""
+    warning = None if plan.verdict is None else _manifest_warning(plan.verdict.faults)
+    if warning:
+        module.warn(warning)
 
 
 def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
     """Install, update, or trust a Bun global package as requested.
 
-    Install missing or mismatched packages and trust scripts when requested.
-    Exit through ``exit_json`` or ``fail_json``.
+    Install missing or mismatched packages and, when requested, trust the
+    scripts of one that has any. Exit through ``exit_json`` or ``fail_json``.
 
     Parameters
     ----------
@@ -389,10 +379,14 @@ def ensure_present(module: AnsibleModule, params: BunModuleParams) -> None:
     and exits with ``changed=True``.
     """
     plan = _plan_present(params)
-    if not plan.needs_install and not plan.trust_needed:
-        module.exit_json(**_unchanged_result(plan))
-    if module.check_mode:
-        module.exit_json(**_check_mode_result(plan))
+    unchanged = not plan.needs_install and plan.trust is None
+    if unchanged or module.check_mode:
+        _warn_of_manifests(module, plan)
+        report = _unchanged_result if unchanged else _check_mode_result
+        module.exit_json(**report(plan), **_trust_fields(plan))
     install_report = _run_install(module, plan)
+    plan = _trust_after_install(plan, _bun_trust.decide)
+    _warn_of_manifests(module, plan)
     trust_report = _run_trust(module, plan)
-    module.exit_json(**_applied_result(plan, install_report, trust_report))
+    result = _applied_result(plan, install_report, trust_report)
+    module.exit_json(**result, **_trust_fields(plan))

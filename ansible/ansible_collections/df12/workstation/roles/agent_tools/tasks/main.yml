@@ -151,11 +151,13 @@
     path: "{{ ansible_env.HOME }}/.cursor/skills"
   register: agent_tools_cursor_skills_directory
 
+# Owner-only, as the goose and DeepSeek-TUI roles make the directories they
+# share with this loop. Two modes would be swapped on every run.
 - name: Ensure skills directories exist for all enabled agents
   ansible.builtin.file:
     path: "{{ agent.skills_dir }}"
     state: directory
-    mode: '0755'
+    mode: '0700'
   loop: "{{ agent_tools_agents }}"
   loop_control:
     loop_var: agent

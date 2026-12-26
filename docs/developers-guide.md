@@ -962,9 +962,11 @@ shared result types.
 The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
-`bun_common.py`, `bun_paths.py`, and `bun_global_state.py` own Bun metadata,
-paths, and install state for both collection entry points. The `agent_configs`
-Bun utilities re-export those helpers. Packaging also owns
+`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_global_report.py`,
+`bun_trust.py`, `bun_trust_policy.py`, `bun_manifest_reads.py`,
+`bun_manifest_state.py` and `bun_resolution.py` own Bun metadata, paths,
+install state, and lifecycle trust for both collection entry points. The
+`agent_configs` Bun utilities re-export those helpers. Packaging also owns
 `uv_package_state.py` for uv queries, convergence, and structured result
 logging; both uv modules delegate their complete operations to it. The public
 command/helper imports remain available, while the unused private uv result
@@ -1090,11 +1092,37 @@ The `agent_tools` role installs helper executables from the cloned
 `get-project`, `markdownlint`, `mdformat-all`, and `notdeadyet`. That directory
 must be created before any copy task writes those helpers, otherwise a fresh
 managed host can fail before later roles have had a chance to create the
-user-local binary path. This checkout supplies helper executables and
-`agents/subagents.yml`. The per-agent `*_skill_repos` modules install
-configured repository skill packs from bare caches under
-`~/.cache/agent-skills-git/<repo-slug>`. The role no longer copies packs from
-the helper checkout's `skills/` directory.
+user-local binary path.
+
+A path that more than one role manages has one mode, written in each writer: a
+role reads only its own variables, so there is no shared default to read.
+Skills directories and `notdeadyet` are `0700`. For the same reason
+`agent_tools` and `sccache_user` each name the checkout they copy `notdeadyet`
+from, and a site that moves it sets both. `tests/test_shared_path_modes.py`
+runs the writers in every order and alone. `tests/test_helper_writers.py` reads
+every role's tasks, through `tests/helper_writer_scan.py`, and fails when two
+writers give one `~/.local/bin` name different modes, or when a destination it
+cannot resolve is missing from its `UNRESOLVED` list.
+`tests/test_shared_directory_modes.py` does the same for directories, such as
+`~/.local/bin`, which many roles create with mode `0755`. A destination with an
+unsettled part is reported when some text in that part could give
+`<home>/.local/bin/<name>`, or that directory, where `<home>` is `~` or any
+absolute directory (`tests/helper_writer_paths.py`). A part stands for any
+text, separators included, but is assumed never to produce `..`; and no home is
+assumed to lie under `/boot`, `/dev`, `/etc`, `/proc`, `/run`, `/sys`, `/tmp`,
+`/usr`, `/var/cache` or `/var/log`. So a temporary, and a literal path that
+cannot lead there, stay quiet. Only a plain reference to the home directory is
+read as `~`. Both scans have Hypothesis properties, over the spellings in
+`tests/helper_writer_strategies.py`, beside their planted examples. Each
+temporary directory a role registers is a path of its own; a name that one role
+registers twice is left unresolved, because the scan does not follow the order
+of a run. The change to `0700` has a
+[migration note](migration-0.2.0-shared-path-modes.md).
+
+This checkout supplies helper executables and `agents/subagents.yml`. The
+per-agent `*_skill_repos` modules install configured repository skill packs
+from bare caches under `~/.cache/agent-skills-git/<repo-slug>`. The role no
+longer copies packs from the helper checkout's `skills/` directory.
 
 The shared agent instructions (`ansible/site_files/agent-instructions.md`,
 which the site passes to the role as `agent_tools_agent_instructions_src`) also
@@ -6826,33 +6854,100 @@ correct location.
 
 #### Bun planning abstractions
 
-The packaging-owned `bun_global_state.py` contains the present and absent state
-transitions used by both module entry points. Its helpers divide parameter
-typing, planning, command execution, and result construction:
+The packaging-owned `bun_global_state.py` holds the present and absent state
+transitions used by both module entry points, and `bun_global_report.py` holds
+the plan of a present run and the result payloads built from it.
+
+In `bun_global_state.py`:
 
 - `BunModuleParams` types the module parameter mapping, including package
   selectors, executable path, directory overrides, and lifecycle options.
-- `_PresentPlan` carries resolved directories and environment, package
-  metadata, install and trust commands, and the two work decisions.
 - `_install_target` and `_install_command` construct the requested target and
   install argv. `_needs_install` compares installed version and recorded target
   with the request.
 - `_plan_present(params)` reads the installed package version, the recorded
   global-manifest target for a `spec` request, and trust state. It resolves the
   Bun executable only when installation or trust work is needed.
-- `_run_install` and `_run_trust` execute their planned commands;
-  `_run_trust` accepts Bun's already-trusted result through
-  `trust_result_is_idempotent`. `ensure_present` and `ensure_absent` own the
-  module-facing transition and exit payload.
-- The `_*_result` helpers build unchanged, changed, check-mode, and applied
-  result payloads from the plan and command outcomes.
+- `_run_install` runs the planned install. `_trust_after_install` makes the
+  trust decision that a plan left until the package was written, with the
+  decision function passed to it.
+- `_run_trust` gives `bun_trust.run` a command runner and words the module
+  failure from the fields of `TrustFailedError`. `_warn_of_manifests` issues
+  the warning for the decision's faults.
+- `ensure_present` and `ensure_absent` own the module-facing transition and
+  exit.
+
+In `bun_global_report.py`:
+
+- `PresentPlan` carries resolved directories and environment, package metadata,
+  the install command, whether to install, any pending trust, and the trust
+  decision.
+- `unchanged_result`, `check_mode_result` and `applied_result` build the result
+  payloads from the plan and command outcomes, with `trust_fields` adding
+  `trust_decision`. `_changed_result` and `_planned_commands` are the parts
+  they share, private to the module.
+- `manifest_warning` words the one warning for the manifests at fault.
+
+`bun_trust.run` accepts Bun's already-trusted result through
+`trust_result_is_idempotent`.
 
 A supplied `spec` requires installation while it differs from the recorded
 target. Bun records a Git or URL target in the form it was given, so an
 unchanged pin plans no install, a pin that moved to a new revision installs
 again, and a target Bun normalizes is recorded normalized. Such a `spec` never
 matches and installs on every run, which errs towards honouring the operator's
-target. A requested trust step remains independent of the install decision.
+target.
+
+A requested trust step runs only for an untrusted package that may have a
+script to run. Bun records trust only when a script ran, so trusting a package
+without one would recur on every run. The decision is in three layers, and each
+name is imported from the module that defines it:
+
+- `bun_trust_policy` opens no file, runs no process and reads no target.
+  `has_something_to_run` takes a `GitOrigin` (yes, no or untold), the `scripts`
+  map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
+  (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
+  `prepare` scripts count unless the origin is no. `decide_trust` takes what
+  the adapter returned and gives a `TrustDecision`. It is the one place that
+  says what a failed read leads to: an installed manifest that gave no scripts,
+  or a global manifest that is malformed or unreadable, is `could_not_tell`,
+  leaving `bun pm trust` to run or to report the failure.
+- `bun_manifest_reads` reads the installed manifest and the global one. Each
+  reader returns what it found or an `Unread` value, and raises nothing.
+  `Unread` and `ManifestState` (not installed, unclear, or of the wrong shape)
+  live in `bun_manifest_state`; an `Unread` carries the path at fault, what to
+  warn of, and the error text for a caller that cannot go on. `git_origin`
+  turns the recorded target into the policy's `GitOrigin`, with
+  `bun_resolution.may_be_git`, which infers it from the target, not from
+  `spec`, by Bun's own rules, including which paths each git host takes as a
+  repository and which as an archive. No target, or an absent or wrongly shaped
+  manifest, leaves it untold.
+- `bun_trust` joins them. `decide` returns a `TrustVerdict`, the decision with
+  the manifests at fault. `plan` returns a `TrustVerdict`, or an `Unread` when
+  the global manifest leaves it untold whether the package is trusted, which
+  `_planned_trust` raises as a `ValueError`. `run` carries out a trust that has
+  been decided, reading no files. The module reports the decision as
+  `trust_decision` and warns once for each package whose manifests were at
+  fault.
+
+A manifest is classified from the read itself, not from an earlier look, so a
+file that appears or goes in between is not misjudged: a path that leads
+nowhere is absent, and any other failure is unclear. `bun_common.look_up`, a
+`stat`, is used only for `binding.gyp`, which is never read, and to word a
+refused lookup. `Path.exists` is not used, as it answers `False` for a refusal
+from Python 3.14.
+
+The global manifest has one reader, `bun_common.read_global_manifest`, which
+never raises. `read_installed_target` and `is_trusted_dependency` raise
+`ValueError` with the path and cause when it cannot be opened or decoded, and
+take an absent or wrongly shaped one to hold nothing. `plan` reads it once and
+judges that reading. `decide` keeps the report and asks for trust.
+
+A package about to be installed is decided again from what the install writes,
+in a step of `bun_global_state` between the install and the trust, so check
+mode may still plan a trust that the real run then skips. A manifest that does
+not decode, or cannot be read, also fails the module where it reads the
+installed version.
 
 ### Playbook example
 
