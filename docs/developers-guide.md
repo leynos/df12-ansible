@@ -3977,6 +3977,17 @@ removes `~/.local/src/rust-cleanup`, the tree that earlier versions copied from
 this repository (`rust_cleanup_legacy_source_dir` in `vars/main.yml`). The
 retired `rust_cleanup_source_dir` variable has no alias.
 
+### The managed scan roots
+
+With `rust_cleanup_manage_scan_roots` true the role writes the scan root list
+into the owner's configuration file with `toml_file`. The users' guide
+describes the settings.
+
+**Requirement.** The host's Python must provide `tomlkit`; on Rocky Linux that
+is `python3-tomlkit` from EPEL. The role does not install it, and a run that
+would write the file fails without it. Check mode needs only the standard
+library.
+
 ### The Cargo lease
 
 With `rust_cleanup_lease_cargo` true the role routes Cargo through the pinned
@@ -4114,7 +4125,10 @@ in both tests.
 
 The `rocky10` scenario of the role
 (`make molecule-scenario-rust-cleanup-rocky10`, part of `make test-podman`)
-boots a systemd container with `uv`, `git` and `python3-tomlkit`. Prepare
+boots a systemd container with `uv`, `git` and `python3-tomlkit`. The last
+comes from EPEL, whose packages need the CRB repository, so prepare installs
+`dnf-plugins-core`, enables CRB, installs `epel-release` and only then installs
+it. Keep that order when changing `molecule/rocky10/prepare.yml`. Prepare also
 plants a real copied-source install: a stand-in package of the same name,
 installed with `uv tool install` from `~/.local/src/rust-cleanup`, so the
 receipt is the one the earlier role left. The first converge is therefore the
