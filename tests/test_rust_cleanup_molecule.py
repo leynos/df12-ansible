@@ -46,6 +46,8 @@ REQUIRED_VERIFICATION = (
     "Require a refused command to run unleased and say so",
     "Require a second lease run to change nothing",
     "Require a toolchain install to leave the shim in place",
+    "Require an install with another rustup home to relink the proxy",
+    "Require the sweep to repair what that install replaced",
     "Require the sweep to put the shim back and say so",
     "Require a foreign entry to be left and reported",
     "Require switching the lease off to restore rustup's proxy",

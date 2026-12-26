@@ -170,9 +170,9 @@ So while `rust_cleanup_lease_cargo` is true the role:
 - sets rustup's `auto-self-update` to `disable` with rustup's own command,
   `rustup set auto-self-update disable`, before it installs the shim. It first
   records the earlier mode in
-  `~/.local/libexec/rust-cleanup/auto-self-update.before`. Rustup no longer
-  updates itself as a side effect of installing a toolchain; update it with
-  `rustup self update`, when you choose to;
+  `~/.local/libexec/rust-cleanup/auto-self-update.before`. Under that rustup
+  home, installing a toolchain no longer updates rustup as a side effect;
+  update it with `rustup self update`, when you choose to;
 - has `rust-cleanup.service` put the shim back before each sweep, when, and only
   when, the `cargo` entry is the configured rustup's proxy (the same file, by
   device and inode). The new shim is staged beside the entry and renamed over
@@ -184,10 +184,26 @@ So while `rust_cleanup_lease_cargo` is true the role:
 After `rustup self update`, or anything else that restores the proxy, builds
 are unleased until the next sweep that runs. The timer asks for one every
 `rust_cleanup_timer_interval`, but a sweep still running, a stopped timer or a
-user manager that is not running puts it off. Rerun provisioning, or start the
-service, to close that window at once:
-`systemctl --user start rust-cleanup.service`. The service logs one line at
-warning priority when it has put the shim back:
+user manager that is not running puts it off. To close that window sooner,
+rerun provisioning, or have a sweep run the repair. A start request made while
+a sweep is already running joins that run, which is past its repair step, so
+wait for it to end first:
+
+```bash
+while [ "$(systemctl --user is-active rust-cleanup.service)" = activating ]; do
+  sleep 30
+done
+systemctl --user start rust-cleanup.service
+grep -xF '# rust-cleanup-lease cargo shim: managed by Ansible, do not edit' \
+  ~/.cargo/bin/cargo
+```
+
+The start command returns when that sweep has finished. `grep` prints the
+marker line when the shim is back, and prints nothing and fails when the entry
+is anything else. Make that check: the service ignores a failed repair, so a
+successful start proves nothing.
+
+The service logs one line at warning priority when it has put the shim back:
 
 ```text
 rust-cleanup: restored the cargo lease shim at <path>: rustup had put its proxy back
@@ -196,7 +212,10 @@ rust-cleanup: restored the cargo lease shim at <path>: rustup had put its proxy 
 `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
 (rustup's default is `~/.rustup`). The role sets the mode in that directory, so
 a build that uses another reads other settings, and its toolchain installs
-still remove the shim.
+still remove the shim. The same holds for a single build or toolchain install
+with a temporary `RUSTUP_HOME`: that home has its own mode, `enable` unless
+set, so the command can replace the entry. The next sweep that runs repairs it,
+and `--no-self-update` on that command avoids it.
 
 The role reads the mode as TOML with the host's `python3`, which needs Python
 3.11 or newer. A settings file it cannot parse stops the role, naming the file,
@@ -293,9 +312,9 @@ Limits to know about:
   `cargo` binary) bypasses the shim, as does a child that Cargo started through
   `$CARGO`; the latter is already inside a leased build.
 - `rustup self update` re-creates rustup's proxies and removes the shim, and so
-  do toolchain installs if `auto-self-update` is turned back on. The next sweep
-  that runs restores it, as above, and check mode reports the drift as a change
-  until then.
+  do toolchain installs if `auto-self-update` is turned back on or if they run
+  with another `RUSTUP_HOME`. The next sweep that runs restores it, as above,
+  and check mode reports the drift as a change until then.
 - Stopping `cargo` does not stop the processes it started, such as a build
   script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process

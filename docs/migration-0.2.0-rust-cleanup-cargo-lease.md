@@ -32,7 +32,10 @@ The role reads rustup's settings with the host's `python3`. It needs Python
 
 `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use. The
 default is `~/.rustup`, as rustup's is. If the two differ, toolchain installs
-read other settings and still remove the shim.
+read other settings and still remove the shim. A single build or toolchain
+install with a temporary `RUSTUP_HOME` does so too: that home has its own mode,
+`enable` unless set. The next sweep that runs repairs the entry, and
+`--no-self-update` on that command avoids it.
 
 ## 3. Run provisioning
 
@@ -42,18 +45,32 @@ records the earlier mode first. It also installs a repair that
 
 ## 4. Update rustup yourself
 
-Rustup no longer updates itself when it installs a toolchain. To update it, run:
+Under that rustup home, rustup no longer updates itself when it installs a
+toolchain. To update it, run:
 
 ```bash
 rustup self update
 ```
 
 That command removes the shim. The next sweep that runs restores it. Builds in
-between run without a lease. To close that window at once, run:
+between run without a lease. To close that window sooner, rerun provisioning,
+or have a sweep run the repair. A start request made while a sweep is already
+running joins that run, which is past its repair step, so wait for it to end
+first:
 
 ```bash
+while [ "$(systemctl --user is-active rust-cleanup.service)" = activating ]; do
+  sleep 30
+done
 systemctl --user start rust-cleanup.service
+grep -xF '# rust-cleanup-lease cargo shim: managed by Ansible, do not edit' \
+  ~/.cargo/bin/cargo
 ```
+
+The start command returns when that sweep has finished. `grep` prints the
+marker line when the shim is back, and prints nothing and fails when the entry
+is anything else. Make that check: the service ignores a failed repair, so a
+successful start proves nothing.
 
 When the repair puts the shim back, the service logs one line at warning
 priority:

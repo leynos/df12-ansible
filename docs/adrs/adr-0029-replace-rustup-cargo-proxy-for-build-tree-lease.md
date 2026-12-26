@@ -189,7 +189,9 @@ force is now the role's job between runs as well.
 Between a `rustup self update` and the next sweep that runs, builds are still
 unleased. A path unit watching the entry would narrow that window at the cost
 of another unit to reason about; it was not needed for the ordinary cause,
-which the first measure removes.
+which the first measure removes for commands that use the configured rustup
+home. A command with another `RUSTUP_HOME` reads that home's mode, `enable`
+unless set, and can still replace the entry until the next sweep that runs.
 
 One gap is accepted. The repair asks whether the entry is still rustup's proxy
 as its last act before the rename, but a file that another writer puts there

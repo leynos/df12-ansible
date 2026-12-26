@@ -510,8 +510,9 @@
       environment:
         XDG_RUNTIME_DIR: /run/user/0
 
-    # Rustup installs a toolchain without relinking, `rustup self update` still
-    # puts its proxy back, and the sweep's service then puts the shim back.
+    # Under the configured rustup home a toolchain install does not relink.
+    # Under another it does, as does `rustup self update`, and the sweep's
+    # service then puts the shim back.
     - name: Install a toolchain with the lease on
       ansible.builtin.command:
         argv: [/root/.cargo/bin/rustup, toolchain, install, stable]
@@ -529,6 +530,49 @@
         that:
           - rust_cleanup_fx_after_toolchain.stat.isreg
           - rust_cleanup_fx_after_toolchain.stat.checksum == rust_cleanup_fx_lease_files.results[0].stat.checksum
+        quiet: true
+
+    - name: Install a toolchain with a temporary rustup home
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/rustup, toolchain, install, stable]
+      environment:
+        <<: *rust_cleanup_fx_lease_environment
+        RUSTUP_HOME: /tmp/lease-other-rustup-home
+        CI: ''
+      changed_when: true
+
+    - name: Inspect the entry after the install elsewhere
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_other_home
+
+    - name: Require an install with another rustup home to relink the proxy
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_other_home.stat.islnk
+          - rust_cleanup_fx_other_home.stat.lnk_target == 'rustup'
+        quiet: true
+
+    - name: Run the sweep after the install elsewhere
+      ansible.builtin.systemd_service:
+        name: rust-cleanup.service
+        state: started
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    - name: Inspect the entry after that sweep
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_other_home_repaired
+
+    - name: Require the sweep to repair what that install replaced
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_other_home_repaired.stat.isreg
+          - rust_cleanup_fx_other_home_repaired.stat.checksum == rust_cleanup_fx_lease_files.results[0].stat.checksum
         quiet: true
 
     - name: Put rustup's proxy back with a self update

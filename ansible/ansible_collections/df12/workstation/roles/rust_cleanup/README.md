@@ -67,7 +67,10 @@ read the
   is set to `disable` again by the next run, and is then the one put back.
 - `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
   (rustup's default is `~/.rustup`); otherwise their toolchain installs read
-  other settings and still remove the shim.
+  other settings and still remove the shim. That includes a single build or
+  toolchain install with a temporary `RUSTUP_HOME`: it has its own mode,
+  `enable` unless set, and can replace the entry until the next sweep that runs
+  repairs it. `--no-self-update` on that command avoids it.
 - `rust-cleanup.service` runs a repair before each sweep: where the entry is the
   configured rustup's proxy, by device and inode, it stages the shim and
   renames it over the entry. `rustup self update` is therefore undone by the
