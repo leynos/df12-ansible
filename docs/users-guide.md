@@ -177,14 +177,28 @@ So while `rust_cleanup_lease_cargo` is true the role:
   it, so `cargo` is never missing. Anything else at that path is left alone.
 
 After `rustup self update`, or anything else that restores the proxy, builds
-are unleased until the next sweep, at most `rust_cleanup_timer_interval` later.
-Rerun provisioning, or start the service, to close that window at once:
+are unleased until the next sweep that runs. The timer asks for one every
+`rust_cleanup_timer_interval`, but a sweep still running, a stopped timer or a
+user manager that is not running puts it off. Rerun provisioning, or start the
+service, to close that window at once:
 `systemctl --user start rust-cleanup.service`. The service logs one line at
 warning priority when it has put the shim back:
 
 ```text
 rust-cleanup: restored the cargo lease shim at <path>: rustup had put its proxy back
 ```
+
+`rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
+(rustup's default is `~/.rustup`). The role sets the mode in that directory, so
+a build that uses another reads other settings, and its toolchain installs
+still remove the shim.
+
+The role reads the mode as TOML with the host's `python3`, which needs Python
+3.11 or newer. A settings file it cannot parse stops the role, naming the file,
+before the shim is laid. A mode somebody sets while leasing is on lasts until
+the next run of the role, which sets `disable` again and records the newer mode
+as the one to restore. For example: `check-only` is set, the role runs
+(`disable`), and switching leasing off later restores `check-only`.
 
 Setting the variable to `false` removes the repair before it restores rustup's
 proxy, so a sweep cannot put the shim back afterwards. It also restores the
@@ -271,8 +285,8 @@ Limits to know about:
   `$CARGO`; the latter is already inside a leased build.
 - `rustup self update` re-creates rustup's proxies and removes the shim, and so
   do toolchain installs if `auto-self-update` is turned back on. The next sweep
-  restores it, as above, and check mode reports the drift as a change until
-  then.
+  that runs restores it, as above, and check mode reports the drift as a change
+  until then.
 - Stopping `cargo` does not stop the processes it started, such as a build
   script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process

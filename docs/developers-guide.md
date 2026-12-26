@@ -4036,14 +4036,16 @@ ways, and a new pin must keep both:
 **Keeping the shim in place.** Rustup recreates its proxies whenever it updates
 itself, and with `auto-self-update` at `enable` it does so after every
 toolchain install or update, newer rustup or not. The role therefore sets the
-mode to `disable` through `rustup set` while leasing is on, and records the
-earlier mode once (`copy` with `force: false`), because every later run finds
-its own `disable`. The repair is the same rule as the role's: replace the entry
-only when it is the configured rustup, by device and inode. It works from a
-copy of the rendered shim in the lease directory, and it takes `repair.lock`.
-Switching leasing off removes that copy under the same lock before anything
-else, so no repair is in progress when the entry is inspected, and none can
-start afterwards. Keep that task first in `lease_cargo.yml`.
+mode to `disable` through `rustup set` while leasing is on. It reads the mode
+as TOML with `tomllib` under the host's `python3`, and records any mode other
+than `disable` over what was recorded, so the newest choice is the one
+restored; its own `disable` only fills a missing record. The repair is the same
+rule as the role's: replace the entry only when it is the configured rustup, by
+device and inode. It works from a copy of the rendered shim in the lease
+directory, and it takes `repair.lock`. Switching leasing off removes that copy
+under the same lock before anything else, so no repair is in progress when the
+entry is inspected, and none can start afterwards. Keep that task first in
+`lease_cargo.yml`.
 
 The role never rewrites rustup. It recognizes rustup's proxy by device and
 inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by

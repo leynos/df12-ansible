@@ -100,7 +100,9 @@ argument_specs:
         type: path
         description: >-
           Rustup's home directory, whose settings hold the automatic
-          self-update mode the role sets while leasing is on.
+          self-update mode the role sets while leasing is on. It must equal the
+          C(RUSTUP_HOME) that builds use; otherwise their toolchain installs
+          read other settings and still remove the shim.
       rust_cleanup_cargo_shim_path:
         type: path
         description: >-

@@ -6,7 +6,11 @@
 # entry is the proxy only when it is the same file as the configured rustup, by
 # device and inode, so a wrapper, a copy or a missing entry is left alone. The
 # new shim is staged beside the entry and renamed over it: whatever else is
-# happening, `cargo` is never missing.
+# happening, this script never leaves `cargo` missing.
+#
+# The identity check is the last act before the rename. A gap remains between
+# the two: a file another writer puts at the entry in that instant is replaced.
+# Rustup and an operator take no lock, so nothing here can close it.
 set -eu
 
 entry={{ rust_cleanup_cargo_shim_path | quote }}
@@ -21,11 +25,11 @@ lock={{ rust_cleanup_shim_repair_lock | quote }}
 exec 9>>"$lock"
 flock -w 60 9
 [ -f "$shim" ] || exit 0
-[ "$entry" -ef "$rustup" ] || exit 0
 
 staged=$(mktemp -- "$entry.XXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 cp -- "$shim" "$staged"
 chmod 0755 -- "$staged"
+[ "$entry" -ef "$rustup" ] || exit 0
 mv -f -T -- "$staged" "$entry"
 printf '<4>rust-cleanup: restored the cargo lease shim at %s: rustup had put its proxy back\n' "$entry"

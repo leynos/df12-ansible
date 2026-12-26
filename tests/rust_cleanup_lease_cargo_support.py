@@ -102,13 +102,15 @@ class Home:
                 return value.strip('"')
         return None
 
-    def run_rustup(self, *words: str) -> None:
+    def run_rustup(self, *words: str, rustup_home: Path | None = None) -> None:
         """Run the stand-in rustup as an operator or a build would.
 
         Parameters
         ----------
         *words
             The command line after ``rustup``.
+        rustup_home : pathlib.Path, optional
+            ``RUSTUP_HOME`` for the run; rustup's default where None.
         """
         environment = {
             key: value
@@ -118,23 +120,37 @@ class Home:
         # ruff: ignore[subprocess-without-shell-equals-true] - the stand-in, no shell.
         subprocess.run(
             [self.rustup, *words],
-            env={**environment, "HOME": str(self.root)},
+            env={
+                **environment,
+                "HOME": str(self.root),
+                **({"RUSTUP_HOME": str(rustup_home)} if rustup_home else {}),
+            },
             capture_output=True,
             text=True,
             check=True,
         )
 
-    def run_repair(self) -> subprocess.CompletedProcess[str]:
+    def run_repair(self, path: Path | None = None) -> subprocess.CompletedProcess[str]:
         """Run the repair script as the sweep's service does.
+
+        Parameters
+        ----------
+        path : pathlib.Path, optional
+            Directory searched for commands before the usual ones.
 
         Returns
         -------
         subprocess.CompletedProcess[str]
             The finished script; status 127 where the role installed none.
         """
+        search = f"{path}:{os.environ['PATH']}" if path else os.environ["PATH"]
         # ruff: ignore[subprocess-without-shell-equals-true] - the role's script.
         return subprocess.run(
-            ["/bin/sh", self.repair], capture_output=True, text=True, check=False
+            ["/bin/sh", self.repair],
+            env={**os.environ, "PATH": search},
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def variables(self, **overrides: object) -> dict[str, object]:

@@ -342,6 +342,11 @@
         dest: /root/.cargo/bin/rustup
         mode: '0755'
 
+    - name: Note which file the stand-in is
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/rustup
+      register: rust_cleanup_fx_planted
+
     - name: Plant rustup's proxy as a hard link, as older installs have it
       ansible.builtin.file:
         src: /root/.cargo/bin/rustup
@@ -384,8 +389,9 @@
         that:
           - rust_cleanup_fx_play.rc == 0
           - rust_cleanup_fx_lease_files.results[0].stat.isreg
-          - rust_cleanup_fx_lease_files.results[0].stat.size > 1000
-          - rust_cleanup_fx_lease_files.results[1].stat.size < 1000
+          - rust_cleanup_fx_lease_files.results[0].stat.checksum != rust_cleanup_fx_planted.stat.checksum
+          - rust_cleanup_fx_lease_files.results[1].stat.checksum == rust_cleanup_fx_planted.stat.checksum
+          - rust_cleanup_fx_lease_files.results[1].stat.inode == rust_cleanup_fx_planted.stat.inode
           - rust_cleanup_fx_lease_files.results[1].stat.nlink == 1
         fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_lease_files.results | to_json }}"
         quiet: true
@@ -493,6 +499,16 @@
           - rust_cleanup_fx_play.stdout is search('changed=0\s')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
+
+    # The timer is stopped so that only the sweeps started here can touch the
+    # entry. Switching the lease off below runs the role, which starts it again.
+    - name: Stop the sweep timer
+      ansible.builtin.systemd_service: &rust_cleanup_fx_stop_timer
+        name: rust-cleanup.timer
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
 
     # Rustup installs a toolchain without relinking, `rustup self update` still
     # puts its proxy back, and the sweep's service then puts the shim back.
@@ -659,6 +675,13 @@
               printf '%s\n' "$0" "$@" >/tmp/rust-cleanup-odd-argv
             mode: '0755'
 
+        - name: Plant a repair that records where it was run from
+          ansible.builtin.copy:
+            dest: "{{ rust_cleanup_fx_odd }}/repair-cargo-shim"
+            content: |
+              printf '%s\n' "$0" >/tmp/rust-cleanup-odd-repair
+            mode: '0644'
+
         - name: Plant a Cargo entry without the shim's marker
           ansible.builtin.copy:
             dest: "{{ rust_cleanup_fx_odd }}/cargo"
@@ -677,6 +700,7 @@
             rust_cleanup_lease_cargo: true
             rust_cleanup_cargo_shim_path: "{{ rust_cleanup_fx_odd }}/cargo"
             rust_cleanup_cargo_shim_marker: '# rust-cleanup-quoting-check'
+            rust_cleanup_shim_repair: "{{ rust_cleanup_fx_odd }}/repair-cargo-shim"
 
         - name: Run that unit under the real service manager
           ansible.builtin.systemd_service:
@@ -691,6 +715,11 @@
           ansible.builtin.slurp:
             src: /tmp/rust-cleanup-odd-argv
           register: rust_cleanup_fx_odd_argv
+
+        - name: Read the path the repair was run by
+          ansible.builtin.slurp:
+            src: /tmp/rust-cleanup-odd-repair
+          register: rust_cleanup_fx_odd_repair
 
         - name: Wait for journald to store the unit's warning
           ansible.builtin.command:
@@ -717,6 +746,9 @@
                 (rust_cleanup_fx_odd_argv.content | b64decode).splitlines()
                 == [rust_cleanup_fx_odd ~ '/rust-cleanup', '--config', rust_cleanup_fx_odd ~ '/config.toml']
               - >-
+                (rust_cleanup_fx_odd_repair.content | b64decode).splitlines()
+                == [rust_cleanup_fx_odd ~ '/repair-cargo-shim']
+              - >-
                 ('rust-cleanup: WARNING: cargo lease shim replaced at ' ~ rust_cleanup_fx_odd
                 ~ '/cargo: builds run without a lease; rerun provisioning')
                 in rust_cleanup_fx_odd_warnings.stdout_lines
@@ -733,6 +765,7 @@
             - "{{ rust_cleanup_fx_units }}/{{ rust_cleanup_fx_odd_unit }}"
             - "{{ rust_cleanup_fx_odd }}"
             - /tmp/rust-cleanup-odd-argv
+            - /tmp/rust-cleanup-odd-repair
 
     - name: Switch the lease off
       ansible.builtin.include_tasks: tasks/run_playbook.yml
@@ -798,7 +831,7 @@
           https://static.rust-lang.org/rustup/archive/{{ rust_cleanup_fx_rustup.rustup_init_version }}/{{
           rust_cleanup_fx_target }}/rustup-init
         checksum: "{{ rust_cleanup_fx_rustup.rustup_init_checksums[rust_cleanup_fx_target] }}"
-        dest: /tmp/lease-workspace/rustup-init
+        dest: /root/lease-rustup-init
         mode: '0755'
       register: rust_cleanup_fx_rustup_init
       until: rust_cleanup_fx_rustup_init is succeeded
@@ -807,7 +840,7 @@
 
     - name: Install rustup without a toolchain
       ansible.builtin.command:
-        argv: [/tmp/lease-workspace/rustup-init, -y, --default-toolchain, none, --no-modify-path]
+        argv: [/root/lease-rustup-init, -y, --default-toolchain, none, --no-modify-path]
       environment: *rust_cleanup_fx_lease_environment
       changed_when: true
 
@@ -815,6 +848,11 @@
       ansible.builtin.include_tasks: tasks/run_playbook.yml
       vars:
         rust_cleanup_fx_playbook: lease-cargo.yml
+
+    - name: Stop the sweep timer again
+      ansible.builtin.systemd_service: *rust_cleanup_fx_stop_timer
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
 
     - name: Inspect the shim over the real proxy
       ansible.builtin.stat:
@@ -857,6 +895,12 @@
         follow: true
       register: rust_cleanup_fx_real_relinked
 
+    - name: Inspect the real rustup after the self update
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/rustup
+        follow: true
+      register: rust_cleanup_fx_real_rustup
+
     - name: Run the sweep after the real self update
       ansible.builtin.systemd_service:
         name: rust-cleanup.service
@@ -882,7 +926,8 @@
     - name: Require the real proxy to be replaced by the shim again
       ansible.builtin.assert:
         that:
-          - rust_cleanup_fx_real_relinked.stat.size > 1000000
+          - rust_cleanup_fx_real_relinked.stat.dev == rust_cleanup_fx_real_rustup.stat.dev
+          - rust_cleanup_fx_real_relinked.stat.inode == rust_cleanup_fx_real_rustup.stat.inode
           - rust_cleanup_fx_real_repaired.stat.isreg
           - rust_cleanup_fx_real_repaired.stat.checksum == rust_cleanup_fx_real_shim.stat.checksum
           - rust_cleanup_fx_real_version.stdout is search('^cargo 1[.]84[.]0')

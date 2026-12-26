@@ -4,40 +4,58 @@
 # the lease shim. While leasing is on the role therefore sets
 # ``auto-self-update`` to ``disable`` through rustup's own command, records what
 # was there first, and puts that back when leasing is switched off.
-- name: Look for rustup's settings and the recorded self-update mode
+- name: Look for the recorded self-update mode
   ansible.builtin.stat:
-    path: "{{ item }}"
+    path: "{{ rust_cleanup_self_update_record }}"
     get_checksum: false
     get_mime: false
-  loop:
-    - "{{ rust_cleanup_rustup_home }}/settings.toml"
-    - "{{ rust_cleanup_self_update_record }}"
-  register: rust_cleanup_self_update_files
+  register: rust_cleanup_self_update_record_stat
 
-- name: Read rustup's settings and the recorded self-update mode
+- name: Read the recorded self-update mode
   ansible.builtin.slurp:
-    src: "{{ item.item }}"
-  loop: "{{ rust_cleanup_self_update_files.results }}"
-  loop_control:
-    label: "{{ item.item }}"
-  register: rust_cleanup_self_update_contents
-  when: item.stat.exists
+    src: "{{ rust_cleanup_self_update_record }}"
+  register: rust_cleanup_self_update_recorded
+  when: rust_cleanup_self_update_record_stat.stat.exists
 
-# Rustup stores no key until the mode is set, and treats that as ``enable``.
+# Parsed as TOML, as rustup parses it, by the standard library of the host's
+# Python. Rustup stores no key until the mode is set and treats that as
+# ``enable``. A file that cannot be parsed, or that holds no mode rustup knows,
+# stops the role here, before anything has been laid over Cargo. A host that
+# never leased is not read.
+- name: Read rustup's automatic self-update mode
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import sys
+        import tomllib
+
+        path = sys.argv[1]
+        try:
+            with open(path, "rb") as settings:
+                mode = tomllib.load(settings).get("auto_self_update", "enable")
+        except FileNotFoundError:
+            mode = "enable"
+        except (OSError, ValueError) as error:
+            sys.exit(f"cannot read {path}: {error}")
+        if mode not in ("enable", "disable", "check-only"):
+            sys.exit(f"cannot read {path}: auto_self_update is {mode!r}")
+        print(mode)
+      - "{{ rust_cleanup_rustup_home }}/settings.toml"
+  register: rust_cleanup_self_update_read
+  check_mode: false
+  changed_when: false
+  when: >-
+    rust_cleanup_lease_cargo | bool
+    or rust_cleanup_self_update_record_stat.stat.exists
+
 - name: Decide which self-update mode rustup has
   ansible.builtin.set_fact:
     rust_cleanup_self_update_mode: >-
-      {{
-        (rust_cleanup_self_update_contents.results[0].content | default('')
-         | b64decode
-         | regex_findall('(?m)^auto_self_update *= *"([a-z-]+)"'))
-        | first | default('enable')
-      }}
+      {{ rust_cleanup_self_update_read.stdout | default('enable') }}
     rust_cleanup_self_update_before: >-
-      {{
-        rust_cleanup_self_update_contents.results[1].content | default('')
-        | b64decode | trim
-      }}
+      {{ rust_cleanup_self_update_recorded.content | default('') | b64decode | trim }}
 
 - name: Ensure the lease directory exists
   ansible.builtin.file:
@@ -46,14 +64,16 @@
     mode: '0755'
   when: rust_cleanup_lease_cargo | bool
 
-# Written once: a later run finds ``disable`` in rustup's settings, which is the
-# role's own doing and not what the operator had.
+# Any mode but ``disable`` is somebody's choice and replaces the record, so a
+# mode an operator sets while leasing is on is the one put back. ``disable`` is
+# the role's own doing on every run after the first, and only fills a record
+# that is missing.
 - name: Record the self-update mode to put back
   ansible.builtin.copy:
     dest: "{{ rust_cleanup_self_update_record }}"
     content: "{{ rust_cleanup_self_update_mode }}\n"
     mode: '0644'
-    force: false
+    force: "{{ rust_cleanup_self_update_mode != 'disable' }}"
   when: rust_cleanup_lease_cargo | bool
 
 # Over the role's own ``disable`` only, so a mode the operator chose since then

@@ -250,6 +250,31 @@ def test_repairs_at_the_same_moment_leave_one_shim(home: Home) -> None:
     assert not _leftovers(home), "a staged file was left"
 
 
+def test_an_entry_replaced_while_the_shim_is_staged_is_kept(home: Home) -> None:
+    """The identity check is the last act before the rename.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a temporary home with a stand-in rustup.
+    """
+    _converge(home)
+    home.run_rustup("self", "update")
+    # A `cp` that lets another writer replace the entry once it has staged.
+    tools = home.root / "tools"
+    write_executable(
+        tools / "cp",
+        f'#!/bin/sh\n/bin/cp "$@"\nrm -f "{home.cargo}"\n'
+        f'printf operator >"{home.cargo}"\n',
+    )
+
+    result = home.run_repair(tools)
+
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert home.cargo.read_text(encoding="utf-8") == "operator", "overwritten"
+    assert not _leftovers(home), "a staged file was left"
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only directory")
 def test_a_repair_that_cannot_write_leaves_the_proxy(home: Home) -> None:
     """A failed repair exits non-zero and leaves Cargo working.

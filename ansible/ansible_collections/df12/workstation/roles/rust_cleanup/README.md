@@ -60,11 +60,16 @@ checks; this section records the mechanics.
   automatic self-update on also happens after any toolchain install or update,
   newer rustup or not. While leasing is on the role sets
   `rustup set auto-self-update disable`, records the earlier mode, and puts it
-  back when leasing is switched off.
+  back when leasing is switched off. A mode somebody sets while leasing is on
+  is set to `disable` again by the next run, and is then the one put back.
+- `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
+  (rustup's default is `~/.rustup`); otherwise their toolchain installs read
+  other settings and still remove the shim.
 - `rust-cleanup.service` runs a repair before each sweep: where the entry is the
   configured rustup's proxy, by device and inode, it stages the shim and
-  renames it over the entry. `rustup self update` is therefore undone at the
-  next sweep. Switching leasing off removes the repair first.
+  renames it over the entry. `rustup self update` is therefore undone by the
+  next sweep that runs, not at once. Switching leasing off removes the repair
+  first.
 - The service then warns in the user journal if the entry still lacks the shim's
   marker line:
 

@@ -185,7 +185,13 @@ force is now the role's job between runs as well.
 - Turning the variable off removes the repair, under the repair's lock, before
   it restores the proxy, so the repair cannot undo the operator.
 
-Between a `rustup self update` and the next sweep, builds are still unleased. A
-path unit watching the entry would narrow that window at the cost of another
-unit to reason about; it was not needed for the ordinary cause, which the first
-measure removes.
+Between a `rustup self update` and the next sweep that runs, builds are still
+unleased. A path unit watching the entry would narrow that window at the cost
+of another unit to reason about; it was not needed for the ordinary cause,
+which the first measure removes.
+
+One gap is accepted. The repair asks whether the entry is still rustup's proxy
+as its last act before the rename, but a file that another writer puts there
+between the two is replaced. The repair's lock orders repairs and switching off
+only: rustup and an operator take no lock, and no rename can be made
+conditional on what it replaces from a shell script.
