@@ -234,7 +234,7 @@ Limits to know about:
   `$CARGO`; the latter is already inside a leased build.
 - `rustup self update` re-creates rustup's proxies and removes the shim.
   Rerunning the role restores it, and check mode reports the drift as a change.
-  Until then each scheduled sweep warns in the user journal, as below.
+  Until then each scheduled sweep warns in the journal, as below.
 - Stopping `cargo` does not stop the processes it started, such as a build
   script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process
@@ -251,8 +251,10 @@ rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a
 ```
 
 Here `<path>` is the value of `rust_cleanup_cargo_shim_path`. Find the warning
-with
-`journalctl --user -u rust-cleanup.service -p warning -g 'lease shim replaced'`.
+with `journalctl -p warning -g 'lease shim replaced'`. Do not filter by unit,
+because a line from a process that has already exited may not be attributed to
+its unit, and leave out `--user`, which finds nothing when the journal is kept
+only in memory; an account that may not read that journal needs `sudo`.
 
 When either unit changes, provisioning reloads the user manager and restarts a
 running timer to rearm it; it starts the timer if it is stopped. Provisioning

@@ -1,4 +1,38 @@
 #!`@PYTHON`@
+"""Stand in for ``make`` as one worker of the Molecule scheduler tests.
+
+This is a template. ``test_molecule_scenario_runner.py`` renders it, filling in
+the interpreter on the first line, and passes the result to the scheduler as its
+``make``. Each run is one process for the target named last on its command line:
+a ``molecule-cleanup-*`` target records a cleanup and exits, and any other is a
+scenario, which records its start, prints evidence and records its finish. A
+scenario forwarded ``SIGTERM`` or ``SIGINT`` records that and exits with 143.
+Each records the ``MOLECULE_INSTANCE_SUFFIX`` it was given.
+
+The workers share files beside the state file:
+
+- the state file, JSON that the test creates and every worker updates. It is
+  replaced atomically, because the test and waiting workers read it without the
+  lock;
+- the ``.lock`` file, which a worker holds while it updates the state;
+- the ``.cleanup-seen`` marker, which a cleanup creates and waiting scenarios
+  look for.
+
+The environment sets the behaviour:
+
+- ``FAKE_STATE``: the path of the state file.
+- ``FAKE_DELAY``: seconds a scenario runs before it ends (default 0.15).
+- ``FAKE_FAIL_TARGET``: the scenario that exits with 7.
+- ``FAKE_FAIL_DELAY``: seconds that one runs, instead of ``FAKE_DELAY``
+  (default 0.03).
+- ``FAKE_RENDEZVOUS``: how many scenarios must have started before any goes on
+  (default 0).
+- ``FAKE_WAIT_FOR_CLEANUP``: when not empty, every scenario but the failing one
+  waits for the cleanup marker before its delay.
+
+A wait gives up after 60 seconds with a message and a failing status.
+"""
+
 import fcntl
 import json
 import os
@@ -9,6 +43,9 @@ from pathlib import Path
 
 state_path = Path(os.environ["FAKE_STATE"])
 lock_path = state_path.with_suffix(".lock")
+# Written by a cleanup, so that a worker can wait for the scheduler to have
+# reacted to a failure.
+cleanup_seen_path = state_path.with_suffix(".cleanup-seen")
 target = sys.argv[-1]
 is_active = False
 
@@ -64,6 +101,16 @@ def cleaned(state):
     state["cleanup_suffix_by_target"][target] = os.environ["MOLECULE_INSTANCE_SUFFIX"]
 
 
+def wait_until(condition, what):
+    # An order between workers that no load can change. The bound only turns a
+    # scheduler that never gets there into a failure instead of a hang.
+    deadline = time.monotonic() + 60
+    while not condition():
+        if time.monotonic() > deadline:
+            raise SystemExit(f"{target}: gave up waiting for {what}")
+        time.sleep(0.01)
+
+
 def interrupted(_signum, _frame):
     update(lambda state: state["signalled"].append(target))
     raise SystemExit(143)
@@ -73,6 +120,7 @@ signal.signal(signal.SIGTERM, interrupted)
 signal.signal(signal.SIGINT, interrupted)
 if target.startswith("molecule-cleanup-"):
     update(cleaned)
+    cleanup_seen_path.touch()
     print(f"cleanup evidence for {target}")
     raise SystemExit(0)
 try:
@@ -86,6 +134,16 @@ try:
     delay = float(os.environ.get("FAKE_DELAY", "0.15"))
     if target == os.environ.get("FAKE_FAIL_TARGET"):
         delay = float(os.environ.get("FAKE_FAIL_DELAY", "0.03"))
+    rendezvous = int(os.environ.get("FAKE_RENDEZVOUS", "0"))
+    wait_until(
+        lambda: len(json.loads(state_path.read_text(encoding="utf-8"))["started"])
+        >= rendezvous,
+        f"{rendezvous} workers to start",
+    )
+    if target != os.environ.get("FAKE_FAIL_TARGET") and os.environ.get(
+        "FAKE_WAIT_FOR_CLEANUP"
+    ):
+        wait_until(cleanup_seen_path.exists, "the failure's cleanup")
     time.sleep(delay)
     print(f"evidence for {target}")
     if target == os.environ.get("FAKE_FAIL_TARGET"):
