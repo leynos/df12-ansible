@@ -820,29 +820,44 @@
       register: rust_cleanup_fx_machine
       changed_when: false
 
-    - name: Download the pinned rustup-init
-      vars:
-        rust_cleanup_fx_rustup: >-
-          {{ lookup('file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../rustup/defaults/main.yml')
-             | from_yaml }}
-        rust_cleanup_fx_target: "{{ rust_cleanup_fx_machine.stdout }}-unknown-linux-gnu"
-      ansible.builtin.get_url:
-        url: >-
-          https://static.rust-lang.org/rustup/archive/{{ rust_cleanup_fx_rustup.rustup_init_version }}/{{
-          rust_cleanup_fx_target }}/rustup-init
-        checksum: "{{ rust_cleanup_fx_rustup.rustup_init_checksums[rust_cleanup_fx_target] }}"
-        dest: /root/lease-rustup-init
-        mode: '0755'
-      register: rust_cleanup_fx_rustup_init
-      until: rust_cleanup_fx_rustup_init is succeeded
-      retries: 3
-      delay: 5
+    # rustup-init chooses what to be from its file name, so it keeps that name
+    # and gets a directory of its own.
+    - name: Install rustup from its own installer
+      block:
+        - name: Create a directory for rustup-init
+          ansible.builtin.file:
+            path: /root/lease-rustup
+            state: directory
+            mode: '0700'
 
-    - name: Install rustup without a toolchain
-      ansible.builtin.command:
-        argv: [/root/lease-rustup-init, -y, --default-toolchain, none, --no-modify-path]
-      environment: *rust_cleanup_fx_lease_environment
-      changed_when: true
+        - name: Download the pinned rustup-init
+          vars:
+            rust_cleanup_fx_rustup: >-
+              {{ lookup('file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../rustup/defaults/main.yml')
+                 | from_yaml }}
+            rust_cleanup_fx_target: "{{ rust_cleanup_fx_machine.stdout }}-unknown-linux-gnu"
+          ansible.builtin.get_url:
+            url: >-
+              https://static.rust-lang.org/rustup/archive/{{ rust_cleanup_fx_rustup.rustup_init_version }}/{{
+              rust_cleanup_fx_target }}/rustup-init
+            checksum: "{{ rust_cleanup_fx_rustup.rustup_init_checksums[rust_cleanup_fx_target] }}"
+            dest: /root/lease-rustup/rustup-init
+            mode: '0755'
+          register: rust_cleanup_fx_rustup_init
+          until: rust_cleanup_fx_rustup_init is succeeded
+          retries: 3
+          delay: 5
+
+        - name: Install rustup without a toolchain
+          ansible.builtin.command:
+            argv: [/root/lease-rustup/rustup-init, -y, --default-toolchain, none, --no-modify-path]
+          environment: *rust_cleanup_fx_lease_environment
+          changed_when: true
+      always:
+        - name: Remove the installer and its directory
+          ansible.builtin.file:
+            path: /root/lease-rustup
+            state: absent
 
     - name: Route the real Cargo proxy through the lease
       ansible.builtin.include_tasks: tasks/run_playbook.yml

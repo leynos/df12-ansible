@@ -135,3 +135,28 @@ def test_verification_names_are_not_vacuous() -> None:
         "the name lookup accepts anything"
     )
     assert REQUIRED_VERIFICATION, "the required list must not be empty"
+
+
+def test_the_installer_is_run_under_its_own_name() -> None:
+    """``rustup-init`` chooses what to be from its file name, so it keeps it."""
+    tasks = list(iter_yaml_tasks(play_tasks(SCENARIO / "verify.yml")))
+    downloads = [
+        typ.cast("dict[str, str]", task["ansible.builtin.get_url"])
+        for task in tasks
+        if "ansible.builtin.get_url" in task
+    ]
+    (installer,) = [
+        download["dest"]
+        for download in downloads
+        if download["url"].rstrip().endswith("/rustup-init")
+    ]
+    commands = [
+        typ.cast("dict[str, list[str]]", task["ansible.builtin.command"]).get("argv")
+        for task in tasks
+        if "ansible.builtin.command" in task
+    ]
+
+    assert installer.rsplit("/", 1)[-1] == "rustup-init", installer
+    assert [argv[0] for argv in commands if argv and "rustup-init" in argv[0]] == [
+        installer
+    ], "the downloaded installer is not what the scenario runs"
