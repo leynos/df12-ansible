@@ -150,10 +150,12 @@ changing anything, that the launcher and rustup exist and that the current
 `cargo` is rustup's proxy or its own shim. The proxy is a symlink or hard link
 that resolves to the very file `rust_cleanup_rustup` names (same device and
 inode); a link to some other program, even one called `rustup`, is not. The
-role refuses to touch any other file there and stops with a message saying so.
-Setting the variable back to `false` restores rustup's proxy, again only over
-the shim it wrote, as a link to `rust_cleanup_rustup`: the relative link
-`rustup` when rustup sits beside the entry, an absolute link otherwise.
+role refuses any other file it finds there and stops with a message saying so.
+It inspects the entry first and writes later, so a file that somebody else puts
+at the entry in between is replaced. Setting the variable back to `false`
+restores rustup's proxy, again only over the shim it wrote, as a link to
+`rust_cleanup_rustup`: the relative link `rustup` when rustup sits beside the
+entry, an absolute link otherwise.
 
 Rustup owns the `cargo` entry and puts its own proxy back over the shim when it
 updates itself. That is not only `rustup self update`: with rustup's automatic
@@ -174,7 +176,10 @@ So while `rust_cleanup_lease_cargo` is true the role:
 - has `rust-cleanup.service` put the shim back before each sweep, when, and only
   when, the `cargo` entry is the configured rustup's proxy (the same file, by
   device and inode). The new shim is staged beside the entry and renamed over
-  it, so `cargo` is never missing. Anything else at that path is left alone.
+  it, so the repair itself never leaves `cargo` missing. An entry that is not
+  the proxy when the repair checks it is left alone, but one put there between
+  that check and the rename is replaced. Rustup, for its part, removes the
+  entry for a moment while it relinks.
 
 After `rustup self update`, or anything else that restores the proxy, builds
 are unleased until the next sweep that runs. The timer asks for one every

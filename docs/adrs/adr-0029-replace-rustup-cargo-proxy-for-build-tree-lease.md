@@ -180,8 +180,9 @@ force is now the role's job between runs as well.
   variable is false. Rustup is then updated only when somebody asks for it.
 - The cleaner's service puts the shim back before a sweep when the entry is the
   configured rustup's proxy, by device and inode, by a staged file and a
-  rename. It touches nothing else, and logs one line when it acts. If it
-  cannot, the warning stands and the sweep goes on.
+  rename. It leaves alone any entry that is not the proxy when it checks, and
+  logs one line when it acts. If it cannot, the warning stands and the sweep
+  goes on.
 - Turning the variable off removes the repair, under the repair's lock, before
   it restores the proxy, so the repair cannot undo the operator.
 
@@ -195,3 +196,10 @@ as its last act before the rename, but a file that another writer puts there
 between the two is replaced. The repair's lock orders repairs and switching off
 only: rustup and an operator take no lock, and no rename can be made
 conditional on what it replaces from a shell script.
+
+The role's own run has the same gap, and had it before this addendum: it
+inspects the entry, and only some tasks later lays the shim over it, or renames
+rustup's link back. A file put at the entry in between is replaced. So "refuses
+an entry it did not make", above, holds for the entry as inspected. The repair
+itself never leaves `cargo` missing, but rustup removes the entry for a moment
+while it relinks.

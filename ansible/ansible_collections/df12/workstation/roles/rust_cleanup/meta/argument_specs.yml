@@ -82,7 +82,9 @@ argument_specs:
             compiler wrapper waits for admission.
           - Opt-in, because the lease guide asks for one rehearsed workload
             before coverage widens. When false the role restores rustup's proxy
-            if, and only if, the file there is the shim it wrote.
+            if, and only if, the file it finds there is the shim it wrote. The
+            role and the repair check the entry before they write it, so a file
+            put there in between is replaced.
           - While true the role also sets rustup's C(auto-self-update) to
             C(disable), which it puts back when false, and the cleaner's
             service restores the shim where rustup's proxy has replaced it.

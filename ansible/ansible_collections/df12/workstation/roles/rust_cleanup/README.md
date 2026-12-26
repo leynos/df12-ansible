@@ -43,9 +43,10 @@ checks; this section records the mechanics.
   (`rust_cleanup_lease_launcher`) and rustup (`rust_cleanup_rustup`) exist and
   that the current entry is rustup's proxy (a symlink or hard link resolving to
   the file `rust_cleanup_rustup` names, compared by device and inode) or
-  carries the shim's marker line. Anything else is left alone. In check mode on
-  a host whose pinned install is still pending, the launcher requirement is
-  skipped, because the install only reports there.
+  carries the shim's marker line. Anything else found there is left alone; a
+  file put at the entry between that check and the write is replaced. In check
+  mode on a host whose pinned install is still pending, the launcher
+  requirement is skipped, because the install only reports there.
 - It links `rust_cleanup_cargo_proxy_dir/cargo` to rustup, then renames the
   rendered shim over the entry. Switching the variable off renames a link to
   `rust_cleanup_rustup` back over a marked shim (relative `rustup` when it sits
@@ -69,7 +70,10 @@ checks; this section records the mechanics.
   configured rustup's proxy, by device and inode, it stages the shim and
   renames it over the entry. `rustup self update` is therefore undone by the
   next sweep that runs, not at once. Switching leasing off removes the repair
-  first.
+  first. The repair leaves alone an entry that is not the proxy when it checks,
+  though one put there between the check and the rename is replaced. It never
+  leaves `cargo` missing itself; rustup removes the entry for a moment while it
+  relinks.
 - The service then warns in the user journal if the entry still lacks the shim's
   marker line:
 
