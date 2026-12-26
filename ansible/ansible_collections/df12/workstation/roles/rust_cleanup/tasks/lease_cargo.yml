@@ -30,6 +30,9 @@
     get_mime: false
   register: rust_cleanup_cargo_entry
 
+# The marker says whether the entry is this role's shim; the service unit warns
+# by the same variable. The repair asks something else, whether the entry is
+# rustup's proxy, and goes by device and inode.
 # A regular file here may be a hard link of the rustup binary, which is large, so
 # grep for the marker line instead of reading the file into the play.
 - name: Look for the shim marker in the Cargo entry
@@ -134,7 +137,10 @@
 
 # Before the shim is laid, so that nothing rustup does on its own removes it.
 - name: Keep rustup from relinking Cargo on its own
-  ansible.builtin.import_tasks: self_update.yml
+  ansible.builtin.import_tasks: self_update_read.yml
+
+- name: Give rustup the self-update mode it should have
+  ansible.builtin.import_tasks: self_update_apply.yml
 
 # The link is written before the shim so the shim never points at nothing.
 - name: Link rustup's Cargo proxy where the shim can reach it

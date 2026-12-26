@@ -8,6 +8,10 @@
 # new shim is staged beside the entry and renamed over it: whatever else is
 # happening, this script never leaves `cargo` missing.
 #
+# This asks whether the entry is rustup's proxy, so it compares files. Whether
+# the entry is the shim is a different question, answered by the shim's marker
+# line in the role and the service unit.
+#
 # The identity check is the last act before the rename. A gap remains between
 # the two: a file another writer puts at the entry in that instant is replaced.
 # Rustup and an operator take no lock, so nothing here can close it.

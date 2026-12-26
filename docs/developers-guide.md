@@ -4026,7 +4026,9 @@ ways, and a new pin must keep both:
 | Part                                    | Owns                                                             |
 | --------------------------------------- | ---------------------------------------------------------------- |
 | `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore. |
-| `tasks/self_update.yml`                 | Rustup's automatic self-update mode, and putting it back.        |
+| `tasks/self_update_read.yml`            | Rustup's self-update mode, and the one it should have.           |
+| `tasks/self_update_apply.yml`           | Setting that mode and keeping the record to put back.            |
+| `files/read_auto_self_update.py`        | Reading the mode from rustup's settings on the host.             |
 | `tasks/shim_repair.yml`                 | Installing and removing the repair.                              |
 | `templates/repair-cargo-shim.sh.j2`     | Putting the shim back over rustup's proxy before a sweep.        |
 | `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unusable-launcher fallbacks.      |

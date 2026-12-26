@@ -21,7 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/rust_cleanup"
 FIXTURE_FILES = (
     "tasks/lease_cargo.yml",
-    "tasks/self_update.yml",
+    "tasks/self_update_read.yml",
+    "tasks/self_update_apply.yml",
+    "files/read_auto_self_update.py",
     "tasks/shim_repair.yml",
     "templates/cargo-lease-shim.sh.j2",
     "templates/repair-cargo-shim.sh.j2",
