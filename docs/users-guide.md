@@ -136,6 +136,7 @@ then keeps the tree from ever being cleaned.
 | `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.                   |
 | `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link points at.         |
 | `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                              |
+| `rust_cleanup_rustup_home`     | `~/.rustup`                                  | Where rustup keeps the settings the role changes.           |
 | `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo` to rustup. |
 
 The shim is `~/.cargo/bin/cargo` itself, so `PATH` order cannot bypass it:
@@ -149,10 +150,69 @@ changing anything, that the launcher and rustup exist and that the current
 `cargo` is rustup's proxy or its own shim. The proxy is a symlink or hard link
 that resolves to the very file `rust_cleanup_rustup` names (same device and
 inode); a link to some other program, even one called `rustup`, is not. The
-role refuses to touch any other file there and stops with a message saying so.
-Setting the variable back to `false` restores rustup's proxy, again only over
-the shim it wrote, as a link to `rust_cleanup_rustup`: the relative link
-`rustup` when rustup sits beside the entry, an absolute link otherwise.
+role refuses any other file it finds there and stops with a message saying so.
+It inspects the entry first and writes later, so a file that somebody else puts
+at the entry in between is replaced. Setting the variable back to `false`
+restores rustup's proxy, again only over the shim it wrote, as a link to
+`rust_cleanup_rustup`: the relative link `rustup` when rustup sits beside the
+entry, an absolute link otherwise.
+
+Rustup owns the `cargo` entry and puts its own proxy back over the shim when it
+updates itself. That is not only `rustup self update`: with rustup's automatic
+self-update on, which is its default, every `rustup toolchain install` and
+`rustup update` looks for a newer rustup and then recreates the proxies even
+when there is none. A build script or a `make` target that installs a toolchain
+is enough, and builds then run without a lease. (Rustup skips this when `CI` is
+set or with `--no-self-update`.)
+
+So while `rust_cleanup_lease_cargo` is true the role:
+
+- sets rustup's `auto-self-update` to `disable` with rustup's own command,
+  `rustup set auto-self-update disable`, before it installs the shim. It first
+  records the earlier mode in
+  `~/.local/libexec/rust-cleanup/auto-self-update.before`. Rustup no longer
+  updates itself as a side effect of installing a toolchain; update it with
+  `rustup self update`, when you choose to;
+- has `rust-cleanup.service` put the shim back before each sweep, when, and only
+  when, the `cargo` entry is the configured rustup's proxy (the same file, by
+  device and inode). The new shim is staged beside the entry and renamed over
+  it, so the repair itself never leaves `cargo` missing. An entry that is not
+  the proxy when the repair checks it is left alone, but one put there between
+  that check and the rename is replaced. Rustup, for its part, removes the
+  entry for a moment while it relinks.
+
+After `rustup self update`, or anything else that restores the proxy, builds
+are unleased until the next sweep that runs. The timer asks for one every
+`rust_cleanup_timer_interval`, but a sweep still running, a stopped timer or a
+user manager that is not running puts it off. Rerun provisioning, or start the
+service, to close that window at once:
+`systemctl --user start rust-cleanup.service`. The service logs one line at
+warning priority when it has put the shim back:
+
+```text
+rust-cleanup: restored the cargo lease shim at <path>: rustup had put its proxy back
+```
+
+`rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
+(rustup's default is `~/.rustup`). The role sets the mode in that directory, so
+a build that uses another reads other settings, and its toolchain installs
+still remove the shim.
+
+The role reads the mode as TOML with the host's `python3`, which needs Python
+3.11 or newer. A settings file it cannot parse stops the role, naming the file,
+before the shim is laid. A mode somebody sets while leasing is on lasts until
+the next run of the role, which sets `disable` again and records the newer mode
+as the one to restore. For example: `check-only` is set, the role runs
+(`disable`), and switching leasing off later restores `check-only`.
+
+Setting the variable to `false` removes the repair before it restores rustup's
+proxy, so a sweep cannot put the shim back afterwards. It also restores the
+earlier `auto-self-update` mode (`enable` where rustup had none stored). A mode
+other than `disable` that somebody set in the meantime is kept.
+
+Hosts that already lease should read the
+[Cargo lease migration note](migration-0.2.0-rust-cleanup-cargo-lease.md)
+before upgrading.
 
 Left unset, nothing changes: the variable is `false`, so an upgrade neither
 touches `cargo` nor writes the shim. A host that does not use rustup, or whose
@@ -232,9 +292,10 @@ Limits to know about:
 - A build that names Cargo by another path (`rustup run`, a toolchain's own
   `cargo` binary) bypasses the shim, as does a child that Cargo started through
   `$CARGO`; the latter is already inside a leased build.
-- `rustup self update` re-creates rustup's proxies and removes the shim.
-  Rerunning the role restores it, and check mode reports the drift as a change.
-  Until then each scheduled sweep warns in the journal, as below.
+- `rustup self update` re-creates rustup's proxies and removes the shim, and so
+  do toolchain installs if `auto-self-update` is turned back on. The next sweep
+  that runs restores it, as above, and check mode reports the drift as a change
+  until then.
 - Stopping `cargo` does not stop the processes it started, such as a build
   script. They keep the lease until they end.
 - The lease descriptors are inherited by everything the build starts. A process
@@ -242,9 +303,11 @@ Limits to know about:
   server started by the build itself, would pin the lease. Rehearse with the
   cache server that production uses before enabling the variable on a host.
 
-While `rust_cleanup_lease_cargo` is true, `rust-cleanup.service` checks before
-each sweep that the Cargo entry still carries the shim's marker line. When it
-does not, the service logs this line at warning priority and sweeps as usual:
+While `rust_cleanup_lease_cargo` is true, `rust-cleanup.service` also checks,
+after any repair and before each sweep, that the Cargo entry carries the shim's
+marker line. When it does not, because the entry is not rustup's proxy or the
+repair failed, the service logs this line at warning priority and sweeps as
+usual:
 
 ```text
 rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a lease; rerun provisioning

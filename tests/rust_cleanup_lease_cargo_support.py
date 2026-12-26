@@ -8,7 +8,9 @@ as a fixture role against it, with no container.
 from __future__ import annotations
 
 import dataclasses
+import os
 import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the stand-ins.
 from pathlib import Path
 
 import yaml
@@ -19,11 +21,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/rust_cleanup"
 FIXTURE_FILES = (
     "tasks/lease_cargo.yml",
+    "tasks/self_update.yml",
+    "tasks/shim_repair.yml",
     "templates/cargo-lease-shim.sh.j2",
+    "templates/repair-cargo-shim.sh.j2",
     "defaults/main.yml",
     "vars/main.yml",
 )
-_STAND_IN = "#!/bin/sh\necho stand-in rustup\n"
+_STAND_IN = "#!/bin/sh\necho stand-in\n"
+# The Molecule scenario copies the same file, so both test one behaviour.
+_STAND_IN_RUSTUP = ROLE_DIR / "molecule/rocky10/files/stand-in-rustup.sh"
 _FIXTURE_MAIN = [
     {
         "ansible.builtin.set_fact": {
@@ -63,6 +70,88 @@ class Home:
     def launcher(self) -> Path:
         """Default launcher path."""
         return self.root / ".local/bin/rust-cleanup-lease"
+
+    @property
+    def libexec(self) -> Path:
+        """Directory the role keeps the lease's own files in."""
+        return self.root / ".local/libexec/rust-cleanup"
+
+    @property
+    def repair(self) -> Path:
+        """The script the sweep runs to put the shim back."""
+        return self.libexec / "repair-cargo-shim"
+
+    @property
+    def settings(self) -> Path:
+        """Rustup's settings file."""
+        return self.root / ".rustup/settings.toml"
+
+    def self_update_mode(self) -> str | None:
+        """Return the automatic self-update mode rustup has stored.
+
+        Returns
+        -------
+        str or None
+            The stored mode, or None where rustup has stored none.
+        """
+        if not self.settings.exists():
+            return None
+        for line in self.settings.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition(" = ")
+            if key == "auto_self_update":
+                return value.strip('"')
+        return None
+
+    def run_rustup(self, *words: str, rustup_home: Path | None = None) -> None:
+        """Run the stand-in rustup as an operator or a build would.
+
+        Parameters
+        ----------
+        *words
+            The command line after ``rustup``.
+        rustup_home : pathlib.Path, optional
+            ``RUSTUP_HOME`` for the run; rustup's default where None.
+        """
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"CI", "RUSTUP_HOME"}
+        }
+        # ruff: ignore[subprocess-without-shell-equals-true] - the stand-in, no shell.
+        subprocess.run(
+            [self.rustup, *words],
+            env={
+                **environment,
+                "HOME": str(self.root),
+                **({"RUSTUP_HOME": str(rustup_home)} if rustup_home else {}),
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def run_repair(self, path: Path | None = None) -> subprocess.CompletedProcess[str]:
+        """Run the repair script as the sweep's service does.
+
+        Parameters
+        ----------
+        path : pathlib.Path, optional
+            Directory searched for commands before the usual ones.
+
+        Returns
+        -------
+        subprocess.CompletedProcess[str]
+            The finished script; status 127 where the role installed none.
+        """
+        search = f"{path}:{os.environ['PATH']}" if path else os.environ["PATH"]
+        # ruff: ignore[subprocess-without-shell-equals-true] - the role's script.
+        return subprocess.run(
+            ["/bin/sh", self.repair],
+            env={**os.environ, "PATH": search},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     def variables(self, **overrides: object) -> dict[str, object]:
         """Return the role variables for one run.
@@ -126,7 +215,7 @@ def build_home(base: Path) -> Home:
         config=RoleHarnessConfig(collections_path=collections, repo_root=base),
     )
     prepared = Home(root=root, harness=harness)
-    write_executable(prepared.rustup)
+    write_executable(prepared.rustup, _STAND_IN_RUSTUP.read_text(encoding="utf-8"))
     write_executable(prepared.launcher)
     prepared.cargo.symlink_to("rustup")
     return prepared

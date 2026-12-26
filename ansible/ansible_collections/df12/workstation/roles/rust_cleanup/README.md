@@ -37,15 +37,18 @@ With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy
 runs building commands under `rust-cleanup-lease`, so the cleaner cannot delete
 the tree of a running or queued build. It is off by default. See the users'
 guide for the behaviour, the journal of unleased runs, and the rehearsal
-checks; this section records the mechanics.
+checks; this section records the mechanics. Hosts that already lease should
+read the
+[Cargo lease migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-cargo-lease.md).
 
 - The role checks, before changing anything, that the launcher
   (`rust_cleanup_lease_launcher`) and rustup (`rust_cleanup_rustup`) exist and
   that the current entry is rustup's proxy (a symlink or hard link resolving to
   the file `rust_cleanup_rustup` names, compared by device and inode) or
-  carries the shim's marker line. Anything else is left alone. In check mode on
-  a host whose pinned install is still pending, the launcher requirement is
-  skipped, because the install only reports there.
+  carries the shim's marker line. Anything else found there is left alone; a
+  file put at the entry between that check and the write is replaced. In check
+  mode on a host whose pinned install is still pending, the launcher
+  requirement is skipped, because the install only reports there.
 - It links `rust_cleanup_cargo_proxy_dir/cargo` to rustup, then renames the
   rendered shim over the entry. Switching the variable off renames a link to
   `rust_cleanup_rustup` back over a marked shim (relative `rustup` when it sits
@@ -56,9 +59,25 @@ checks; this section records the mechanics.
   a launcher that is missing, does not start, or lacks the option, and runs
   Cargo itself. In a few cases the launcher exits 2 instead; see
   [When a build exits 2 under the lease](../../../../../../docs/users-guide.md#when-a-build-exits-2-under-the-lease).
-- While leasing is on, `rust-cleanup.service` warns in the user journal when
-  the entry no longer carries the shim's marker line, for example after
-  `rustup self update`:
+- Rustup puts its proxy back whenever it updates itself, which with its
+  automatic self-update on also happens after any toolchain install or update,
+  newer rustup or not. While leasing is on the role sets
+  `rustup set auto-self-update disable`, records the earlier mode, and puts it
+  back when leasing is switched off. A mode somebody sets while leasing is on
+  is set to `disable` again by the next run, and is then the one put back.
+- `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
+  (rustup's default is `~/.rustup`); otherwise their toolchain installs read
+  other settings and still remove the shim.
+- `rust-cleanup.service` runs a repair before each sweep: where the entry is the
+  configured rustup's proxy, by device and inode, it stages the shim and
+  renames it over the entry. `rustup self update` is therefore undone by the
+  next sweep that runs, not at once. Switching leasing off removes the repair
+  first. The repair leaves alone an entry that is not the proxy when it checks,
+  though one put there between the check and the rename is replaced. It never
+  leaves `cargo` missing itself; rustup removes the entry for a moment while it
+  relinks.
+- The service then warns in the user journal if the entry still lacks the shim's
+  marker line:
 
   ```text
   rust-cleanup: WARNING: cargo lease shim replaced at <path>: builds run without a lease; rerun provisioning
@@ -109,13 +128,14 @@ list; a list written by an earlier managed run keeps overriding them.
 
 Cargo routing is opt-in:
 
-| Variable                       | Default                                      | Meaning                                             |
-| ------------------------------ | -------------------------------------------- | --------------------------------------------------- |
-| `rust_cleanup_lease_cargo`     | `false`                                      | Replace rustup's `cargo` proxy with the lease shim. |
-| `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.           |
-| `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link targets.   |
-| `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                      |
-| `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo`.   |
+| Variable                       | Default                                      | Meaning                                              |
+| ------------------------------ | -------------------------------------------- | ---------------------------------------------------- |
+| `rust_cleanup_lease_cargo`     | `false`                                      | Replace rustup's `cargo` proxy with the lease shim.  |
+| `rust_cleanup_lease_launcher`  | `~/.local/bin/rust-cleanup-lease`            | The launcher the pinned package installs.            |
+| `rust_cleanup_rustup`          | `~/.cargo/bin/rustup`                        | The rustup binary the private proxy link targets.    |
+| `rust_cleanup_cargo_shim_path` | `~/.cargo/bin/cargo`                         | The entry the shim takes over.                       |
+| `rust_cleanup_rustup_home`     | `~/.rustup`                                  | Rustup's home, whose self-update mode the role sets. |
+| `rust_cleanup_cargo_proxy_dir` | `~/.local/libexec/rust-cleanup/rustup-proxy` | Directory holding the private link named `cargo`.    |
 
 Operators can customize the retention thresholds in
 `${XDG_CONFIG_HOME:-$HOME/.config}/rust-cleanup/config.toml`; see the

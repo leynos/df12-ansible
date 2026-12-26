@@ -75,8 +75,9 @@ def test_a_dry_run_reports_the_restore_and_keeps_the_shim(home: Home) -> None:
     result = home.harness.check(home.variables(rust_cleanup_lease_cargo=False))
 
     assert result.is_successful(), result
-    # Two reports: the restore, and the removal of the private proxy directory.
-    assert result.changed_count == 2, "the restore must be reported"
+    # Six reports: disarming and removing the repair, rustup's self-update mode
+    # and its record, the restore, and the private proxy directory.
+    assert result.changed_count == 6, "the restore must be reported"
     assert is_shim(home.cargo), "a dry run must leave the shim in place"
     assert home.cargo.read_bytes() == shim, "a dry run must not rewrite it"
     assert not home.cargo.with_name("cargo.restore").is_symlink(), (

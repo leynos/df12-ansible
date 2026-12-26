@@ -1,0 +1,26 @@
+---
+# What the sweep's service needs to put the shim back after rustup has relinked
+# Cargo: a copy of the shim and the script that restores it. Removing them is
+# ``lease_cargo.yml``'s first act when leasing is switched off.
+- name: Keep a copy of the Cargo lease shim for the repair
+  ansible.builtin.template:
+    src: cargo-lease-shim.sh.j2
+    dest: "{{ rust_cleanup_shim_source }}"
+    mode: '0644'
+  when: rust_cleanup_lease_cargo | bool
+
+- name: Install the Cargo lease shim repair
+  ansible.builtin.template:
+    src: repair-cargo-shim.sh.j2
+    dest: "{{ rust_cleanup_shim_repair }}"
+    mode: '0755'
+  when: rust_cleanup_lease_cargo | bool
+
+- name: Remove the Cargo lease shim repair
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ rust_cleanup_shim_repair }}"
+    - "{{ rust_cleanup_shim_repair_lock }}"
+  when: not (rust_cleanup_lease_cargo | bool)

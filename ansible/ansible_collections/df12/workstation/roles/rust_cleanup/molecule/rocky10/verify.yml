@@ -338,14 +338,14 @@
 
     - name: Plant a stand-in rustup that acts as the Cargo proxy
       ansible.builtin.copy:
+        src: files/stand-in-rustup.sh
         dest: /root/.cargo/bin/rustup
         mode: '0755'
-        content: |
-          #!/bin/sh
-          case ${0##*/} in
-              cargo) printf 'proxy-cargo args=%s fds=%s\n' "$*" "${RUST_CLEANUP_LEASE_FDS:-none}" ;;
-              *) echo rustup ;;
-          esac
+
+    - name: Note which file the stand-in is
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/rustup
+      register: rust_cleanup_fx_planted
 
     - name: Plant rustup's proxy as a hard link, as older installs have it
       ansible.builtin.file:
@@ -389,8 +389,9 @@
         that:
           - rust_cleanup_fx_play.rc == 0
           - rust_cleanup_fx_lease_files.results[0].stat.isreg
-          - rust_cleanup_fx_lease_files.results[0].stat.size > 1000
-          - rust_cleanup_fx_lease_files.results[1].stat.size < 1000
+          - rust_cleanup_fx_lease_files.results[0].stat.checksum != rust_cleanup_fx_planted.stat.checksum
+          - rust_cleanup_fx_lease_files.results[1].stat.checksum == rust_cleanup_fx_planted.stat.checksum
+          - rust_cleanup_fx_lease_files.results[1].stat.inode == rust_cleanup_fx_planted.stat.inode
           - rust_cleanup_fx_lease_files.results[1].stat.nlink == 1
         fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_lease_files.results | to_json }}"
         quiet: true
@@ -499,29 +500,58 @@
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
 
-    # `rustup self update` puts the proxy back; the sweep's service says so.
-    - name: Put rustup's proxy back over the shim
-      ansible.builtin.shell: |
-        set -eu
-        cp -p /root/.cargo/bin/cargo /tmp/lease-shim.saved
-        ln -sfn rustup /root/.cargo/bin/cargo
+    # The timer is stopped so that only the sweeps started here can touch the
+    # entry. Switching the lease off below runs the role, which starts it again.
+    - name: Stop the sweep timer
+      ansible.builtin.systemd_service: &rust_cleanup_fx_stop_timer
+        name: rust-cleanup.timer
+        state: stopped
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    # Rustup installs a toolchain without relinking, `rustup self update` still
+    # puts its proxy back, and the sweep's service then puts the shim back.
+    - name: Install a toolchain with the lease on
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/rustup, toolchain, install, stable]
+      environment: *rust_cleanup_fx_lease_environment
       changed_when: true
 
-    # An earlier verify of the same container leaves its warning in the journal,
+    - name: Inspect the shim after the toolchain install
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_after_toolchain
+
+    - name: Require a toolchain install to leave the shim in place
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_after_toolchain.stat.isreg
+          - rust_cleanup_fx_after_toolchain.stat.checksum == rust_cleanup_fx_lease_files.results[0].stat.checksum
+        quiet: true
+
+    - name: Put rustup's proxy back with a self update
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/rustup, self, update]
+      environment: *rust_cleanup_fx_lease_environment
+      changed_when: true
+
+    # An earlier verify of the same container leaves its warnings in the journal,
     # so only entries after this point count.
     #
     # The reads below match the warning's identifier, not its unit. journald
     # looks a writer's unit up in /proc when it processes the line, so a line
     # from a process that has already exited gets no _SYSTEMD_USER_UNIT field,
     # for good. SYSLOG_IDENTIFIER comes with the stream and is always there. The
-    # asserted line names the path, so only the unit under test can write it.
-    - name: Mark where the journal stands before the sweep
+    # asserted lines name the path, so only the unit under test can write them.
+    - name: Mark where the journal stands before the sweeps
       ansible.builtin.command:
         argv: [journalctl, --quiet, -n, '0', --show-cursor]
       register: rust_cleanup_fx_journal_mark
       changed_when: false
 
-    - name: Run the sweep with the shim replaced
+    - name: Run the sweep with rustup's proxy at the Cargo entry
       ansible.builtin.systemd_service:
         name: rust-cleanup.service
         state: started
@@ -529,7 +559,7 @@
       environment:
         XDG_RUNTIME_DIR: /run/user/0
 
-    - name: Wait for journald to store the sweep's warning
+    - name: Wait for journald to store the sweep's warnings
       ansible.builtin.command:
         argv: [journalctl, --sync]
       changed_when: false
@@ -547,9 +577,71 @@
       register: rust_cleanup_fx_drift
       changed_when: false
 
-    - name: Require the replaced shim to be reported
+    - name: Inspect the Cargo entry after the sweep
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_repaired
+
+    - name: Require the sweep to put the shim back and say so
       ansible.builtin.assert:
         that:
+          - rust_cleanup_fx_repaired.stat.isreg
+          - rust_cleanup_fx_repaired.stat.mode == '0755'
+          - rust_cleanup_fx_repaired.stat.checksum == rust_cleanup_fx_lease_files.results[0].stat.checksum
+          - >-
+            'rust-cleanup: restored the cargo lease shim at /root/.cargo/bin/cargo:
+            rustup had put its proxy back' in rust_cleanup_fx_drift.stdout_lines
+          - rust_cleanup_fx_drift.stdout is not search('lease shim replaced')
+        fail_msg: "journal={{ rust_cleanup_fx_drift.stdout }}"
+        quiet: true
+
+    - name: Keep the shim aside
+      ansible.builtin.command:
+        argv: [mv, -fT, /root/.cargo/bin/cargo, /tmp/lease-shim.saved]
+      changed_when: true
+
+    - name: Plant an operator's own Cargo
+      ansible.builtin.copy:
+        dest: /root/.cargo/bin/cargo
+        content: "#!/bin/sh\necho operator\n"
+        mode: '0755'
+
+    - name: Run the sweep with a foreign Cargo entry
+      ansible.builtin.systemd_service:
+        name: rust-cleanup.service
+        state: started
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    - name: Wait for journald to store the sweep's warnings
+      ansible.builtin.command:
+        argv: [journalctl, --sync]
+      changed_when: false
+
+    - name: Read the warnings of the sweep's service
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - "--after-cursor={{ rust_cleanup_fx_journal_mark.stdout | regex_replace('^-- cursor: ', '') }}"
+          - -p
+          - warning
+          - -o
+          - cat
+          - --identifier=sh
+      register: rust_cleanup_fx_drift
+      changed_when: false
+
+    - name: Read the foreign entry
+      ansible.builtin.slurp:
+        src: /root/.cargo/bin/cargo
+      register: rust_cleanup_fx_foreign
+
+    - name: Require a foreign entry to be left and reported
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_foreign.content | b64decode == "#!/bin/sh\necho operator\n"
           - >-
             'rust-cleanup: WARNING: cargo lease shim replaced at /root/.cargo/bin/cargo:
             builds run without a lease; rerun provisioning' in rust_cleanup_fx_drift.stdout_lines
@@ -583,6 +675,13 @@
               printf '%s\n' "$0" "$@" >/tmp/rust-cleanup-odd-argv
             mode: '0755'
 
+        - name: Plant a repair that records where it was run from
+          ansible.builtin.copy:
+            dest: "{{ rust_cleanup_fx_odd }}/repair-cargo-shim"
+            content: |
+              printf '%s\n' "$0" >/tmp/rust-cleanup-odd-repair
+            mode: '0644'
+
         - name: Plant a Cargo entry without the shim's marker
           ansible.builtin.copy:
             dest: "{{ rust_cleanup_fx_odd }}/cargo"
@@ -601,6 +700,7 @@
             rust_cleanup_lease_cargo: true
             rust_cleanup_cargo_shim_path: "{{ rust_cleanup_fx_odd }}/cargo"
             rust_cleanup_cargo_shim_marker: '# rust-cleanup-quoting-check'
+            rust_cleanup_shim_repair: "{{ rust_cleanup_fx_odd }}/repair-cargo-shim"
 
         - name: Run that unit under the real service manager
           ansible.builtin.systemd_service:
@@ -615,6 +715,11 @@
           ansible.builtin.slurp:
             src: /tmp/rust-cleanup-odd-argv
           register: rust_cleanup_fx_odd_argv
+
+        - name: Read the path the repair was run by
+          ansible.builtin.slurp:
+            src: /tmp/rust-cleanup-odd-repair
+          register: rust_cleanup_fx_odd_repair
 
         - name: Wait for journald to store the unit's warning
           ansible.builtin.command:
@@ -641,6 +746,9 @@
                 (rust_cleanup_fx_odd_argv.content | b64decode).splitlines()
                 == [rust_cleanup_fx_odd ~ '/rust-cleanup', '--config', rust_cleanup_fx_odd ~ '/config.toml']
               - >-
+                (rust_cleanup_fx_odd_repair.content | b64decode).splitlines()
+                == [rust_cleanup_fx_odd ~ '/repair-cargo-shim']
+              - >-
                 ('rust-cleanup: WARNING: cargo lease shim replaced at ' ~ rust_cleanup_fx_odd
                 ~ '/cargo: builds run without a lease; rerun provisioning')
                 in rust_cleanup_fx_odd_warnings.stdout_lines
@@ -657,6 +765,7 @@
             - "{{ rust_cleanup_fx_units }}/{{ rust_cleanup_fx_odd_unit }}"
             - "{{ rust_cleanup_fx_odd }}"
             - /tmp/rust-cleanup-odd-argv
+            - /tmp/rust-cleanup-odd-repair
 
     - name: Switch the lease off
       ansible.builtin.include_tasks: tasks/run_playbook.yml
@@ -670,7 +779,14 @@
       loop:
         - /root/.cargo/bin/cargo
         - /root/.local/libexec/rust-cleanup/rustup-proxy
+        - /root/.local/libexec/rust-cleanup/repair-cargo-shim
+        - /root/.local/libexec/rust-cleanup/cargo-lease-shim
       register: rust_cleanup_fx_restored
+
+    - name: Read rustup's settings after the lease is off
+      ansible.builtin.slurp:
+        src: /root/.rustup/settings.toml
+      register: rust_cleanup_fx_settings
 
     - name: Require switching the lease off to restore rustup's proxy
       ansible.builtin.assert:
@@ -679,5 +795,156 @@
           - rust_cleanup_fx_restored.results[0].stat.islnk
           - rust_cleanup_fx_restored.results[0].stat.lnk_target == 'rustup'
           - not rust_cleanup_fx_restored.results[1].stat.exists
+          - not rust_cleanup_fx_restored.results[2].stat.exists
+          - not rust_cleanup_fx_restored.results[3].stat.exists
+          - rust_cleanup_fx_settings.content | b64decode is search('auto_self_update = "enable"')
         fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_restored.results | to_json }}"
+        quiet: true
+
+    # -- A real rustup --------------------------------------------------------
+    #
+    # The stand-in only says what rustup was seen to do. This installs rustup
+    # itself from the rustup role's pinned installer, with no toolchain, and
+    # asks the same of it.
+
+    - name: Remove the stand-in rustup
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: [/root/.cargo/bin/cargo, /root/.cargo/bin/rustup, /root/.rustup]
+
+    # Read as text, so nothing in that file is templated here.
+    - name: Read the machine's architecture
+      ansible.builtin.command:
+        argv: [uname, -m]
+      register: rust_cleanup_fx_machine
+      changed_when: false
+
+    # rustup-init chooses what to be from its file name, so it keeps that name
+    # and gets a directory of its own.
+    - name: Install rustup from its own installer
+      block:
+        - name: Create a directory for rustup-init
+          ansible.builtin.file:
+            path: /root/lease-rustup
+            state: directory
+            mode: '0700'
+
+        - name: Download the pinned rustup-init
+          vars:
+            rust_cleanup_fx_rustup: >-
+              {{ lookup('file', lookup('env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/../rustup/defaults/main.yml')
+                 | from_yaml }}
+            rust_cleanup_fx_target: "{{ rust_cleanup_fx_machine.stdout }}-unknown-linux-gnu"
+          ansible.builtin.get_url:
+            url: >-
+              https://static.rust-lang.org/rustup/archive/{{ rust_cleanup_fx_rustup.rustup_init_version }}/{{
+              rust_cleanup_fx_target }}/rustup-init
+            checksum: "{{ rust_cleanup_fx_rustup.rustup_init_checksums[rust_cleanup_fx_target] }}"
+            dest: /root/lease-rustup/rustup-init
+            mode: '0755'
+          register: rust_cleanup_fx_rustup_init
+          until: rust_cleanup_fx_rustup_init is succeeded
+          retries: 3
+          delay: 5
+
+        - name: Install rustup without a toolchain
+          ansible.builtin.command:
+            argv: [/root/lease-rustup/rustup-init, -y, --default-toolchain, none, --no-modify-path]
+          environment: *rust_cleanup_fx_lease_environment
+          changed_when: true
+      always:
+        - name: Remove the installer and its directory
+          ansible.builtin.file:
+            path: /root/lease-rustup
+            state: absent
+
+    - name: Route the real Cargo proxy through the lease
+      ansible.builtin.include_tasks: tasks/run_playbook.yml
+      vars:
+        rust_cleanup_fx_playbook: lease-cargo.yml
+
+    - name: Stop the sweep timer again
+      ansible.builtin.systemd_service: *rust_cleanup_fx_stop_timer
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    - name: Inspect the shim over the real proxy
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_real_shim
+
+    - name: Install a real toolchain with the lease on
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/rustup, toolchain, install, '1.84.0', --profile, minimal]
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_real_install
+      changed_when: true
+
+    - name: Inspect the entry after the real install
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_real_after_install
+
+    - name: Require a real toolchain install to leave the shim in place
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_play.rc == 0
+          - rust_cleanup_fx_real_shim.stat.isreg
+          - rust_cleanup_fx_real_after_install.stat.isreg
+          - rust_cleanup_fx_real_after_install.stat.checksum == rust_cleanup_fx_real_shim.stat.checksum
+        fail_msg: "{{ rust_cleanup_fx_play.stdout }} {{ rust_cleanup_fx_real_install.stderr }}"
+        quiet: true
+
+    - name: Put the real proxy back with a self update
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/rustup, self, update]
+      environment: *rust_cleanup_fx_lease_environment
+      changed_when: true
+
+    - name: Inspect the entry after the real self update
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: true
+      register: rust_cleanup_fx_real_relinked
+
+    - name: Inspect the real rustup after the self update
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/rustup
+        follow: true
+      register: rust_cleanup_fx_real_rustup
+
+    - name: Run the sweep after the real self update
+      ansible.builtin.systemd_service:
+        name: rust-cleanup.service
+        state: started
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: /run/user/0
+
+    - name: Inspect the entry after the sweep
+      ansible.builtin.stat:
+        path: /root/.cargo/bin/cargo
+        follow: false
+      register: rust_cleanup_fx_real_repaired
+
+    - name: Ask the real Cargo for its version through the repaired shim
+      ansible.builtin.command:
+        argv: [/root/.cargo/bin/cargo, +1.84.0, --version]
+        chdir: /tmp
+      environment: *rust_cleanup_fx_lease_environment
+      register: rust_cleanup_fx_real_version
+      changed_when: false
+
+    - name: Require the real proxy to be replaced by the shim again
+      ansible.builtin.assert:
+        that:
+          - rust_cleanup_fx_real_relinked.stat.dev == rust_cleanup_fx_real_rustup.stat.dev
+          - rust_cleanup_fx_real_relinked.stat.inode == rust_cleanup_fx_real_rustup.stat.inode
+          - rust_cleanup_fx_real_repaired.stat.isreg
+          - rust_cleanup_fx_real_repaired.stat.checksum == rust_cleanup_fx_real_shim.stat.checksum
+          - rust_cleanup_fx_real_version.stdout is search('^cargo 1[.]84[.]0')
+        fail_msg: "{{ rust_cleanup_fx_real_version.stdout }} {{ rust_cleanup_fx_real_version.stderr }}"
         quiet: true

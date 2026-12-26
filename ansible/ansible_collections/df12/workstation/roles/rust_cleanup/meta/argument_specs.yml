@@ -82,7 +82,12 @@ argument_specs:
             compiler wrapper waits for admission.
           - Opt-in, because the lease guide asks for one rehearsed workload
             before coverage widens. When false the role restores rustup's proxy
-            if, and only if, the file there is the shim it wrote.
+            if, and only if, the file it finds there is the shim it wrote. The
+            role and the repair check the entry before they write it, so a file
+            put there in between is replaced.
+          - While true the role also sets rustup's C(auto-self-update) to
+            C(disable), which it puts back when false, and the cleaner's
+            service restores the shim where rustup's proxy has replaced it.
       rust_cleanup_lease_launcher:
         type: path
         description: >-
@@ -93,6 +98,13 @@ argument_specs:
         description: >-
           The rustup binary. The role links a private C(cargo) proxy to it and
           requires it before it changes anything.
+      rust_cleanup_rustup_home:
+        type: path
+        description: >-
+          Rustup's home directory, whose settings hold the automatic
+          self-update mode the role sets while leasing is on. It must equal the
+          C(RUSTUP_HOME) that builds use; otherwise their toolchain installs
+          read other settings and still remove the shim.
       rust_cleanup_cargo_shim_path:
         type: path
         description: >-

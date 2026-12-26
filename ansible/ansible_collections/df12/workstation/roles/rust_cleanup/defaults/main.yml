@@ -42,8 +42,14 @@ rust_cleanup_scan_roots:
 # queued build. The shim keeps PATH order out of the question: agent sessions
 # put ``~/.cargo/bin`` ahead of ``~/.local/bin``. Switching it off restores
 # rustup's proxy.
+#
+# Rustup puts its proxy back when it updates itself, which it also does after a
+# toolchain install or update. So while leasing is on the role sets rustup's
+# ``auto-self-update`` to ``disable``, restores the earlier mode when leasing is
+# switched off, and the cleaner's service puts the shim back before a sweep.
 rust_cleanup_lease_cargo: false
 rust_cleanup_lease_launcher: "{{ rust_cleanup_home }}/.local/bin/rust-cleanup-lease"
 rust_cleanup_rustup: "{{ rust_cleanup_home }}/.cargo/bin/rustup"
+rust_cleanup_rustup_home: "{{ rust_cleanup_home }}/.rustup"
 rust_cleanup_cargo_shim_path: "{{ rust_cleanup_home }}/.cargo/bin/cargo"
 rust_cleanup_cargo_proxy_dir: "{{ rust_cleanup_home }}/.local/libexec/rust-cleanup/rustup-proxy"

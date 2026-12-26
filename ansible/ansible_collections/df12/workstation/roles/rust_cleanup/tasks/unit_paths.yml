@@ -20,6 +20,8 @@
       path: "{{ rust_cleanup_config_path if rust_cleanup_manage_scan_roots | bool else '' }}"
     - name: rust_cleanup_cargo_shim_path
       path: "{{ rust_cleanup_cargo_shim_path if rust_cleanup_lease_cargo | bool else '' }}"
+    - name: rust_cleanup_home
+      path: "{{ rust_cleanup_home | default('') if rust_cleanup_lease_cargo | bool else '' }}"
   loop_control:
     label: "{{ item.name }}"
   vars:
