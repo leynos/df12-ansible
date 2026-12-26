@@ -10,8 +10,10 @@ unnecessary setup.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses as dc
 import functools
+import io
 import json
 import operator
 import typing as typ
@@ -20,6 +22,11 @@ from urllib.parse import urlsplit
 import pytest
 from ansible.module_utils import basic
 from ansible.module_utils.common.text.converters import to_bytes
+
+_REAL_EXITS: typ.Final = {
+    name: vars(basic.AnsibleModule)[name] for name in ("exit_json", "fail_json")
+}
+"""The unpatched exits, read at import, before the ``conftest`` fixture runs."""
 
 
 class AnsibleExitJsonError(Exception):
@@ -134,6 +141,37 @@ def run_module(module: _ModuleEntryPoint, args: dict[str, object]) -> dict[str, 
     with pytest.raises(AnsibleExitJsonError) as exc:
         module.main()
     return typ.cast("dict[str, object]", exc.value.args[0])
+
+
+def run_module_to_its_output(
+    module: _ModuleEntryPoint, args: dict[str, object]
+) -> dict[str, object]:
+    """Run a module in-process through Ansible's real exits and read its output.
+
+    ``run_module`` replaces ``exit_json``, which is also the method that applies
+    ``no_log`` redaction and rebuilds each container of the result. Tests of
+    what a caller receives use this helper instead.
+
+    Parameters
+    ----------
+    module
+        Module entry point to execute.
+    args
+        Arguments supplied to the Ansible module.
+
+    Returns
+    -------
+    dict[str, object]
+        The JSON document Ansible printed, for a success or a failure.
+    """
+    set_module_args(args)
+    captured = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        for name, method in _REAL_EXITS.items():
+            patch.setattr(basic.AnsibleModule, name, method)
+        with contextlib.redirect_stdout(captured), pytest.raises(SystemExit):
+            module.main()
+    return typ.cast("dict[str, object]", json.loads(captured.getvalue()))
 
 
 def _assert_relation(

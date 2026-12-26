@@ -2,30 +2,25 @@
 
 The other module tests replace ``exit_json``, so they never see what Ansible
 does with a result: it rebuilds every container as ``type(value)()``, which a
-``tomlkit`` array or table does not support. These tests run each module in its
-own interpreter, through Ansible's real ``exit_json``, and read the JSON it
-prints.
+``tomlkit`` array or table does not support. These tests run each module
+through Ansible's real ``exit_json`` and read the JSON it prints.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import json
-import os
-import subprocess
 import sys
 import tomllib
-from pathlib import Path
+import typing as typ
 
 import pytest
-
-MODULES = "ansible_collections.df12.agent_configs.plugins.modules"
-# The directory that holds ``ansible_collections``.
-COLLECTIONS_ROOT = next(
-    parent.parent
-    for parent in Path(__file__).resolve().parents
-    if parent.name == "ansible_collections"
+from ansible_collections.df12.agent_configs.plugins.modules import json_file, toml_file
+from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_test_utils import (
+    run_module_to_its_output,
 )
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -75,45 +70,16 @@ UNCHANGED = {
 }
 
 
-def run(
-    name: str, arguments: dict[str, object], *, without_tomlkit: Path | None = None
-) -> dict[str, object]:
-    """Run one module as Ansible would and return the result it prints.
+@pytest.fixture
+def without_tomlkit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``import tomlkit`` fail, as on a target that does not have it.
 
     Parameters
     ----------
-    name : str
-        Module name within the collection.
-    arguments : dict[str, object]
-        Module arguments, including any ``_ansible_*`` settings.
-    without_tomlkit : Path | None, default=None
-        Directory in which to plant a ``tomlkit`` that cannot be imported, as
-        on a target that does not have it.
-
-    Returns
-    -------
-    dict[str, object]
-        The parsed result document.
+    monkeypatch : pytest.MonkeyPatch
+        Fixture used to mark the package as absent.
     """
-    search_path = [str(COLLECTIONS_ROOT)]
-    if without_tomlkit is not None:
-        stub = without_tomlkit / "tomlkit"
-        stub.mkdir(parents=True, exist_ok=True)
-        (stub / "__init__.py").write_text("raise ImportError('absent')\n")
-        search_path.insert(0, str(without_tomlkit))
-    completed = subprocess.run(
-        [sys.executable, "-m", f"{MODULES}.{name}"],
-        input=json.dumps({"ANSIBLE_MODULE_ARGS": arguments}),
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(search_path)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert completed.stdout.startswith("\n{") or completed.stdout.startswith("{"), (
-        f"no result from {name}: {completed.stdout!r} {completed.stderr!r}"
-    )
-    return json.loads(completed.stdout)
+    monkeypatch.setitem(sys.modules, "tomlkit", None)
 
 
 @pytest.mark.parametrize("check_mode", [False, True], ids=["real", "check"])
@@ -141,7 +107,7 @@ def test_toml_file_reports_a_written_container(
         "_ansible_check_mode": check_mode,
     }
 
-    result = run("toml_file", arguments)
+    result = run_module_to_its_output(toml_file, arguments)
 
     assert not result.get("failed"), f"the module failed: {result}"
     assert result["changed"] is True, f"no change reported: {result}"
@@ -176,7 +142,7 @@ def test_toml_file_reports_a_container_already_present(
         "_ansible_check_mode": check_mode,
     }
 
-    result = run("toml_file", arguments)
+    result = run_module_to_its_output(toml_file, arguments)
 
     assert not result.get("failed"), f"the module failed: {result}"
     assert result["changed"] is False, f"a change was reported: {result}"
@@ -184,6 +150,7 @@ def test_toml_file_reports_a_container_already_present(
     assert path.read_text(encoding="utf-8") == document, "the file was rewritten"
 
 
+@pytest.mark.usefixtures("without_tomlkit")
 @pytest.mark.parametrize("case", CHANGED.values(), ids=CHANGED.keys())
 def test_check_mode_without_tomlkit_reports_a_container(
     case: Case, tmp_path: Path
@@ -206,13 +173,14 @@ def test_check_mode_without_tomlkit_reports_a_container(
         "_ansible_check_mode": True,
     }
 
-    result = run("toml_file", arguments, without_tomlkit=tmp_path / "shadow")
+    result = run_module_to_its_output(toml_file, arguments)
 
     assert not result.get("failed"), f"the module failed: {result}"
     assert result["value"] == case.value, f"wrong value reported: {result}"
     assert path.read_text(encoding="utf-8") == case.before, "check mode wrote"
 
 
+@pytest.mark.usefixtures("without_tomlkit")
 def test_real_run_without_tomlkit_fails_with_its_reason(tmp_path: Path) -> None:
     """A real run cannot write without ``tomlkit``, and says so.
 
@@ -224,7 +192,7 @@ def test_real_run_without_tomlkit_fails_with_its_reason(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     arguments = {"path": str(path), "key": "scan.roots", "value": ["a"]}
 
-    result = run("toml_file", arguments, without_tomlkit=tmp_path / "shadow")
+    result = run_module_to_its_output(toml_file, arguments)
 
     assert result["failed"] is True, f"the module did not fail: {result}"
     assert "requires the tomlkit" in str(result["msg"]), f"wrong reason: {result}"
@@ -255,7 +223,7 @@ def test_json_file_reports_a_written_container(
         "_ansible_check_mode": check_mode,
     }
 
-    result = run("json_file", arguments)
+    result = run_module_to_its_output(json_file, arguments)
 
     assert not result.get("failed"), f"the module failed: {result}"
     assert result["value"] == case.value, f"wrong value reported: {result}"

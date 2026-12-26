@@ -6055,11 +6055,15 @@ For `agent_configs` module tests,
 result mapping in `exception.args[0]`. These renamed exception classes replace
 the former `AnsibleExitJson` and `AnsibleFailJson` names. `set_module_args()`
 and `run_module()` set Ansible's test input and execute `main()` in process.
-`assert_equal()` checks `==`, while `assert_is()` checks object identity; both
-include the supplied context in assertion failures. `assert_module_fails()`
-checks a failure message, and `assert_idempotent_then_absent()` checks a
-present-state rerun followed by removal. Its `FakeModule` is for direct helper
-tests that do not need a real `AnsibleModule`.
+`run_module_to_its_output()` does the same through Ansible's real `exit_json`
+and `fail_json` and returns the JSON they print. Use it when a test is about
+what Ansible does with a result: it redacts `no_log` values and rebuilds every
+container. `assert_equal()` checks `==`, while `assert_is()` checks object
+identity; both include the supplied context in assertion failures.
+`assert_module_fails()` checks a failure message, and
+`assert_idempotent_then_absent()` checks a present-state rerun followed by
+removal. Its `FakeModule` is for direct helper tests that do not need a real
+`AnsibleModule`.
 
 `tests/unit/plugins/modules/bun_test_support.py` owns the frozen, slotted
 `BunPathResolverCase` record used to group Bun path-resolver inputs and
