@@ -64,9 +64,14 @@ def test_a_package_without_install_scripts_needs_no_trust(
     assert result["changed"] is False, "an idle package reported a change"
 
 
-@pytest.mark.parametrize("kind", ["{", "[]", "unreadable"])
+@pytest.mark.parametrize(
+    ("kind", "version_reads"), [("{", False), ("[]", True), ("unreadable", False)]
+)
 def test_an_unclear_manifest_after_an_install_asks_for_trust(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    version_reads: bool,
 ) -> None:
     """What cannot be told is left to ``bun pm trust``.
 
@@ -78,6 +83,8 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
         Replaces the commands or calls the case intercepts.
     kind : str
         How the manifest is spoilt.
+    version_reads : bool
+        Whether the module can still read the installed version.
     """
     manifest = tmp_path / "node_modules/tool/package.json"
     calls: list[str] = []
@@ -101,7 +108,12 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
 
     # A manifest that does not decode fails the module afterwards, when the
     # installed version is read for the result.
-    with contextlib.suppress(AnsibleFailJsonError):
+    outcome = (
+        contextlib.nullcontext()
+        if version_reads
+        else pytest.raises(AnsibleFailJsonError)
+    )
+    with outcome:
         run_module(
             bun_global,
             {"name": "tool", "global_dir": str(tmp_path), "trust_postinstall": True},

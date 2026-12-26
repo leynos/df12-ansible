@@ -79,9 +79,20 @@ class _SpoilingBun(_Bun):
         return outcome
 
 
-@pytest.mark.parametrize("kind", [*_BROKEN, "unreadable"])
+@pytest.mark.parametrize(
+    ("kind", "version_reads"),
+    [
+        ("malformed", False),
+        ("wrong-shape", True),
+        ("scripts-not-a-map", True),
+        ("unreadable", False),
+    ],
+)
 def test_an_unclear_manifest_after_an_install_asks_for_trust(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    version_reads: bool,
 ) -> None:
     """What cannot be told is left to ``bun pm trust``.
 
@@ -96,10 +107,17 @@ def test_an_unclear_manifest_after_an_install_asks_for_trust(
         Replaces the commands or calls the case intercepts.
     kind : str
         How the manifest is spoilt.
+    version_reads : bool
+        Whether the module can still read the installed version.
     """
     bun = _SpoilingBun(tmp_path, kind, monkeypatch)
+    outcome = (
+        contextlib.nullcontext()
+        if version_reads
+        else pytest.raises(AnsibleFailJsonError)
+    )
 
-    with contextlib.suppress(AnsibleFailJsonError):
+    with outcome:
         _run(monkeypatch, bun)
 
     assert bun.calls[-1] == TRUST_CMD, "trust was not asked for"

@@ -269,7 +269,12 @@ def test_an_unclear_manifest_is_warned_of_once(
     bun = _SpoilingBun(tmp_path, spoilt)
 
     # A spoilt installed manifest then fails the read of its version.
-    with contextlib.suppress(AnsibleFailJsonError):
+    outcome = (
+        contextlib.nullcontext()
+        if spoilt == "package.json"
+        else pytest.raises(AnsibleFailJsonError)
+    )
+    with outcome:
         _run(monkeypatch, bun)
 
     assert len(warnings) == 1, warnings

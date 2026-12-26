@@ -6,9 +6,11 @@ finds broken, as when the file appears between the two.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from ansible_collections.df12.packaging.plugins.module_utils import (
@@ -39,8 +41,13 @@ _GLOBAL = "package.json"
 _FAULTS = ["malformed", "unreadable"]
 
 
-def _hide_from_lookup(monkeypatch: pytest.MonkeyPatch, hidden: Path) -> None:
-    """Make ``os.stat`` answer that ``hidden`` is not there."""
+@contextlib.contextmanager
+def _hide_from_lookup(hidden: Path) -> cabc.Iterator[None]:
+    """Make ``os.stat`` answer that ``hidden`` is not there.
+
+    The call is patched because a race needs its moment injected: no real file
+    is both missing to the lookup and there for the read.
+    """
     real_stat = os.stat
 
     def stat(path: object, *args: int, **kwargs: bool) -> os.stat_result:
@@ -49,30 +56,27 @@ def _hide_from_lookup(monkeypatch: pytest.MonkeyPatch, hidden: Path) -> None:
             raise FileNotFoundError(2, "No such file or directory", str(path))
         return real_stat(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "stat", stat)
+    with mock.patch.object(os, "stat", stat):
+        yield
 
 
-def _break(monkeypatch: pytest.MonkeyPatch, path: Path, fault: str) -> None:
-    """Leave at ``path`` a file that is malformed or cannot be opened."""
+def _break(path: Path, fault: str) -> None:
+    """Leave at ``path`` a file that is malformed or cannot be opened.
+
+    A directory stands for the second: not even root opens one as a file.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{")
+    path.unlink(missing_ok=True)
     if fault == "malformed":
-        return
-    real_open = Path.open
-
-    def refuse(self: Path, *args: str, **kwargs: str) -> object:
-        """Refuse the one path."""
-        if self == path:
-            raise PermissionError(13, "Permission denied", str(self))
-        return real_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", refuse)
+        path.write_text("{")
+    else:
+        path.mkdir()
 
 
 @pytest.mark.parametrize("fault", _FAULTS)
 @pytest.mark.parametrize("manifest", [_INSTALLED, _GLOBAL])
 def test_a_broken_file_the_lookup_missed_is_unclear(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str, fault: str
+    tmp_path: Path, manifest: str, fault: str
 ) -> None:
     """The reader reports it, and ``decide`` asks for trust and names it.
 
@@ -80,8 +84,6 @@ def test_a_broken_file_the_lookup_missed_is_unclear(
     ----------
     tmp_path : Path
         The global directory.
-    monkeypatch : pytest.MonkeyPatch
-        Replaces the calls the case intercepts.
     manifest : str
         Which manifest is broken.
     fault : str
@@ -89,11 +91,11 @@ def test_a_broken_file_the_lookup_missed_is_unclear(
     """
     _write_package(tmp_path, {})
     path = tmp_path / manifest
-    _break(monkeypatch, path, fault)
-    _hide_from_lookup(monkeypatch, path)
+    _break(path, fault)
 
-    found = bun_common.read_manifest(path)
-    verdict = bun_trust.decide(str(tmp_path), "tool")
+    with _hide_from_lookup(path):
+        found = bun_common.read_manifest(path)
+        verdict = bun_trust.decide(str(tmp_path), "tool")
 
     assert isinstance(found, Unread), found
     assert found.state is ManifestState.UNCLEAR, found
@@ -146,15 +148,15 @@ def test_a_manifest_broken_by_the_install_is_warned_of(
     """
     seen = _collect_warnings(monkeypatch)
     path = tmp_path / manifest
-    bun = _BreakingBun(tmp_path, lambda: _break(monkeypatch, path, fault))
-    _hide_from_lookup(monkeypatch, path)
+    bun = _BreakingBun(tmp_path, lambda: _break(path, fault))
 
-    if manifest == _INSTALLED:
-        with pytest.raises(AnsibleFailJsonError):
-            _run(monkeypatch, bun)
-    else:
-        decision = _run(monkeypatch, bun)["trust_decision"]
-        assert decision == "could_not_tell", decision
+    with _hide_from_lookup(path):
+        if manifest == _INSTALLED:
+            with pytest.raises(AnsibleFailJsonError):
+                _run(monkeypatch, bun)
+        else:
+            decision = _run(monkeypatch, bun)["trust_decision"]
+            assert decision == "could_not_tell", decision
 
     commands = [cmd[1:3] for cmd in bun.calls]
     assert commands == [["install", "-g"], ["pm", "trust"]], bun.calls
