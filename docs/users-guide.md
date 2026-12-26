@@ -5076,6 +5076,24 @@ files. It leaves alone any value changed since the takeover. The supervisor
 keeps running, so compilers that still have the old environment are not
 stranded.
 
+## Scaleway block storage
+
+`df12.scaleway.block_volume` creates a Scaleway block storage volume and
+attaches it to an instance. Pass the instance's identifier, the project, the
+zone, a name and a size, and supply the API key's secret in `SCW_SECRET_KEY` or
+`api_token`. The returned `device` is the volume's stable path on the instance.
+
+The module never deletes, detaches or resizes a volume. It fails rather than
+use a volume that has another size, is attached elsewhere, or shares its name
+with a second volume. It succeeds only once the attachment is complete, and a
+run after a timeout waits for the unfinished attachment. The
+[collection README](../ansible/ansible_collections/df12/scaleway/README.md) has
+an example, and the [migration note](migration-0.2.0-scaleway-block-volume.md)
+covers adoption.
+
+Do not run two playbooks that create the same volume at the same time. Each can
+create one, and later runs refuse the duplicate name.
+
 ## Molecule Role Testing
 
 `make test-podman` is the authoritative gate for the Rocky 10 Molecule role

@@ -284,6 +284,7 @@ roots = [
     "ansible/ansible_collections/df12/agent_configs/plugins",
     "ansible/ansible_collections/df12/packaging/plugins",
     "ansible/ansible_collections/df12/buildlimits/plugins",
+    "ansible/ansible_collections/df12/scaleway/plugins",
 ]
 # Four of the five roots contain no test tree, so their exclusion is structural.
 # `scripts` is the exception: `scripts/tests` sits inside it and would otherwise
@@ -757,6 +758,7 @@ roots = [
     "ansible/ansible_collections/df12/agent_configs/plugins",
     "ansible/ansible_collections/df12/packaging/plugins",
     "ansible/ansible_collections/df12/buildlimits/plugins",
+    "ansible/ansible_collections/df12/scaleway/plugins",
     "scripts",
     "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-report",
     "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics/files/lody-session-tree",
@@ -906,6 +908,15 @@ full_name = [
 ]
 path = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_module_lock.py"]
 reason = "module_file_lock emits through the observer returned by LockRuntime.observer_factory, which it holds only as the LockObserver protocol, so LockTelemetry.closed is not a resolved caller. Skylos 4.33.2 does not carry liveness across that unresolved edge and reports the class's three private event-schema helpers as dead. test_config_module_lock.py, test_file_lock_properties.py and test_file_lock_robustness.py together exercise every one of them."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = [
+    "ansible.ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes._parse_volume",
+    "ansible.ansible_collections.df12.scaleway.plugins.module_utils.scaleway_volumes._read",
+]
+path = ["ansible/ansible_collections/df12/scaleway/plugins/module_utils/scaleway_volumes.py"]
+reason = "ScalewayVolumes.fetch_named, fetch and create call _parse_volume, which reads each field through _read, and provide_volume reaches those methods only through the injected VolumeStore protocol, which hides the edge from Skylos. tests/unit/plugins/module_utils/test_scaleway_volumes.py and the module tests exercise the translation."
 
 [tool.skylos.whitelist]
 names = []
