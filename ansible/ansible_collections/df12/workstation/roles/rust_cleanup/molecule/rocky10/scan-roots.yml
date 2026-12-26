@@ -1,0 +1,13 @@
+---
+# Run by verify.yml with `rust_cleanup_manage_scan_roots: true`, so the verifier
+# can assert the real recap of the task that writes the root list.
+- name: Run rust_cleanup with its scan roots managed
+  hosts: all
+  gather_facts: true
+  gather_subset:
+    - env
+
+  roles:
+    - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        rust_cleanup_manage_scan_roots: true

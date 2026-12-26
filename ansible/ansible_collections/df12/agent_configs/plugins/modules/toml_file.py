@@ -241,7 +241,11 @@ def _plan_change(
                 or removed_legacy_block
             ),
             desired_mode=selection.desired_mode,
-            value=typ.cast("dict", parent).get(selection.parts[-1])
+            # ``exit_json`` rebuilds containers as ``type(value)()``, which a
+            # tomlkit array or table does not support; report plain data.
+            value=_toml_read.unwrap_toml(
+                typ.cast("dict", parent).get(selection.parts[-1])
+            )
             if module.params["state"] == "present"
             else None,
             render=lambda: typ.cast("types.ModuleType", tomlkit).dumps(document),

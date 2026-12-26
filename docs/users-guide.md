@@ -274,6 +274,8 @@ from `rust_cleanup_scan_roots` into `rust_cleanup_config_path`, leaving any
 `[cleanup.*]` retention tables in the same file untouched, and has the service
 pass `--config`. The shipped root list is `["~/.lody/repos", "~/Projects"]`.
 The scan-root rules and retention settings in the same file belong to the tool.
+Managing the list needs the `tomlkit` package for the host's Python
+(`python3-tomlkit`, from EPEL on Rocky Linux); the role does not install it.
 
 Operators upgrading an existing host should read the
 [Rust cleanup migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md).

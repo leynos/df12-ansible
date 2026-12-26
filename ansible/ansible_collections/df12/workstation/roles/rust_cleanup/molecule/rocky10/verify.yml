@@ -323,6 +323,9 @@
         fail_msg: "{{ rust_cleanup_fx_play.stdout }}"
         quiet: true
 
+    - name: Check that managed scan roots reach the configuration file
+      ansible.builtin.include_tasks: tasks/scan_roots.yml
+
     # -- Cargo under the build-tree lease -------------------------------------
     #
     # rustup is a stand-in: invoked as `cargo` it reports its arguments and the

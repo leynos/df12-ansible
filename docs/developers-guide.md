@@ -3977,6 +3977,17 @@ removes `~/.local/src/rust-cleanup`, the tree that earlier versions copied from
 this repository (`rust_cleanup_legacy_source_dir` in `vars/main.yml`). The
 retired `rust_cleanup_source_dir` variable has no alias.
 
+### The managed scan roots
+
+With `rust_cleanup_manage_scan_roots` true the role writes the scan root list
+into the owner's configuration file with `toml_file`. The users' guide
+describes the settings.
+
+**Requirement.** The host's Python must provide `tomlkit`; on Rocky Linux that
+is `python3-tomlkit` from EPEL. The role does not install it, and a run that
+would write the file fails without it. Check mode needs only the standard
+library.
+
 ### The Cargo lease
 
 With `rust_cleanup_lease_cargo` true the role routes Cargo through the pinned
@@ -4114,14 +4125,20 @@ in both tests.
 
 The `rocky10` scenario of the role
 (`make molecule-scenario-rust-cleanup-rocky10`, part of `make test-podman`)
-boots a systemd container with `uv` and `git`. Prepare plants a real
-copied-source install: a stand-in package of the same name, installed with
-`uv tool install` from `~/.local/src/rust-cleanup`, so the receipt is the one
-the earlier role left. The first converge is therefore the upgrade, and
-Molecule's idempotence stage is the second run. Verify then:
+boots a systemd container with `uv`, `git` and `python3-tomlkit`. The last
+comes from EPEL, whose packages need the CRB repository, so prepare installs
+`dnf-plugins-core`, enables CRB, installs `epel-release` and only then installs
+it. Keep that order when changing `molecule/rocky10/prepare.yml`. Prepare also
+plants a real copied-source install: a stand-in package of the same name,
+installed with `uv tool install` from `~/.local/src/rust-cleanup`, so the
+receipt is the one the earlier role left. The first converge is therefore the
+upgrade, and Molecule's idempotence stage is the second run. Verify then:
 
 - checks the receipt, the removed copy, the link and the installed command, and
   the enabled, active timer;
+- runs the role with `rust_cleanup_manage_scan_roots` on: check mode previews
+  the write, the run replaces the root list and keeps the rest of the file, and
+  a second run and a second check report no change;
 - runs the installed command against disposable roots: a dry run that lists the
   eligible tree and removes nothing, a real sweep that reclaims the eligible
   tree and preserves the recently active one;
@@ -6052,11 +6069,15 @@ For `agent_configs` module tests,
 result mapping in `exception.args[0]`. These renamed exception classes replace
 the former `AnsibleExitJson` and `AnsibleFailJson` names. `set_module_args()`
 and `run_module()` set Ansible's test input and execute `main()` in process.
-`assert_equal()` checks `==`, while `assert_is()` checks object identity; both
-include the supplied context in assertion failures. `assert_module_fails()`
-checks a failure message, and `assert_idempotent_then_absent()` checks a
-present-state rerun followed by removal. Its `FakeModule` is for direct helper
-tests that do not need a real `AnsibleModule`.
+`run_module_to_its_output()` does the same through Ansible's real `exit_json`
+and `fail_json` and returns the JSON they print. Use it when a test is about
+what Ansible does with a result: it redacts `no_log` values and rebuilds every
+container. `assert_equal()` checks `==`, while `assert_is()` checks object
+identity; both include the supplied context in assertion failures.
+`assert_module_fails()` checks a failure message, and
+`assert_idempotent_then_absent()` checks a present-state rerun followed by
+removal. Its `FakeModule` is for direct helper tests that do not need a real
+`AnsibleModule`.
 
 `tests/unit/plugins/modules/bun_test_support.py` owns the frozen, slotted
 `BunPathResolverCase` record used to group Bun path-resolver inputs and
