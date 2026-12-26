@@ -4114,14 +4114,17 @@ in both tests.
 
 The `rocky10` scenario of the role
 (`make molecule-scenario-rust-cleanup-rocky10`, part of `make test-podman`)
-boots a systemd container with `uv` and `git`. Prepare plants a real
-copied-source install: a stand-in package of the same name, installed with
-`uv tool install` from `~/.local/src/rust-cleanup`, so the receipt is the one
-the earlier role left. The first converge is therefore the upgrade, and
-Molecule's idempotence stage is the second run. Verify then:
+boots a systemd container with `uv`, `git` and `python3-tomlkit`. Prepare
+plants a real copied-source install: a stand-in package of the same name,
+installed with `uv tool install` from `~/.local/src/rust-cleanup`, so the
+receipt is the one the earlier role left. The first converge is therefore the
+upgrade, and Molecule's idempotence stage is the second run. Verify then:
 
 - checks the receipt, the removed copy, the link and the installed command, and
   the enabled, active timer;
+- runs the role with `rust_cleanup_manage_scan_roots` on: check mode previews
+  the write, the run replaces the root list and keeps the rest of the file, and
+  a second run and a second check report no change;
 - runs the installed command against disposable roots: a dry run that lists the
   eligible tree and removes nothing, a real sweep that reclaims the eligible
   tree and preserves the recently active one;
