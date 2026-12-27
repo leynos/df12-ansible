@@ -27,8 +27,16 @@ lock={{ rust_cleanup_shim_repair_lock | quote }}
 # Held so that switching leasing off can wait for a repair in progress before
 # it removes the shim copy; no repair starts without that copy.
 exec 9>>"$lock"
-flock -w 60 9
-[ -f "$shim" ] || exit 0
+flock -w 60 9 || {
+    printf '<4>rust-cleanup: cargo lease shim not restored at %s: the repair could not get its lock %s\n' "$entry" "$lock"
+    exit 1
+}
+# Normal while leasing is being switched off, so information only. Were the copy
+# lost any other way, the service's next check warns that builds run unleased.
+[ -f "$shim" ] || {
+    printf '<6>rust-cleanup: nothing restored at %s: the shim copy %s is gone, as when leasing is switched off\n' "$entry" "$shim"
+    exit 0
+}
 
 staged=$(mktemp -- "$entry.XXXXXX")
 trap 'rm -f -- "$staged"' EXIT
@@ -36,4 +44,5 @@ cp -- "$shim" "$staged"
 chmod 0755 -- "$staged"
 [ "$entry" -ef "$rustup" ] || exit 0
 mv -f -T -- "$staged" "$entry"
+# A warning although the repair worked: builds ran without a lease until now.
 printf '<4>rust-cleanup: restored the cargo lease shim at %s: rustup had put its proxy back\n' "$entry"

@@ -212,6 +212,18 @@ The service logs one line at warning priority when it has put the shim back:
 rust-cleanup: restored the cargo lease shim at <path>: rustup had put its proxy back
 ```
 
+A repair that cannot do its work names the cause:
+
+```text
+rust-cleanup: cargo lease shim not restored at <path>: the repair could not get its lock <lock>
+rust-cleanup: nothing restored at <path>: the shim copy <copy> is gone, as when leasing is switched off
+```
+
+The first is a warning: something else held the lock for 60 seconds, and the
+next sweep tries again. The second is information only. It is normal while
+leasing is being switched off; if the copy was lost some other way, the
+service's next check warns that builds run without a lease.
+
 `rust_cleanup_rustup_home` must equal the `RUSTUP_HOME` that builds use
 (rustup's default is `~/.rustup`). The role sets the mode in that directory, so
 a build that uses another reads other settings, and its toolchain installs

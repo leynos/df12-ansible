@@ -4109,6 +4109,8 @@ in both tests.
   (`molecule/rocky10/files/stand-in-rustup.sh`, shared with the scenario): the
   self-update mode and its return, check mode, what the repair touches,
   concurrent repairs, a failed repair and switching leasing off.
+  `tests/test_rust_cleanup_shim_repair_lock.py` covers the repair lock, and
+  what a repair says when it cannot get the lock or finds no shim copy.
 - `tests/rust_cleanup_systemd_support.py` restates how systemd reads a unit's
   command line (quoting, C-style escapes, `%` specifiers and `$` substitution)
   for the tests above and the escaping tests. It is stricter than systemd: an

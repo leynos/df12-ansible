@@ -170,3 +170,53 @@ def test_switching_off_waits_for_a_repair_that_has_staged_the_shim(
 
     assert repair.returncode == 0, errors
     _assert_switched_off(home)
+
+
+def test_a_repair_that_cannot_get_the_lock_says_so(home: Home) -> None:
+    """One warning names the lock, the status fails and Cargo is left alone.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a relinked leasing home.
+    """
+    lock = home.libexec / "repair.lock"
+    script = home.repair.read_text(encoding="utf-8")
+    assert "flock -w 60 9 " in script, "guard: the wait is written otherwise"
+    hurried = home.root / "hurried-repair"
+    hurried.write_text(script.replace("flock -w 60 9 ", "flock -w 1 9 "), "utf-8")
+
+    with lock.open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = subprocess.run(
+            ["/bin/sh", hurried], capture_output=True, text=True, check=False
+        )
+
+    assert (result.returncode, result.stderr) == (1, ""), "wrong outcome"
+    assert result.stdout == (
+        f"<4>rust-cleanup: cargo lease shim not restored at {home.cargo}: "
+        f"the repair could not get its lock {lock}\n"
+    ), result.stdout
+    assert "lease shim replaced" not in result.stdout, "matches the drift search"
+    assert home.cargo.samefile(home.rustup), "the entry was touched"
+
+
+def test_a_repair_without_the_shim_copy_says_so_quietly(home: Home) -> None:
+    """A switch-off in progress is normal: information, not a warning.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a relinked leasing home.
+    """
+    copy = home.libexec / "cargo-lease-shim"
+    copy.unlink()
+
+    result = home.run_repair()
+
+    assert (result.returncode, result.stderr) == (0, ""), "wrong outcome"
+    assert result.stdout == (
+        f"<6>rust-cleanup: nothing restored at {home.cargo}: the shim copy "
+        f"{copy} is gone, as when leasing is switched off\n"
+    ), result.stdout
+    assert home.cargo.samefile(home.rustup), "the entry was touched"

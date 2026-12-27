@@ -38,8 +38,13 @@ def main(path):
         mode = "enable"
     except (OSError, ValueError) as error:
         sys.exit(f"cannot read {path}: {error}")
-    if mode not in MODES:
-        sys.exit(f"cannot read {path}: auto_self_update is {mode!r}")
+    except RecursionError:
+        sys.exit(f"cannot read {path}: it is nested too deeply")
+    if not isinstance(mode, str) or mode not in MODES:
+        # Only a string is shown: the repr of a large integer or of a deeply
+        # nested value raises instead.
+        shown = repr(mode) if isinstance(mode, str) else "not a string"
+        sys.exit(f"cannot read {path}: auto_self_update is {shown}")
     print(mode)
 
 

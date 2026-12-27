@@ -79,6 +79,10 @@ read the
   though one put there between the check and the rename is replaced. It never
   leaves `cargo` missing itself; rustup removes the entry for a moment while it
   relinks.
+- A repair that cannot get its lock within 60 seconds logs a warning,
+  `cargo lease shim not restored`, and fails; the sweep still runs. One that
+  finds the shim copy gone, as while leasing is switched off, says
+  `nothing restored` for information only.
 - The service then warns in the user journal if the entry still lacks the shim's
   marker line:
 

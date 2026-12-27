@@ -181,8 +181,8 @@ force is now the role's job between runs as well.
 - The cleaner's service puts the shim back before a sweep when the entry is the
   configured rustup's proxy, by device and inode, by a staged file and a
   rename. It leaves alone any entry that is not the proxy when it checks, and
-  logs one line when it acts. If it cannot, the warning stands and the sweep
-  goes on.
+  logs one line when it acts, or one naming why it could not. If it cannot, the
+  warning stands and the sweep goes on.
 - Turning the variable off removes the repair, under the repair's lock, before
   it restores the proxy, so the repair cannot undo the operator.
 
