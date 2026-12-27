@@ -13,7 +13,7 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state im
     _bun_paths as _bun_paths,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
-    _changed_result as _changed_result,
+    _bun_trust as _bun_trust,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
     _check_mode_result as _check_mode_result,
@@ -31,16 +31,10 @@ from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state im
     _plan_present as _plan_present,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
-    _planned_commands as _planned_commands,
-)
-from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
     _PresentPlan as _PresentPlan,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
     _run_install as _run_install,
-)
-from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
-    _run_trust as _run_trust,
 )
 from ansible_collections.df12.packaging.plugins.module_utils.bun_global_state import (
     _unchanged_result as _unchanged_result,

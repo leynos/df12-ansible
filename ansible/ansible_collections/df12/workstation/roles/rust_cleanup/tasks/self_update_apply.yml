@@ -1,0 +1,70 @@
+---
+# Gives rustup the self-update mode ``self_update_read.yml`` decided on, through
+# rustup's own command, and keeps the record of the mode to put back: written
+# while leasing is on, removed once leasing is off and rustup has been told.
+#
+# Inputs: ``rust_cleanup_lease_cargo``, ``rust_cleanup_rustup``,
+# ``rust_cleanup_rustup_home``, ``rust_cleanup_lease_libexec``,
+# ``rust_cleanup_self_update_record``, and the facts
+# ``rust_cleanup_self_update_mode`` and ``rust_cleanup_self_update_wanted``.
+- name: Look for the rustup that sets the self-update mode
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_rustup }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_self_update_rustup
+
+- name: Ensure the lease directory exists
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_lease_libexec }}"
+    state: directory
+    mode: '0755'
+  when: rust_cleanup_lease_cargo | bool
+
+# Any mode but ``disable`` is somebody's choice and replaces the record, so a
+# mode an operator sets while leasing is on is the one put back. ``disable`` is
+# the role's own doing on every run after the first, and only fills a record
+# that is missing.
+- name: Record the self-update mode to put back
+  ansible.builtin.copy:
+    dest: "{{ rust_cleanup_self_update_record }}"
+    content: "{{ rust_cleanup_self_update_mode }}\n"
+    mode: '0644'
+    force: "{{ rust_cleanup_self_update_mode != 'disable' }}"
+  when: rust_cleanup_lease_cargo | bool
+
+- name: Set rustup's automatic self-update mode
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_cleanup_rustup }}"
+      - set
+      - auto-self-update
+      - "{{ rust_cleanup_self_update_wanted }}"
+  environment:
+    RUSTUP_HOME: "{{ rust_cleanup_rustup_home }}"
+  changed_when: true
+  when:
+    - rust_cleanup_self_update_wanted != rust_cleanup_self_update_mode
+    - rust_cleanup_self_update_rustup.stat.exists
+    - not ansible_check_mode
+
+- name: Report the self-update mode change in check mode
+  ansible.builtin.debug:
+    msg: >-
+      Would set rustup's auto-self-update to
+      {{ rust_cleanup_self_update_wanted }}.
+  changed_when: true
+  when:
+    - rust_cleanup_self_update_wanted != rust_cleanup_self_update_mode
+    - rust_cleanup_self_update_rustup.stat.exists
+    - ansible_check_mode
+
+# A host that no longer has rustup keeps the record for later.
+- name: Forget the recorded self-update mode
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_self_update_record }}"
+    state: absent
+  when:
+    - not (rust_cleanup_lease_cargo | bool)
+    - rust_cleanup_self_update_rustup.stat.exists

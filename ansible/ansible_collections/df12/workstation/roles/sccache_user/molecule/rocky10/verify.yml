@@ -38,7 +38,7 @@
           - sccache_user_cache_dir.stat.mode == '0755'
           - sccache_user_notdeadyet.stat.exists
           - sccache_user_notdeadyet.stat.executable
-          - sccache_user_notdeadyet.stat.mode == '0755'
+          - sccache_user_notdeadyet.stat.mode == '0700'
           - not sccache_user_obsolete_claude_config.stat.exists
         fail_msg: "sccache_user did not manage expected files and permissions"
 

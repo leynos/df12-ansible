@@ -144,6 +144,7 @@
               package_data = {
                   "name": "deepseek-tui",
                   "version": "0.8.24",
+                  "scripts": {"postinstall": "node scripts/install.js --optional"},
                   "bin": {
                       "deepseek": "bin/deepseek.js",
                       "deepseek-tui": "bin/deepseek-tui.js",

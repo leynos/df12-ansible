@@ -962,9 +962,11 @@ shared result types.
 The packaging collection owns `package_commands.py` for executable lookup and
 process invocation shared by Bun and Cargo. These primitives were extracted
 from the existing Bun helpers; their compatibility imports remain available.
-`bun_common.py`, `bun_paths.py`, and `bun_global_state.py` own Bun metadata,
-paths, and install state for both collection entry points. The `agent_configs`
-Bun utilities re-export those helpers. Packaging also owns
+`bun_common.py`, `bun_paths.py`, `bun_global_state.py`, `bun_global_report.py`,
+`bun_trust.py`, `bun_trust_policy.py`, `bun_manifest_reads.py`,
+`bun_manifest_state.py` and `bun_resolution.py` own Bun metadata, paths,
+install state, and lifecycle trust for both collection entry points. The
+`agent_configs` Bun utilities re-export those helpers. Packaging also owns
 `uv_package_state.py` for uv queries, convergence, and structured result
 logging; both uv modules delegate their complete operations to it. The public
 command/helper imports remain available, while the unused private uv result
@@ -1090,11 +1092,42 @@ The `agent_tools` role installs helper executables from the cloned
 `get-project`, `markdownlint`, `mdformat-all`, and `notdeadyet`. That directory
 must be created before any copy task writes those helpers, otherwise a fresh
 managed host can fail before later roles have had a chance to create the
-user-local binary path. This checkout supplies helper executables and
-`agents/subagents.yml`. The per-agent `*_skill_repos` modules install
-configured repository skill packs from bare caches under
-`~/.cache/agent-skills-git/<repo-slug>`. The role no longer copies packs from
-the helper checkout's `skills/` directory.
+user-local binary path.
+
+A path that more than one role manages has one mode, written in each writer: a
+role reads only its own variables, so there is no shared default to read.
+Skills directories and `notdeadyet` are `0700`. For the same reason
+`agent_tools` and `sccache_user` each name the checkout they copy `notdeadyet`
+from, and a site that moves it sets both. `tests/test_shared_path_modes.py`
+runs the writers in every order and alone. `tests/test_helper_writers.py` reads
+every role's tasks, through `tests/helper_writer_scan.py`, and fails when two
+writers give one `~/.local/bin` name different modes, or when a destination it
+cannot resolve is missing from its `UNRESOLVED` list.
+`tests/test_shared_directory_modes.py` does the same for directories, such as
+`~/.local/bin`, which many roles create with mode `0755`. A destination with an
+unsettled part is reported when some text in that part could give
+`<home>/.local/bin/<name>`, or that directory, where `<home>` is `~` or any
+absolute directory (`tests/helper_writer_paths.py`). A `}}` inside a quoted
+string does not end an expression; where a brace pair is still left over, all
+from the first `{{` to the last `}}` is one part. A part stands for any text,
+separators included, but is assumed never to produce `..`; and no home is
+assumed to lie under `/boot`, `/dev`, `/etc`, `/proc`, `/run`, `/sys`, `/tmp`,
+`/usr`, `/var/cache` or `/var/log`. So a temporary, and a literal path that
+cannot lead there, stay quiet. Only a plain reference to the home directory is
+read as `~`. A `.local/bin` outside such a home holds no helper. Both scans
+drop doubled separators and `.` parts before comparing, but keep `..` as
+written, so two spellings that differ by it are not matched. Both scans have
+Hypothesis properties, over the spellings in
+`tests/helper_writer_strategies.py`, beside their planted examples. Each
+temporary directory a role registers is a path of its own; a name that one role
+registers twice is left unresolved, because the scan does not follow the order
+of a run. The change to `0700` has a
+[migration note](migration-0.2.0-shared-path-modes.md).
+
+This checkout supplies helper executables and `agents/subagents.yml`. The
+per-agent `*_skill_repos` modules install configured repository skill packs
+from bare caches under `~/.cache/agent-skills-git/<repo-slug>`. The role no
+longer copies packs from the helper checkout's `skills/` directory.
 
 The shared agent instructions (`ansible/site_files/agent-instructions.md`,
 which the site passes to the role as `agent_tools_agent_instructions_src`) also
@@ -3915,6 +3948,8 @@ scenario. Operator behaviour is in the
 [migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md), with later
 changes in the
 [partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md).
+The [Cargo lease migration note](migration-0.2.0-rust-cleanup-cargo-lease.md)
+covers the change to rustup's self-update on leasing hosts.
 
 ### The pin
 
@@ -4035,11 +4070,44 @@ ways, and a new pin must keep both:
 | Part                                    | Owns                                                             |
 | --------------------------------------- | ---------------------------------------------------------------- |
 | `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore. |
+| `tasks/self_update_read.yml`            | Rustup's self-update mode, and the one it should have.           |
+| `tasks/self_update_apply.yml`           | Setting that mode and keeping the record to put back.            |
+| `files/read_auto_self_update.py`        | Reading the mode from rustup's settings on the host.             |
+| `tasks/shim_repair.yml`                 | Installing and removing the repair.                              |
+| `templates/repair-cargo-shim.sh.j2`     | Putting the shim back over rustup's proxy before a sweep.        |
 | `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unusable-launcher fallbacks.      |
 | `rust-cleanup-lease` (pinned package)   | Resolving output trees, the lease, and journalling its refusals. |
 | rustup's proxy, reached by private link | Toolchain selection and running Cargo itself.                    |
 
 *Table: Responsibilities of the Cargo lease parts.*
+
+**Keeping the shim in place.** Rustup recreates its proxies whenever it updates
+itself, and with `auto-self-update` at `enable` it does so after every
+toolchain install or update, newer rustup or not. The role therefore sets the
+mode to `disable` through `rustup set` while leasing is on. It reads the mode
+as TOML with `tomllib` under the host's `python3`, and records any mode other
+than `disable` over what was recorded, so the newest choice is the one
+restored; its own `disable` only fills a missing record. The repair is the same
+rule as the role's: replace the entry only when it is the configured rustup, by
+device and inode. It works from a copy of the rendered shim in the lease
+directory, and it takes `repair.lock`. Switching leasing off removes that copy
+under the same lock before anything else, so no repair is in progress when the
+entry is inspected, and none can start afterwards. Keep that task first in
+`lease_cargo.yml`, and never delete `repair.lock`: a repair may have it open
+before it holds it. The role and the repair both check the entry first and
+write afterwards, so neither protects a file that another writer puts there in
+between; ADR 0029 records the gap. The repair's rename leaves no moment without
+`cargo`, although rustup's own relinking does.
+
+Each host that leases needs `python3` 3.11 or newer, because the role reads
+rustup's settings with `tomllib`. On an older one it stops before it lays the
+shim.
+
+`rust_cleanup_rustup_home` (default `<rust_cleanup_home>/.rustup`) is rustup's
+home: the role reads the mode from its `settings.toml` and passes it as
+`RUSTUP_HOME` to `rustup set`. It must equal the `RUSTUP_HOME` that builds use,
+or their toolchain installs read another mode. The repair does not use it: it
+finds the proxy by comparing the entry with `rust_cleanup_rustup`.
 
 The role never rewrites rustup. It recognizes rustup's proxy by device and
 inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by
@@ -4089,7 +4157,15 @@ in both tests.
   `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
   fallbacks, their journal and the bypass.
 - `tests/test_rust_cleanup_shim_drift.py` runs the service unit's rendered
-  `ExecStartPre` check against a shim, a replaced entry and a missing one.
+  `ExecStartPre` check against a shim, a replaced entry and a missing one, and
+  checks that the repair runs before it.
+- `tests/test_rust_cleanup_shim_repair.py` runs the production tasks and the
+  installed repair against a stand-in rustup that relinks as rustup does
+  (`molecule/rocky10/files/stand-in-rustup.sh`, shared with the scenario): the
+  self-update mode and its return, check mode, what the repair touches,
+  concurrent repairs, a failed repair and switching leasing off.
+  `tests/test_rust_cleanup_shim_repair_lock.py` covers the repair lock, and
+  what a repair says when it cannot get the lock or finds no shim copy.
 - `tests/rust_cleanup_systemd_support.py` restates how systemd reads a unit's
   command line (quoting, C-style escapes, `%` specifiers and `$` substitution)
   for the tests above and the escaping tests. It is stricter than systemd: an
@@ -4107,9 +4183,11 @@ in both tests.
 - `tests/test_rust_cleanup_lease_cargo_transitions.py` runs the production
   tasks through `RoleHarness` for generated starting entries (proxy link, hard
   link, managed shim, foreign file, link to another program, missing) and
-  sequences of enable, disable and dry run, against a four-state model: only
-  the proxy and the shim are replaced, only the shim is restored, and anything
-  else stays byte for byte as it was.
+  sequences of role runs (enable, disable, dry run), rustup commands (toolchain
+  install, self update) and repairs, against a four-state model of the entry
+  plus the self-update mode and whether the repair is installed: the role
+  replaces only the proxy and the shim and restores only the shim, the repair
+  replaces only the proxy, and anything else stays byte for byte as it was.
 - `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
   opt-in default, the precondition assertion, replacement by rename, and the
   restore.
@@ -4154,9 +4232,14 @@ upgrade, and Molecule's idempotence stage is the second run. Verify then:
   build and a `cargo install --target-dir` hold lease descriptors, that
   `--version` and `install --list` do not, that a `--config` build runs
   unleased with a warning and one journal line, that a rerun changes nothing,
-  that the service warns when the proxy is put back, that a unit with awkwardly
-  named paths passes them unchanged under the real service manager, and that
-  switching it off restores the proxy link.
+  that a toolchain install leaves the shim, that the service puts it back after
+  a self update, that it leaves and reports a foreign entry, that a unit with
+  awkwardly named paths passes them unchanged under the real service manager,
+  and that switching it off restores the proxy link and the self-update mode
+  and removes the repair;
+- replaces the stand-in with rustup itself, installed by the `rustup` role's
+  pinned `rustup-init`, and checks that a real toolchain install leaves the
+  shim, and that the sweep restores it after a real `rustup self update`.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not
@@ -6880,33 +6963,101 @@ correct location.
 
 #### Bun planning abstractions
 
-The packaging-owned `bun_global_state.py` contains the present and absent state
-transitions used by both module entry points. Its helpers divide parameter
-typing, planning, command execution, and result construction:
+The packaging-owned `bun_global_state.py` holds the present and absent state
+transitions used by both module entry points, and `bun_global_report.py` holds
+the plan of a present run and the result payloads built from it.
+
+In `bun_global_state.py`:
 
 - `BunModuleParams` types the module parameter mapping, including package
   selectors, executable path, directory overrides, and lifecycle options.
-- `_PresentPlan` carries resolved directories and environment, package
-  metadata, install and trust commands, and the two work decisions.
 - `_install_target` and `_install_command` construct the requested target and
   install argv. `_needs_install` compares installed version and recorded target
   with the request.
-- `_plan_present(params)` reads the installed package version, the recorded
-  global-manifest target for a `spec` request, and trust state. It resolves the
-  Bun executable only when installation or trust work is needed.
-- `_run_install` and `_run_trust` execute their planned commands;
-  `_run_trust` accepts Bun's already-trusted result through
-  `trust_result_is_idempotent`. `ensure_present` and `ensure_absent` own the
-  module-facing transition and exit payload.
-- The `_*_result` helpers build unchanged, changed, check-mode, and applied
-  result payloads from the plan and command outcomes.
+- `_plan_present(params)` reads the installed package version and, for a
+  `spec` or a requested trust, the global manifest, once. It resolves the Bun
+  executable only when installation or trust work is needed.
+- `_run_install` runs the planned install. `_trust_after_install` makes the
+  trust decision that a plan left until the package was written, with the
+  decision function passed to it.
+- `_run_trust` gives `bun_trust.run` a command runner and words the module
+  failure from the fields of `TrustFailedError`. `_warn_of_manifests` issues
+  the warning for the decision's faults.
+- `ensure_present` and `ensure_absent` own the module-facing transition and
+  exit.
+
+In `bun_global_report.py`:
+
+- `PresentPlan` carries resolved directories and environment, package metadata,
+  the install command, whether to install, any pending trust, and the trust
+  decision.
+- `unchanged_result`, `check_mode_result` and `applied_result` build the result
+  payloads from the plan and command outcomes, with `trust_fields` adding
+  `trust_decision`. `_changed_result` and `_planned_commands` are the parts
+  they share, private to the module.
+- `manifest_warning` words the one warning for the manifests at fault.
+
+`bun_trust.run` accepts Bun's already-trusted result through
+`trust_result_is_idempotent`.
 
 A supplied `spec` requires installation while it differs from the recorded
 target. Bun records a Git or URL target in the form it was given, so an
 unchanged pin plans no install, a pin that moved to a new revision installs
 again, and a target Bun normalizes is recorded normalized. Such a `spec` never
 matches and installs on every run, which errs towards honouring the operator's
-target. A requested trust step remains independent of the install decision.
+target.
+
+A requested trust step runs only for an untrusted package that may have a
+script to run. Bun records trust only when a script ran, so trusting a package
+without one would recur on every run. The decision is in three layers, and each
+name is imported from the module that defines it:
+
+- `bun_trust_policy` opens no file, runs no process and reads no target.
+  `has_something_to_run` takes a `GitOrigin` (yes, no or untold), the `scripts`
+  map and whether a `binding.gyp` exists, and follows the selection in Bun 1.4.3
+  (`src/install/lockfile/Package/Scripts.rs`): an empty script is none, and the
+  `prepare` scripts count unless the origin is no. `decide_trust` takes what
+  the adapter returned and gives a `TrustDecision`. It is the one place that
+  says what a failed read leads to: an installed manifest that gave no scripts,
+  or a global manifest that is malformed or unreadable, is `could_not_tell`,
+  leaving `bun pm trust` to run or to report the failure.
+- `bun_manifest_reads` reads the installed manifest and the global one. Each
+  reader returns what it found or an `Unread` value, and raises nothing.
+  `Unread` and `ManifestState` (not installed, unclear, or of the wrong shape)
+  live in `bun_manifest_state`; an `Unread` carries the path at fault, what to
+  warn of, and the error text for a caller that cannot go on. `git_origin`
+  turns the recorded target into the policy's `GitOrigin`, with
+  `bun_resolution.may_be_git`, which infers it from the target, not from
+  `spec`, by Bun's own rules, including which paths each git host takes as a
+  repository and which as an archive. No target, or an absent or wrongly shaped
+  manifest, leaves it untold.
+- `bun_trust` joins them. `decide` returns a `TrustVerdict`, the decision with
+  the manifests at fault. `plan` takes the global manifest the run has already
+  read and returns the `TrustVerdict` a plan starts from. `run` carries out a
+  trust that has been decided, reading no files. The module reports the
+  decision as `trust_decision` and warns once for each package whose manifests
+  were at fault.
+
+A manifest is classified from the read itself, not from an earlier look, so a
+file that appears or goes in between is not misjudged: a path that leads
+nowhere is absent, and any other failure is unclear. `bun_common.look_up`, a
+`stat`, is used only for `binding.gyp`, which is never read, and to word a
+refused lookup. `Path.exists` is not used, as it answers `False` for a refusal
+from Python 3.14.
+
+The global manifest has one reader, `bun_common.read_global_manifest`, which
+never raises. The failure rule is `bun_common.require_global_manifest`: a
+manifest that cannot be opened or decoded is a `ValueError` with the path and
+cause, and an absent or wrongly shaped one holds nothing. A plan applies it to
+one reading, and takes both the recorded target (`installed_target`) and the
+trusted names from that. `decide`, after an install, reads the file again,
+since it has changed; it keeps the report and asks for trust.
+
+A package about to be installed is decided again from what the install writes,
+in a step of `bun_global_state` between the install and the trust, so check
+mode may still plan a trust that the real run then skips. A manifest that does
+not decode, or cannot be read, also fails the module where it reads the
+installed version.
 
 ### Playbook example
 

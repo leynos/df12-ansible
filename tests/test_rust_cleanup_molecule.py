@@ -9,6 +9,7 @@ the role promises, so a change cannot silently stop exercising one of them.
 from __future__ import annotations
 
 import typing as typ
+from pathlib import PurePosixPath
 
 import pytest
 from molecule_scenario_contract import (
@@ -45,8 +46,14 @@ REQUIRED_VERIFICATION = (
     "Require a command that writes no build tree to skip the lease",
     "Require a refused command to run unleased and say so",
     "Require a second lease run to change nothing",
-    "Require the replaced shim to be reported",
+    "Require a toolchain install to leave the shim in place",
+    "Require an install with another rustup home to relink the proxy",
+    "Require the sweep to repair what that install replaced",
+    "Require the sweep to put the shim back and say so",
+    "Require a foreign entry to be left and reported",
     "Require switching the lease off to restore rustup's proxy",
+    "Require a real toolchain install to leave the shim in place",
+    "Require the real proxy to be replaced by the shim again",
 )
 
 
@@ -131,3 +138,28 @@ def test_verification_names_are_not_vacuous() -> None:
         "the name lookup accepts anything"
     )
     assert REQUIRED_VERIFICATION, "the required list must not be empty"
+
+
+def test_the_installer_is_run_under_its_own_name() -> None:
+    """``rustup-init`` chooses what to be from its file name, so it keeps it."""
+    tasks = list(iter_yaml_tasks(play_tasks(SCENARIO / "verify.yml")))
+    downloads = [
+        typ.cast("dict[str, str]", task["ansible.builtin.get_url"])
+        for task in tasks
+        if "ansible.builtin.get_url" in task
+    ]
+    (installer,) = [
+        download["dest"]
+        for download in downloads
+        if download["url"].rstrip().endswith("/rustup-init")
+    ]
+    commands = [
+        typ.cast("dict[str, list[str]]", task["ansible.builtin.command"]).get("argv")
+        for task in tasks
+        if "ansible.builtin.command" in task
+    ]
+
+    assert PurePosixPath(installer).name == "rustup-init", installer
+    assert [argv[0] for argv in commands if argv and "rustup-init" in argv[0]] == [
+        installer
+    ], "the downloaded installer is not what the scenario runs"

@@ -108,6 +108,34 @@ def _halve(match: re.Match[str]) -> str:
     return token[0]
 
 
+def command_argvs(unit: str, directive: str) -> list[list[str]]:
+    """Return the argument vector of every ``directive`` line in ``unit``.
+
+    Parameters
+    ----------
+    unit
+        Rendered service unit text.
+    directive
+        ``ExecStart`` or ``ExecStartPre``.
+
+    Returns
+    -------
+    list[list[str]]
+        The arguments of each line, in order, as the service manager would
+        pass them.
+    """
+    prefix = f"{directive}="
+    # Only a newline ends a unit line; U+2028 and its like are ordinary text.
+    return [
+        [
+            _EXPANSION.sub(_halve, word)
+            for word in _words(line.removeprefix(prefix).removeprefix("-"))
+        ]
+        for line in unit.split("\n")
+        if line.startswith(prefix)
+    ]
+
+
 def command_argv(unit: str, directive: str) -> list[str]:
     """Return the argument vector of the one ``directive`` line in ``unit``.
 
@@ -123,8 +151,5 @@ def command_argv(unit: str, directive: str) -> list[str]:
     list[str]
         The arguments as the service manager would pass them.
     """
-    prefix = f"{directive}="
-    # Only a newline ends a unit line; U+2028 and its like are ordinary text.
-    (line,) = [line for line in unit.split("\n") if line.startswith(prefix)]
-    command = line.removeprefix(prefix).removeprefix("-")
-    return [_EXPANSION.sub(_halve, word) for word in _words(command)]
+    (argv,) = command_argvs(unit, directive)
+    return argv

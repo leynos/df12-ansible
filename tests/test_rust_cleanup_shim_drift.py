@@ -14,7 +14,7 @@ import typing as typ
 import pytest
 from rust_cleanup_cargo_shim_support import SHIM_MARKER
 from rust_cleanup_role_support import render_template
-from rust_cleanup_systemd_support import command_argv
+from rust_cleanup_systemd_support import command_argv, command_argvs
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -33,13 +33,14 @@ def _unit(cargo: Path, *, leasing: bool) -> str:
         rust_cleanup_lease_cargo=leasing,
         rust_cleanup_cargo_shim_path=str(cargo),
         rust_cleanup_cargo_shim_marker=SHIM_MARKER,
+        rust_cleanup_shim_repair=str(cargo.with_name("repair-cargo-shim")),
     )
 
 
 def _run_check(cargo: Path) -> subprocess.CompletedProcess[str]:
     """Run the rendered check, as systemd parses it, against ``cargo``."""
     return subprocess.run(
-        command_argv(_unit(cargo, leasing=True), "ExecStartPre"),
+        command_argvs(_unit(cargo, leasing=True), "ExecStartPre")[-1],
         capture_output=True,
         text=True,
         check=False,
@@ -68,6 +69,23 @@ def cargo(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     directory = tmp_path / str(request.param)
     directory.mkdir()
     return directory / "cargo"
+
+
+def test_the_repair_runs_before_the_warning(cargo: Path) -> None:
+    """The unit repairs first, so the warning speaks of what is left.
+
+    Parameters
+    ----------
+    cargo : pathlib.Path
+        Fixture: the Cargo entry, whose directory also holds the repair.
+    """
+    unit = _unit(cargo, leasing=True)
+
+    repair, check = command_argvs(unit, "ExecStartPre")
+
+    assert repair == ["/bin/sh", str(cargo.with_name("repair-cargo-shim"))], repair
+    assert str(cargo) in check, check
+    assert unit.count("ExecStartPre=-") == 2, "neither may stop the sweep"
 
 
 def test_the_shim_in_place_is_silent(cargo: Path) -> None:

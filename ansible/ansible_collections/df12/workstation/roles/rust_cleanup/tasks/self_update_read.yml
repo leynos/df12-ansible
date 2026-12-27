@@ -1,0 +1,75 @@
+---
+# Rustup's automatic self-update puts its own ``cargo`` proxy back after a
+# toolchain install or update, even when there is no newer rustup, which removes
+# the lease shim. This file reads the mode rustup has and decides which one it
+# should have. It writes nothing; ``self_update_apply.yml`` does that.
+#
+# Inputs: ``rust_cleanup_lease_cargo``, ``rust_cleanup_rustup_home`` and
+# ``rust_cleanup_self_update_record``.
+# Outputs: the facts ``rust_cleanup_self_update_mode`` (what rustup has),
+# ``rust_cleanup_self_update_before`` (the recorded mode, empty where there is
+# none) and ``rust_cleanup_self_update_wanted`` (what rustup should have).
+- name: Look for the recorded self-update mode
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_self_update_record }}"
+    get_checksum: false
+    get_mime: false
+  register: rust_cleanup_self_update_record_stat
+
+- name: Read the recorded self-update mode
+  ansible.builtin.slurp:
+    src: "{{ rust_cleanup_self_update_record }}"
+  register: rust_cleanup_self_update_recorded
+  when: rust_cleanup_self_update_record_stat.stat.exists
+
+# The script goes to the host's Python on standard input, so nothing is copied
+# there. A file it cannot take a mode from stops the role here, before anything
+# has been laid over Cargo. A host that never leased is not read.
+- name: Read rustup's automatic self-update mode
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "-"
+      - "{{ rust_cleanup_rustup_home }}/settings.toml"
+    stdin: "{{ lookup('ansible.builtin.file', 'read_auto_self_update.py') }}"
+  register: rust_cleanup_self_update_read
+  check_mode: false
+  changed_when: false
+  when: >-
+    rust_cleanup_lease_cargo | bool
+    or rust_cleanup_self_update_record_stat.stat.exists
+
+- name: Note which self-update mode rustup has and had
+  ansible.builtin.set_fact:
+    rust_cleanup_self_update_mode: >-
+      {{ rust_cleanup_self_update_read.stdout | default('enable') }}
+    rust_cleanup_self_update_before: >-
+      {{ rust_cleanup_self_update_recorded.content | default('') | b64decode | trim }}
+
+# The recorded mode goes back over the role's own ``disable`` only, so a mode
+# the operator chose since then stays.
+- name: Note whether the recorded mode is to be put back
+  ansible.builtin.set_fact:
+    rust_cleanup_self_update_restores: >-
+      {{
+        not (rust_cleanup_lease_cargo | bool)
+        and rust_cleanup_self_update_mode == 'disable'
+        and rust_cleanup_self_update_before | length > 0
+      }}
+
+- name: Want self-update off while leasing
+  ansible.builtin.set_fact:
+    rust_cleanup_self_update_wanted: disable
+  when: rust_cleanup_lease_cargo | bool
+
+- name: Want the recorded mode back after leasing
+  ansible.builtin.set_fact:
+    rust_cleanup_self_update_wanted: "{{ rust_cleanup_self_update_before }}"
+  when: rust_cleanup_self_update_restores | bool
+
+- name: Want the mode left as it is
+  ansible.builtin.set_fact:
+    rust_cleanup_self_update_wanted: "{{ rust_cleanup_self_update_mode }}"
+  when:
+    - not (rust_cleanup_lease_cargo | bool)
+    - not (rust_cleanup_self_update_restores | bool)
