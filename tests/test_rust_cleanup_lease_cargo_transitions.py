@@ -5,18 +5,20 @@ leasing on, off and into a dry run, the role may replace only rustup's own proxy
 or its own shim, may restore only its own shim, and must leave anything else
 byte for byte as it was. The expected outcome comes from a four-state model
 written here, not from the task file: the entry is the proxy, the shim,
-something foreign, or missing.
+something foreign, or missing. Rustup's own relinking and the sweep's repair
+are transitions too, and the model says when the repair is armed.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import tempfile
 import typing as typ
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from rust_cleanup_cargo_shim_support import SHIM_MARKER
 from rust_cleanup_lease_cargo_support import (
@@ -47,6 +49,7 @@ _STATE_OF_KIND = {
     "missing": "missing",
 }
 _REPLACEABLE = {"proxy", "shim"}
+_OPERATIONS = ("enable", "disable", "check", "toolchain", "self-update", "repair")
 
 
 def _install_kind(home: Home, kind: str) -> None:
@@ -110,35 +113,91 @@ def _snapshot(path: Path) -> tuple[bool, str]:
     return False, path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-def _step(state: str, operation: str) -> tuple[str, bool]:
-    """Apply one operation to the four-state model.
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Model:
+    """What the model expects of the host.
 
-    Parameters
+    Attributes
     ----------
-    state : str
+    entry : str
         ``proxy``, ``shim``, ``foreign`` or ``missing``.
-    operation : str
-        ``enable``, ``disable`` or ``check`` (a dry run with leasing on).
+    armed : bool
+        Whether the role has installed the repair and not since removed it.
+    mode : str or None
+        Rustup's stored automatic self-update mode.
+    """
+
+    entry: str
+    armed: bool = False
+    mode: str | None = None
+
+
+def _relinked(model: _Model, operation: str) -> _Model:
+    """Apply what rustup or the repair does to the entry.
 
     Returns
     -------
-    tuple[str, bool]
-        The next state and whether the run succeeds.
+    _Model
+        The state afterwards.
     """
-    if operation == "disable":
-        return ("proxy" if state == "shim" else state), True
-    succeeds = state in _REPLACEABLE
-    if operation == "enable" and succeeds:
-        return "shim", True
-    return state, succeeds
+    if operation == "repair":
+        repairs = model.armed and model.entry == "proxy"
+        return dataclasses.replace(model, entry="shim") if repairs else model
+    relinks = operation == "self-update" or model.mode in {None, "enable"}
+    return dataclasses.replace(model, entry="proxy") if relinks else model
+
+
+def _step(model: _Model, operation: str) -> tuple[_Model, bool]:
+    """Apply one operation to the model.
+
+    Parameters
+    ----------
+    model : _Model
+        The state before the operation.
+    operation : str
+        ``enable``, ``disable`` or ``check`` (a dry run with leasing on) for the
+        role; ``toolchain`` or ``self-update`` for rustup; ``repair`` for the
+        sweep's service.
+
+    Returns
+    -------
+    tuple[_Model, bool]
+        The next state and whether a role run succeeds.
+    """
+    accepted = model.entry in _REPLACEABLE
+    match operation:
+        case "disable":
+            restored = "enable" if model.armed else model.mode
+            entry = "proxy" if model.entry == "shim" else model.entry
+            return _Model(entry, mode=restored), True
+        case "enable":
+            enabled = _Model("shim", armed=True, mode="disable")
+            return (enabled if accepted else model), accepted
+        case "check":
+            return model, accepted
+        case _:
+            return _relinked(model, operation), True
 
 
 def _run(home: Home, operation: str) -> bool:
-    """Run the role for ``operation`` and say whether it succeeded."""
-    variables = home.variables(rust_cleanup_lease_cargo=operation != "disable")
-    if operation == "check":
-        return home.harness.check(variables).is_successful()
-    return home.harness.converge(variables).is_successful()
+    """Perform ``operation`` and say whether a role run succeeded."""
+    match operation:
+        case "toolchain" | "self-update":
+            # Rustup runs from its own directory, so a foreign or missing
+            # entry is replaced by its proxy, as rustup's relinking does.
+            words = ("toolchain", "install", "stable")
+            home.run_rustup(
+                *(words if operation == "toolchain" else ("self", "update"))
+            )
+            return True
+        case "repair":
+            home.run_repair()
+            return True
+        case _:
+            variables = home.variables(rust_cleanup_lease_cargo=operation != "disable")
+            if operation == "check":
+                return home.harness.check(variables).is_successful()
+            return home.harness.converge(variables).is_successful()
 
 
 def _with_home(body: cabc.Callable[[Home], None]) -> None:
@@ -149,38 +208,40 @@ def _with_home(body: cabc.Callable[[Home], None]) -> None:
 
 @given(
     kind=st.sampled_from(_KINDS),
-    operations=st.lists(
-        st.sampled_from(("enable", "disable", "check")), min_size=1, max_size=3
-    ),
+    operations=st.lists(st.sampled_from(_OPERATIONS), min_size=1, max_size=5),
 )
+@example(kind="proxy-link", operations=["enable", "toolchain", "self-update", "repair"])
+@example(kind="proxy-link", operations=["enable", "disable", "self-update", "repair"])
 @_PROPERTY_SETTINGS
 def test_only_the_proxy_and_the_shim_are_ever_replaced_or_restored(
     kind: str, operations: list[str]
 ) -> None:
-    """Follow the four-state model over any order of enable, disable and dry run.
+    """Follow the model over any order of role runs, rustup commands and repairs.
 
     Parameters
     ----------
     kind : str
         Generated starting entry.
     operations : list[str]
-        Generated sequence of role runs.
+        Generated sequence of operations.
     """
 
     def check(home: Home) -> None:
-        """Assert the model's verdict and the files after every run."""
+        """Assert the model's verdict and the files after every operation."""
         _install_kind(home, kind)
         rustup_before = home.rustup.read_text(encoding="utf-8")
         foreign_before = _snapshot(home.cargo)
-        state = _STATE_OF_KIND[kind]
+        model = _Model(_STATE_OF_KIND[kind])
         for operation in operations:
-            state, succeeds = _step(state, operation)
-            assert _run(home, operation) == succeeds, (kind, operations, operation)
-            assert _observe(home) == state, (kind, operations, operation)
+            model, succeeds = _step(model, operation)
+            context = (kind, operations, operation)
+            assert _run(home, operation) == succeeds, context
+            assert _observe(home) == model.entry, context
+            assert home.self_update_mode() == model.mode, context
             assert home.rustup.read_text(encoding="utf-8") == rustup_before, (
                 "rustup itself is never rewritten"
             )
-            if state == "foreign":
+            if model.entry == "foreign":
                 assert _snapshot(home.cargo) == foreign_before, (
                     "a foreign entry must be left exactly as it was"
                 )

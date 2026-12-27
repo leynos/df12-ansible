@@ -17,6 +17,14 @@ rust_cleanup_legacy_source_dir: "{{ rust_cleanup_home }}/.local/src/rust-cleanup
 # this line, so it never overwrites a file it did not write.
 rust_cleanup_cargo_shim_marker: "# rust-cleanup-lease cargo shim: managed by Ansible, do not edit"
 
+# The lease's own files: the recorded rustup self-update mode, and what the
+# sweep needs to put the shim back.
+rust_cleanup_lease_libexec: "{{ rust_cleanup_home }}/.local/libexec/rust-cleanup"
+rust_cleanup_self_update_record: "{{ rust_cleanup_lease_libexec }}/auto-self-update.before"
+rust_cleanup_shim_source: "{{ rust_cleanup_lease_libexec }}/cargo-lease-shim"
+rust_cleanup_shim_repair: "{{ rust_cleanup_lease_libexec }}/repair-cargo-shim"
+rust_cleanup_shim_repair_lock: "{{ rust_cleanup_lease_libexec }}/repair.lock"
+
 # A symlink named ``cargo`` that points at rustup. rustup picks the proxy from
 # the name it was invoked as, so the shim can still reach the real proxy after
 # it has taken over ``~/.cargo/bin/cargo``.

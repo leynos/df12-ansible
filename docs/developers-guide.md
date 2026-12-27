@@ -3948,6 +3948,8 @@ scenario. Operator behaviour is in the
 [migration notes](migration-0.2.0-rust-cleanup-pressure-aware.md), with later
 changes in the
 [partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md).
+The [Cargo lease migration note](migration-0.2.0-rust-cleanup-cargo-lease.md)
+covers the change to rustup's self-update on leasing hosts.
 
 ### The pin
 
@@ -4068,11 +4070,44 @@ ways, and a new pin must keep both:
 | Part                                    | Owns                                                             |
 | --------------------------------------- | ---------------------------------------------------------------- |
 | `tasks/lease_cargo.yml`                 | Preconditions, identity of the Cargo entry, install and restore. |
+| `tasks/self_update_read.yml`            | Rustup's self-update mode, and the one it should have.           |
+| `tasks/self_update_apply.yml`           | Setting that mode and keeping the record to put back.            |
+| `files/read_auto_self_update.py`        | Reading the mode from rustup's settings on the host.             |
+| `tasks/shim_repair.yml`                 | Installing and removing the repair.                              |
+| `templates/repair-cargo-shim.sh.j2`     | Putting the shim back over rustup's proxy before a sweep.        |
 | `templates/cargo-lease-shim.sh.j2`      | Which commands are leased, the unusable-launcher fallbacks.      |
 | `rust-cleanup-lease` (pinned package)   | Resolving output trees, the lease, and journalling its refusals. |
 | rustup's proxy, reached by private link | Toolchain selection and running Cargo itself.                    |
 
 *Table: Responsibilities of the Cargo lease parts.*
+
+**Keeping the shim in place.** Rustup recreates its proxies whenever it updates
+itself, and with `auto-self-update` at `enable` it does so after every
+toolchain install or update, newer rustup or not. The role therefore sets the
+mode to `disable` through `rustup set` while leasing is on. It reads the mode
+as TOML with `tomllib` under the host's `python3`, and records any mode other
+than `disable` over what was recorded, so the newest choice is the one
+restored; its own `disable` only fills a missing record. The repair is the same
+rule as the role's: replace the entry only when it is the configured rustup, by
+device and inode. It works from a copy of the rendered shim in the lease
+directory, and it takes `repair.lock`. Switching leasing off removes that copy
+under the same lock before anything else, so no repair is in progress when the
+entry is inspected, and none can start afterwards. Keep that task first in
+`lease_cargo.yml`, and never delete `repair.lock`: a repair may have it open
+before it holds it. The role and the repair both check the entry first and
+write afterwards, so neither protects a file that another writer puts there in
+between; ADR 0029 records the gap. The repair's rename leaves no moment without
+`cargo`, although rustup's own relinking does.
+
+Each host that leases needs `python3` 3.11 or newer, because the role reads
+rustup's settings with `tomllib`. On an older one it stops before it lays the
+shim.
+
+`rust_cleanup_rustup_home` (default `<rust_cleanup_home>/.rustup`) is rustup's
+home: the role reads the mode from its `settings.toml` and passes it as
+`RUSTUP_HOME` to `rustup set`. It must equal the `RUSTUP_HOME` that builds use,
+or their toolchain installs read another mode. The repair does not use it: it
+finds the proxy by comparing the entry with `rust_cleanup_rustup`.
 
 The role never rewrites rustup. It recognizes rustup's proxy by device and
 inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by
@@ -4122,7 +4157,15 @@ in both tests.
   `tests/test_rust_cleanup_cargo_shim_unleased.py` covers the unleased
   fallbacks, their journal and the bypass.
 - `tests/test_rust_cleanup_shim_drift.py` runs the service unit's rendered
-  `ExecStartPre` check against a shim, a replaced entry and a missing one.
+  `ExecStartPre` check against a shim, a replaced entry and a missing one, and
+  checks that the repair runs before it.
+- `tests/test_rust_cleanup_shim_repair.py` runs the production tasks and the
+  installed repair against a stand-in rustup that relinks as rustup does
+  (`molecule/rocky10/files/stand-in-rustup.sh`, shared with the scenario): the
+  self-update mode and its return, check mode, what the repair touches,
+  concurrent repairs, a failed repair and switching leasing off.
+  `tests/test_rust_cleanup_shim_repair_lock.py` covers the repair lock, and
+  what a repair says when it cannot get the lock or finds no shim copy.
 - `tests/rust_cleanup_systemd_support.py` restates how systemd reads a unit's
   command line (quoting, C-style escapes, `%` specifiers and `$` substitution)
   for the tests above and the escaping tests. It is stricter than systemd: an
@@ -4140,9 +4183,11 @@ in both tests.
 - `tests/test_rust_cleanup_lease_cargo_transitions.py` runs the production
   tasks through `RoleHarness` for generated starting entries (proxy link, hard
   link, managed shim, foreign file, link to another program, missing) and
-  sequences of enable, disable and dry run, against a four-state model: only
-  the proxy and the shim are replaced, only the shim is restored, and anything
-  else stays byte for byte as it was.
+  sequences of role runs (enable, disable, dry run), rustup commands (toolchain
+  install, self update) and repairs, against a four-state model of the entry
+  plus the self-update mode and whether the repair is installed: the role
+  replaces only the proxy and the shim and restores only the shim, the repair
+  replaces only the proxy, and anything else stays byte for byte as it was.
 - `tests/test_rust_cleanup_lease_cargo_role.py` pins the shim tasks: the
   opt-in default, the precondition assertion, replacement by rename, and the
   restore.
@@ -4187,9 +4232,14 @@ upgrade, and Molecule's idempotence stage is the second run. Verify then:
   build and a `cargo install --target-dir` hold lease descriptors, that
   `--version` and `install --list` do not, that a `--config` build runs
   unleased with a warning and one journal line, that a rerun changes nothing,
-  that the service warns when the proxy is put back, that a unit with awkwardly
-  named paths passes them unchanged under the real service manager, and that
-  switching it off restores the proxy link.
+  that a toolchain install leaves the shim, that the service puts it back after
+  a self update, that it leaves and reports a foreign entry, that a unit with
+  awkwardly named paths passes them unchanged under the real service manager,
+  and that switching it off restores the proxy link and the self-update mode
+  and removes the repair;
+- replaces the stand-in with rustup itself, installed by the `rustup` role's
+  pinned `rustup-init`, and checks that a real toolchain install leaves the
+  shim, and that the sweep restores it after a real `rustup self update`.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
 root with root's user manager. It does not exercise a host whose owner is not

@@ -15,7 +15,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from rust_cleanup_cargo_shim_support import SHIM_MARKER
 from rust_cleanup_role_support import render_template
-from rust_cleanup_systemd_support import command_argv
+from rust_cleanup_systemd_support import command_argv, command_argvs
 from test_rust_cleanup_unit_path_refusal import is_supported
 
 # The characters systemd, the shell or the template treats specially are drawn
@@ -34,7 +34,7 @@ _PATHS = st.text(alphabet=_CHARACTERS, max_size=20).map(lambda tail: f"/{tail}")
 def test_every_supported_path_arrives_as_one_argument(
     entrypoint: str, config: str, cargo: str
 ) -> None:
-    """Both command lines pass each path through unchanged.
+    """Every command line passes each path through unchanged.
 
     Parameters
     ----------
@@ -53,14 +53,16 @@ def test_every_supported_path_arrives_as_one_argument(
         rust_cleanup_lease_cargo=True,
         rust_cleanup_cargo_shim_path=cargo,
         rust_cleanup_cargo_shim_marker=SHIM_MARKER,
+        rust_cleanup_shim_repair=f"{cargo}-repair",
     )
 
     sweep = command_argv(unit, "ExecStart")[3:]
-    check = command_argv(unit, "ExecStartPre")[3:]
+    repair, check = command_argvs(unit, "ExecStartPre")
 
     assert sweep == ["rust-cleanup", entrypoint, "--config", config], (
         f"the sweep's paths changed: {sweep!r}"
     )
-    assert check == ["check", SHIM_MARKER, cargo], (
+    assert repair[1:] == [f"{cargo}-repair"], f"the repair's path changed: {repair!r}"
+    assert check[3:] == ["check", SHIM_MARKER, cargo], (
         f"the drift check's path changed: {check!r}"
     )
