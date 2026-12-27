@@ -28,10 +28,29 @@ UV_TOOLS_ROOT = (
     REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/uv_tools"
     "/molecule/rocky10/tests"
 )
+
+
+def _python_files(root: Path) -> list[Path]:
+    """Return a root's Python files; a root may be a single file."""
+    return [root] if root.is_file() else list(root.rglob("*.py"))
+
+
+def _holds_tests(root: Path) -> bool:
+    """Report whether pytest would collect test modules from a root.
+
+    A directory of doctests alone is not asked for the profile: it holds no
+    test module, so it has no property test.
+    """
+    return root.is_file() or any(
+        path.name.startswith("test_") or path.stem.endswith("_test")
+        for path in _python_files(root)
+    )
+
+
 ROOTS = [
     path
     for path in recipe_pytest_paths(REPO_ROOT / "Makefile", "test")
-    if any(path.rglob("test_*.py"))
+    if _holds_tests(path)
 ] + [UV_TOOLS_ROOT]
 
 # Reports what the root's own configuration loaded, without collecting a test.
@@ -176,7 +195,7 @@ def test_no_test_replaces_the_list_without_too_slow() -> None:
     dropped = [
         f"{path.relative_to(REPO_ROOT)}:{line}"
         for root in ROOTS
-        for path in root.rglob("*.py")
+        for path in _python_files(root)
         for line in _lists_that_drop_too_slow(path.read_text(encoding="utf-8"))
     ]
 

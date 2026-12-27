@@ -18,6 +18,7 @@ from pathlib import Path
 
 from test_yaml_task_utils import (
     find_yaml_task,
+    load_yaml_tasks,
     play_tasks,
     task_module,
 )
@@ -171,26 +172,106 @@ def test_fake_cargo_records_argument_boundaries() -> None:
     )
 
 
-def test_fake_cargo_log_path_is_shared_with_both_verifiers() -> None:
-    """The fixture and the verify plays must agree on one container log path.
+def test_fake_cargo_logs_to_the_shared_path_in_the_container() -> None:
+    """The fixture's own default is the path that the verify plays read.
 
-    Each verify play is matched on the expression that reads the log, so that a
-    path left behind in a message does not count.
+    No play names a log path for the fixture, so it writes to its default, which
+    follows the temporary directory. The container sets no variable for that.
     """
-    prepare = PREPARE.read_text(encoding="utf-8")
-    verify = VERIFY.read_text(encoding="utf-8")
-    assert f"path: {FAKE_CARGO_LOG_PATH}\n" in prepare, (
-        "prepare.yml must create the log at the shared path"
+    named = [
+        play.name
+        for play in SCENARIO.glob("*.yml")
+        if "MCP_CLI_FAKE_CARGO_LOG" in play.read_text(encoding="utf-8")
+    ]
+    assert not named, f"a play that sets the log path needs its own check: {named}"
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"TMPDIR", "TEMP", "TMP"}
+    }
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; print(runpy.run_path(sys.argv[1])['DEFAULT_LOG_PATH'])",
+            str(FAKE_CARGO),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=environment,
     )
-    assert f"mcp_cli_fake_cargo_log: {FAKE_CARGO_LOG_PATH}\n" in verify, (
+
+    assert result.stdout.strip() == FAKE_CARGO_LOG_PATH, (
+        "the fake Cargo must log where the verify plays read"
+    )
+
+
+def _decoder_argv(log_path: str) -> list[str]:
+    """Return the whole command with which a verify play reads the log."""
+    script = (
+        f"import json, pathlib; path = pathlib.Path('{log_path}'); "
+        "print(json.dumps([json.loads(line) "
+        "for line in path.read_text().splitlines() if line]))"
+    )
+    return ["/usr/bin/python3", "-c", script]
+
+
+def _module_of(path: Path, task_name: str, module: str) -> dict[str, object]:
+    """Return the module arguments of a play's named task."""
+    return task_module(find_yaml_task(play_tasks(path), task_name), module)
+
+
+def test_prepare_removes_the_log_at_the_shared_path() -> None:
+    """A log left by an earlier run must not be read as this one's."""
+    removal = _module_of(
+        PREPARE, "Remove the previous fake Cargo command log", "ansible.builtin.file"
+    )
+
+    assert removal == {"path": FAKE_CARGO_LOG_PATH, "state": "absent"}, (
+        "prepare.yml must remove the previous log at the shared path"
+    )
+
+
+def test_verify_reads_the_log_at_the_shared_path() -> None:
+    """The play variable and the command that uses it are both checked."""
+    # The first play holds both the variable and the task that reads the log.
+    play = load_yaml_tasks(VERIFY)[0]
+    variables = typ.cast("dict[str, object]", play["vars"])
+    decoder = _module_of(
+        VERIFY,
+        "Decode fake Cargo installation commands as JSON Lines",
+        "ansible.builtin.command",
+    )
+
+    assert variables["mcp_cli_fake_cargo_log"] == FAKE_CARGO_LOG_PATH, (
         "verify.yml must name the path the fixture logs to"
     )
-    assert "pathlib.Path('{{ mcp_cli_fake_cargo_log }}')" in verify, (
+    assert decoder["argv"] == _decoder_argv("{{ mcp_cli_fake_cargo_log }}"), (
         "verify.yml must read the path it names"
     )
-    assert f"pathlib.Path('{FAKE_CARGO_LOG_PATH}')" in VERIFY_WEAVE.read_text(
-        encoding="utf-8"
-    ), "verify-weave.yml must read the path the fixture logs to"
+
+
+def test_verify_weave_reads_the_log_at_the_shared_path() -> None:
+    """The existence check and the command that reads the log are both checked."""
+    stat = _module_of(
+        VERIFY_WEAVE,
+        "Check the Weave fixture installation log exists",
+        "ansible.builtin.stat",
+    )
+    decoder = _module_of(
+        VERIFY_WEAVE,
+        "Decode the Weave fixture installation log as JSON Lines",
+        "ansible.builtin.command",
+    )
+
+    assert stat == {"path": FAKE_CARGO_LOG_PATH}, (
+        "verify-weave.yml must look for the log at the shared path"
+    )
+    assert decoder["argv"] == _decoder_argv(FAKE_CARGO_LOG_PATH), (
+        "verify-weave.yml must read the path the fixture logs to"
+    )
 
 
 def test_verify_weave_matches_decoded_argv_per_crate() -> None:
