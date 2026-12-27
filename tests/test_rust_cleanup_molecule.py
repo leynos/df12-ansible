@@ -9,6 +9,7 @@ the role promises, so a change cannot silently stop exercising one of them.
 from __future__ import annotations
 
 import typing as typ
+from pathlib import PurePosixPath
 
 import pytest
 from molecule_scenario_contract import (
@@ -158,7 +159,7 @@ def test_the_installer_is_run_under_its_own_name() -> None:
         if "ansible.builtin.command" in task
     ]
 
-    assert installer.rsplit("/", 1)[-1] == "rustup-init", installer
+    assert PurePosixPath(installer).name == "rustup-init", installer
     assert [argv[0] for argv in commands if argv and "rustup-init" in argv[0]] == [
         installer
     ], "the downloaded installer is not what the scenario runs"

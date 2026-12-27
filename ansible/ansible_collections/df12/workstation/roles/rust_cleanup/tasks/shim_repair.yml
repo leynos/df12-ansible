@@ -16,11 +16,11 @@
     mode: '0755'
   when: rust_cleanup_lease_cargo | bool
 
+# The empty lock file stays. A repair may have it open and not yet locked; were
+# it removed, a later switch-off would lock a new file and not wait for that
+# repair.
 - name: Remove the Cargo lease shim repair
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ rust_cleanup_shim_repair }}"
     state: absent
-  loop:
-    - "{{ rust_cleanup_shim_repair }}"
-    - "{{ rust_cleanup_shim_repair_lock }}"
   when: not (rust_cleanup_lease_cargo | bool)

@@ -119,8 +119,8 @@ def test_a_python_without_tomllib_is_refused_by_name(tmp_path: Path) -> None:
     """
     # A None entry makes the import fail as it does before Python 3.11.
     older = (
-        "import sys\nsys.modules['tomllib'] = None\n"
-        "exec(compile(sys.stdin.read(), 'reader', 'exec'))"
+        "import runpy, sys\nsys.modules['tomllib'] = None\n"
+        f"runpy.run_path({str(_SCRIPT)!r}, run_name='__main__')"
     )
 
     result = _read(tmp_path / "settings.toml", "-c", older)

@@ -75,10 +75,11 @@ read the
   configured rustup's proxy, by device and inode, it stages the shim and
   renames it over the entry. `rustup self update` is therefore undone by the
   next sweep that runs, not at once. Switching leasing off removes the repair
-  first. The repair leaves alone an entry that is not the proxy when it checks,
-  though one put there between the check and the rename is replaced. It never
-  leaves `cargo` missing itself; rustup removes the entry for a moment while it
-  relinks.
+  first, and leaves the empty `repair.lock`: a repair may have it open, and a
+  later switch-off must wait on that same file. The repair leaves alone an
+  entry that is not the proxy when it checks, though one put there between the
+  check and the rename is replaced. It never leaves `cargo` missing itself;
+  rustup removes the entry for a moment while it relinks.
 - A repair that cannot get its lock within 60 seconds logs a warning,
   `cargo lease shim not restored`, and fails; the sweep still runs. One that
   finds the shim copy gone, as while leasing is switched off, says

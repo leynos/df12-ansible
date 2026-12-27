@@ -21,8 +21,19 @@ import sys
 MODES = ("enable", "disable", "check-only")
 
 
-def main(path):
-    """Print the mode stored at ``path``, or exit with the reason."""
+def main(path: str) -> None:
+    """Print the mode stored at ``path``, or exit with the reason.
+
+    Parameters
+    ----------
+    path : str
+        Rustup's ``settings.toml``; it need not exist.
+
+    Raises
+    ------
+    SystemExit
+        No mode can be taken. Its argument is the line for standard error.
+    """
     try:
         import tomllib
     except ImportError:

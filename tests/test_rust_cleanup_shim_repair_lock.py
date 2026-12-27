@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import subprocess
 import time
 import typing as typ
@@ -220,3 +221,61 @@ def test_a_repair_without_the_shim_copy_says_so_quietly(home: Home) -> None:
         f"{copy} is gone, as when leasing is switched off\n"
     ), result.stdout
     assert home.cargo.samefile(home.rustup), "the entry was touched"
+
+
+def test_a_repair_holding_the_old_lock_is_still_waited_for(home: Home) -> None:
+    """Switching off keeps the lock file, so a later switch-off waits on it too.
+
+    A repair opens the lock file before it locks it. Were the file removed by a
+    switch-off in between, the repair would lock a file that no later
+    switch-off looks at.
+
+    Parameters
+    ----------
+    home : Home
+        Fixture: a relinked leasing home.
+    """
+    real_flock = shutil.which("flock")
+    assert real_flock, "guard: the host has no flock"
+    opened, staged = home.root / "opened", home.root / "staged"
+    lock_now, finish = home.root / "lock-now", home.root / "finish"
+    for gate in (lock_now, finish):
+        os.mkfifo(gate)
+    tools = home.root / "tools"
+    write_executable(
+        tools / "flock",
+        f'#!/bin/sh\n: >"{opened}"\nread -r _ <"{lock_now}"\n'
+        f'exec "{real_flock}" "$@"\n',
+    )
+    write_executable(
+        tools / "cp",
+        f'#!/bin/sh\n/bin/cp "$@"\n: >"{staged}"\nread -r _ <"{finish}"\n',
+    )
+    with subprocess.Popen(
+        ["/bin/sh", home.repair],
+        env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as repair:
+        try:
+            _until(opened.exists, "the repair open the lock file")
+            for leasing in (False, True):
+                result = home.harness.converge(
+                    home.variables(rust_cleanup_lease_cargo=leasing)
+                )
+                assert result.is_successful(), result
+            home.run_rustup("self", "update")
+            lock_now.write_text("go\n", encoding="utf-8")
+            _until(staged.exists, "the repair stage the shim")
+
+            _switch_off_waits_then_finishes(
+                home, lambda: finish.write_text("go\n", encoding="utf-8")
+            )
+
+            _, errors = repair.communicate(timeout=_DEADLINE_SECONDS)
+        finally:
+            repair.kill()
+
+    assert repair.returncode == 0, errors
+    _assert_switched_off(home)

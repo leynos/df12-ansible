@@ -172,7 +172,7 @@ So while `rust_cleanup_lease_cargo` is true the role:
   records the earlier mode in
   `~/.local/libexec/rust-cleanup/auto-self-update.before`. Under that rustup
   home, installing a toolchain no longer updates rustup as a side effect;
-  update it with `rustup self update`, when you choose to;
+  `rustup self update` updates it on demand;
 - has `rust-cleanup.service` put the shim back before each sweep, when, and only
   when, the `cargo` entry is the configured rustup's proxy (the same file, by
   device and inode). The new shim is staged beside the entry and renamed over

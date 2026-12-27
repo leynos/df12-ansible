@@ -4049,8 +4049,9 @@ device and inode. It works from a copy of the rendered shim in the lease
 directory, and it takes `repair.lock`. Switching leasing off removes that copy
 under the same lock before anything else, so no repair is in progress when the
 entry is inspected, and none can start afterwards. Keep that task first in
-`lease_cargo.yml`. The role and the repair both check the entry first and write
-afterwards, so neither protects a file that another writer puts there in
+`lease_cargo.yml`, and never delete `repair.lock`: a repair may have it open
+before it holds it. The role and the repair both check the entry first and
+write afterwards, so neither protects a file that another writer puts there in
 between; ADR 0029 records the gap. The repair's rename leaves no moment without
 `cargo`, although rustup's own relinking does.
 

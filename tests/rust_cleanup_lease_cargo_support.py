@@ -60,32 +60,68 @@ class Home:
 
     @property
     def rustup(self) -> Path:
-        """Default rustup path."""
+        """Default rustup path.
+
+        Returns
+        -------
+        pathlib.Path
+            ``.cargo/bin/rustup`` under the home.
+        """
         return self.root / ".cargo/bin/rustup"
 
     @property
     def cargo(self) -> Path:
-        """Default Cargo entry path."""
+        """Default Cargo entry path.
+
+        Returns
+        -------
+        pathlib.Path
+            ``.cargo/bin/cargo`` under the home.
+        """
         return self.root / ".cargo/bin/cargo"
 
     @property
     def launcher(self) -> Path:
-        """Default launcher path."""
+        """Default launcher path.
+
+        Returns
+        -------
+        pathlib.Path
+            ``.local/bin/rust-cleanup-lease`` under the home.
+        """
         return self.root / ".local/bin/rust-cleanup-lease"
 
     @property
     def libexec(self) -> Path:
-        """Directory the role keeps the lease's own files in."""
+        """Directory the role keeps the lease's own files in.
+
+        Returns
+        -------
+        pathlib.Path
+            ``.local/libexec/rust-cleanup`` under the home.
+        """
         return self.root / ".local/libexec/rust-cleanup"
 
     @property
     def repair(self) -> Path:
-        """The script the sweep runs to put the shim back."""
+        """The script the sweep runs to put the shim back.
+
+        Returns
+        -------
+        pathlib.Path
+            ``repair-cargo-shim`` in the lease directory.
+        """
         return self.libexec / "repair-cargo-shim"
 
     @property
     def settings(self) -> Path:
-        """Rustup's settings file."""
+        """Rustup's settings file.
+
+        Returns
+        -------
+        pathlib.Path
+            ``.rustup/settings.toml`` under the home.
+        """
         return self.root / ".rustup/settings.toml"
 
     def self_update_mode(self) -> str | None:

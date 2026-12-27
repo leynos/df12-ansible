@@ -18,7 +18,7 @@ gives the reasons.
 | ----------------- | -------------------- | ----------------------------------------------------- |
 | Required          | Python on the host   | Have `python3` 3.11 or newer.                         |
 | Required          | Custom `RUSTUP_HOME` | Set `rust_cleanup_rustup_home` to the same directory. |
-| Review if enabled | Updating rustup      | Run `rustup self update` yourself.                    |
+| Review if enabled | Updating rustup      | Update rustup with `rustup self update`.              |
 | Optional          | The new journal line | Watch for it to see when the shim was put back.       |
 
 *Table: What operators of leasing hosts have to do.*
@@ -43,7 +43,7 @@ The role sets rustup's `auto-self-update` to `disable` while leasing is on. It
 records the earlier mode first. It also installs a repair that
 `rust-cleanup.service` runs before each sweep.
 
-## 4. Update rustup yourself
+## 4. Update rustup by hand
 
 Under that rustup home, rustup no longer updates itself when it installs a
 toolchain. To update it, run:
@@ -101,6 +101,10 @@ removes the repair, restores rustup's proxy and restores the earlier
 `auto-self-update` mode. A mode other than `disable` that somebody set since is
 kept.
 
+An empty `repair.lock` stays in `~/.local/libexec/rust-cleanup`. A repair may
+already have it open, and a later switch-off must wait on that same file. This
+also applies when switching off to roll the change back.
+
 ## What does not need to change
 
 Hosts without leasing are not touched. The launcher, the unleased-run journal,
@@ -111,8 +115,8 @@ the sweep and the timer behave as before.
 - [ ] `python3 --version` on each leasing host reports 3.11 or newer.
 - [ ] `rust_cleanup_rustup_home` matches the builds' `RUSTUP_HOME`.
 - [ ] Provisioning has run.
-- [ ] `rustup self update` is in your maintenance routine, if you want new
-      rustup releases.
+- [ ] Where new rustup releases are wanted, the maintenance routine includes
+      `rustup self update`.
 
 ## Common errors and fixes
 
