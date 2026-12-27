@@ -114,7 +114,9 @@ first run, and the copied tree under `~/.local/src/rust-cleanup` is then
 removed. The install runs before the service and timer tasks, so a failed
 install leaves the previous entry point in place. To adopt a newer release,
 change `rust_cleanup_package_rev` and run the role. The package needs Python
-3.14, which uv obtains for the tool environment, and the host needs `git`.
+3.14, which uv obtains for the tool environment, and the host needs `git`. A
+host that leases also needs its own `python3` to be 3.11 or newer, to read
+rustup's settings; the role stops before laying the shim where it is older.
 
 Root management is opt-in:
 

@@ -4054,6 +4054,16 @@ afterwards, so neither protects a file that another writer puts there in
 between; ADR 0029 records the gap. The repair's rename leaves no moment without
 `cargo`, although rustup's own relinking does.
 
+Each host that leases needs `python3` 3.11 or newer, because the role reads
+rustup's settings with `tomllib`. On an older one it stops before it lays the
+shim.
+
+`rust_cleanup_rustup_home` (default `<rust_cleanup_home>/.rustup`) is rustup's
+home: the role reads the mode from its `settings.toml` and passes it as
+`RUSTUP_HOME` to `rustup set`. It must equal the `RUSTUP_HOME` that builds use,
+or their toolchain installs read another mode. The repair does not use it: it
+finds the proxy by comparing the entry with `rust_cleanup_rustup`.
+
 The role never rewrites rustup. It recognizes rustup's proxy by device and
 inode of the file `rust_cleanup_rustup` names, replaces the Cargo entry by
 rename, and restores a link to that file when leasing is switched off. The shim
