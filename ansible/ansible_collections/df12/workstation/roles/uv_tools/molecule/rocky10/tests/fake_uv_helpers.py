@@ -15,6 +15,12 @@ if typ.TYPE_CHECKING:
     from types import ModuleType
 
 
+# A bound on waiting for a thread or a process. It only ends a hung run: a
+# passing test never waits for it, so it is generous enough that a loaded host
+# cannot reach it.
+HANG_TIMEOUT_SECS = 300
+
+
 class FakeUvModule(typ.Protocol):
     """Structural type for the imported fake-uv script module."""
 
@@ -176,7 +182,7 @@ def run_threaded_targets(targets: cabc.Iterable[cabc.Callable[[], None]]) -> Non
     ]
     for thread in threads:
         thread.start()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + HANG_TIMEOUT_SECS
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 

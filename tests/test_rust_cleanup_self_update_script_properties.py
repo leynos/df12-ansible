@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from hypothesis import HealthCheck, example, given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from rust_cleanup_role_support import ROLE
 
@@ -60,9 +60,7 @@ def _run(path: Path) -> tuple[object, str]:
 
 @settings(
     max_examples=400,
-    deadline=None,
     database=None,
-    suppress_health_check=[HealthCheck.too_slow],
 )
 @given(content=_FILES)
 @example(content=b'auto_self_update = "\xff"')

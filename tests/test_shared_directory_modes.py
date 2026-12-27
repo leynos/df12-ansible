@@ -267,7 +267,7 @@ _DIRECTORY_SHAPE = st.tuples(
 )
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     name=st.sampled_from(NAMES),
     shapes=st.tuples(_DIRECTORY_SHAPE, _DIRECTORY_SHAPE),
@@ -303,7 +303,7 @@ def test_two_modes_for_one_directory_always_conflict(
     assert not unresolved, unresolved
 
 
-@settings(max_examples=40, deadline=None)
+@settings(max_examples=40)
 @given(
     sections=st.tuples(st.sampled_from(SECTIONS), st.sampled_from(SECTIONS)),
     modes=MODE_PAIRS,
@@ -341,7 +341,7 @@ def test_a_temporary_directory_conflicts_only_with_itself(
     assert not unresolved, unresolved
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     name=st.sampled_from(NAMES),
     unsettled=st.sampled_from(UNSETTLED),

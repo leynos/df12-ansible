@@ -301,7 +301,7 @@ _WRITER_SHAPE = st.tuples(
 )
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     name=st.sampled_from(NAMES),
     shapes=st.tuples(_WRITER_SHAPE, _WRITER_SHAPE),
@@ -337,7 +337,7 @@ def test_two_modes_for_one_helper_always_conflict(
     assert not found.unresolved, found.unresolved
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     name=st.sampled_from(NAMES),
     unsettled=st.sampled_from(UNSETTLED),

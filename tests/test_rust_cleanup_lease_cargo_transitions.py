@@ -31,7 +31,7 @@ from rust_cleanup_lease_cargo_support import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_PROPERTY_SETTINGS = settings(max_examples=8, deadline=None, database=None)
+_PROPERTY_SETTINGS = settings(max_examples=8, database=None)
 _KINDS = (
     "proxy-link",
     "proxy-hard-link",

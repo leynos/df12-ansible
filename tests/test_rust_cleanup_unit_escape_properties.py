@@ -27,7 +27,7 @@ _CHARACTERS = st.one_of(
 _PATHS = st.text(alphabet=_CHARACTERS, max_size=20).map(lambda tail: f"/{tail}")
 
 
-@settings(max_examples=500, deadline=None, database=None)
+@settings(max_examples=500, database=None)
 @given(entrypoint=_PATHS, config=_PATHS, cargo=_PATHS)
 @example(entrypoint="/a\u2028b", config="/a\u2029b", cargo="/a\tb")
 @example(entrypoint='/\\"', config="/%%$$", cargo="/${HOME} %h \\")
