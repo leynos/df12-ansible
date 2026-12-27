@@ -194,7 +194,6 @@ def test_a_finished_holder_process_is_not_alive() -> None:
 @pytest.mark.parametrize("noise_name", [b"noise", b"\xff"])
 @settings(
     max_examples=60,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(

@@ -29,7 +29,6 @@ from rust_lsp_plugins_support import (
 
 PROFILE = settings(
     max_examples=40,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 PLUGIN_IDS = st.sampled_from([

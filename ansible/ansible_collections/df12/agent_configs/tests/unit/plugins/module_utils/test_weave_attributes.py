@@ -218,7 +218,7 @@ def test_plan_cleanup_attributes_removed_lines_in_file_order() -> None:
     )
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     lines=st.lists(_FILE_LINE, max_size=20),
     removable=st.lists(_EXTENSION, max_size=6),
@@ -247,7 +247,7 @@ def test_plan_cleanup_is_an_exact_filter(
     )
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     lines=st.lists(_FILE_LINE, max_size=20),
     removable=st.lists(_EXTENSION, max_size=6),
@@ -269,7 +269,7 @@ def test_plan_cleanup_is_idempotent_and_stable(
     )
 
 
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 @given(
     historical=st.lists(_EXTENSION, max_size=8),
     enrolled=st.lists(_EXTENSION, max_size=8),

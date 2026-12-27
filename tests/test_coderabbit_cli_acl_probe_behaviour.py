@@ -232,7 +232,6 @@ def test_acl_probe_distinguishes_a_creation_failure(tmp_path: Path) -> None:
 
 @settings(
     max_examples=40,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(existing=st.sets(st.integers(min_value=0, max_value=9)))

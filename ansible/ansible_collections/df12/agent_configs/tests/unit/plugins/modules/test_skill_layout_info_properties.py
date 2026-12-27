@@ -172,7 +172,7 @@ def test_nul_root_rejection_names_the_group(
     )
 
 
-@settings(max_examples=15, deadline=None)
+@settings(max_examples=15)
 @given(layout=_LAYOUT)
 def test_observation_correlates_every_target_with_its_request(
     layout: list[list[str]],
@@ -199,7 +199,7 @@ def test_observation_correlates_every_target_with_its_request(
             assert target["name"] == name, "the target must repeat the skill name"
 
 
-@settings(max_examples=15, deadline=None)
+@settings(max_examples=15)
 @given(layout=_LAYOUT)
 def test_summary_states_partition_the_observed_targets(
     layout: list[list[str]],

@@ -144,7 +144,6 @@ def test_several_missing_tools_are_reported_in_vector_order(
 # into the next generated subset.
 @settings(
     max_examples=8,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 def test_missing_names_are_the_complement_in_vector_order(

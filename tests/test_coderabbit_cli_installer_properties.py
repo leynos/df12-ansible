@@ -23,9 +23,7 @@ if typ.TYPE_CHECKING:
 
     from hypothesis.strategies import DrawFn
 
-# No deadline: these examples do file work, so their time tracks machine load.
 FILE_WORK = settings(
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 TIMESTAMP_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")

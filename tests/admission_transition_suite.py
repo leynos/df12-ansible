@@ -130,7 +130,7 @@ def _transition_strategy() -> st.SearchStrategy[TransitionInput]:
     )
 
 
-@settings(max_examples=3, derandomize=True, database=None, deadline=None)
+@settings(max_examples=3, derandomize=True, database=None)
 @given(sequence=st.lists(_transition_strategy(), min_size=1, max_size=3))
 def test_generated_transitions(sequence: list[TransitionInput]) -> None:
     """A bounded generated sample matches the model on fresh state.

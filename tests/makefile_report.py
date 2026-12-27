@@ -286,3 +286,44 @@ def expand_make_variables(word: str) -> str:
         lambda match: expanded_makefile_variable(match["name"]),
         word,
     )
+
+
+def recipe_pytest_paths(makefile: Path, target: str) -> list[Path]:
+    """Return path arguments from the pytest commands in one target's recipe.
+
+    Parameters
+    ----------
+    makefile : Path
+        The Makefile to read; relative arguments are resolved beside it.
+    target : str
+        The target whose recipe is read.
+
+    Returns
+    -------
+    list[Path]
+        The non-option arguments of each pytest command, in recipe order.
+
+    Raises
+    ------
+    AssertionError
+        If the Makefile does not define the target.
+    """
+    recipe = re.search(
+        rf"^{re.escape(target)}:.*\n(?P<body>(?:\t.*\n)+)",
+        makefile.read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
+    )
+    if recipe is None:
+        message = f"{makefile.name} must define a {target} target"
+        raise AssertionError(message)
+
+    paths: list[Path] = []
+    for command in recipe.group("body").splitlines():
+        if " pytest " not in command:
+            continue
+        pytest_args = command.split(" pytest ", maxsplit=1)[1].split()
+        # A variable that expands to nothing, such as PYTEST_XDIST, would
+        # otherwise name the whole repository.
+        expanded = (expand_make_variables(a) for a in pytest_args if a[0] != "-")
+        paths.extend(makefile.parent / arg for arg in expanded if arg)
+    return paths

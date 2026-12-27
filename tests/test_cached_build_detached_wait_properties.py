@@ -153,7 +153,7 @@ def _run_wait(
     return outcome, status, clock
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=150)
 @given(
     readings=st.lists(readings_strategy, min_size=1, max_size=8), builds=builds_strategy
 )
@@ -179,7 +179,7 @@ def test_the_wait_returns_exactly_the_first_qualifying_reading(
     assert driver.roots_visible(outcome), "the wait never returns a rootless reading"
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60)
 @given(
     readings=st.lists(rootless_strategy, min_size=1, max_size=4),
     builds=builds_strategy,

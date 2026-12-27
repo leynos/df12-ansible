@@ -233,7 +233,7 @@ _SUFFIX_INPUT_ROUTES = [
     pytest.param(_invoke_with_environment_identity, id="environment"),
 ]
 # The property below drives one make process per example, so its budget is
-# small and its deadline is off: each example pays for a full Makefile parse
+# small: each example pays for a full Makefile parse
 # and a child shell. NUL cannot appear in an environment variable at all, so
 # the strategy excludes it rather than failing inside ``subprocess``.
 _SUFFIX_ALPHABET = frozenset(string.ascii_letters + string.digits + "._-")
@@ -281,7 +281,7 @@ def test_unsafe_environment_run_identity_is_refused_at_parse_time(
 
 
 @given(suffix=_GENERATED_SUFFIXES)
-@settings(max_examples=15, deadline=None)
+@settings(max_examples=15)
 def test_generated_run_identities_are_accepted_exactly_when_safe(suffix: str) -> None:
     """The parse-time rule holds for every value, not only the pinned tables."""
     result = _make_dry_run(env={"MOLECULE_INSTANCE_SUFFIX": suffix})

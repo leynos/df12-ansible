@@ -197,7 +197,6 @@ def test_manage_named_toml_entry_reports_changed_on_legacy_block_only(
 
 @settings(
     max_examples=50,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(
@@ -253,7 +252,6 @@ def test_manage_named_toml_entry_preserves_banner_and_is_idempotent(
 
 @settings(
     max_examples=100,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(
@@ -299,7 +297,6 @@ def test_restore_snapshot_always_returns_file_to_prior_state(
 
 @settings(
     max_examples=100,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(

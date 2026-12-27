@@ -207,7 +207,7 @@ EXAMPLES = st.lists(st.one_of(NODE_EXAMPLES, GENERATED_EXAMPLES), max_size=12)
     owners=st.lists(st.integers(min_value=0, max_value=3), max_size=12),
     required=st.lists(st.sampled_from(["a", "b", "c", "d", "e"]), max_size=5),
 )
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_partitioning_a_trace_across_workers_never_changes_the_verdict(
     examples: list[dict[str, object]], owners: list[int], required: list[str]
 ) -> None:

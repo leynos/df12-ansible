@@ -5678,6 +5678,31 @@ rather than replacing the set.
 
 ## Test Utilities
 
+### The Hypothesis profile
+
+No property test has a per-example deadline. Hypothesis otherwise fails an
+example that takes more than 200 ms of wall time, which on a loaded host
+measures the load and not the code. Each pytest root registers the
+`df12-ansible` profile with `deadline=None` in its `conftest.py` and loads it:
+
+- `tests`;
+- `scripts/tests`;
+- the `tests/unit` directory of the `agent_configs`, `buildlimits` and
+  `packaging` collections; and
+- the fake-uv tests of the `uv_tools` role.
+
+The registration is repeated rather than shared, so that a collection's tests
+behave the same for somebody who has only the collection. A shared
+`conftest.py` at the repository root is not usable: tests import
+`tests/conftest.py` as `conftest`, and a second module of that name would take
+its place. The profile names no parent, so the other settings in force, such as
+those Hypothesis chooses on a CI host, are kept.
+
+Contributors do not set `deadline=None` on individual tests. A new pytest root
+registers the profile in its `conftest.py`; `tests/test_hypothesis_profile.py`
+runs each root of `make test` by itself and fails for one that does not. A test
+that needs to bound elapsed time states that bound as its own assertion.
+
 Shared helper modules reduce duplication across role regression tests.
 
 ### `tests/agent_tools_subagent_scripts_harness.py`
@@ -9525,8 +9550,8 @@ proves the isolation boundary before any converge.
   `failed-verification-retry`;
 - one bounded Hypothesis property over one to three transitions, two revisions,
   two slot values, three install faults, a boolean restart fault and two
-  verification outcomes, with `max_examples=3`, `derandomize=True`,
-  `database=None` and `deadline=None`;
+  verification outcomes, with `max_examples=3`, `derandomize=True` and
+  `database=None`;
 - six anchored mutants of copied production files: `late-install-intent`,
   `early-marker-clear`, `late-config-intent`, `retire-before-verify`,
   `retire-before-healthy-verify` and `suppressed-adoption-notify`, each
@@ -10179,8 +10204,7 @@ module with generated stdio definitions and seeded `.claude.json` documents: an
 identical second present run reports no change and preserves the file bytes, a
 real write preserves every unrelated top-level value and peer server, and
 removal deletes only the selected server before repeating idempotently. Keep
-`max_examples=50` and `deadline=None` for these eight filesystem properties:
-they check filesystem state and atomic JSON file I/O, not latency.
+`max_examples=50` for these eight filesystem properties.
 
 pytest's `tmp_path` and `monkeypatch` fixtures are function-scoped, so one
 fixture instance is shared by every generated example in a `@given` test. Two
@@ -10245,10 +10269,9 @@ separators, and spellings both with and without a trailing separator. The alias
 property runs the installer subprocess in a fresh isolated root for each
 generated install-directory form (absolute, relative, and owner tilde), asserts
 `cr` is a symlink whose relative target is `coderabbit`, and checks the
-resolved target. It sets `deadline=None` because the subprocess runtime exceeds
-the default Hypothesis deadline. Follow the guidance in the CodeRabbit CLI Role
-section of this guide for path-edge cases to cover (spaces, Unicode, symlinks,
-trailing slashes, `~user` forms).
+resolved target. Follow the guidance in the CodeRabbit CLI Role section of this
+guide for path-edge cases to cover (spaces, Unicode, symlinks, trailing slashes,
+`~user` forms).
 
 Feature-flag matrices with a small finite state space should use explicit
 `pytest.mark.parametrize` coverage instead of sampled property tests. The

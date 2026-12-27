@@ -171,7 +171,7 @@ def _read_all(records: list[Generated]) -> list[str]:
     return LIVENESS.read_outcome(INVOCATION, 100, environment)
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 @given(records=_records)
 def test_read_outcome_returns_only_this_runs_outcome_lines(
     records: list[Generated],

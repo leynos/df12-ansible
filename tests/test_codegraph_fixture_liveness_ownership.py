@@ -170,7 +170,7 @@ def _is_accepted(earlier: list[Earlier], *, is_timer_active: bool) -> bool:
     )
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 @given(earlier=_earlier_runs, is_timer_active=st.booleans())
 def test_a_late_record_is_accepted_only_when_sources_agree_one_to_one(
     liveness: types.ModuleType, earlier: list[Earlier], is_timer_active: bool
@@ -310,7 +310,7 @@ def test_the_ownership_judge_reads_the_budget_before_every_query(
 _IDS = st.sampled_from(["a" * 32, "b" * 32, "c" * 32])
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 @given(ledger=st.lists(_IDS, max_size=4), started=st.lists(_IDS, max_size=4))
 def test_start_records_pair_off_with_ledger_rows_exactly_when_the_multisets_match(
     history_module: types.ModuleType, ledger: list[str], started: list[str]

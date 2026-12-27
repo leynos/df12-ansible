@@ -228,7 +228,7 @@ def _transition_strategy() -> st.SearchStrategy[TransitionInput]:
     )
 
 
-@settings(max_examples=50, deadline=None, database=None)
+@settings(max_examples=50, database=None)
 @given(sequence=st.lists(_transition_strategy(), min_size=1, max_size=4))
 def test_model_invariants_hold_over_generated_sequences(
     sequence: list[TransitionInput],

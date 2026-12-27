@@ -29,7 +29,7 @@ from rust_cleanup_cargo_shim_support import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_PROPERTY_SETTINGS = settings(max_examples=40, deadline=None, database=None)
+_PROPERTY_SETTINGS = settings(max_examples=40, database=None)
 
 # The expected route is fixed by how each command line is built, not by parsing
 # it: the generator knows which word is the subcommand because it put it there.
@@ -169,7 +169,7 @@ def _assert_route(words: list[str], subcommand: str, trailing: list[str]) -> Non
     subcommand=st.sampled_from((*_BUILDING, *_QUIET)),
     trailing=_TRAILING_WORDS,
 )
-@settings(max_examples=100, deadline=None, database=None)
+@settings(max_examples=100, database=None)
 def test_the_launcher_is_reached_exactly_when_the_command_can_build(
     toolchain: list[str],
     prefix: list[str],

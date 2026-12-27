@@ -13,7 +13,7 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
     registry_lock,
     registry_types,
 )
-from hypothesis import example, given, settings
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 
@@ -147,7 +147,6 @@ def _assert_retry_timing(trace: _LockTrace, timeout: float) -> None:
     timeout_ms=st.integers(0, 1200),
     overshoot_ms=st.integers(0, 200),
 )
-@settings(deadline=None)
 def test_lock_contention_obeys_deadline_and_descriptor_ownership(
     blocked_attempts: int, timeout_ms: int, overshoot_ms: int
 ) -> None:

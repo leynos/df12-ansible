@@ -92,7 +92,6 @@ def _write_custom_models(
 @given(MODEL_CONFIG_STRATEGY)
 @settings(
     max_examples=50,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 def test_manage_custom_model_is_idempotent(
@@ -141,7 +140,6 @@ def test_manage_custom_model_is_idempotent(
 @given(MODEL_CONFIG_STRATEGY)
 @settings(
     max_examples=50,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 def test_manage_custom_model_replaces_duplicate_model_key(
@@ -200,7 +198,6 @@ def test_manage_custom_model_replaces_duplicate_model_key(
 )
 @settings(
     max_examples=50,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 def test_manage_custom_model_preserves_unrelated_models(

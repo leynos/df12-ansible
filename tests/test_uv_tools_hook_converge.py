@@ -69,7 +69,6 @@ def _uninstalls(tmp_path: Path) -> list[list[str]]:
 # rather than generated ones; the whole state space is covered in
 # test_uv_tools_hook_decision.
 @settings(
-    deadline=None,
     phases=[Phase.explicit],
     suppress_health_check=[HealthCheck.too_slow],
 )

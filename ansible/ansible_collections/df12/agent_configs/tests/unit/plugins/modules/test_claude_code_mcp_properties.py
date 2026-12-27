@@ -218,7 +218,7 @@ def test_json_comparison_rejects_boolean_number_substitution() -> None:
 
 
 @given(case=_STDIO_CASE_STRATEGY, seed=st.one_of(st.none(), _seed_documents()))
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 def test_claude_code_mcp_present_is_idempotent(
     case: StdioServerCase, seed: JsonObject | None
 ) -> None:
@@ -258,7 +258,7 @@ def test_claude_code_mcp_present_is_idempotent(
 
 
 @given(case=_STDIO_CASE_STRATEGY, seed=_seed_documents())
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 def test_claude_code_mcp_present_preserves_unrelated_configuration(
     case: StdioServerCase, seed: JsonObject
 ) -> None:
@@ -331,7 +331,7 @@ def test_claude_code_mcp_present_preserves_unrelated_configuration(
     seed=_seed_documents(),
     target=_PEER_DEFINITION_STRATEGY,
 )
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 def test_claude_code_mcp_absent_removes_only_target(
     case: StdioServerCase, seed: JsonObject, target: JsonValue
 ) -> None:

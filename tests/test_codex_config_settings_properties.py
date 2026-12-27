@@ -32,7 +32,6 @@ pytest_plugins = ("codex_config_support",)
 # The home fixture outlives an example, so every example resets the file it reads.
 ROLE_SETTINGS: typ.Final = settings(
     max_examples=6,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 MANAGED_KEYS: typ.Final = frozenset({"env", "project_doc_max_bytes"})

@@ -42,7 +42,7 @@ def _mount_record(
     return f"24 1 8:1 {root} {encoded} {options},relatime - xfs {source} rw\n"
 
 
-@settings(max_examples=80, deadline=None)
+@settings(max_examples=80)
 @given(
     suffix=st.text(alphabet="abCD01234 \t\n\\", min_size=1, max_size=24),
     is_read_only=st.booleans(),
@@ -230,7 +230,6 @@ type _RecordCase = tuple[list[tuple[str, str]], int, bool]
 
 @settings(
     max_examples=40,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(

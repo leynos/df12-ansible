@@ -34,7 +34,6 @@ pytest_plugins = ("admission_verify_role_fixtures",)
 
 @settings(
     max_examples=6,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(

@@ -127,7 +127,7 @@ def test_a_profile_without_an_account_phase_needs_no_override(
     )
 
 
-@settings(max_examples=40, deadline=None)
+@settings(max_examples=40)
 @given(lines=GENERATED_PROFILES)
 def test_generated_profiles_carry_one_account_phase(
     writer: ModuleType, lines: list[str]

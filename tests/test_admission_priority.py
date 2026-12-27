@@ -262,7 +262,6 @@ def _bypass_is_supported(max_bypass: str) -> bool:
 
 @settings(
     max_examples=8,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(max_bypass=st.integers(min_value=-5, max_value=1005))
@@ -290,7 +289,6 @@ def test_every_generated_integer_bound_follows_the_documented_range(
 
 @settings(
     max_examples=8,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(

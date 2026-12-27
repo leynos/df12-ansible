@@ -57,7 +57,7 @@ def _accepts(entry: dict[str, object]) -> bool:
     )
 
 
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=200)
 @given(name=NAMES)
 def test_only_whole_matches_of_the_pattern_are_names(name: str) -> None:
     """A name is accepted exactly when the whole of it matches the pattern."""
@@ -66,7 +66,7 @@ def test_only_whole_matches_of_the_pattern_are_names(name: str) -> None:
     )
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 @given(
     kind=st.sampled_from(["executable", "library", "binary", "", "Library"]),
     state=st.sampled_from(["present", "absent", "gone", "", "Present"]),
@@ -80,7 +80,7 @@ def test_only_the_listed_kinds_and_states_pass(kind: str, state: str) -> None:
     )
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 @given(names=st.lists(st.sampled_from(["a", "b", "c", "d", "e"]), max_size=6))
 def test_duplicate_names_never_pass(names: list[str]) -> None:
     """A script may be declared only once, whatever its state."""
@@ -101,7 +101,7 @@ SEGMENTS: typ.Final = st.lists(
 )
 
 
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=200)
 @given(root=SEGMENTS, source=SEGMENTS)
 def test_a_resolved_source_must_lie_below_the_resolved_root(
     root: list[str], source: list[str]

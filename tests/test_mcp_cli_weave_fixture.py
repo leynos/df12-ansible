@@ -15,7 +15,6 @@ import subprocess
 import sys
 import typing as typ
 from pathlib import Path
-from tempfile import gettempdir
 
 from test_yaml_task_utils import (
     find_yaml_task,
@@ -38,7 +37,8 @@ WEAVE_GIT_URL = "https://github.com/Ataraxy-Labs/weave.git"
 MCP_GIT_URL = "https://github.com/avelino/mcp.git"
 FAKE_CARGO_LOG_NAME = "mcp-cli-fake-cargo.log"
 FAKE_CARGO_STATE_NAME = "mcp-cli-fake-cargo-state.json"
-FAKE_CARGO_LOG_PATH = Path(gettempdir()) / FAKE_CARGO_LOG_NAME
+# A path inside the Molecule container, so it does not follow the host's TMPDIR.
+FAKE_CARGO_LOG_PATH = f"/tmp/{FAKE_CARGO_LOG_NAME}"  # ruff: ignore[hardcoded-temp-file] - in the container
 
 
 def _fake_cargo_task() -> dict[str, object]:
@@ -172,14 +172,25 @@ def test_fake_cargo_records_argument_boundaries() -> None:
 
 
 def test_fake_cargo_log_path_is_shared_with_both_verifiers() -> None:
-    """The fixture and the verify plays must agree on one container log path."""
-    log_path = str(FAKE_CARGO_LOG_PATH)
-    assert log_path in VERIFY.read_text(encoding="utf-8"), (
-        "verify.yml must read the path the fixture logs to"
+    """The fixture and the verify plays must agree on one container log path.
+
+    Each verify play is matched on the expression that reads the log, so that a
+    path left behind in a message does not count.
+    """
+    prepare = PREPARE.read_text(encoding="utf-8")
+    verify = VERIFY.read_text(encoding="utf-8")
+    assert f"path: {FAKE_CARGO_LOG_PATH}\n" in prepare, (
+        "prepare.yml must create the log at the shared path"
     )
-    assert log_path in VERIFY_WEAVE.read_text(encoding="utf-8"), (
-        "verify-weave.yml must read the path the fixture logs to"
+    assert f"mcp_cli_fake_cargo_log: {FAKE_CARGO_LOG_PATH}\n" in verify, (
+        "verify.yml must name the path the fixture logs to"
     )
+    assert "pathlib.Path('{{ mcp_cli_fake_cargo_log }}')" in verify, (
+        "verify.yml must read the path it names"
+    )
+    assert f"pathlib.Path('{FAKE_CARGO_LOG_PATH}')" in VERIFY_WEAVE.read_text(
+        encoding="utf-8"
+    ), "verify-weave.yml must read the path the fixture logs to"
 
 
 def test_verify_weave_matches_decoded_argv_per_crate() -> None:

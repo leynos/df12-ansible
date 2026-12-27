@@ -203,7 +203,7 @@ def test_missing_fixture_decoder_fails_only_the_decoder_check() -> None:
     assert not all(verdicts), "the assertion must reject an incomplete decoder set"
 
 
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 @given(
     encoders=st.sets(st.sampled_from(ALL_CODECS)),
     decoders=st.sets(st.sampled_from(ALL_CODECS)),

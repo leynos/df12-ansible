@@ -42,7 +42,7 @@ _CONFIG_NAMES = st.from_regex(r"[a-z][a-z0-9_]{0,8}\.(json|toml)", fullmatch=Tru
     workers=st.integers(min_value=2, max_value=4),
     delay=st.floats(min_value=0, max_value=0.01),
 )
-@settings(max_examples=10, deadline=None)
+@settings(max_examples=10)
 def test_file_lock_serializes_cooperative_transactions(
     workers: int, delay: float
 ) -> None:
@@ -75,7 +75,7 @@ def test_file_lock_serializes_cooperative_transactions(
 
 
 @given(name=_CONFIG_NAMES)
-@settings(max_examples=20, deadline=None)
+@settings(max_examples=20)
 def test_check_mode_never_creates_lock_state(name: str) -> None:
     """Check mode leaves a missing parent and sibling lock absent."""
     with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +98,7 @@ def test_check_mode_never_creates_lock_state(name: str) -> None:
     has_global_options=st.booleans(),
     parent_exists=st.booleans(),
 )
-@settings(max_examples=20, deadline=None)
+@settings(max_examples=20)
 def test_absent_state_skips_only_a_missing_parent(
     name: str, state: str, has_global_options: bool, parent_exists: bool
 ) -> None:
@@ -120,7 +120,7 @@ def test_absent_state_skips_only_a_missing_parent(
 
 
 @given(error_type=st.sampled_from([RuntimeError, ValueError, KeyError]))
-@settings(max_examples=5, deadline=None)
+@settings(max_examples=5)
 def test_body_errors_propagate_unchanged(error_type: type[Exception]) -> None:
     """A transaction error is never replaced by lock cleanup."""
     with tempfile.TemporaryDirectory() as directory:
@@ -141,7 +141,7 @@ def test_body_errors_propagate_unchanged(error_type: type[Exception]) -> None:
     cleanup_failure=st.sampled_from(["unlock", "close"]),
     check_mode=st.booleans(),
 )
-@settings(max_examples=12, deadline=None)
+@settings(max_examples=12)
 def test_body_error_stays_primary_when_cleanup_fails(
     error_type: type[Exception],
     cleanup_failure: str,
@@ -189,7 +189,7 @@ def test_body_error_stays_primary_when_cleanup_fails(
     check_mode=st.booleans(),
     precreate_lock=st.booleans(),
 )
-@settings(max_examples=12, deadline=None)
+@settings(max_examples=12)
 def test_module_wrapper_reports_a_bounded_finish_event(
     name: str, check_mode: bool, precreate_lock: bool
 ) -> None:

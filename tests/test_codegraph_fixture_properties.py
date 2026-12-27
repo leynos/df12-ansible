@@ -110,7 +110,7 @@ def _faulty_readers(fault: str, late_start: int, unreadable: int) -> object:
     )
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=150)
 @given(
     fault=st.sampled_from(FAULTS),
     late_start=st.integers(min_value=0, max_value=20),
@@ -171,7 +171,7 @@ _uids = st.sampled_from([
 ])
 
 
-@settings(max_examples=400, deadline=None)
+@settings(max_examples=400)
 @given(
     snapshot=st.builds(
         QUERIES.Snapshot,

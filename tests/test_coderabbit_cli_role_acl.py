@@ -124,7 +124,7 @@ def test_coderabbit_cli_role_rejects_group_or_other_acl_probe_modes(
     )
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 @given(st.integers(min_value=0, max_value=0o777))
 def test_coderabbit_cli_role_acl_gate_fires_for_every_mode(mode: int) -> None:
     """The ACL gate must fire for every mode with group or other bits set.

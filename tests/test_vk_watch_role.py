@@ -30,7 +30,6 @@ APP_ID: typ.Final = 123456
 # Each example applies the role once, so a few must do.
 ROLE_PROPERTY = settings(
     max_examples=8,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 # Braces are left out because Ansible would read them as a template.

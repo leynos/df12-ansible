@@ -223,7 +223,7 @@ def _candidates() -> st.SearchStrategy[object]:
 
 
 @given(value=_candidates())
-@settings(max_examples=500, deadline=None)
+@settings(max_examples=500)
 def test_ceiling_gate_never_accepts_a_value_systemd_discards(value: object) -> None:
     """Every ceiling the role accepts must be one systemd applies.
 
@@ -239,7 +239,7 @@ def test_ceiling_gate_never_accepts_a_value_systemd_discards(value: object) -> N
 
 
 @given(value=_candidates())
-@settings(max_examples=500, deadline=None)
+@settings(max_examples=500)
 def test_swap_gate_never_accepts_a_value_systemd_discards(value: object) -> None:
     """Every swap value the role accepts must be one systemd applies.
 
@@ -256,7 +256,6 @@ def test_swap_gate_never_accepts_a_value_systemd_discards(value: object) -> None
     ), f"the swap gate accepted {value!r}, which systemd would ignore"
 
 
-@settings(deadline=None)
 @given(
     suffix=st.sampled_from(tuple(DOCUMENTED_DIGITS)),
     data=st.data(),

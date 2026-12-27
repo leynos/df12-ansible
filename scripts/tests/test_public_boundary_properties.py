@@ -32,7 +32,6 @@ if typ.TYPE_CHECKING:
 
 BOUNDED: typ.Final = settings(
     max_examples=60,
-    deadline=None,
     derandomize=True,
     suppress_health_check=[HealthCheck.too_slow],
 )

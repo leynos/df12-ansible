@@ -258,7 +258,6 @@ def _admits_by_model(case: TreeCase) -> bool:
 
 @settings(
     max_examples=60,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(case=trees())
@@ -285,7 +284,6 @@ def test_admission_is_the_group_and_mode_rule_at_every_depth(
 
 @settings(
     max_examples=40,
-    deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 @given(case_and_index=trees_with_one_bad_ancestor())

@@ -429,7 +429,6 @@ def test_overlapping_install_and_uninstall_keep_receipt_consistent(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
@@ -463,7 +462,6 @@ def test_prop_concurrent_locked_updates_lose_no_writes(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
@@ -498,7 +496,6 @@ def test_prop_parallel_tool_mutations_match_independent_sequential_outcome(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )

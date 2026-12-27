@@ -297,7 +297,7 @@ _installed_tools_st = st.dictionaries(
 
 
 @given(tools=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 def test_prop_write_read_round_trips(
     fake_uv: FakeUvModule, tools: dict[str, str]
 ) -> None:
@@ -312,7 +312,7 @@ def test_prop_write_read_round_trips(
 
 
 @given(tools=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 def test_prop_write_always_sets_restricted_permissions(
     fake_uv: FakeUvModule, tools: dict[str, str]
 ) -> None:
@@ -327,7 +327,7 @@ def test_prop_write_always_sets_restricted_permissions(
 
 
 @given(initial=_installed_tools_st, additions=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 def test_prop_locked_update_preserves_all_writes(
     fake_uv: FakeUvModule,
     initial: dict[str, str],
@@ -345,7 +345,7 @@ def test_prop_locked_update_preserves_all_writes(
 
 
 @given(initial=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 def test_prop_locked_update_lock_file_always_restricted(
     fake_uv: FakeUvModule, initial: dict[str, str]
 ) -> None:

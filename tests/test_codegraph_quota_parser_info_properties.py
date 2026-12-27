@@ -87,9 +87,7 @@ def test_a_value_is_accepted_exactly_when_it_fits_one_directive(value: str) -> N
 
 
 @given(st.lists(IDENTITIES, min_size=1, max_size=5, unique=True))
-# The property writes and reclaims a real probe directory per example, so
-# it is bound by I/O on a shared host rather than by the default deadline.
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=25)
 def test_every_requested_case_is_observed_once_in_request_order(ids: list[str]) -> None:
     """Return one correlated observation per case and reclaim the probes."""
     parser = load_parser_module()
