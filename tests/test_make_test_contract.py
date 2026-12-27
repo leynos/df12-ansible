@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from makefile_report import recipe_pytest_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -59,3 +60,37 @@ def test_make_test_collects_obvious_non_podman_test_files() -> None:
         "make test should collect every obvious non-Podman test_*.py file; "
         f"missed {missed!r}"
     )
+
+
+PLANTED_MAKEFILE = """\
+SUITE := unit_tests
+EMPTY ?=
+
+check:
+\tsome-runner pytest -v $(EMPTY) $(SUITE)
+"""
+
+
+def test_the_recipe_reader_names_only_what_the_recipe_names(tmp_path: Path) -> None:
+    """An option is not a root, and neither is a variable that expands to nothing.
+
+    Kept, the empty argument would name the Makefile's own directory, which
+    holds every test file, and the contract above could not fail.
+    """
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(PLANTED_MAKEFILE, encoding="utf-8")
+
+    paths = recipe_pytest_paths(makefile, "check")
+
+    assert paths == [tmp_path / "unit_tests"], (
+        f"only the recipe's own root, expanded by its own Makefile: {paths}"
+    )
+
+
+def test_the_recipe_reader_refuses_a_missing_target(tmp_path: Path) -> None:
+    """A renamed target must not read as a recipe without pytest roots."""
+    makefile = tmp_path / "Makefile"
+    makefile.write_text(PLANTED_MAKEFILE, encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="must define a test target"):
+        recipe_pytest_paths(makefile, "test")

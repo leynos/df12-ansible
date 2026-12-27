@@ -268,13 +268,15 @@ def expanded_makefile_variable(
     return result.stdout
 
 
-def expand_make_variables(word: str) -> str:
+def expand_make_variables(word: str, *, make_arguments: cabc.Sequence[str] = ()) -> str:
     """Return ``word`` with every Makefile variable reference replaced.
 
     Parameters
     ----------
     word : str
         One recipe word, which may embed ``$(NAME)`` references.
+    make_arguments : cabc.Sequence[str]
+        Extra ``make`` arguments, as for ``expanded_makefile_variable``.
 
     Returns
     -------
@@ -283,7 +285,9 @@ def expand_make_variables(word: str) -> str:
         ``make`` itself.
     """
     return MAKE_VARIABLE.sub(
-        lambda match: expanded_makefile_variable(match["name"]),
+        lambda match: expanded_makefile_variable(
+            match["name"], make_arguments=make_arguments
+        ),
         word,
     )
 
@@ -324,6 +328,10 @@ def recipe_pytest_paths(makefile: Path, target: str) -> list[Path]:
         pytest_args = command.split(" pytest ", maxsplit=1)[1].split()
         # A variable that expands to nothing, such as PYTEST_XDIST, would
         # otherwise name the whole repository.
-        expanded = (expand_make_variables(a) for a in pytest_args if a[0] != "-")
+        expanded = (
+            expand_make_variables(a, make_arguments=("-f", str(makefile)))
+            for a in pytest_args
+            if a[0] != "-"
+        )
         paths.extend(makefile.parent / arg for arg in expanded if arg)
     return paths

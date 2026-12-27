@@ -5877,6 +5877,21 @@ Builds the real-Ansible fixture that runs the production `verify.yml`:
   `run` and `commands` to build the role variables, converge the role and read
   the recorded calls; `verification_case` assembles it.
 
+### `tests/makefile_report.py`
+
+Reads the Makefile for the repository's contract tests. Among them:
+
+- `recipe_pytest_paths(makefile, target)` — returns the path arguments of each
+  `pytest` command in the target's recipe, in recipe order, each resolved
+  beside the Makefile. Options are skipped. A variable is expanded by `make`
+  from that Makefile, and its value is taken as one argument. An argument that
+  expands to nothing, such as an empty `$(PYTEST_XDIST)`, is ignored, since it
+  would name the Makefile's whole directory. A target that the Makefile does
+  not define raises `AssertionError`.
+
+`tests/test_make_test_contract.py` and `tests/test_hypothesis_profile.py` use
+it.
+
 ### `tests/coderabbit_cli_test_utils.py`
 
 Provides path constants shared across `coderabbit_cli` role tests:

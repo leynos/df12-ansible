@@ -16,7 +16,6 @@ import sys
 import typing as typ
 from pathlib import Path
 
-import pytest
 from test_yaml_task_utils import (
     find_yaml_task,
     load_yaml_tasks,
@@ -173,16 +172,7 @@ def test_fake_cargo_records_argument_boundaries() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "host",
-    [
-        "",
-        # A host whose /tmp cannot be used, so that Python would choose another.
-        "tempfile._candidate_tempdir_list = lambda: ['/var/tmp']",
-    ],
-    ids=["this-host", "a-host-without-tmp"],
-)
-def test_fake_cargo_logs_to_the_shared_path_in_the_container(host: str) -> None:
+def test_fake_cargo_logs_to_the_shared_path_in_the_container(tmp_path: Path) -> None:
     """The fixture's own default is the path that the verify plays read.
 
     No play names a log path for the fixture, so it writes to its default, which
@@ -201,7 +191,9 @@ def test_fake_cargo_logs_to_the_shared_path_in_the_container(host: str) -> None:
             "-c",
             "\n".join([
                 "import runpy, sys, tempfile",
-                host,
+                # A probe of the host would now answer another directory, so
+                # the test fails unless the next line settles the choice.
+                f"tempfile._candidate_tempdir_list = lambda: [{str(tmp_path)!r}]",
                 # What gettempdir() answers in the container, without probing.
                 "tempfile.tempdir = '/tmp'",
                 "print(runpy.run_path(sys.argv[1])['DEFAULT_LOG_PATH'])",
