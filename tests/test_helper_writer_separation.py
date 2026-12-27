@@ -131,6 +131,36 @@ def test_a_local_bin_outside_a_home_is_not_a_helper(
     assert not found.unresolved, found.unresolved
 
 
+@pytest.mark.parametrize(
+    "part",
+    [
+        "{{ suffix | default('}}') }}",
+        '{{ suffix | default("}}") }}',
+        "{{ suffix | default('\\'}}') }}",
+        "{{ {'a': {'b': suffix}}.a.b }}",
+    ],
+)
+def test_a_delimiter_inside_an_expression_does_not_hide_a_helper(
+    tmp_path: Path, part: str
+) -> None:
+    """A ``}}`` in a string or a literal leaves no text behind to misread.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Scratch directory for this case.
+    part : str
+        The expression standing for the end of ``bin``.
+    """
+    _plant_writer(tmp_path, "first", "~/.local/bin/notdeadyet", "0700")
+    destination = f"{{{{ ansible_env.HOME }}}}/.local/b{part}/notdeadyet"
+    _plant_writer(tmp_path, "second", destination, "0755")
+
+    found = scan(tmp_path)
+
+    assert found.unresolved or found.conflicts(), "the second writer was dropped"
+
+
 _HOME_PATHS = (
     "~",
     "/root",
@@ -142,6 +172,10 @@ _HOME_PATHS = (
 _HOLES = (
     "{{{{ planted_unknown | default('{}') }}}}",
     "{{% if planted_flag %}}{}{{% endif %}}",
+    "{{{{ planted_unknown | default('}}}}{}') }}}}",
+    '{{{{ planted_unknown | default("}}}}{}") }}}}',
+    "{{{{ planted_unknown | default('\\'}}}}{}') }}}}",
+    "{{{{ {{'a': {{'b': '{}'}}}}.a.b }}}}",
 )
 
 

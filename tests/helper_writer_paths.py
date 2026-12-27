@@ -19,7 +19,9 @@ ANY = "\0"
 # for the rest of a home, which may have some.
 _NAME = "\1"
 _DEEP = "\2"
-_EXPRESSION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+_QUOTED = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\""""
+# A ``}}`` inside a string, of either quote, does not end an expression.
+EXPRESSION = re.compile(r"\{\{(?:" + _QUOTED + r"""|(?!\}\})[^'"])*\}\}""", re.DOTALL)
 # A statement can drop or repeat what it encloses, so all of it is one part.
 _STATEMENTS = re.compile(r"\{%.*%\}", re.DOTALL)
 _NO_HOMES = tuple(
@@ -64,6 +66,10 @@ def is_unsettled(path: str) -> bool:
 def mask(path: str) -> str:
     """Replace each unsettled part of a path with ``ANY``.
 
+    An expression the pattern reads only in part, such as one holding a dict
+    literal, leaves a brace pair behind. Everything from the first ``{{`` to
+    the last ``}}`` is then one part, which can only report more.
+
     Parameters
     ----------
     path : str
@@ -74,7 +80,14 @@ def mask(path: str) -> str:
     str
         The literal text, with ``ANY`` where a part stood.
     """
-    return _EXPRESSION.sub(ANY, _STATEMENTS.sub(ANY, path))
+    stated = _STATEMENTS.sub(ANY, path)
+    masked = EXPRESSION.sub(ANY, stated)
+    if "{{" not in masked and "}}" not in masked:
+        return masked
+    start, end = stated.find("{{"), stated.rfind("}}")
+    if not 0 <= start < end:
+        return masked
+    return f"{stated[:start]}{ANY}{stated[end + 2 :]}"
 
 
 def _overlaps(masked: str, shape: str) -> bool:

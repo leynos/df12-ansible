@@ -7,6 +7,7 @@ the time goes into writing the planted role and scanning it.
 from __future__ import annotations
 
 import dataclasses
+import json
 import textwrap
 import typing as typ
 
@@ -47,6 +48,11 @@ UNSETTLED = (
     ("/home/someone/{{ planted_unknown }}/bin/%s", ""),
     ("~/.{% if planted_flag %}local{% endif %}/bin/%s", ""),
     ("~/.{{ planted_a }}/bin/%s", 'planted_a: "{{ planted_unknown }}"\n'),
+    # A delimiter inside a string or a literal does not end the expression.
+    ("~/.local/b{{ planted_unknown | default('}}') }}/%s", ""),
+    ('~/.local/b{{ planted_unknown | default("}}") }}/%s', ""),
+    ("~/.local/b{{ planted_unknown | default('\\'}}') }}/%s", ""),
+    ("~/.local/b{{ {'a': {'b': planted_unknown}}.a.b }}/%s", ""),
 )
 
 
@@ -122,7 +128,7 @@ def task(module: str, arguments: dict[str, str], section: str, loop: str = "") -
         The task as a YAML list item.
     """
     body = f"- name: Write\n  ansible.builtin.{module}:\n" + "".join(
-        f'    {key}: "{value}"\n' for key, value in arguments.items()
+        f"    {key}: {json.dumps(value)}\n" for key, value in arguments.items()
     )
     if loop:
         body += f"  loop: {loop}\n"

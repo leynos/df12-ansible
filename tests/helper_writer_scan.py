@@ -15,7 +15,7 @@ import typing as typ
 from pathlib import PurePosixPath
 
 import yaml
-from helper_writer_paths import ANY, could_reach_helpers, mask
+from helper_writer_paths import ANY, EXPRESSION, could_reach_helpers, mask
 from test_yaml_task_utils import load_yaml_tasks
 
 if typ.TYPE_CHECKING:
@@ -127,14 +127,19 @@ def expand(
         The text, with every unsettled reference left as written.
     """
 
-    def value(match: re.Match[str]) -> str:
-        """Return the replacement for one reference, or the reference itself.
+    def value(expression: re.Match[str]) -> str:
+        """Return the replacement for one expression, or the expression itself.
 
         Returns
         -------
         str
             The settled value.
         """
+        if _HOME.fullmatch(expression[0]):
+            return "~"
+        match = _REFERENCE.fullmatch(expression[0])
+        if match is None:
+            return expression[0]
         name = match["name"]
         found = variables.get(name)
         if not isinstance(found, str) or name in seen:
@@ -144,7 +149,7 @@ def expand(
             return settled
         return match[0] if "{{" in settled else posixpath.dirname(settled)
 
-    return _REFERENCE.sub(value, _HOME.sub("~", text))
+    return EXPRESSION.sub(value, text)
 
 
 def loop_scopes(

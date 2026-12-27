@@ -1107,8 +1107,10 @@ cannot resolve is missing from its `UNRESOLVED` list.
 `~/.local/bin`, which many roles create with mode `0755`. A destination with an
 unsettled part is reported when some text in that part could give
 `<home>/.local/bin/<name>`, or that directory, where `<home>` is `~` or any
-absolute directory (`tests/helper_writer_paths.py`). A part stands for any
-text, separators included, but is assumed never to produce `..`; and no home is
+absolute directory (`tests/helper_writer_paths.py`). A `}}` inside a quoted
+string does not end an expression; where a brace pair is still left over, all
+from the first `{{` to the last `}}` is one part. A part stands for any text,
+separators included, but is assumed never to produce `..`; and no home is
 assumed to lie under `/boot`, `/dev`, `/etc`, `/proc`, `/run`, `/sys`, `/tmp`,
 `/usr`, `/var/cache` or `/var/log`. So a temporary, and a literal path that
 cannot lead there, stay quiet. Only a plain reference to the home directory is
