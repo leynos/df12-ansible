@@ -1,18 +1,25 @@
 """Every pytest root runs its property tests under the suite's profile.
 
-The profile removes Hypothesis's wall-clock deadline. Each root's
-``conftest.py`` registers and loads it, because a root can be run by itself, and
-a collection's root must work for somebody who has only the collection. These
-tests take the roots from the ``make test`` recipe, so a new root without the
-registration fails here.
+The profile removes the two Hypothesis checks that read the wall clock: the
+per-example deadline and ``HealthCheck.too_slow``. Each root's ``conftest.py``
+registers and loads it, because a root can be run by itself, and a collection's
+root must work for somebody who has only the collection. These tests take the
+roots from the ``make test`` recipe, so a new root without the registration
+fails here.
 """
 
+import ast
+import datetime as dt
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from hypothesis.errors import FailedHealthCheck
 from makefile_report import recipe_pytest_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +41,11 @@ from hypothesis import settings
 
 def pytest_collection_finish(session):
     name = settings.get_current_profile_name()
-    print(f"hypothesis profile={name} deadline={settings.default.deadline}")
+    checks = sorted(check.name for check in settings.default.suppress_health_check)
+    print(
+        f"hypothesis profile={name} deadline={settings.default.deadline} "
+        f"suppressed={checks}"
+    )
 """
 
 
@@ -49,7 +60,7 @@ def test_the_roots_are_found() -> None:
 @pytest.mark.parametrize(
     "root", ROOTS, ids=[str(path.relative_to(REPO_ROOT)) for path in ROOTS]
 )
-def test_a_root_run_by_itself_has_no_deadline(root: Path, tmp_path: Path) -> None:
+def test_a_root_run_by_itself_loads_the_profile(root: Path, tmp_path: Path) -> None:
     """A separate process shows what the root loads without the others."""
     (tmp_path / "profile_probe.py").write_text(PROBE, encoding="utf-8")
     env = {
@@ -81,5 +92,75 @@ def test_a_root_run_by_itself_has_no_deadline(root: Path, tmp_path: Path) -> Non
         timeout=600,
     )
 
-    expected = "hypothesis profile=df12-ansible deadline=None"
+    expected = "hypothesis profile=df12-ansible deadline=None suppressed=['too_slow']"
     assert expected in result.stdout, result.stdout + result.stderr
+
+
+def _run_with_an_early_slow_draw(chosen: settings) -> None:
+    """Run a property with an early draw that outlasts the check's one second.
+
+    The stall is in the second draw: the first is the simplest input, which
+    Hypothesis tries before it starts its health checks.
+    """
+    drawn: list[int] = []
+
+    def stall(value: int) -> int:
+        """Sleep once, on the second draw."""
+        if len(drawn) == 1:
+            time.sleep(1.1)
+        drawn.append(value)
+        return value
+
+    # No database, so that a failure here is never stored and replayed.
+    @settings(chosen, database=None, max_examples=10)
+    @given(st.integers().map(stall))
+    def holds(value: int) -> None:
+        """Accept every draw; only the draws matter here."""
+        assert isinstance(value, int), value
+
+    holds()
+
+
+def test_an_early_slow_draw_fails_the_default_profile() -> None:
+    """Show that the stall is one which Hypothesis objects to."""
+    with pytest.raises(FailedHealthCheck, match="Input generation is slow"):
+        _run_with_an_early_slow_draw(settings.get_profile("default"))
+
+
+@pytest.mark.parametrize(
+    "deadline",
+    # With no deadline the check allows 30 seconds; a test that sets a deadline
+    # of its own gets the shorter limit, where only the suppression helps.
+    [None, dt.timedelta(milliseconds=200)],
+    ids=["no-deadline", "a-test-with-its-own-deadline"],
+)
+def test_an_early_slow_draw_passes_the_suite_profile(
+    deadline: dt.timedelta | None,
+) -> None:
+    """A stall in input generation does not fail a property."""
+    profile = settings.get_profile("df12-ansible")
+
+    _run_with_an_early_slow_draw(settings(profile, deadline=deadline))
+
+
+def _lists_that_drop_too_slow(source: str) -> list[int]:
+    """Return the lines whose health check list does not name ``too_slow``."""
+    return [
+        node.value.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.keyword)
+        and node.arg == "suppress_health_check"
+        and f"HealthCheck.{HealthCheck.too_slow.name}" not in ast.unparse(node.value)
+    ]
+
+
+def test_no_test_replaces_the_list_without_too_slow() -> None:
+    """A test's own list replaces the profile's, so it must repeat ``too_slow``."""
+    dropped = [
+        f"{path.relative_to(REPO_ROOT)}:{line}"
+        for root in ROOTS
+        for path in root.rglob("*.py")
+        for line in _lists_that_drop_too_slow(path.read_text(encoding="utf-8"))
+    ]
+
+    assert not dropped, dropped

@@ -42,7 +42,7 @@ PORTABLE_USERNAMES = st.from_regex(r"[a-z_][a-z0-9_-]{0,15}", fullmatch=True)
 @given(home_name=SAFE_PATH_COMPONENTS, spelling=path_spellings())
 @settings(
     max_examples=30,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_expand_home_dir_expands_owner_tilde_patterns(
     tmp_path: Path,
@@ -74,7 +74,7 @@ def test_expand_home_dir_expands_owner_tilde_patterns(
 @given(username=PORTABLE_USERNAMES, spelling=path_spellings())
 @settings(
     max_examples=30,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_expand_home_dir_resolves_named_user_spellings(
     tmp_path: Path,
@@ -122,7 +122,7 @@ def test_expand_home_dir_resolves_named_user_spellings(
 @given(username=PORTABLE_USERNAMES, spelling=path_spellings())
 @settings(
     max_examples=20,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_expand_home_dir_rejects_unresolved_named_users(
     monkeypatch: pytest.MonkeyPatch,

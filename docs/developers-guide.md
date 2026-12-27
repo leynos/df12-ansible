@@ -5680,10 +5680,13 @@ rather than replacing the set.
 
 ### The Hypothesis profile
 
-No property test has a per-example deadline. Hypothesis otherwise fails an
-example that takes more than 200 ms of wall time, which on a loaded host
-measures the load and not the code. Each pytest root registers the
-`df12-ansible` profile with `deadline=None` in its `conftest.py` and loads it:
+No property test has a per-example deadline, and none fails
+`HealthCheck.too_slow`. Both read the wall clock: Hypothesis otherwise fails an
+example that takes more than 200 ms, or a property whose inputs are slow to
+draw, and on a loaded host that measures the load and not the code. The other
+health checks, which depend only on the data drawn (`filter_too_much`,
+`data_too_large` and `large_base_example`), stay on. Each pytest root registers
+the `df12-ansible` profile in its `conftest.py` and loads it:
 
 - `tests`;
 - `scripts/tests`;
@@ -5696,12 +5699,18 @@ behave the same for somebody who has only the collection. A shared
 `conftest.py` at the repository root is not usable: tests import
 `tests/conftest.py` as `conftest`, and a second module of that name would take
 its place. The profile names no parent, so the other settings in force, such as
-those Hypothesis chooses on a CI host, are kept.
+those Hypothesis chooses on a CI host, are kept. Its list of suppressed health
+checks does replace the one in force; Hypothesis's CI profile suppresses only
+`too_slow`.
 
 Contributors do not set `deadline=None` on individual tests. A new pytest root
 registers the profile in its `conftest.py`; `tests/test_hypothesis_profile.py`
 runs each root of `make test` by itself and fails for one that does not. A test
 that needs to bound elapsed time states that bound as its own assertion.
+
+A test that passes its own `suppress_health_check` list replaces the profile's,
+so the list names `HealthCheck.too_slow` as well as the check that the test is
+there to suppress. The same test module fails for a list that leaves it out.
 
 Shared helper modules reduce duplication across role regression tests.
 

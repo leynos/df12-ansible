@@ -430,7 +430,7 @@ def test_overlapping_install_and_uninstall_keep_receipt_consistent(
 )
 @settings(
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_concurrent_locked_updates_lose_no_writes(
     fake_uv: FakeUvModule, entries: list[tuple[str, str]]
@@ -463,7 +463,7 @@ def test_prop_concurrent_locked_updates_lose_no_writes(
 )
 @settings(
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_parallel_tool_mutations_match_independent_sequential_outcome(
     fake_uv: FakeUvModule, operations: list[tuple[str, str]]
@@ -497,7 +497,7 @@ def test_prop_parallel_tool_mutations_match_independent_sequential_outcome(
 )
 @settings(
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_repeated_install_uninstall_sequences_leave_consistent_files(
     fake_uv: FakeUvModule, operations: list[tuple[str, str]]

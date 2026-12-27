@@ -7,15 +7,19 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from hypothesis import settings
+from hypothesis import HealthCheck, settings
 
 if typ.TYPE_CHECKING:
     from fake_uv_helpers import FakeUvModule
 
-# Hypothesis fails an example that takes more than 200 ms of wall time, which on
-# a loaded host measures the load and not the code. Naming no parent keeps the
-# settings already in force, such as those Hypothesis chooses on a CI host.
-settings.register_profile("df12-ansible", deadline=None)
+# Hypothesis fails an example that takes more than 200 ms of wall time, and a
+# property whose inputs are slow to draw (HealthCheck.too_slow). On a loaded host
+# both measure the load and not the code. Naming no parent keeps the other
+# settings already in force, such as those Hypothesis chooses on a CI host; the
+# one health check its CI profile suppresses is this one.
+settings.register_profile(
+    "df12-ansible", deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
 settings.load_profile("df12-ansible")
 
 FAKE_UV_PATH = Path(__file__).resolve().parents[1] / "files" / "fake-uv.py"

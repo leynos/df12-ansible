@@ -263,6 +263,7 @@ def test_codex_subagent_rejects_invalid_present_args(
     suppress_health_check=[
         HealthCheck.filter_too_much,
         HealthCheck.function_scoped_fixture,
+        HealthCheck.too_slow,
     ],
 )
 def test_codex_subagent_rejects_all_whitespace_values(

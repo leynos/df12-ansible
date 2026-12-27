@@ -132,7 +132,7 @@ def test_install_dir_resolves_under_the_owner_home(
 @given(owner_name=SAFE_OWNER_NAMES)
 @settings(
     max_examples=40,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_generated_owner_names_never_leak_to_the_process_home(
     tmp_path: Path,

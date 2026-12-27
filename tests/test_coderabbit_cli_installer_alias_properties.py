@@ -27,7 +27,7 @@ INSTALL_DIR_FORMS = ("absolute", "relative", "owner-tilde")
 @given(spelling=path_spellings())
 @settings(
     max_examples=10,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_successful_install_publishes_the_relative_cr_alias(
     tmp_path: Path,

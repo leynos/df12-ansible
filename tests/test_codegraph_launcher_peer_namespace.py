@@ -230,7 +230,7 @@ type _RecordCase = tuple[list[tuple[str, str]], int, bool]
 
 @settings(
     max_examples=40,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
     case=st.tuples(
