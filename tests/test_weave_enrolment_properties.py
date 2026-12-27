@@ -65,8 +65,6 @@ bad_extension = st.one_of(
 )
 
 
-# No deadline: each example does file work, so its time tracks machine load.
-@settings(deadline=None)
 @given(extensions=valid_extensions)
 def test_validation_accepts_every_bare_lower_case_source_extension(
     extensions: list[str],
@@ -77,8 +75,6 @@ def test_validation_accepts_every_bare_lower_case_source_extension(
     )
 
 
-# No deadline: each example does file work, so its time tracks machine load.
-@settings(deadline=None)
 @given(
     extensions=valid_extensions,
     bad=bad_extension,
@@ -95,8 +91,6 @@ def test_validation_rejects_any_list_holding_one_bad_extension(
     )
 
 
-# No deadline: each example does file work, so its time tracks machine load.
-@settings(deadline=None)
 @given(extensions=valid_extensions)
 def test_block_renders_one_activation_line_per_extension_in_order(
     extensions: list[str],
@@ -118,7 +112,7 @@ def test_legacy_removal_runs_exactly_when_the_line_is_not_a_valid_enrolment(
     )
 
 
-@settings(max_examples=3, deadline=None)
+@settings(max_examples=3)
 @given(
     extensions=CUSTOM_EXTENSIONS,
     operator_lines=st.lists(OPERATOR_LINE, max_size=4, unique=True),

@@ -134,7 +134,7 @@ def _is_stale_or_broken(state: tuple[Receipt, InstallPath, Script]) -> bool:
 
 
 @pytest.mark.parametrize("state", STATES, ids=["-".join(s) for s in STATES])
-@settings(max_examples=5, deadline=None)
+@settings(max_examples=5)
 @given(pinned=commits, other=commits)
 def test_reinstall_happens_if_and_only_if_the_host_is_stale_or_broken(
     state: tuple[Receipt, InstallPath, Script], pinned: str, other: str
@@ -178,14 +178,14 @@ def _pin_check_accepts(rev: str) -> bool:
     return str(rendered) == "True"
 
 
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=50)
 @given(rev=commits)
 def test_pin_validation_accepts_every_full_lower_case_commit(rev: str) -> None:
     """Accept any 40-digit lower-case hex commit."""
     assert _pin_check_accepts(rev), f"a valid commit was rejected: {rev!r}"
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 @given(rev=invalid_commits)
 def test_pin_validation_rejects_every_near_miss(rev: str) -> None:
     """Reject short, long, upper-case, non-hex and newline-terminated values."""

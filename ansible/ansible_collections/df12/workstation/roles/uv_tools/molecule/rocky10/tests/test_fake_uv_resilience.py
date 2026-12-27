@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from fake_uv_helpers import (
+    HANG_TIMEOUT_SECS,
     FakeUvModule,
     _tool_name_st,
     _tool_text,
@@ -60,7 +61,7 @@ def test_fail_cmd_forces_named_subcommand_failure(tmp_path: Path) -> None:
         env=env,
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=HANG_TIMEOUT_SECS,
     )
 
     assert result.returncode == 86
@@ -128,7 +129,7 @@ def test_unsupported_invocation_is_rejected(tmp_path: Path, command: list[str]) 
         env=_subprocess_env(tmp_path),
         text=True,
         capture_output=True,
-        timeout=10,
+        timeout=HANG_TIMEOUT_SECS,
     )
 
     assert result.returncode == 2, (
@@ -173,7 +174,7 @@ def test_lock_timeout_at_cli_boundary_reports_retryable_failure(
             env=env,
             text=True,
             capture_output=True,
-            timeout=10,
+            timeout=HANG_TIMEOUT_SECS,
         )
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -392,7 +393,7 @@ def test_overlapping_install_and_uninstall_keep_receipt_consistent(
     def delayed_write_receipt(tool_name: str, target: str) -> None:
         """Hold installation at its receipt write until the test releases it."""
         receipt_started.set()
-        release_receipt.wait(timeout=5)
+        release_receipt.wait(timeout=HANG_TIMEOUT_SECS)
         original_write_receipt(tool_name, target)
 
     monkeypatch.setattr(fake_uv, "_write_tool_receipt", delayed_write_receipt)
@@ -406,13 +407,15 @@ def test_overlapping_install_and_uninstall_keep_receipt_consistent(
     )
 
     install_thread.start()
-    assert receipt_started.wait(timeout=5), "install did not reach its receipt write"
+    assert receipt_started.wait(timeout=HANG_TIMEOUT_SECS), (
+        "install did not reach its receipt write"
+    )
     uninstall_thread.start()
     uninstall_thread.join(timeout=0.2)
     assert uninstall_thread.is_alive(), "uninstall did not wait for the install lock"
     release_receipt.set()
-    install_thread.join(timeout=5)
-    uninstall_thread.join(timeout=5)
+    install_thread.join(timeout=HANG_TIMEOUT_SECS)
+    uninstall_thread.join(timeout=HANG_TIMEOUT_SECS)
 
     assert not install_thread.is_alive(), "install did not complete"
     assert not uninstall_thread.is_alive(), "uninstall did not complete"
@@ -429,9 +432,8 @@ def test_overlapping_install_and_uninstall_keep_receipt_consistent(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_concurrent_locked_updates_lose_no_writes(
     fake_uv: FakeUvModule, entries: list[tuple[str, str]]
@@ -463,9 +465,8 @@ def test_prop_concurrent_locked_updates_lose_no_writes(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_parallel_tool_mutations_match_independent_sequential_outcome(
     fake_uv: FakeUvModule, operations: list[tuple[str, str]]
@@ -498,9 +499,8 @@ def test_prop_parallel_tool_mutations_match_independent_sequential_outcome(
     )
 )
 @settings(
-    deadline=None,
     max_examples=25,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_prop_repeated_install_uninstall_sequences_leave_consistent_files(
     fake_uv: FakeUvModule, operations: list[tuple[str, str]]

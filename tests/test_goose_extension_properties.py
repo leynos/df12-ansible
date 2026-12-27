@@ -17,7 +17,7 @@ from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_te
     assert_module_fails,
     run_module,
 )
-from hypothesis import given, settings
+from hypothesis import given
 from hypothesis import strategies as st
 
 SAFE_TEXT = st.text(
@@ -48,7 +48,6 @@ def _invalid_header_mappings(draw: st.DrawFn) -> dict[object, object]:
 
 
 @given(headers=NON_EMPTY_HEADER_MAPPINGS)
-@settings(deadline=None)
 def test_streamable_http_headers_validate_and_are_preserved(
     headers: dict[str, str],
 ) -> None:
@@ -82,7 +81,6 @@ def test_streamable_http_headers_validate_and_are_preserved(
 
 
 @given(headers=_invalid_header_mappings())
-@settings(deadline=None)
 def test_header_validator_rejects_generated_non_string_entries(
     headers: dict[object, object],
 ) -> None:
@@ -191,7 +189,6 @@ def test_header_validator_rejects_non_string_entries(
 
 
 @given(uri=WHITESPACE_ONLY_URIS)
-@settings(deadline=None)
 def test_streamable_http_validator_rejects_generated_whitespace_uris(
     uri: str,
 ) -> None:
@@ -210,7 +207,6 @@ def test_streamable_http_validator_rejects_generated_whitespace_uris(
 
 
 @given(uri=SAFE_TEXT)
-@settings(deadline=None)
 def test_streamable_http_validator_accepts_generated_non_whitespace_uris(
     uri: str,
 ) -> None:
@@ -243,7 +239,6 @@ def test_streamable_http_validator_accepts_generated_non_whitespace_uris(
     args=st.lists(SAFE_TEXT, max_size=4),
     envs=STRING_MAPPINGS,
 )
-@settings(deadline=None)
 def test_stdio_definition_projects_only_stdio_fields(
     name: str,
     command: str,
@@ -284,7 +279,6 @@ def test_stdio_definition_projects_only_stdio_fields(
 
 
 @given(name=SAFE_TEXT, uri=SAFE_TEXT, envs=STRING_MAPPINGS, headers=STRING_MAPPINGS)
-@settings(deadline=None)
 def test_streamable_http_definition_projects_optional_mappings(
     name: str,
     uri: str,
@@ -337,7 +331,6 @@ def test_streamable_http_definition_projects_optional_mappings(
 
 
 @given(name=SAFE_TEXT)
-@settings(deadline=None)
 def test_builtin_definition_excludes_transport_specific_fields(
     name: str,
 ) -> None:

@@ -21,7 +21,13 @@ import threading
 import typing as typ
 from pathlib import Path
 
-from fake_uv_helpers import FakeUvModule, _tool_name_st, _tool_text, isolated
+from fake_uv_helpers import (
+    HANG_TIMEOUT_SECS,
+    FakeUvModule,
+    _tool_name_st,
+    _tool_text,
+    isolated,
+)
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -116,7 +122,7 @@ def test_locked_state_update_serialises_concurrent_writes(
         """Hold the lock while recording the first tool."""
         state["ansible"] = "2.17.0"
         holding.set()  # signal: lock is now held
-        proceed.wait(timeout=5)  # block until test releases it
+        proceed.wait(timeout=HANG_TIMEOUT_SECS)  # block until test releases it
         return True
 
     def insert_second_tool(state: dict[str, str]) -> bool:
@@ -127,7 +133,9 @@ def test_locked_state_update_serialises_concurrent_writes(
 
     first = threading.Thread(target=fake_uv._locked_state_update, args=(slow_insert,))
     first.start()
-    assert holding.wait(timeout=5), "first thread did not acquire the lock"
+    assert holding.wait(timeout=HANG_TIMEOUT_SECS), (
+        "first thread did not acquire the lock"
+    )
 
     second = threading.Thread(
         target=fake_uv._locked_state_update,
@@ -143,8 +151,8 @@ def test_locked_state_update_serialises_concurrent_writes(
 
     # Release the first thread and wait for both to complete
     proceed.set()
-    first.join(timeout=5)
-    second.join(timeout=5)
+    first.join(timeout=HANG_TIMEOUT_SECS)
+    second.join(timeout=HANG_TIMEOUT_SECS)
 
     assert not first.is_alive(), "first thread did not complete after lock release"
     assert not second.is_alive(), "second thread did not complete after lock release"
@@ -297,7 +305,7 @@ _installed_tools_st = st.dictionaries(
 
 
 @given(tools=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 def test_prop_write_read_round_trips(
     fake_uv: FakeUvModule, tools: dict[str, str]
 ) -> None:
@@ -312,7 +320,7 @@ def test_prop_write_read_round_trips(
 
 
 @given(tools=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 def test_prop_write_always_sets_restricted_permissions(
     fake_uv: FakeUvModule, tools: dict[str, str]
 ) -> None:
@@ -327,7 +335,7 @@ def test_prop_write_always_sets_restricted_permissions(
 
 
 @given(initial=_installed_tools_st, additions=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 def test_prop_locked_update_preserves_all_writes(
     fake_uv: FakeUvModule,
     initial: dict[str, str],
@@ -345,7 +353,7 @@ def test_prop_locked_update_preserves_all_writes(
 
 
 @given(initial=_installed_tools_st)
-@settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 def test_prop_locked_update_lock_file_always_restricted(
     fake_uv: FakeUvModule, initial: dict[str, str]
 ) -> None:
@@ -381,7 +389,7 @@ def test_prop_locked_update_lock_file_always_restricted(
         ),
     )
 )
-@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 def test_prop_tool_name_from_target_normalizes_install_targets(
     fake_uv: FakeUvModule, target: str
 ) -> None:

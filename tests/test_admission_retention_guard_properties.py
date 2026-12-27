@@ -103,8 +103,7 @@ def test_a_rejected_budget_names_the_header_floor(
 
 @settings(
     max_examples=6,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
     max_bytes=st.one_of(
@@ -124,8 +123,7 @@ def test_every_generated_budget_follows_the_header_floor(
 
 @settings(
     max_examples=5,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
     policy=st.tuples(
@@ -161,8 +159,7 @@ def test_every_generated_policy_follows_the_documented_ranges(
 
 @settings(
     max_examples=5,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
     policy=st.tuples(
@@ -192,8 +189,7 @@ def test_every_generated_valid_policy_is_accepted_as_decimal_strings(
 
 @settings(
     max_examples=5,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
     max_bytes=st.one_of(

@@ -19,7 +19,7 @@ import dataclasses as dc
 import typing as typ
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given, settings
 from public_boundary import ScanResult, parse_lists, scan
 from public_boundary_fixtures import DENYLIST, MANIFEST, PRIVATE_PATHS, SPLIT_PENDING
 from public_boundary_rules import find_violations, parse_allowlist, parse_denylist
@@ -32,9 +32,7 @@ if typ.TYPE_CHECKING:
 
 BOUNDED: typ.Final = settings(
     max_examples=60,
-    deadline=None,
     derandomize=True,
-    suppress_health_check=[HealthCheck.too_slow],
 )
 # A seeded fault only shows on trees that exercise it (an exemption beside a
 # planted line of the other class, say), which is roughly one tree in ten, so

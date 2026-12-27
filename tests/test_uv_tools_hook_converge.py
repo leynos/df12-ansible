@@ -12,7 +12,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, Phase, example, given, settings
+from hypothesis import Phase, example, given, settings
 from hypothesis import strategies as st
 from test_uv_tools_hook_pin import (
     HOOK_NAME,
@@ -68,11 +68,7 @@ def _uninstalls(tmp_path: Path) -> list[list[str]]:
 # explicit set that together cover each damage kind and the no-damage step,
 # rather than generated ones; the whole state space is covered in
 # test_uv_tools_hook_decision.
-@settings(
-    deadline=None,
-    phases=[Phase.explicit],
-    suppress_health_check=[HealthCheck.too_slow],
-)
+@settings(phases=[Phase.explicit])
 @example(damages=["missing", "other_rev"])
 @example(damages=["not_executable", "none"])
 @given(damages=st.lists(st.sampled_from(DAMAGES), min_size=1, max_size=2))

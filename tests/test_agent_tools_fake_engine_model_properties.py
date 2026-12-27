@@ -35,8 +35,7 @@ _UNITS = (ENGINE_UNIT, ENGINE_LIVENESS_TIMER)
 _UNMODELLED_COMMANDS = ("cat", "list-units", "mask", "show-environment")
 _PROPERTY_SETTINGS = settings(
     max_examples=15,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 
 

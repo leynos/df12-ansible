@@ -214,9 +214,7 @@ def test_invalid_cpu_limits_fail_before_any_write() -> None:
 
 
 @given(value=_weight_candidates())
-# No per-example deadline: each example renders a Jinja expression, and a
-# loaded host has taken more than twice the default 200 ms for one example.
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 def test_weight_validation_matches_systemd_grammar(value: object) -> None:
     """The weight gate must accept exactly the values systemd honours.
 
@@ -232,9 +230,7 @@ def test_weight_validation_matches_systemd_grammar(value: object) -> None:
 
 
 @given(value=_quota_candidates())
-# No per-example deadline: each example renders a Jinja expression, and a
-# loaded host has taken more than twice the default 200 ms for one example.
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 def test_quota_validation_matches_supported_grammar(value: object) -> None:
     """The quota gate must accept exactly the percentages systemd honours.
 

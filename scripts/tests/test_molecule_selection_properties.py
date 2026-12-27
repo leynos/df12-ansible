@@ -63,7 +63,7 @@ def _insert(paths: list[str], extra: str, position: int) -> list[str]:
 
 
 @given(others=ANY_BENIGN, shared=SHARED, position=st.integers(min_value=0))
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_shared_infrastructure_runs_everything_wherever_it_appears(
     graph: graph_module.Graph, others: list[str], shared: str, position: int
 ) -> None:
@@ -74,7 +74,7 @@ def test_shared_infrastructure_runs_everything_wherever_it_appears(
 
 
 @given(others=ANY_BENIGN, unknown=UNRECOGNISED, position=st.integers(min_value=0))
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_an_unrecognised_path_runs_everything_wherever_it_appears(
     graph: graph_module.Graph, others: list[str], unknown: str, position: int
 ) -> None:
@@ -84,7 +84,7 @@ def test_an_unrecognised_path_runs_everything_wherever_it_appears(
 
 
 @given(paths=st.lists(CLAIMED_PATHS, min_size=1, max_size=6), data=st.data())
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_claimed_paths_select_the_same_targets_in_makefile_order(
     graph: graph_module.Graph, paths: list[str], data: st.DataObject
 ) -> None:
@@ -102,7 +102,7 @@ def test_claimed_paths_select_the_same_targets_in_makefile_order(
         TARGET_NAMES, st.frozensets(ROLE_DIRS, max_size=4), max_size=5
     )
 )
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_role_dependants_inverts_the_scenario_to_role_map(
     roles: dict[str, frozenset[str]],
 ) -> None:
@@ -124,7 +124,7 @@ def test_role_dependants_inverts_the_scenario_to_role_map(
     ),
     path=st.sampled_from(["a", "a/b", "a/b/c", "a/bc", "c/d.yml", "c/d.yml/x", "z"]),
 )
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 def test_a_path_is_claimed_by_the_scenarios_whose_prefixes_contain_it(
     inputs: dict[str, frozenset[str]], path: str
 ) -> None:

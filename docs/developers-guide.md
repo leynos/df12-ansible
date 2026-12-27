@@ -5761,6 +5761,39 @@ rather than replacing the set.
 
 ## Test Utilities
 
+### The Hypothesis profile
+
+No property test has a per-example deadline, and none fails
+`HealthCheck.too_slow`. Both read the wall clock: Hypothesis otherwise fails an
+example that takes more than 200 ms, or a property whose inputs are slow to
+draw, and on a loaded host that measures the load and not the code. The other
+health checks, which depend only on the data drawn (`filter_too_much`,
+`data_too_large` and `large_base_example`), stay on. Each pytest root registers
+the `df12-ansible` profile in its `conftest.py` and loads it:
+
+- `tests`;
+- `scripts/tests`;
+- the `tests/unit` directory of the `agent_configs`, `buildlimits` and
+  `packaging` collections; and
+- the fake-uv tests of the `uv_tools` role.
+
+The registration is repeated rather than shared, so that a collection's tests
+behave the same for somebody who has only the collection. A shared
+`conftest.py` at the repository root is not usable: tests import
+`tests/conftest.py` as `conftest`, and a second module of that name would take
+its place. The profile names no parent, so the other settings in force, such as
+those Hypothesis chooses on a CI host, are kept. It adds `too_slow` to the
+health checks already suppressed, so those stay suppressed too.
+
+Contributors do not set `deadline=None` on individual tests. A new pytest root
+registers the profile in its `conftest.py`; `tests/test_hypothesis_profile.py`
+runs each root of `make test` by itself and fails for one that does not. A test
+that needs to bound elapsed time states that bound as its own assertion.
+
+A test that passes its own `suppress_health_check` list replaces the profile's,
+so the list names `HealthCheck.too_slow` as well as the check that the test is
+there to suppress. The same test module fails for a list that leaves it out.
+
 Shared helper modules reduce duplication across role regression tests.
 
 ### `tests/agent_tools_subagent_scripts_harness.py`
@@ -5843,6 +5876,21 @@ Builds the real-Ansible fixture that runs the production `verify.yml`:
 - `Verification` — the harness plus its observation files, with `variables`,
   `run` and `commands` to build the role variables, converge the role and read
   the recorded calls; `verification_case` assembles it.
+
+### `tests/makefile_report.py`
+
+Reads the Makefile for the repository's contract tests. Among them:
+
+- `recipe_pytest_paths(makefile, target)` — returns the path arguments of each
+  `pytest` command in the target's recipe, in recipe order, each resolved
+  beside the Makefile. Options are skipped. A variable is expanded by `make`
+  from that Makefile, and its value is taken as one argument. An argument that
+  expands to nothing, such as an empty `$(PYTEST_XDIST)`, is ignored, since it
+  would name the Makefile's whole directory. A target that the Makefile does
+  not define raises `AssertionError`.
+
+`tests/test_make_test_contract.py` and `tests/test_hypothesis_profile.py` use
+it.
 
 ### `tests/coderabbit_cli_test_utils.py`
 
@@ -9676,8 +9724,8 @@ proves the isolation boundary before any converge.
   `failed-verification-retry`;
 - one bounded Hypothesis property over one to three transitions, two revisions,
   two slot values, three install faults, a boolean restart fault and two
-  verification outcomes, with `max_examples=3`, `derandomize=True`,
-  `database=None` and `deadline=None`;
+  verification outcomes, with `max_examples=3`, `derandomize=True` and
+  `database=None`;
 - six anchored mutants of copied production files: `late-install-intent`,
   `early-marker-clear`, `late-config-intent`, `retire-before-verify`,
   `retire-before-healthy-verify` and `suppressed-adoption-notify`, each
@@ -10330,34 +10378,32 @@ module with generated stdio definitions and seeded `.claude.json` documents: an
 identical second present run reports no change and preserves the file bytes, a
 real write preserves every unrelated top-level value and peer server, and
 removal deletes only the selected server before repeating idempotently. Keep
-`max_examples=50` and `deadline=None` for these eight filesystem properties:
-they check filesystem state and atomic JSON file I/O, not latency.
+`max_examples=50` for these eight filesystem properties.
 
 pytest's `tmp_path` and `monkeypatch` fixtures are function-scoped, so one
 fixture instance is shared by every generated example in a `@given` test. Two
 isolation approaches are in use. A test that keeps `tmp_path` resets the file
-between examples and suppresses only `HealthCheck.function_scoped_fixture`, as
-the named-entry and custom-model properties do. A test that needs a clean
-directory allocates a `tempfile.TemporaryDirectory()` inside each example
-instead, as the `claude_code_mcp` properties do. This local choice does not set
-a repository-wide Hypothesis policy or make a performance claim.
+between examples and suppresses `HealthCheck.function_scoped_fixture`, naming
+`HealthCheck.too_slow` beside it, as the named-entry and custom-model
+properties do. A test that needs a clean directory allocates a
+`tempfile.TemporaryDirectory()` inside each example instead, as the
+`claude_code_mcp` properties do. This local choice does not set a
+repository-wide Hypothesis policy or make a performance claim.
 
-#### Suppressing `HealthCheck.too_slow`
+#### `HealthCheck.too_slow` is suppressed for the suite
 
-The check times the drawing of the first examples, so on a shared machine it
-can measure a stall instead of the strategy. Suppress it only when all of these
-hold:
+The check times the drawing of the first examples on the wall clock, so on a
+loaded host it can report a stall instead of a slow strategy, as the
+per-example deadline does. Hypothesis's own CI profile suppresses it, which
+left only developers' machines to fail. `make test` has to pass on a loaded
+host, and a suppression added test by test leaves the next test to find the
+failure again, so [the suite's profile](#the-hypothesis-profile) suppresses it.
+No test needs to suppress it for itself, unless the test passes a list of its
+own, which replaces the profile's and so repeats `HealthCheck.too_slow`.
 
-- a kept run shows the time in one or two draws, with the others in
-  milliseconds;
-- the one-time costs a draw can pay, such as loading Hypothesis's Unicode table
-  or reading the constants of newly imported modules, had already been paid by
-  earlier tests in that process; and
-- the strategy draws quickly on an idle machine.
-
-Suppress only `HealthCheck.too_slow`, only on the test that was seen to fail,
-and give the evidence in a comment there. A strategy that is slow on every draw
-is made cheaper instead.
+What is lost is the warning that a strategy is slow on every draw. A strategy's
+cost is judged instead from the output of `--hypothesis-show-statistics` or
+from the time that the test takes, and a slow strategy is made cheaper.
 
 Property-based tests live in
 `tests/test_coderabbit_cli_installer_properties.py`,
@@ -10396,10 +10442,9 @@ separators, and spellings both with and without a trailing separator. The alias
 property runs the installer subprocess in a fresh isolated root for each
 generated install-directory form (absolute, relative, and owner tilde), asserts
 `cr` is a symlink whose relative target is `coderabbit`, and checks the
-resolved target. It sets `deadline=None` because the subprocess runtime exceeds
-the default Hypothesis deadline. Follow the guidance in the CodeRabbit CLI Role
-section of this guide for path-edge cases to cover (spaces, Unicode, symlinks,
-trailing slashes, `~user` forms).
+resolved target. Follow the guidance in the CodeRabbit CLI Role section of this
+guide for path-edge cases to cover (spaces, Unicode, symlinks, trailing slashes,
+`~user` forms).
 
 Feature-flag matrices with a small finite state space should use explicit
 `pytest.mark.parametrize` coverage instead of sampled property tests. The

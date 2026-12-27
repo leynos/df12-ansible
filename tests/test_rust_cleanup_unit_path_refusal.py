@@ -135,7 +135,7 @@ def test_a_tab_and_unrendered_paths_are_accepted(tmp_path: Path) -> None:
     assert result.is_successful(), result
 
 
-@settings(max_examples=300, deadline=None, database=None)
+@settings(max_examples=300, database=None)
 @given(
     text=st.text(
         alphabet=st.one_of(

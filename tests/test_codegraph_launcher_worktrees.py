@@ -125,7 +125,7 @@ def test_generated_nested_workspace_selections_keep_one_worktree_root(
     engine = start_stand_in_engine(harness)
     _configure_engine(harness, engine)
 
-    @settings(max_examples=16, deadline=None)
+    @settings(max_examples=16)
     @given(
         parts=st.lists(
             st.text(
@@ -197,7 +197,7 @@ def test_generated_distinct_workspace_selections_reject_before_connection(
         lody_workspace_path(harness, "other repository with spaces")
     )
 
-    @settings(max_examples=16, deadline=None)
+    @settings(max_examples=16)
     @given(
         parts=st.lists(
             st.text(

@@ -94,7 +94,7 @@ def _scenario_scripts(draw: st.DrawFn) -> _Script:
     )
 
 
-@settings(max_examples=100, deadline=None)
+@settings(max_examples=100)
 @given(script=_scenario_scripts())
 def test_scheduler_invariants_hold_for_generated_runs(script: _Script) -> None:
     """The scheduler contracts hold for arbitrary target and failure scripts."""

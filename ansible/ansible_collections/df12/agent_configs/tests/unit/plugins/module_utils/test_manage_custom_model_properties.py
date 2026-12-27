@@ -92,8 +92,7 @@ def _write_custom_models(
 @given(MODEL_CONFIG_STRATEGY)
 @settings(
     max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_manage_custom_model_is_idempotent(
     tmp_path: Path, desired: ConfigurationMapping
@@ -141,8 +140,7 @@ def test_manage_custom_model_is_idempotent(
 @given(MODEL_CONFIG_STRATEGY)
 @settings(
     max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_manage_custom_model_replaces_duplicate_model_key(
     tmp_path: Path, original: ConfigurationMapping
@@ -200,8 +198,7 @@ def test_manage_custom_model_replaces_duplicate_model_key(
 )
 @settings(
     max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_manage_custom_model_preserves_unrelated_models(
     tmp_path: Path,

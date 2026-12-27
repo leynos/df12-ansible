@@ -83,8 +83,7 @@ def _write_named_entries(
 @given(SERVER_NAME_STRATEGY, SERVER_CONFIG_STRATEGY)
 @settings(
     max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_manage_named_json_entry_is_idempotent(
     tmp_path: Path, name: str, desired: ConfigurationMapping
@@ -143,8 +142,7 @@ def test_manage_named_json_entry_is_idempotent(
 )
 @settings(
     max_examples=50,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 def test_manage_named_json_entry_preserves_unrelated_entries(
     tmp_path: Path,

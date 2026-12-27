@@ -337,7 +337,7 @@ def test_fake_cargo_removes_legacy_agent_browser_and_preserves_other_crates(
 
 
 # Process startup depends on shared-host load; each subprocess has its own timeout.
-@settings(deadline=None, max_examples=25)
+@settings(max_examples=25)
 @given(
     unrelated_lines=st.lists(
         st.sampled_from([

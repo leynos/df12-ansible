@@ -196,7 +196,7 @@ def _punched(draw: st.DrawFn) -> tuple[str, str]:
     return name, written + path[at:]
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=300)
 @given(case=_punched())
 def test_a_path_that_could_be_a_helper_is_reported(case: tuple[str, str]) -> None:
     """The text each part stands for would give a helper, so it is not dropped.

@@ -20,7 +20,7 @@ from ansible_collections.df12.agent_configs.plugins.modules import (
 from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_test_utils import (
     run_module,
 )
-from hypothesis import assume, given, settings
+from hypothesis import assume, given
 from hypothesis import strategies as st
 from hypothesis.strategies import characters, text
 
@@ -115,7 +115,6 @@ def test_slugify_of_valid_name_always_matches_identifier_pattern(
     )
 
 
-@settings(deadline=None)
 @given(
     name=_valid_slug,
     description=_module_safe_text(max_size=80),
@@ -153,7 +152,6 @@ def test_build_frontmatter_managed_keys_are_always_in_canonical_order(
     )
 
 
-@settings(deadline=None)
 @given(
     tools=st.lists(st.text(max_size=30), max_size=12),
     servers=st.lists(
@@ -209,8 +207,6 @@ def test_mcp_server_grant_derivation_preserves_order_and_is_idempotent(
     )
 
 
-# No deadline: each example does file work, so its time tracks machine load.
-@settings(deadline=None)
 @given(
     name=_valid_slug,
     description=_module_safe_text(max_size=80),
