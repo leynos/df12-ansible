@@ -34,12 +34,39 @@ if typ.TYPE_CHECKING:
         def __call__(
             self, cmd: list[str], *, env: dict[str, str], cwd: str
         ) -> tuple[int, str, str]:
-            """Run ``cmd``."""
+            """Run ``cmd``.
+
+            Parameters
+            ----------
+            cmd : list[str]
+                The argument vector.
+            env : dict[str, str]
+                Environment variables for the command.
+            cwd : str
+                Directory to run it in.
+
+            Returns
+            -------
+            tuple[int, str, str]
+                Exit status, standard output and standard error.
+            """
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class TrustRequest:
-    """One ``bun pm trust`` that a run may need."""
+    """One ``bun pm trust`` that a run may need.
+
+    Attributes
+    ----------
+    name : str
+        Package to trust.
+    cmd : list[str]
+        The ``bun pm trust`` argument vector.
+    env : dict[str, str]
+        Environment the command runs with.
+    global_dir : str
+        Directory the command runs in.
+    """
 
     name: str
     cmd: list[str]
@@ -49,7 +76,15 @@ class TrustRequest:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class TrustVerdict:
-    """A trust decision, and the manifests at fault in reaching it."""
+    """A trust decision, and the manifests at fault in reaching it.
+
+    Attributes
+    ----------
+    decision : TrustDecision
+        Whether to ask for trust, and why.
+    faults : tuple[Unread, ...]
+        The manifests to warn of.
+    """
 
     decision: TrustDecision
     faults: tuple[Unread, ...] = ()
@@ -147,7 +182,21 @@ def plan(
 
 @dataclasses.dataclass(slots=True, eq=False)
 class TrustFailedError(Exception):
-    """``bun pm trust`` exited with a failure that is not Bun's idempotent one."""
+    """``bun pm trust`` exited with a failure that is not Bun's idempotent one.
+
+    Attributes
+    ----------
+    name : str
+        Package being trusted.
+    rc : int
+        Exit status of the command.
+    stdout : str
+        Its standard output.
+    stderr : str
+        Its standard error.
+    cmd : list[str]
+        The command that ran.
+    """
 
     name: str
     rc: int

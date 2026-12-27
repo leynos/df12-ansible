@@ -25,7 +25,33 @@ if typ.TYPE_CHECKING:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class PresentPlan:
-    """What a ``state: present`` run must do, derived before anything runs."""
+    """What a ``state: present`` run must do, derived before anything runs.
+
+    Attributes
+    ----------
+    name : str
+        Package name.
+    global_dir : str
+        Bun global installation directory.
+    global_bin_dir : str
+        Bun global binary directory.
+    env : dict[str, str]
+        Environment the Bun commands run with.
+    pkg_json : pathlib.Path
+        The installed package's manifest.
+    installed_version : str | None
+        Version found while planning, ``None`` when the package is absent.
+    target : str
+        What ``bun install -g`` is asked for.
+    install_cmd : list[str]
+        The install command, run only when ``needs_install`` is true.
+    needs_install : bool
+        Whether the package is missing or differs from the request.
+    trust : TrustRequest | None
+        The trust to run, ``None`` when none is to run.
+    verdict : TrustVerdict | None
+        The trust decision, ``None`` without ``trust_postinstall``.
+    """
 
     name: str
     global_dir: str
@@ -42,6 +68,11 @@ class PresentPlan:
 
 def trust_fields(plan: PresentPlan) -> dict[str, str]:
     """Return why trust is or is not asked for, when it was requested.
+
+    Parameters
+    ----------
+    plan : PresentPlan
+        The plan of the run.
 
     Returns
     -------
@@ -76,6 +107,11 @@ def manifest_warning(
 
 def unchanged_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the exit payload for a package that needs no work.
+
+    Parameters
+    ----------
+    plan : PresentPlan
+        The plan of the run.
 
     Returns
     -------
@@ -127,6 +163,11 @@ def _planned_commands(plan: PresentPlan) -> dict[str, typ.Any]:
 def check_mode_result(plan: PresentPlan) -> dict[str, typ.Any]:
     """Return the check-mode payload: the planned change and its commands.
 
+    Parameters
+    ----------
+    plan : PresentPlan
+        The plan of the run.
+
     Returns
     -------
     dict[str, Any]
@@ -147,6 +188,15 @@ def applied_result(
     trust_report: dict[str, typ.Any],
 ) -> dict[str, typ.Any]:
     """Return the payload after the commands ran, re-reading the version.
+
+    Parameters
+    ----------
+    plan : PresentPlan
+        The plan of the run.
+    install_report : dict[str, Any]
+        The install command and its output, empty when none ran.
+    trust_report : dict[str, Any]
+        The trust command and its output, empty when none ran.
 
     Returns
     -------

@@ -23,7 +23,17 @@ _SOURCE_SCRIPTS = frozenset({"preprepare", "prepare", "postprepare"})
 
 
 class GitOrigin(enum.Enum):
-    """Whether an installed package may have come from a git repository."""
+    """Whether an installed package may have come from a git repository.
+
+    Attributes
+    ----------
+    YES : GitOrigin
+        The recorded target may name a git repository.
+    NO : GitOrigin
+        It names something else.
+    UNTOLD : GitOrigin
+        There is no target to judge.
+    """
 
     YES = enum.auto()
     NO = enum.auto()
@@ -31,7 +41,22 @@ class GitOrigin(enum.Enum):
 
 
 class TrustDecision(enum.Enum):
-    """Why trust is or is not asked for, as the module reports it."""
+    """Why trust is or is not asked for, as the module reports it.
+
+    Attributes
+    ----------
+    ALREADY_TRUSTED : TrustDecision
+        The global manifest lists the package as trusted.
+    NO_SCRIPTS : TrustDecision
+        Bun would have no script to run.
+    HAS_SCRIPTS : TrustDecision
+        It would have one.
+    COULD_NOT_TELL : TrustDecision
+        A manifest left it unknown, so trust is asked for.
+    DECIDED_AFTER_INSTALL : TrustDecision
+        The package is not installed yet; a plan asks for trust and decides
+        again once it is.
+    """
 
     ALREADY_TRUSTED = "already_trusted"
     NO_SCRIPTS = "no_scripts"
@@ -41,7 +66,13 @@ class TrustDecision(enum.Enum):
 
     @property
     def asks_for_trust(self) -> bool:
-        """Whether a run plans or runs ``bun pm trust``."""
+        """Whether a run plans or runs ``bun pm trust``.
+
+        Returns
+        -------
+        bool
+            ``False`` for a trusted package and for one with no script.
+        """
         return self not in {
             TrustDecision.ALREADY_TRUSTED,
             TrustDecision.NO_SCRIPTS,
@@ -50,7 +81,15 @@ class TrustDecision(enum.Enum):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class InstalledScripts:
-    """What an installed package declares for Bun to run."""
+    """What an installed package declares for Bun to run.
+
+    Attributes
+    ----------
+    scripts : collections.abc.Mapping[str, object]
+        The installed manifest's ``scripts`` map.
+    has_binding_gyp : bool
+        Whether a ``binding.gyp`` sits beside the manifest.
+    """
 
     scripts: cabc.Mapping[str, object]
     has_binding_gyp: bool

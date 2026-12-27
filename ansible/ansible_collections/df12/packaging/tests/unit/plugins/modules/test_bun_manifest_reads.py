@@ -38,7 +38,7 @@ def _state_of(found: object) -> object:
     return found.state if isinstance(found, policy.Unread) else found
 
 
-def _unread(state: policy.ManifestState) -> policy.Unread:
+def _unread(state: State) -> policy.Unread:
     """Return a failed read in ``state``."""
     return policy.Unread(state, Path("package.json"))
 
@@ -64,7 +64,7 @@ def test_the_installed_reader_names_its_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
-    expected: policy.ManifestState,
+    expected: State,
 ) -> None:
     """A state comes back, not an exception.
 
@@ -76,7 +76,7 @@ def test_the_installed_reader_names_its_failure(
         Replaces the commands or calls the case intercepts.
     kind : str
         How the manifest is spoilt.
-    expected : policy.ManifestState
+    expected : State
         The answer the case must give.
     """
     manifest = _installed_manifest(tmp_path)
