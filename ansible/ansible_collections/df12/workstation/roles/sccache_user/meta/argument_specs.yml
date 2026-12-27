@@ -4,13 +4,20 @@ argument_specs:
     short_description: Wire sccache and the Rust compiler wrapper into agent configuration
     description:
       - Creates the sccache cache directory and C(~/.local/bin), copies the
-        C(notdeadyet) helper from C(~/git/agent-helper-scripts), and writes the
+        C(notdeadyet) helper from the C(agent-helper-scripts) checkout, and writes the
         compiler environment into the Codex C(config.toml) and the Claude
         C(settings.json) of the account the play runs as.
       - Codex receives the values under C(shell_environment_policy.set). The
         role removes a top-level C(env) table from its configuration, because
         Codex ignores that table and warns about it.
     options:
+      sccache_user_agent_helper_checkout:
+        type: path
+        description:
+          - The C(agent-helper-scripts) checkout that C(notdeadyet) is copied
+            from. The default is C(~/git/agent-helper-scripts). A site that
+            moves the checkout of the C(agent_tools) role sets this to the same
+            directory.
       sccache_user_env_vars:
         type: list
         elements: dict

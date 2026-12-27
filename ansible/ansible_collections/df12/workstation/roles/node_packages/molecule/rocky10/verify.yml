@@ -118,6 +118,21 @@
           pi or CodeGraph was not installed through Bun with the expected
           package and trust command.
 
+    - name: Assert a package without scripts was installed and not trusted
+      ansible.builtin.assert:
+        that:
+          - >-
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', ['install', '-g', 'fixture-without-scripts'])
+            | list | length == 1
+          - >-
+            node_packages_bun_command_entries
+            | selectattr('argv', 'equalto', ['pm', 'trust', 'fixture-without-scripts'])
+            | list | length == 0
+        fail_msg: >-
+          The package without scripts was not installed, or was trusted
+          although it had nothing to run.
+
     - name: Assert css-view installed from pinned git spec and trusted with Bun PATH
       ansible.builtin.assert:
         that:

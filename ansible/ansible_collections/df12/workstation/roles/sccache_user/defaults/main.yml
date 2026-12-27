@@ -1,4 +1,8 @@
 ---
+# The agent-helper-scripts checkout that notdeadyet is copied from. A site that
+# moves the agent_tools checkout sets this to the same directory.
+sccache_user_agent_helper_checkout: "{{ ansible_env.HOME }}/git/agent-helper-scripts"
+
 sccache_user_env_vars:
   - key: RUSTC_WRAPPER
     value: "{{ ansible_env.HOME }}/.local/bin/notdeadyet"

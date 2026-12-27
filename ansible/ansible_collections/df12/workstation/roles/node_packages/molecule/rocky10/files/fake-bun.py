@@ -24,6 +24,27 @@ import sys
 import tempfile
 from pathlib import Path
 
+# The lifecycle scripts each published package declares, read from the npm
+# registry and, for css-view, from the revision the role pins. A package that is
+# not listed declares none, so it has nothing to trust.
+PUBLISHED_SCRIPTS: dict[str, dict[str, str]] = {
+    "@anthropic-ai/claude-code": {
+        "prepare": "node -e 'process.exit(process.env.AUTHORIZED ? 0 : 1)'",
+        "postinstall": "node -e \"require('./install.cjs')\"",
+    },
+    "@astudioplus/codegraph-mcp": {"postinstall": "node bin/postinstall.js"},
+    "@asyncapi/cli": {"postinstall": "node ./scripts/enableAutoComplete.js"},
+    "@ataraxy-labs/sem": {"postinstall": "node ./scripts/postinstall.mjs"},
+    "@mermaid-js/mermaid-cli": {"prepare": "tsc && vite build"},
+    "agent-browser": {"postinstall": "node scripts/postinstall.js"},
+    "css-view": {"postinstall": "bunx playwright install chromium firefox webkit"},
+    "droid": {"postinstall": "node install.js"},
+    "firecrawl-mcp": {"prepare": "npm run build"},
+    "pnpm": {"preinstall": "node install.js", "postinstall": "node install.js"},
+    "puppeteer": {"postinstall": "node install.mjs"},
+    "typescript-language-server": {"prepare": "husky"},
+}
+
 
 def _default_log_path() -> Path:
     """Return the per-process command log path under the runtime directory."""
@@ -167,8 +188,9 @@ def record_installed_target(global_dir: Path, package_name: str, target: str) ->
     Notes
     -----
     Real Bun records the requested target in the ``dependencies`` map of the
-    global ``package.json``, keeping a git or URL spec in the form it was
-    given. The module reads that entry to decide whether a pinned spec moved,
+    global ``package.json``: a git or URL spec in the form it was given, a
+    pinned version as that version and a bare name as a caret range. The module
+    reads that entry to decide whether a pinned spec moved,
     so the fixture records it to keep the scenario faithful.
     """
     manifest = global_dir / "package.json"
@@ -182,7 +204,10 @@ def record_installed_target(global_dir: Path, package_name: str, target: str) ->
     if not isinstance(dependencies, dict):
         msg = f"{manifest} records a dependencies value that is not an object"
         raise TypeError(msg)
-    dependencies[package_name] = target
+    if target == package_name:
+        dependencies[package_name] = "^0.0.0"
+    else:
+        dependencies[package_name] = target.removeprefix(f"{package_name}@")
     write_json(manifest, data)
 
 
@@ -212,6 +237,7 @@ def install_package(argv: list[str]) -> int:
             "name": package_name,
             "version": version,
             "bin": {package_name.split("/")[-1]: "bin/tool.js"},
+            "scripts": PUBLISHED_SCRIPTS.get(package_name, {}),
         },
     )
     record_installed_target(global_dir, package_name, target)

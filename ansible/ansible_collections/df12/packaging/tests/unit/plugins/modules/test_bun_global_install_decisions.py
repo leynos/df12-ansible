@@ -60,7 +60,7 @@ def test_bun_spec_matching_recorded_target_is_unchanged(
     """A recorded matching spec is satisfied without resolving Bun."""
     spec = "git+https://example.com/tool#revision"
     monkeypatch.setattr(bun_common, "read_installed_version", lambda path: "1.0.0")
-    monkeypatch.setattr(bun_common, "read_installed_target", lambda path, name: spec)
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"tool": spec}}))
     monkeypatch.setattr(
         bun_common, "resolve_binary", lambda value: pytest.fail("unexpected lookup")
     )
@@ -94,10 +94,8 @@ def test_bun_spec_changed_from_recorded_target_is_installed(
 ) -> None:
     """A moved spec is installed even when the package is present."""
     monkeypatch.setattr(bun_common, "read_installed_version", lambda path: "1.0.0")
-    monkeypatch.setattr(
-        bun_common,
-        "read_installed_target",
-        lambda path, name: "git+https://example.com/tool#old",
+    (tmp_path / "package.json").write_text(
+        json.dumps({"dependencies": {"tool": "git+https://example.com/tool#old"}})
     )
     monkeypatch.setattr(bun_common, "resolve_binary", lambda value: "/usr/bin/bun")
     spec = "git+https://example.com/tool#new"
