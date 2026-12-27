@@ -53,17 +53,29 @@ ROOTS = [
     if _holds_tests(path)
 ] + [UV_TOOLS_ROOT]
 
-# Reports what the root's own configuration loaded, without collecting a test.
+# Reports what the root's own configuration loaded, without collecting a test. It
+# is imported before any conftest.py, so it first puts in force a profile that
+# suppresses a check of its own: the root must keep that one and add too_slow.
 PROBE = """\
-from hypothesis import settings
+from hypothesis import HealthCheck, settings
+
+settings.register_profile(
+    "probe-host",
+    suppress_health_check={
+        *settings().suppress_health_check,
+        HealthCheck.filter_too_much,
+    },
+)
+settings.load_profile("probe-host")
+BEFORE = set(settings().suppress_health_check)
 
 
 def pytest_collection_finish(session):
     name = settings.get_current_profile_name()
-    checks = sorted(check.name for check in settings.default.suppress_health_check)
+    now = set(settings.default.suppress_health_check)
     print(
         f"hypothesis profile={name} deadline={settings.default.deadline} "
-        f"suppressed={checks}"
+        f"added_only_too_slow={now == BEFORE | {HealthCheck.too_slow}}"
     )
 """
 
@@ -111,7 +123,7 @@ def test_a_root_run_by_itself_loads_the_profile(root: Path, tmp_path: Path) -> N
         timeout=600,
     )
 
-    expected = "hypothesis profile=df12-ansible deadline=None suppressed=['too_slow']"
+    expected = "hypothesis profile=df12-ansible deadline=None added_only_too_slow=True"
     assert expected in result.stdout, result.stdout + result.stderr
 
 
@@ -163,7 +175,11 @@ def test_an_early_slow_draw_passes_the_suite_profile(
 
 
 def _lists_that_drop_too_slow(source: str) -> list[int]:
-    """Return the lines whose health check list does not name ``too_slow``."""
+    """Return the lines whose health check list does not name ``too_slow``.
+
+    It reads the source, so it covers a list written out where it is passed, as
+    every list in the suite is; a list built elsewhere is not evaluated.
+    """
     return [
         node.value.lineno
         for node in ast.walk(ast.parse(source))

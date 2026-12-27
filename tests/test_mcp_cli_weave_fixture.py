@@ -16,6 +16,7 @@ import sys
 import typing as typ
 from pathlib import Path
 
+import pytest
 from test_yaml_task_utils import (
     find_yaml_task,
     load_yaml_tasks,
@@ -172,11 +173,21 @@ def test_fake_cargo_records_argument_boundaries() -> None:
     )
 
 
-def test_fake_cargo_logs_to_the_shared_path_in_the_container() -> None:
+@pytest.mark.parametrize(
+    "host",
+    [
+        "",
+        # A host whose /tmp cannot be used, so that Python would choose another.
+        "tempfile._candidate_tempdir_list = lambda: ['/var/tmp']",
+    ],
+    ids=["this-host", "a-host-without-tmp"],
+)
+def test_fake_cargo_logs_to_the_shared_path_in_the_container(host: str) -> None:
     """The fixture's own default is the path that the verify plays read.
 
     No play names a log path for the fixture, so it writes to its default, which
-    follows the temporary directory. The container sets no variable for that.
+    follows the temporary directory. The child is given the container's choice
+    of that directory, so that the host's variables and filesystem have no say.
     """
     named = [
         play.name
@@ -184,23 +195,22 @@ def test_fake_cargo_logs_to_the_shared_path_in_the_container() -> None:
         if "MCP_CLI_FAKE_CARGO_LOG" in play.read_text(encoding="utf-8")
     ]
     assert not named, f"a play that sets the log path needs its own check: {named}"
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in {"TMPDIR", "TEMP", "TMP"}
-    }
-
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import runpy, sys; print(runpy.run_path(sys.argv[1])['DEFAULT_LOG_PATH'])",
+            "\n".join([
+                "import runpy, sys, tempfile",
+                host,
+                # What gettempdir() answers in the container, without probing.
+                "tempfile.tempdir = '/tmp'",
+                "print(runpy.run_path(sys.argv[1])['DEFAULT_LOG_PATH'])",
+            ]),
             str(FAKE_CARGO),
         ],
         check=True,
         capture_output=True,
         text=True,
-        env=environment,
     )
 
     assert result.stdout.strip() == FAKE_CARGO_LOG_PATH, (
