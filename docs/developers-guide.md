@@ -5699,9 +5699,8 @@ behave the same for somebody who has only the collection. A shared
 `conftest.py` at the repository root is not usable: tests import
 `tests/conftest.py` as `conftest`, and a second module of that name would take
 its place. The profile names no parent, so the other settings in force, such as
-those Hypothesis chooses on a CI host, are kept. Its list of suppressed health
-checks does replace the one in force; Hypothesis's CI profile suppresses only
-`too_slow`.
+those Hypothesis chooses on a CI host, are kept. It adds `too_slow` to the
+health checks already suppressed, so those stay suppressed too.
 
 Contributors do not set `deadline=None` on individual tests. A new pytest root
 registers the profile in its `conftest.py`; `tests/test_hypothesis_profile.py`
@@ -10218,28 +10217,27 @@ removal deletes only the selected server before repeating idempotently. Keep
 pytest's `tmp_path` and `monkeypatch` fixtures are function-scoped, so one
 fixture instance is shared by every generated example in a `@given` test. Two
 isolation approaches are in use. A test that keeps `tmp_path` resets the file
-between examples and suppresses only `HealthCheck.function_scoped_fixture`, as
-the named-entry and custom-model properties do. A test that needs a clean
-directory allocates a `tempfile.TemporaryDirectory()` inside each example
-instead, as the `claude_code_mcp` properties do. This local choice does not set
-a repository-wide Hypothesis policy or make a performance claim.
+between examples and suppresses `HealthCheck.function_scoped_fixture`, naming
+`HealthCheck.too_slow` beside it, as the named-entry and custom-model
+properties do. A test that needs a clean directory allocates a
+`tempfile.TemporaryDirectory()` inside each example instead, as the
+`claude_code_mcp` properties do. This local choice does not set a
+repository-wide Hypothesis policy or make a performance claim.
 
-#### Suppressing `HealthCheck.too_slow`
+#### `HealthCheck.too_slow` is suppressed for the suite
 
-The check times the drawing of the first examples, so on a shared machine it
-can measure a stall instead of the strategy. Suppress it only when all of these
-hold:
+The check times the drawing of the first examples on the wall clock, so on a
+loaded host it can report a stall instead of a slow strategy, as the
+per-example deadline does. Hypothesis's own CI profile suppresses it, which
+left only developers' machines to fail. `make test` has to pass on a loaded
+host, and a suppression added test by test leaves the next test to find the
+failure again, so [the suite's profile](#the-hypothesis-profile) suppresses it.
+No test needs to suppress it for itself, unless the test passes a list of its
+own, which replaces the profile's and so repeats `HealthCheck.too_slow`.
 
-- a kept run shows the time in one or two draws, with the others in
-  milliseconds;
-- the one-time costs a draw can pay, such as loading Hypothesis's Unicode table
-  or reading the constants of newly imported modules, had already been paid by
-  earlier tests in that process; and
-- the strategy draws quickly on an idle machine.
-
-Suppress only `HealthCheck.too_slow`, only on the test that was seen to fail,
-and give the evidence in a comment there. A strategy that is slow on every draw
-is made cheaper instead.
+What is lost is the warning that a strategy is slow on every draw. A strategy's
+cost is judged instead from the output of `--hypothesis-show-statistics` or
+from the time that the test takes, and a slow strategy is made cheaper.
 
 Property-based tests live in
 `tests/test_coderabbit_cli_installer_properties.py`,

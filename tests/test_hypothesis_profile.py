@@ -154,6 +154,23 @@ def _lists_that_drop_too_slow(source: str) -> list[int]:
     ]
 
 
+def test_the_list_check_finds_a_planted_omission() -> None:
+    """A list without ``too_slow`` is reported, on one line or on several."""
+    planted = """\
+KEPT = settings(suppress_health_check=[HealthCheck.too_slow])
+DROPPED = settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+SPREAD = settings(
+    suppress_health_check=[
+        HealthCheck.filter_too_much,
+    ],
+)
+"""
+
+    found = _lists_that_drop_too_slow(planted)
+
+    assert found == [2, 4], f"the planted omissions are on lines 2 and 4: {found}"
+
+
 def test_no_test_replaces_the_list_without_too_slow() -> None:
     """A test's own list replaces the profile's, so it must repeat ``too_slow``."""
     dropped = [

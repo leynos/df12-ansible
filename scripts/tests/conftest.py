@@ -22,10 +22,15 @@ from hypothesis import HealthCheck, settings
 # Hypothesis fails an example that takes more than 200 ms of wall time, and a
 # property whose inputs are slow to draw (HealthCheck.too_slow). On a loaded host
 # both measure the load and not the code. Naming no parent keeps the other
-# settings already in force, such as those Hypothesis chooses on a CI host; the
-# one health check its CI profile suppresses is this one.
+# settings already in force, and the health checks already suppressed, such as
+# those Hypothesis chooses on a CI host, stay suppressed.
 settings.register_profile(
-    "df12-ansible", deadline=None, suppress_health_check=[HealthCheck.too_slow]
+    "df12-ansible",
+    deadline=None,
+    suppress_health_check={
+        *settings().suppress_health_check,
+        HealthCheck.too_slow,
+    },
 )
 settings.load_profile("df12-ansible")
 
