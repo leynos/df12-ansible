@@ -8,9 +8,12 @@ pathlib traversal against the pytest roots declared in the Makefile recipe.
 
 from __future__ import annotations
 
+import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from makefile_report import recipe_pytest_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -94,3 +97,59 @@ def test_the_recipe_reader_refuses_a_missing_target(tmp_path: Path) -> None:
 
     with pytest.raises(AssertionError, match="must define a test target"):
         recipe_pytest_paths(makefile, "test")
+
+
+def _planted_recipe(commands: list[list[str]]) -> tuple[str, list[str]]:
+    """Write a Makefile from tagged pieces and name the roots they stand for.
+
+    Each inner list is one ``pytest`` command. The expected roots come from the
+    pieces as they are written, not from reading the text back.
+    """
+    variables: list[str] = []
+    recipe: list[str] = []
+    roots: list[str] = []
+    for number, pieces in enumerate(commands):
+        words = ["-q"]
+        for place, piece in enumerate(pieces):
+            name = f"{number}_{place}"
+            match piece:
+                case "option":
+                    words.append(f"--planted-{name}")
+                case "root":
+                    words.append(f"plain_{name}")
+                    roots.append(f"plain_{name}")
+                case "held":
+                    variables.append(f"PLANTED_HELD_{name} := held_{name}")
+                    words.append(f"$(PLANTED_HELD_{name})")
+                    roots.append(f"held_{name}")
+                case _:
+                    variables.append(f"PLANTED_EMPTY_{name} ?=")
+                    words.append(f"$(PLANTED_EMPTY_{name})")
+        recipe.append(f"\tsome-runner pytest {' '.join(words)}")
+    return "\n".join([*variables, "", "check:", *recipe, ""]), roots
+
+
+_PIECES = st.sampled_from(["option", "root", "held", "empty"])
+
+
+# Every variable starts a ``make``, so the recipes are kept small.
+@settings(max_examples=25)
+@given(
+    commands=st.lists(st.lists(_PIECES, min_size=1, max_size=4), min_size=1, max_size=2)
+)
+@example(commands=[["empty", "root", "held"]])
+@example(commands=[["root", "empty", "held"]])
+@example(commands=[["held", "option", "empty"], ["root"]])
+def test_the_recipe_reader_returns_the_roots_in_order(
+    commands: list[list[str]],
+) -> None:
+    """Plain and variable-held roots are returned in order, and nothing else."""
+    text, roots = _planted_recipe(commands)
+
+    with tempfile.TemporaryDirectory() as directory:
+        makefile = Path(directory) / "Makefile"
+        makefile.write_text(text, encoding="utf-8")
+        paths = recipe_pytest_paths(makefile, "check")
+
+    expected = [Path(directory) / root for root in roots]
+    assert paths == expected, f"{text!r} names {roots}; read {paths}"
