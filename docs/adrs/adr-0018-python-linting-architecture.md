@@ -128,7 +128,7 @@ pinned Makeutil bootstrap before running the full pytest suite.
 
 ### 2026-12-31: CI route
 
-Amended by [ADR-0030](adr-0030-gates-run-through-make-lint.md).
+Amended by [ADR-0030](adr-0030-run-the-gates-in-ci-through-make-lint.md).
 
 CI no longer calls the shared-actions `df12-skylos` action. The job already runs
 `make lint`, which runs the gate, so the separate step only repeated it. This
