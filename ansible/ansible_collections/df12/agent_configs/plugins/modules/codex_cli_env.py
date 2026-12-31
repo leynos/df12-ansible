@@ -163,7 +163,8 @@ def _policy_table(
     # The last part stands for a variable; only its parents are traversed.
     return toml_keys.get_parent(
         module,
-        engine,
+        # Both adapters supply the ``table`` factory the traversal calls.
+        typ.cast("type[toml_keys.CheckModeToml]", engine),
         document,
         parts=[_POLICY, "set", "variable"],
         create_missing=create,
@@ -183,9 +184,11 @@ def _apply(module: AnsibleModule, path: str, values: dict[str, str]) -> _Plan:
         before["env"] = sorted(env) if hasattr(env, "keys") else "not a table"
         del document["env"]
     present = module.params["state"] == "present"
-    table = _policy_table(module, document, create=present and bool(values))
+    found = _policy_table(module, document, create=present and bool(values))
+    # Without a table there is nothing to remove, and nothing was asked to be set.
+    table: dict = {} if found is None else found
     for name, value in values.items():
-        old = None if table is None else table.get(name)
+        old = table.get(name)
         if present and old != value:
             table[name] = value
             after[name] = value
