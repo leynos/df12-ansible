@@ -4272,6 +4272,7 @@ The role writes Codex's values with the `df12.agent_configs.codex_cli_env`
 module, which is also the way to set other variables for Codex tool shells, per
 user or per project:
 
+<!-- tested-example: codex-cli-env-variables -->
 ```yaml
 - name: Set a variable for Codex tool shells
   df12.agent_configs.codex_cli_env:

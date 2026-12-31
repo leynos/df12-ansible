@@ -12,6 +12,8 @@ import typing as typ
 
 import pytest
 import yaml
+from ansible_collections.df12.agent_configs.plugins.modules import codex_cli_env
+from ansible_module_runner import run_module
 from conftest import REPO_ROOT
 
 if typ.TYPE_CHECKING:
@@ -96,3 +98,26 @@ def test_no_task_writes_codex_variables_with_toml_file() -> None:
 
     assert files, "the scan found nothing to read"
     assert not offenders, offenders
+
+
+def test_the_users_guide_example_runs_as_published(tmp_path: Path) -> None:
+    """The documented task is accepted by the module and writes its variable.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for the owner's Codex configuration directory.
+    """
+    guide = (REPO_ROOT / "docs/users-guide.md").read_text(encoding="utf-8")
+    marker = "<!-- tested-example: codex-cli-env-variables -->\n```yaml\n"
+    assert guide.count(marker) == 1, "the example must be marked exactly once"
+    example = guide.split(marker)[1].split("\n```\n")[0]
+    (task,) = yaml.safe_load(example)
+    arguments = task["df12.agent_configs.codex_cli_env"]
+
+    result = run_module(
+        codex_cli_env, {**arguments, "path": str(tmp_path / "config.toml")}
+    )
+
+    assert result["changed"] is True, result
+    assert result["names"] == sorted(arguments["variables"]), result
