@@ -308,6 +308,17 @@ def test_a_higher_lody_score_reaches_the_running_lody(tree: _Tree) -> None:
     assert [tree.scores()[pid] for pid in (10, 11)] == [150, 150], "Lody moved up"
 
 
+def test_adoption_leaves_higher_agent_and_work_scores(tree: _Tree) -> None:
+    """Only Lody's own processes move to the configured score."""
+    tree.populate(score=900)
+
+    assert tree.run("--adopt-lody") == 0, "adoption succeeds"
+
+    scores = tree.scores()
+    assert [scores.pop(pid) for pid in (10, 11)] == [100, 100], "Lody moved down"
+    assert set(scores.values()) == {900}, "nothing else is lowered"
+
+
 def test_the_service_cannot_be_asked_to_lower(tree: _Tree) -> None:
     """The long-running loop only raises."""
     with pytest.raises(SystemExit):
