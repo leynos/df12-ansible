@@ -47,7 +47,11 @@ PARENTS = {10: 1, 11: 10, 12: 11, 13: 12, 14: 13, 20: 1}
 SUPERVISED = {10: "lody", 11: "lody", 12: "agent", 13: "work", 14: "work", 20: "work"}
 
 
+RAISED = {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}
+
+
 def _load() -> types.ModuleType:
+    """Import the helper from the role's files."""
     spec = importlib.util.spec_from_file_location("lody_oom_tiers", HELPER)
     assert spec is not None and spec.loader is not None, "the helper must be importable"
     module = importlib.util.module_from_spec(spec)
@@ -63,6 +67,7 @@ class _Tree:
     """A controlled `/proc`, control group and `systemctl`."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Lay out a fake process tree and control group under `root`."""
         self.proc = tmp_path / "proc"
         self.cgroups = tmp_path / "cgroup"
         group = self.cgroups / "user.slice/lody-daemon.service"
@@ -142,9 +147,7 @@ def test_a_pass_raises_agents_and_work_only(
 
     assert tree.run() == 0, "the pass must succeed"
 
-    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}, (
-        "agents and work are raised"
-    )
+    assert tree.scores() == RAISED, "agents and work are raised"
     assert capsys.readouterr().out == "rescored 1 agent, 3 work\n", (
         "counts only, no command lines"
     )
@@ -180,9 +183,7 @@ def test_lowering_lody_is_a_separate_one_off(tree: _Tree) -> None:
 
     assert tree.run("--lower-lody") == 0, "lowering must succeed"
 
-    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}, (
-        "only Lody is lowered"
-    )
+    assert tree.scores() == RAISED, "only Lody is lowered"
 
 
 def test_the_service_cannot_be_asked_to_lower(tree: _Tree) -> None:
@@ -195,6 +196,7 @@ class _Host:
     """A controlled owner home and user manager for the role tasks."""
 
     def __init__(self, tmp_path: Path) -> None:
+        """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/lody/roles/tiers"
         for name in ("tasks", "files"):
@@ -290,9 +292,12 @@ def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> No
         "the unit passes the tier scores"
     )
     calls = host.calls()
-    assert "daemon-reload" in calls, "new starts need a reload"
-    assert "start lody-oom-tiers.service" in calls, "the helper is started"
-    assert "enable lody-oom-tiers.service" in calls, "the helper is enabled"
+    wanted = {
+        "daemon-reload",
+        "start lody-oom-tiers.service",
+        "enable lody-oom-tiers.service",
+    }
+    assert wanted <= set(calls), "a reload, then the helper started and enabled"
     lody = [call for call in calls if call.endswith("lody-daemon.service")]
     assert all(call.startswith("show ") for call in lody), lody
 

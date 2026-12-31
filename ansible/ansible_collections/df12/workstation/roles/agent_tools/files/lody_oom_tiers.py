@@ -82,6 +82,13 @@ def classify(
     workers = lody - {main_pid} if supervised else lody
 
     def tier(pid: int) -> str:
+        """Name the tier of one process.
+
+        Returns
+        -------
+        str
+            "lody", "agent" or "work".
+        """
         if pid in lody:
             return "lody"
         return "agent" if parents[pid] in workers else "work"
