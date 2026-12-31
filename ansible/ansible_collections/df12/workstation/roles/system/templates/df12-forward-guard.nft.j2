@@ -6,5 +6,7 @@ delete table inet df12_forward_guard
 table inet df12_forward_guard {
     chain forward {
         type filter hook forward priority filter; policy drop;
+        # Shows how many packets reached the policy.
+        counter
     }
 }
