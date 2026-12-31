@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 # Bounds the managed sccache server, whose unit also holds its cache-miss
-# compilations. A daemon-reload applies these to the running unit.
+# compilations. The role applies these to the running unit without a restart.
 [Service]
 {% for directive in admission_sccache_memory_directives %}
 {{ directive.key }}={{ directive.value }}

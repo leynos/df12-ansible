@@ -65,12 +65,15 @@ argument_specs:
         type: str
         description:
           - MemoryHigh of the managed sccache server, set by a drop-in and
-            applied to the running unit by a manager reload. Unset, no
-            directive is written.
+            applied to the running unit without a restart. systemd 258 and
+            later write it to the unit's control group at the manager reload;
+            on systemd 257 the role writes it afterwards with
+            user_unit_memory. Unset, no directive is written.
       admission_sccache_memory_max:
         type: str
         description:
-          - MemoryMax of the managed sccache server. The role refuses a limit
+          - MemoryMax of the managed sccache server, not below
+            C(admission_sccache_memory_high). The role refuses a limit
             below the memory the running server cannot give back.
       admission_sccache_memory_swap_max:
         type: str
@@ -232,6 +235,19 @@ argument_specs:
           - The proc filesystem holding the manager's and supervisor's
             process credentials.
           - A container or fixture can mount it elsewhere.
+      admission_cgroup_root:
+        type: path
+        default: /sys/fs/cgroup
+        description:
+          - The control group filesystem, read for the sccache server's memory
+            and limits. A fixture can point it at its own tree.
+      admission_runtime_root:
+        type: path
+        default: /run/user
+        description:
+          - The directory holding one runtime directory per account, used to
+            reach the owner's user manager for the sccache server's memory
+            bound. A fixture can point it at its own tree.
       admission_supervisor_status_path:
         type: path
         description:

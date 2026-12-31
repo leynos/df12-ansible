@@ -33,15 +33,21 @@ sccache server as systemd user services. Run the role as the owner, after
    `admission_cache_outcomes_archive_enabled`. When any of
    `admission_sccache_memory_high`, `admission_sccache_memory_max`,
    `admission_sccache_memory_swap_max` or `admission_sccache_oom_policy` is set
-   (all are unset by default), it bounds the sccache server with a drop-in that
-   a manager reload applies without a restart. `MemoryHigh` throttles every
-   cache-miss compile the server holds; `MemoryMax` kills, and the OOM policy
-   decides what goes with the victim. In a trial with sccache 0.14.0, `stop`
-   took the server and both compiles down: each client reported that the server
-   had shut down, compiled locally outside the bound and exited 0. `continue`
-   lost only the oversized process, whose client exited 137. The kernel picks
-   the victim, so it can also be another compile or the server. See the users'
-   guide, "Bound the sccache server's memory".
+   (all are unset by default), it writes a drop-in for the sccache server and
+   applies it without a restart; the first three limit its memory, and the OOM
+   policy alone limits nothing. With all four unset it removes only a drop-in
+   it wrote. systemd 258 and later write the memory limits to the running unit
+   at a manager reload; systemd 257 only reports them, so the role then writes
+   them with `df12.buildlimits.user_unit_memory`. Only an activating run writes
+   the drop-in, and a failed application removes it, so no later reload applies
+   a limit that was not checked. `MemoryHigh` throttles every cache-miss
+   compile the server holds; `MemoryMax` kills, and the OOM policy decides what
+   goes with the victim. In a trial with sccache 0.14.0, `stop` took the server
+   and both compiles down: each client reported that the server had shut down,
+   compiled locally outside the bound and exited 0. `continue` lost only the
+   oversized process, whose client exited 137. The kernel picks the victim, so
+   it can also be another compile or the server. See the users' guide, "Bound
+   the sccache server's memory".
 3. When activating, enables the managed sccache unit in `sccache` mode and
    starts the notifying supervisor. The supervisor accounts for any previous
    cache work before opening its pool and listener; systemd starts sccache only

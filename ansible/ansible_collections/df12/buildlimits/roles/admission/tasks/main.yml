@@ -30,6 +30,10 @@
       admission_priority_max_bypass must be an integer from 1 to 1000.
     quiet: true
 
+# systemd ignores a size it cannot read, so refuse one before changing the host.
+- name: Require supported sccache server memory values
+  ansible.builtin.import_tasks: sccache_memory_values.yml
+
 # The package validates the same policy before it mutates retained history, so
 # this guard stops a deployment at the role boundary with the setting named.
 # Bounds and units are the ones the package documents; the byte budget is

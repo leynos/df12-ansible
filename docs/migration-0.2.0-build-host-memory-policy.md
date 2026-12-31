@@ -27,6 +27,11 @@ directory defaults to the parent of the supervisor's runtime directory, which is
 environment would link on a `/tmp` path and run alongside another link that
 asks for serialization.
 
+The `df12.buildlimits.admission` role can also bound the memory of the managed
+sccache server. Every setting is unset by default, so this changes nothing
+until an operator sets one; see "Bound the sccache server's memory" in the
+[users' guide](users-guide.md#bound-the-sccache-servers-memory).
+
 ## Who is affected
 
 - Managed hosts receive the THP drop-in on the next enabled provisioning run.

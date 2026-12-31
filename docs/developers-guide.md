@@ -5046,6 +5046,8 @@ compiler tokens as a substitute for accounting for active work.
   `Groups:` and accepts the filesystem GID or a supplementary group, which are
   the identifiers a Linux file access check uses. The `process_has_group`
   filter exposes the same predicate to templates.
+- `user_unit_memory` makes a running user unit's kernel memory limits match its
+  properties; see "Memory bound of the sccache server".
 - `guildmaster_info` reads the unit's state, the capacity its current
   invocation logged and the device's holders from `/proc`, and never opens the
   device. It queries the capacity with `journalctl --system`, because without
@@ -5324,15 +5326,38 @@ it.
 
 #### Memory bound of the sccache server
 
-`tasks/sccache_memory.yml` renders the opt-in `admission_sccache_memory_*` and
-`admission_sccache_oom_policy` variables into a drop-in,
-`buildlimits-sccache-memory.conf.j2`, rather than into the unit template:
+`tasks/sccache_memory.yml` reads the owner's user id, names the runtime
+directory once and imports three files. `sccache_memory_values.yml` validates
+the `admission_sccache_memory_*` and `admission_sccache_oom_policy` variables;
+`tasks/main.yml` also imports it before the role changes anything.
+`sccache_memory_checks.yml` refuses a `MemoryMax` that the running server does
+not fit. Neither writes. `sccache_memory_apply.yml` renders
+`buildlimits-sccache-memory.conf.j2` into a drop-in, reloads the manager and
+reconciles the kernel. The bound is not in the unit template because
 `units.yml` dry-runs the template, and a change there queues the graceful
-supervisor restart. A `daemon-reload` applies resource control settings and
-`OOMPolicy` to a running unit, which is also why the task refuses a `MemoryMax`
-below the server's anonymous and shared memory before writing it.
-`tests/test_buildlimits_sccache_memory.py` runs the task file against a
-controlled `systemctl` and control group tree.
+supervisor restart.
+
+A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
+limits to the unit's control group only from systemd 258; systemd 257 reports
+them and leaves the control group alone. `user_unit_memory`, with its logic in
+`module_utils/unit_memory.py`, is for that case and is reusable for any unit of
+the calling user. It compares `memory.high`, `memory.max` and `memory.swap.max`
+with the effective properties (the kernel rounds down to a page and prints
+`infinity` as `max`), and only on a difference runs
+`systemctl --user set-property --runtime`. It then removes the three
+`user.control` drop-ins that call wrote, reloads and reads the control group
+again. Those drop-ins sort after `20-memory.conf`, so one left behind would
+hide every later change. When there is something to write and one of them
+exists already, the module refuses; when the kernel already holds the values,
+an existing one is left in force. Nothing locks those files: a `set-property`
+for the same unit made while the module runs can be removed with its own. A
+module process killed between the write and the removal can leave them; the
+next run that finds a difference names them.
+
+`tests/test_buildlimits_sccache_memory*.py` run the task files against the
+`systemctl` and control group double in `tests/sccache_memory_host.py`, which
+models both systemd behaviours. The module's own tests are in the collection's
+`tests/unit`.
 
 #### Bumping the buildlimits pin
 

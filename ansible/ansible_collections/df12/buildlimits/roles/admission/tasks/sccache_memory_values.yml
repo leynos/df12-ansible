@@ -1,0 +1,67 @@
+---
+# The values alone, so the role can refuse them before it changes the host.
+- name: Require supported sccache server memory settings
+  ansible.builtin.assert:
+    that:
+      - >-
+        item is none
+        or item | string is match('^([0-9]{1,15}[KMGT]?|infinity)$')
+    fail_msg: >-
+      admission_sccache_memory_high, _max and _swap_max must be unset,
+      infinity, or a whole number of bytes with an optional K, M, G or T suffix.
+    quiet: true
+  loop:
+    - "{{ admission_sccache_memory_high }}"
+    - "{{ admission_sccache_memory_max }}"
+    - "{{ admission_sccache_memory_swap_max }}"
+
+# systemd logs and ignores a zero MemoryHigh or MemoryMax, and any size it
+# cannot represent, so the unit would run without the requested bound. A zero
+# MemorySwapMax is valid: it forbids swap.
+- name: Require sccache server memory sizes that systemd applies
+  ansible.builtin.assert:
+    that:
+      - item.size | string | human_to_bytes >= item.least
+      - item.size | string | human_to_bytes < 2 ** 63
+    fail_msg: >-
+      {{ item.name }} is {{ item.size }}, which systemd would ignore. Use a size
+      of at least {{ item.least }} bytes and below 8 EiB, or infinity.
+    quiet: true
+  when: item.size is not none and item.size | string != 'infinity'
+  loop:
+    - name: admission_sccache_memory_high
+      size: "{{ admission_sccache_memory_high }}"
+      least: 1
+    - name: admission_sccache_memory_max
+      size: "{{ admission_sccache_memory_max }}"
+      least: 1
+    - name: admission_sccache_memory_swap_max
+      size: "{{ admission_sccache_memory_swap_max }}"
+      least: 0
+  loop_control:
+    label: "{{ item.name }}"
+
+# systemd applies both and does not order them, so a throttle above the ceiling
+# never throttles: the kernel reaches the ceiling first.
+- name: Require the sccache server throttle not to exceed its ceiling
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_sccache_memory_high | string | human_to_bytes
+        <= admission_sccache_memory_max | string | human_to_bytes
+    fail_msg: >-
+      admission_sccache_memory_high ({{ admission_sccache_memory_high }}) must
+      not exceed admission_sccache_memory_max ({{ admission_sccache_memory_max }}).
+    quiet: true
+  when:
+    - admission_sccache_memory_high is not none
+    - admission_sccache_memory_max is not none
+    - admission_sccache_memory_high | string != 'infinity'
+    - admission_sccache_memory_max | string != 'infinity'
+
+- name: Require a supported sccache server OOM policy
+  ansible.builtin.assert:
+    that:
+      - admission_sccache_oom_policy is none or admission_sccache_oom_policy in ['continue', 'stop']
+    fail_msg: admission_sccache_oom_policy must be unset, continue or stop.
+    quiet: true

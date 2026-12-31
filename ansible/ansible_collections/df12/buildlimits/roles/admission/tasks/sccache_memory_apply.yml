@@ -1,0 +1,132 @@
+---
+# Writes the drop-in and applies it, or withdraws it.
+- name: Gather the sccache server memory directives
+  ansible.builtin.set_fact:
+    admission_sccache_memory_directives: >-
+      {{ {'MemoryHigh': admission_sccache_memory_high,
+          'MemoryMax': admission_sccache_memory_max,
+          'MemorySwapMax': admission_sccache_memory_swap_max,
+          'OOMPolicy': admission_sccache_oom_policy}
+         | dict2items | rejectattr('value', 'none') | list }}
+
+# A drop-in that waits for a later reload would be applied by whichever task or
+# person reloads next, without the check above and to a server that may have
+# grown. So only an activating run writes one, and it reloads at once.
+- name: Say that the sccache server memory bound waits for activation
+  ansible.builtin.debug:
+    msg: >-
+      The sccache server's memory settings are not written while
+      admission_activate is false; the next activating run writes them.
+  when:
+    - not admission_activate | bool
+    - admission_sccache_memory_directives | length > 0
+
+# A 20-memory.conf without the template's heading is the owner's, and stays.
+- name: Find the sccache server memory drop-in that the role wrote
+  ansible.builtin.find:
+    paths: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
+    patterns: 20-memory.conf
+    contains: '^# Bounds the managed sccache server'
+  register: admission_sccache_memory_written
+  when: admission_sccache_memory_directives | length == 0
+
+- name: Remove the sccache server memory drop-in that is no longer wanted
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ admission_sccache_memory_written.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: admission_sccache_memory_removed
+
+- name: Write and apply the sccache server memory bound
+  when: admission_activate | bool
+  block:
+    - name: Create the sccache server drop-in directory
+      ansible.builtin.file:
+        path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
+        state: directory
+        mode: '0755'
+      when: admission_sccache_memory_directives | length > 0
+
+    - name: Install the sccache server memory drop-in
+      ansible.builtin.template:
+        src: buildlimits-sccache-memory.conf.j2
+        dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
+        mode: '0644'
+      register: admission_sccache_memory_drop_in
+      when: admission_sccache_memory_directives | length > 0
+
+    # A deferred run removes the drop-in without a reload, and a later run then
+    # sees no change, so ask the manager whether it is out of date.
+    - name: Ask whether the sccache unit awaits a manager reload
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - --property=NeedDaemonReload
+          - --value
+          - buildlimits-sccache.service
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
+      register: admission_sccache_stale
+      changed_when: false
+      failed_when: admission_sccache_stale.rc != 0 and not ansible_check_mode
+      check_mode: false
+
+    - name: Reload the owner's user manager for the memory bound
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
+      when: >-
+        admission_sccache_memory_drop_in.changed | default(false)
+        or admission_sccache_memory_removed.changed | default(false)
+        or admission_sccache_stale.stdout | default('') == 'yes'
+
+    # systemd 257 does not write a reload's values to a running unit.
+    - name: Make the kernel hold the sccache server's memory limits
+      df12.buildlimits.user_unit_memory: &admission_sccache_kernel
+        name: buildlimits-sccache.service
+        runtime_dir: "{{ admission_sccache_runtime_dir }}"
+        cgroup_root: "{{ admission_cgroup_root }}"
+  rescue:
+    - name: Keep why the sccache server memory bound was not applied
+      ansible.builtin.set_fact:
+        admission_sccache_memory_fault: "{{ ansible_failed_result.msg | default('no detail') }}"
+        admission_sccache_memory_residue: ''
+
+    - name: Withdraw a sccache server memory bound that was not applied
+      ansible.builtin.file:
+        path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
+        state: absent
+      when: admission_sccache_memory_directives | length > 0
+
+    # The manager, and on systemd 258 the kernel, may already hold the bound.
+    # The kernel is made to follow only once the manager has forgotten it.
+    - name: Take the withdrawn bound from the running server
+      block:
+        - name: Reload the owner's user manager without the memory bound
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+            scope: user
+          environment:
+            XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
+
+        - name: Make the kernel let the withdrawn bound go
+          df12.buildlimits.user_unit_memory: *admission_sccache_kernel
+      rescue:
+        - name: Record that the server may still hold the withdrawn bound
+          ansible.builtin.set_fact:
+            admission_sccache_memory_residue: >-
+              The running server may still hold it until it restarts:
+              {{ ansible_failed_result.msg | default('no detail') }}
+
+    - name: Report the sccache server memory bound that was not applied
+      ansible.builtin.fail:
+        msg: >-
+          The sccache server's memory settings could not be applied, and the
+          role leaves no drop-in of its own: {{ admission_sccache_memory_fault }}
+          {{ admission_sccache_memory_residue }}

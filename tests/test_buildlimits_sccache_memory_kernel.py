@@ -1,0 +1,130 @@
+"""The running server's kernel limits follow the sccache memory bound.
+
+systemd 257 reports the drop-in's values after a `daemon-reload` but leaves a
+running unit's control group unchanged, so these tests require the control
+group files themselves to change, with expected values written out here.
+"""
+
+from __future__ import annotations
+
+import typing as typ
+
+import pytest
+from sccache_memory_host import GIB, Host
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+BOUND = {
+    "admission_sccache_memory_high": "3G",
+    "admission_sccache_memory_max": "4G",
+    "admission_sccache_memory_swap_max": "0",
+}
+BOUND_IN_KERNEL = ["3221225472", "4294967296", "0"]
+UNBOUNDED = ["max", "max", "max"]
+
+
+@pytest.mark.parametrize("systemd", [257, 258])
+def test_the_running_server_holds_the_bound_and_loses_it_again(
+    tmp_path: Path, systemd: int
+) -> None:
+    """A reload alone is not enough on systemd 257."""
+    host = Host(tmp_path, anonymous=GIB, systemd=systemd)
+
+    assert host.converge(**BOUND), "the bound must be applied"
+
+    assert host.kernel() == BOUND_IN_KERNEL, "the kernel must hold the bound"
+    assert host.runtime_files() == [], "no runtime drop-in may stay behind"
+    assert "restart" not in host.calls(), "nothing may restart"
+
+    assert host.converge(), "withdrawing must succeed"
+
+    assert host.kernel() == UNBOUNDED, "the kernel must let the bound go"
+    assert host.runtime_files() == [], "no runtime drop-in may stay behind"
+
+
+def test_a_second_run_changes_nothing(tmp_path: Path) -> None:
+    """Once the kernel holds the bound, it is not written again."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    host.harness.idempotence(host.variables(**BOUND))
+
+    assert host.calls().count("set-property") == 1, "written once"
+
+
+def test_every_call_reaches_the_same_user_manager(tmp_path: Path) -> None:
+    """The guard, the reload and the kernel writes share one runtime directory."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+
+    assert host.converge(**BOUND), "the bound must be applied"
+
+    used = {line.split()[0] for line in host.calls().splitlines()}
+    assert used == {str(host.runtime_dir)}, "one manager"
+
+
+def test_a_bound_left_by_a_reload_is_written_to_the_kernel(tmp_path: Path) -> None:
+    """A host where an earlier run only reloaded is corrected."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    assert host.converge(**BOUND), "the bound must be applied"
+    for name in ("memory.high", "memory.max", "memory.swap.max"):
+        (host.group / name).write_text("max\n")
+
+    assert host.converge(**BOUND), "the run repeats"
+
+    assert host.kernel() == BOUND_IN_KERNEL, "the kernel is corrected"
+
+
+def test_a_deferred_removal_reaches_the_kernel_on_activation(tmp_path: Path) -> None:
+    """A deferred run touches no running server."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    assert host.converge(**BOUND), "the bound must be applied"
+
+    assert host.converge(admission_activate=False), "withdrawing must succeed"
+    assert host.kernel() == BOUND_IN_KERNEL, "a deferred run writes no limit"
+
+    assert host.converge(), "activation succeeds"
+    assert host.kernel() == UNBOUNDED, "the kernel follows the removal"
+
+
+@pytest.mark.parametrize(
+    ("systemd", "verb"),
+    [(257, "daemon-reload"), (258, "daemon-reload"), (257, "set-property")],
+)
+def test_a_withdrawn_bound_leaves_the_kernel_too(
+    tmp_path: Path, systemd: int, verb: str
+) -> None:
+    """A step that took effect and then failed keeps nothing behind."""
+    host = Host(tmp_path, anonymous=GIB, systemd=systemd, manager=verb)
+
+    assert not host.converge(**BOUND), "the reported failure must fail the run"
+
+    assert not host.drop_in.exists(), "the role's drop-in is withdrawn"
+    assert host.kernel() == UNBOUNDED, "no part of the bound is kept"
+    assert host.runtime_files() == [], "no runtime drop-in may stay behind"
+
+
+def test_a_runtime_limit_of_somebody_elses_is_not_replaced(tmp_path: Path) -> None:
+    """Writing over it would lose it, so the run fails and names it."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    host.control.mkdir(parents=True)
+    foreign = host.control / "50-MemoryHigh.conf"
+    foreign.write_text("[Service]\nMemoryHigh=1G\n")
+
+    assert not host.converge(**BOUND), "the foreign limit must fail the run"
+
+    assert not host.drop_in.exists(), "the role's drop-in is withdrawn"
+    assert foreign.read_text() == "[Service]\nMemoryHigh=1G\n", "left alone"
+    assert "set-property" not in host.calls(), "nothing is written over it"
+
+
+def test_check_mode_writes_nothing(tmp_path: Path) -> None:
+    """A check run reports the difference and leaves it."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    assert host.converge(**BOUND), "the bound must be applied"
+    (host.group / "memory.max").write_text("max\n")
+    host.trace.unlink()
+
+    result = host.harness.check(host.variables(**BOUND))
+
+    assert result.is_successful(), result
+    assert host.kernel()[1] == "max", "nothing is written"
+    assert "set-property" not in host.calls(), "nothing is written"

@@ -1,0 +1,61 @@
+---
+# Nothing here writes: whether a running server fits the new limit.
+# A reload applies a new MemoryMax at once, and the kernel kills inside a group
+# that cannot reclaim down to it. Page cache can be reclaimed; anonymous and
+# shared memory cannot be relied on to be, so those must fit. Activation needs
+# the user manager in any case, so one that does not answer stops the role
+# rather than let it write a limit it could not check. Check mode writes
+# nothing, and may run before the manager exists.
+- name: Protect a running sccache server from a limit it does not fit
+  when:
+    - admission_activate | bool
+    - admission_sccache_memory_max is not none
+    - admission_sccache_memory_max | string != 'infinity'
+  block:
+    - name: Read the running sccache server's control group
+      ansible.builtin.command:
+        argv: [systemctl, --user, show, --property=ControlGroup, --value, buildlimits-sccache.service]
+      environment:
+        XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
+      register: admission_sccache_cgroup
+      changed_when: false
+      failed_when: admission_sccache_cgroup.rc != 0 and not ansible_check_mode
+      check_mode: false
+
+    - name: Read the running sccache server's memory
+      ansible.builtin.slurp:
+        src: >-
+          {{ admission_cgroup_root }}{{ admission_sccache_cgroup.stdout | trim }}/memory.stat
+      register: admission_sccache_memory_stat
+      when: admission_sccache_cgroup.stdout | default('') | trim | length > 0
+
+    - name: Read the kernel's page size
+      ansible.builtin.command:
+        argv: [getconf, PAGESIZE]
+      register: admission_sccache_page_size
+      changed_when: false
+      check_mode: false
+
+    # The kernel holds whole pages, so it enforces the limit rounded down.
+    - name: Require the running sccache server to fit the new limit
+      vars:
+        admission_sccache_memory_counts: >-
+          {{ dict((admission_sccache_memory_stat.content | b64decode).splitlines()
+                  | map('split')) }}
+        admission_sccache_memory_held: >-
+          {{ admission_sccache_memory_counts.anon | int
+             + admission_sccache_memory_counts.shmem | default(0) | int }}
+      ansible.builtin.assert:
+        that:
+          - >-
+            admission_sccache_memory_held | int
+            < (admission_sccache_memory_max | string | human_to_bytes
+               // admission_sccache_page_size.stdout | int)
+            * (admission_sccache_page_size.stdout | int)
+        fail_msg: >-
+          buildlimits-sccache.service holds {{ admission_sccache_memory_held }}
+          bytes that it cannot give back, so applying
+          MemoryMax={{ admission_sccache_memory_max }} now would kill inside it.
+          Raise the limit, or apply it while the server holds less.
+        quiet: true
+      when: admission_sccache_memory_stat.content is defined

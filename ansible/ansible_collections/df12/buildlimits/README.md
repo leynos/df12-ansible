@@ -56,6 +56,24 @@ templates.
   when: manager.stale
 ```
 
+### `df12.buildlimits.user_unit_memory`
+
+Makes the kernel hold the `MemoryHigh`, `MemoryMax` and `MemorySwapMax` that
+the calling user's manager reports for a running unit. systemd 257 does not
+write a reload's new values to the unit's control group; systemd 258 does. The
+module writes them with `set-property --runtime`, removes the drop-ins that the
+command creates and reloads, so nothing restarts and no runtime drop-in
+overrides a later change. It fails rather than replace a runtime limit that
+somebody else set, or write a `MemoryMax` that the unit's anonymous and shared
+memory does not fit.
+
+```yaml
+- name: Make the kernel hold the server's limits
+  df12.buildlimits.user_unit_memory:
+    name: buildlimits-sccache.service
+    runtime_dir: "/run/user/{{ owner_uid }}"
+```
+
 ### `df12.buildlimits.guildmaster_info`
 
 Reports a guildmaster pool without taking a token: the unit's state and exit

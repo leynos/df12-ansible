@@ -90,14 +90,15 @@ admission_sccache_cache_size: 120G
 
 # Memory bound of the managed sccache server, each opt-in (null writes nothing).
 # Cache-miss compiles run inside the server's unit, so the bound must hold the
-# slot count times the largest single compile, plus the server itself. Values
-# are systemd sizes such as 48G. See the users' guide, "Bound the sccache
+# slot count times the largest combined peak of one compiler and the processes it
+# starts, plus the server itself. Values are systemd sizes such as 48G. See the users' guide, "Bound the sccache
 # server's memory".
 admission_sccache_memory_high: null
 admission_sccache_memory_max: null
 admission_sccache_memory_swap_max: null
-# continue kills only the offending process; systemd's default, stop, takes the
-# whole server down with every compile it holds.
+# After the kernel kills a process in the unit, continue leaves the rest running;
+# systemd's default, stop, takes the whole server down with every compile it
+# holds. The kernel chooses the victim, which can be the server itself.
 admission_sccache_oom_policy: null
 
 # Start the user services and verify the supervisor. With false the role only
@@ -116,6 +117,10 @@ admission_device_group: guild
 # Where the manager's and supervisor's process credentials are read. The
 # defaults are the host's own; a fixture scenario points them at its own files.
 admission_proc_root: /proc
+# The control group filesystem, and the directory holding one runtime directory
+# per account, as the memory bound of the sccache server reads them.
+admission_cgroup_root: /sys/fs/cgroup
+admission_runtime_root: /run/user
 
 # Before installing anything, wait for the owner's user manager to answer.
 # A manager that is restarting keeps its bus unavailable until it is up, so a

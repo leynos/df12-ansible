@@ -14,6 +14,19 @@
   register: admission_verify_bound_before
   changed_when: false
 
+- name: Read the kernel's limits before the bound
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_bound_before.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+    - memory.swap.max
+  register: admission_verify_kernel_before
+
 - name: Bound the sccache server
   ansible.builtin.include_role:
     name: df12.buildlimits.admission
@@ -54,6 +67,7 @@
   loop:
     - memory.high
     - memory.max
+    - memory.swap.max
   register: admission_verify_bound_kernel
 
 - name: Require the kernel to hold the bound
@@ -61,7 +75,54 @@
     that:
       - >-
         admission_verify_bound_kernel.results | map(attribute='content')
-        | map('b64decode') | map('trim') | list == ['1073741824', '2147483648']
+        | map('b64decode') | map('trim') | list == ['1073741824', '2147483648', '0']
+    fail_msg: >-
+      memory.high, memory.max and memory.swap.max hold
+      {{ admission_verify_bound_kernel.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }}
+
+# The role left the kernel nothing to do, and a second run writes nothing.
+- name: Ask whether the kernel still needs the bound written
+  df12.buildlimits.user_unit_memory:
+    name: buildlimits-sccache.service
+    runtime_dir: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_again
+
+- name: Read the drop-in before the second run
+  ansible.builtin.stat: &admission_verify_drop_in
+    path: >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf
+  register: admission_verify_drop_in_first
+
+- name: Apply the same bound again
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Read the drop-in after the second run
+  ansible.builtin.stat: *admission_verify_drop_in
+  register: admission_verify_drop_in_second
+
+- name: Read the unit after the second run
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound_again
+  changed_when: false
+
+- name: Require the second run to have changed nothing
+  ansible.builtin.assert:
+    that:
+      - admission_verify_again is not changed
+      - admission_verify_drop_in_first.stat.mtime == admission_verify_drop_in_second.stat.mtime
+      - admission_verify_bound_again.stdout == admission_verify_bound.stdout
+    fail_msg: >-
+      {{ admission_verify_again.limits }} {{ admission_verify_bound_again.stdout }}
 
 - name: Withdraw the bound
   ansible.builtin.include_role:
@@ -75,6 +136,32 @@
   register: admission_verify_unbounded
   changed_when: false
 
+- name: Read the kernel's limits after the bound is withdrawn
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_unbounded.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+    - memory.swap.max
+  register: admission_verify_kernel_after
+
+- name: Require the kernel's limits to be as they were before the bound
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_verify_kernel_after.results | map(attribute='content') | list
+        == admission_verify_kernel_before.results | map(attribute='content') | list
+    fail_msg: >-
+      memory.high, memory.max and memory.swap.max held
+      {{ admission_verify_kernel_before.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }} before the bound and hold
+      {{ admission_verify_kernel_after.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }} after it
+
 - name: Require the server to be as it was before the bound
   ansible.builtin.assert:
     that:
@@ -83,3 +170,16 @@
       - "'MemorySwapMax=infinity' in admission_verify_unbounded.stdout_lines"
       - admission_verify_unbounded.stdout == admission_verify_bound_before.stdout
     fail_msg: "{{ admission_verify_unbounded.stdout }}"
+
+# set-property's drop-ins sort after the role's and would override it.
+- name: Look for runtime memory drop-ins
+  ansible.builtin.find:
+    paths: "/run/user/{{ admission_verify_uid.stdout }}/systemd/user.control/buildlimits-sccache.service.d"
+    patterns: 50-Memory*.conf
+  register: admission_verify_runtime_drop_ins
+
+- name: Require no runtime memory drop-in to remain
+  ansible.builtin.assert:
+    that:
+      - admission_verify_runtime_drop_ins.matched == 0
+    fail_msg: "{{ admission_verify_runtime_drop_ins.files | map(attribute='path') | list }}"
