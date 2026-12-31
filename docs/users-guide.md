@@ -547,7 +547,9 @@ The repository modules remove a pack that leaves its repository only when their
 ownership manifest tracks it. A pack installed before that manifest existed
 stays behind. List such packs in `agent_tools_retired_skills` to have them
 removed from each eligible agent's skills directory and from
-`~/.deepseek/skills`:
+`~/.deepseek/skills`. The repository modules run first and prune the packs
+their manifest owns; the retirement step then removes only listed packs that no
+manifest owns:
 
 ```yaml
 agent_tools_retired_skills:

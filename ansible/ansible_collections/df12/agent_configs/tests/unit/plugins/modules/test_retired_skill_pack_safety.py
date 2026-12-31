@@ -169,6 +169,9 @@ def test_a_pack_that_changes_on_its_way_out_is_put_back(
 ) -> None:
     """Content written between the survey and the move survives."""
     pack, tree = _published(tmp_path / "skills")
+    for name in ("mine", "zed"):
+        (tmp_path / "skills" / name).mkdir()
+        (tmp_path / "skills" / name / "SKILL.md").write_text("x\n", encoding="utf-8")
     real_rename = Path.rename
 
     def rename(source: Path, target: Path) -> Path:
@@ -179,9 +182,21 @@ def test_a_pack_that_changes_on_its_way_out_is_put_back(
 
     monkeypatch.setattr(Path, "rename", rename)
 
-    result = _retire(tmp_path / "skills", tree)
+    result = run_module(
+        retired_skill_packs,
+        {
+            "path": str(tmp_path / "skills"),
+            "retired": [
+                {"name": "old", "trees": [tree]},
+                {"name": "zed", "trees": [tree]},
+            ],
+        },
+    )
 
-    assert result["kept"] == [{"name": "old", "reason": "modified"}], result
+    # The pack put back is listed like any other, in its sorted place.
+    kept = [(entry["name"], entry["reason"]) for entry in result["kept"]]
+    assert kept == [("old", "modified"), ("zed", "modified")], result
+    assert result["untracked"] == ["mine", "old", "zed"], result
     assert (result["changed"], result["removed"]) == (False, []), result
     assert (pack / "late.md").is_file(), "the late file must be back in place"
     assert not list((tmp_path / "skills").glob(".agent-skills-stage-*")), (

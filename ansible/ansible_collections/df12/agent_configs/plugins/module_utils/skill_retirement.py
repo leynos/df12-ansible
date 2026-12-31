@@ -8,7 +8,9 @@ directory can: it matches only an exact copy of what the repository published.
 
 from __future__ import annotations
 
+import bisect
 import dataclasses
+import operator
 import os
 import re
 import shutil
@@ -182,6 +184,19 @@ def _delete(staged: Path, original: Path) -> None:
         raise
 
 
+def _report_kept(path: Path, reason: str, survey: _Survey) -> None:
+    """Report a pack that was put back as the survey would have reported it."""
+    survey.removed.remove(path.name)
+    bisect.insort(
+        survey.kept,
+        {"name": path.name, "reason": reason},
+        key=operator.itemgetter("name"),
+    )
+    # Only unowned packs are ever moved, so any skill among them is untracked.
+    if _may_be_skill(path):
+        bisect.insort(survey.untracked, path.name)
+
+
 def _remove(root: Path, selections: dict, survey: _Survey) -> None:
     """Move each pack aside and delete it only if it still matches there.
 
@@ -197,8 +212,7 @@ def _remove(root: Path, selections: dict, survey: _Survey) -> None:
             _delete(staged, root / name)
             continue
         _put_back(staged, root / name)
-        survey.removed.remove(name)
-        survey.kept.append({"name": name, "reason": reason})
+        _report_kept(root / name, reason, survey)
     # Only an empty directory goes: nothing unverified is ever deleted.
     staging.rmdir()
 
