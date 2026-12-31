@@ -577,7 +577,7 @@ TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 .PHONY: help lint ansible-lint fmt fmt-python fmt-markdown \
         check-fmt lint-uv markdownlint spelling interrogate molecule \
         molecule-toolchain molecule-dependencies nixie test \
-        test-podman test-molecule-profiling test-admission-transitions test-rust-glancer-qualification \
+        test-podman test-molecule-profiling test-admission-transitions test-rust-glancer-qualification test-claude-prompt-denial-qualification \
         molecule-fingerprint \
         molecule-profile typecheck skylos skylos-allow duplication public-boundary \
         duplication-allow docs-snapshots \
@@ -1356,6 +1356,14 @@ test-rust-glancer-qualification: lint-uv ## Qualify the rust_glancer role with a
 	RUST_GLANCER_QUALIFICATION_SUITE=1 \
 	  $(MOLECULE_BDD_PYTEST) -v -p no:cacheprovider tests/rust_glancer_qualification_suite.py \
 	  tests/rust_glancer_displacement_suite.py
+
+# Runs the role's permission-prompt tasks and a real, fresh Claude Code against
+# a throwaway home and a local model stub. It needs `claude` on PATH, so it is
+# not part of `make test`.
+test-claude-prompt-denial-qualification: lint-uv ## Qualify denyInsteadOfPrompting with a real Claude Code process
+	CLAUDE_PROMPT_DENIAL_QUALIFICATION_SUITE=1 \
+	  $(MOLECULE_BDD_PYTEST) -v -p no:cacheprovider \
+	  tests/claude_prompt_denial_qualification_suite.py
 
 test-molecule-profiling: ANSIBLE_GALAXY = $(ANSIBLE_GALAXY_PODMAN_RUN)
 test-molecule-profiling: molecule-dependencies ## Prove the scenario logs carry per-task timings

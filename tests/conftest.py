@@ -71,6 +71,11 @@ if not os.environ.get("RUST_GLANCER_QUALIFICATION_SUITE"):
         "rust_glancer_displacement_suite.py",
     ])
 
+# This qualification suite runs a real Claude Code process, so it is selected
+# only by `make test-claude-prompt-denial-qualification`.
+if not os.environ.get("CLAUDE_PROMPT_DENIAL_QUALIFICATION_SUITE"):
+    collect_ignore.append("claude_prompt_denial_qualification_suite.py")
+
 REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 WORKSTATION_ROLES: Path = (
     REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles"

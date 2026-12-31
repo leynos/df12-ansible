@@ -4592,6 +4592,18 @@ renames a temporary file into place, so a running server keeps its old file.
   local settings tests show a repository switching rust-analyzer back on and
   the helper reporting it.
 
+## Claude Code prompt denial qualification
+
+The unit tests for `agent_tools/tasks/claude_prompt_denial.yml` prove what the
+role writes. `make test-claude-prompt-denial-qualification` proves that Claude
+Code loads it: it runs the tasks against a throwaway home, then starts headless
+`claude` processes with their own `HOME` and `CLAUDE_CONFIG_DIR`, the model
+stub used by the Rust Glancer suite, and a permission host that never answers.
+Without the setting an unlisted command waits on the host; with it the command
+is denied and listed in `permission_denials`; a deny rule still denies. Run it
+when the task file or the supported Claude Code version changes. It needs
+`claude` on `PATH`, so `tests/conftest.py` keeps it out of `make test`.
+
 ## Concurrent build limits
 
 [RFC: Transparent concurrent Cargo compilation limits](rfc-concurrent-build-limits.md)

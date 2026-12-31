@@ -1,0 +1,46 @@
+---
+# An older Claude Code ignores the key and still waits on the prompt, so the
+# run fails rather than write a setting that does nothing. A dry run on a host
+# that does not have Claude Code yet skips the version check.
+- name: Read the Claude Code version
+  ansible.builtin.command:
+    argv:
+      - "{{ agent_tools_claude_executable }}"
+      - --version
+  register: agent_tools_claude_version
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_claude_deny_instead_of_prompting | bool
+
+- name: Require a Claude Code that can deny instead of prompting
+  ansible.builtin.assert:
+    that:
+      - agent_tools_claude_version.rc == 0
+      - >-
+        agent_tools_claude_version.stdout.split() | first
+        is version('2.1.319', '>=')
+    fail_msg: >-
+      agent_tools_claude_deny_instead_of_prompting needs Claude Code 2.1.319
+      or later, and {{ agent_tools_claude_executable }} reported
+      "{{ agent_tools_claude_version.stdout | default('') }}". Upgrade Claude
+      Code, or point agent_tools_claude_executable at the one the owner runs.
+    quiet: true
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_claude_deny_instead_of_prompting | bool
+    - not ansible_check_mode or agent_tools_claude_version.rc == 0
+
+# One key is merged: the rest of `permissions`, every other setting and the
+# file's mode stay as they were, and a document the module cannot merge into
+# fails the run untouched.
+- name: Set Claude Code to deny instead of prompting
+  df12.agent_configs.json_file:
+    path: "{{ agent_tools_claude_config_dir }}/settings.json"
+    key: permissions.denyInsteadOfPrompting
+    value: true
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_claude_deny_instead_of_prompting | bool

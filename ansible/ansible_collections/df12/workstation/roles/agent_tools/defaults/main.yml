@@ -49,6 +49,15 @@ agent_tools_configure_codex_features: true
 # off (`project_doc_max_bytes`). Zero leaves Codex's own limit, 32768 bytes
 # unless the user has set another, alone.
 agent_tools_codex_project_doc_max_bytes: 0
+# Deny a Claude Code tool call that would otherwise wait on a permission
+# prompt (`permissions.denyInsteadOfPrompting`), for sessions nobody watches.
+# It also changes the owner's interactive sessions, so it is off by default.
+# False leaves the setting alone. Needs Claude Code 2.1.319 or later.
+agent_tools_claude_deny_instead_of_prompting: false
+# Where that setting is written, and the Claude Code whose version is checked.
+# Set the directory when the owner's sessions run with CLAUDE_CONFIG_DIR.
+agent_tools_claude_config_dir: "{{ ansible_env.HOME }}/.claude"
+agent_tools_claude_executable: "{{ ansible_env.HOME }}/.bun/bin/claude"
 # Keep the default production install path intact while allowing isolated
 # Molecule fixtures to exercise local runtime configuration without a network
 # request to the pinned context_pack installer.

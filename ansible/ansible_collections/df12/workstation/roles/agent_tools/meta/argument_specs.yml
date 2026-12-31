@@ -184,6 +184,25 @@ argument_specs:
           - How many bytes of a project's C(AGENTS.md) files Codex reads before
             it cuts them off, written as C(project_doc_max_bytes). Zero leaves
             that setting alone; Codex's own limit is 32768.
+      agent_tools_claude_deny_instead_of_prompting:
+        type: bool
+        default: false
+        description:
+          - Whether to set C(permissions.denyInsteadOfPrompting) in Claude
+            Code's user settings, so a call that would wait on a permission
+            prompt is denied. It also applies to interactive sessions. False
+            leaves the setting alone. Needs Claude Code 2.1.319 or later.
+      agent_tools_claude_config_dir:
+        type: path
+        description:
+          - The Claude Code configuration directory that receives that
+            setting. Defaults to C(~/.claude); set it to the value of
+            C(CLAUDE_CONFIG_DIR) when the owner's sessions use one.
+      agent_tools_claude_executable:
+        type: path
+        description:
+          - The Claude Code command whose version is checked before the
+            setting is written. Defaults to C(~/.bun/bin/claude).
       agent_tools_configure_factory_droid_runtime:
         type: bool
         default: true

@@ -566,6 +566,9 @@
     - agent_tools_run_runtime_config | bool
     - not (result.skipped | default(false))
 
+- name: Deny Claude Code permission prompts in unattended sessions
+  ansible.builtin.import_tasks: claude_prompt_denial.yml
+
 # Configure Claude hooks using collection module
 - name: Configure Claude Code Stop hook
   df12.agent_configs.claude_code_hook:
