@@ -102,7 +102,7 @@ def task_offenders(root: Path) -> list[str]:
             continue
         role = path.parent.parent
         variables = _role_variables(role)
-        for node in _mappings(yaml.load(path.read_text("utf-8"), _Loader)):
+        for node in _mappings(_parse(path)):
             offenders.extend(
                 f"{path}: {reason}" for reason in _reasons(node, variables, role)
             )
@@ -114,6 +114,18 @@ class _Loader(yaml.SafeLoader):
 
 
 _Loader.add_multi_constructor("!", lambda *_args: None)
+
+
+def _parse(path: Path) -> object:
+    """Read one YAML file with the safe loader, Ansible tags included.
+
+    Returns
+    -------
+    object
+        The parsed document.
+    """
+    text = path.read_text(encoding="utf-8")
+    return yaml.load(text, _Loader)  # ruff: ignore[unsafe-yaml-load] - A SafeLoader.
 
 
 def _mappings(node: object) -> cabc.Iterator[dict[str, typ.Any]]:
@@ -143,7 +155,7 @@ def _role_variables(role: Path) -> dict[str, object]:
     variables: dict[str, object] = {}
     for name in ("defaults/main.yml", "vars/main.yml"):
         if (path := role / name).is_file():
-            variables |= yaml.load(path.read_text("utf-8"), _Loader) or {}
+            variables |= typ.cast("dict[str, object]", _parse(path) or {})
     return variables
 
 

@@ -276,8 +276,9 @@ def plan_restore(
         value = current[entry.address]
         ignored = _codex_ignores(entry)
         # A managed value in the ignored table goes even if it was there before.
-        undisplaced = value == entry.prior and not (ignored and value == entry.managed)
-        if undisplaced or (ignored and value is None):
+        removable = ignored and value == entry.managed
+        gone = ignored and value is None
+        if gone or (value == entry.prior and not removable):
             continue
         if value != entry.managed:
             warnings.append(
