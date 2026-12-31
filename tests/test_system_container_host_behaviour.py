@@ -212,9 +212,11 @@ def test_forwarding_arrives_with_its_guard_and_leaves_cleanly(
         "WantedBy=sysinit.target",
     ):
         assert directive in unit, f"the guard must be up at boot: {directive}"
-    assert any(line.startswith("ExecStop=-") for line in unit), (
-        "stopping must tolerate a table that was already flushed"
+    stop = (
+        'ExecStop=/usr/sbin/nft "add table ip df12_forward_guard; '
+        'delete table ip df12_forward_guard"'
     )
+    assert stop in unit, "stopping must tolerate a flushed table and report failure"
     rules = (tmp_path / "guard.nft").read_text()
     assert "hook forward priority filter; policy drop;" in rules, rules
 

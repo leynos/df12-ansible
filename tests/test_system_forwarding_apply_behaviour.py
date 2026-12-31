@@ -42,6 +42,8 @@ RECORDERS = {
     ),
 }
 RECORDER_MODULE = """#!/usr/bin/python
+import os
+
 from ansible.module_utils.basic import AnsibleModule
 
 
@@ -53,6 +55,8 @@ def main():
     if "{name}" == "fake_sysctl":
         with open(given["sysctl_file"], "w", encoding="utf-8") as stream:
             stream.write(given["name"] + "=" + given["value"] + "\\n")
+    if "{name}" == "fake_systemd" and os.path.exists({broken!r}):
+        module.fail_json(msg="the unit failed to start")
     module.exit_json(changed=False)
 
 
@@ -60,7 +64,11 @@ main()
 """
 FAKE_NFT = """#!/bin/sh
 echo "nft $*" >> "{log}"
-[ "$1" = list ] && [ -e "{root}/flushed" ] && exit 1
+[ "$1" = list ] && [ ! -e "{root}/table" ] && exit 1
+if [ "$1" = -f ]; then
+    [ -e "{root}/bad-rules" ] && exit 1
+    touch "{root}/table"
+fi
 exit 0
 """
 FAKE_SYSCTL = """#!/bin/sh
@@ -75,7 +83,12 @@ class Host:
     harness: RoleHarness
     root: Path
 
-    def converge(self, **switches: object) -> list[str]:
+    @property
+    def calls(self) -> list[str]:
+        """Calls made by the last run, in order."""
+        return (self.root / "calls.log").read_text(encoding="utf-8").splitlines()
+
+    def converge(self, *, succeeds: bool = True, **switches: object) -> list[str]:
         """Run the role and return the calls it made, in order."""
         root = self.root
         (root / "calls.log").write_text("", encoding="utf-8")
@@ -89,8 +102,8 @@ class Host:
             "system_ipv4_forwarding_nft": str(root / "bin/nft"),
             **switches,
         })
-        assert result.is_successful(), result
-        return (root / "calls.log").read_text(encoding="utf-8").splitlines()
+        assert result.is_successful() is succeeds, result
+        return self.calls
 
 
 def _write_fixture(role: Path, log: Path) -> None:
@@ -107,7 +120,12 @@ def _write_fixture(role: Path, log: Path) -> None:
         (role / name).write_text(text, encoding="utf-8")
     for recorder, keys in RECORDERS.values():
         (modules / f"{recorder}.py").write_text(
-            RECORDER_MODULE.format(name=recorder, keys=keys, log=str(log)),
+            RECORDER_MODULE.format(
+                name=recorder,
+                keys=keys,
+                log=str(log),
+                broken=str(log.parent / "broken-unit"),
+            ),
             encoding="utf-8",
         )
     shutil.copy(role / "tasks/ipv4_forwarding.yml", role / "tasks/main.yml")
@@ -153,19 +171,21 @@ def test_the_guard_is_running_before_forwarding_is_applied(host: Host) -> None:
 
     installed = _position(calls, "fake_package", "nftables")
     started = _position(calls, "fake_systemd", "df12-forward-guard", "restarted")
+    loaded = _position(calls, f"nft -f {host.root / 'guard.nft'}")
     enabled = _position(calls, "fake_sysctl", "('sysctl_set', True)")
-    assert installed < started < enabled, calls
-    assert not [call for call in calls if call.startswith("nft -f")], calls
+    assert installed < started < loaded < enabled, calls
+    assert (host.root / "table").exists(), "the guard table must be loaded"
 
 
 def test_a_flushed_guard_table_is_loaded_again(host: Host) -> None:
     """The unit stays active after a flush, so the table itself is checked."""
     host.converge(system_ipv4_forwarding=True)
-    (host.root / "flushed").touch()
+    (host.root / "table").unlink()
 
     calls = host.converge(system_ipv4_forwarding=True)
 
     _position(calls, f"nft -f {host.root / 'guard.nft'}")
+    assert (host.root / "table").exists(), "the guard table must be back"
 
 
 def test_forwarding_is_off_before_the_guard_is_removed(host: Host) -> None:
@@ -178,3 +198,14 @@ def test_forwarding_is_off_before_the_guard_is_removed(host: Host) -> None:
     stopped = _position(calls, "fake_systemd", "stopped")
     assert off < stopped, calls
     assert not (host.root / "guard.nft").exists(), "the rules must be removed"
+
+
+@pytest.mark.parametrize("fault", ["broken-unit", "bad-rules"])
+def test_forwarding_stays_off_when_the_guard_fails(host: Host, fault: str) -> None:
+    """A unit that will not start, or rules that will not load, stop the run."""
+    (host.root / fault).touch()
+
+    calls = host.converge(succeeds=False, system_ipv4_forwarding=True)
+
+    assert not [call for call in calls if "fake_sysctl" in call], calls
+    assert not (host.root / "sysctl.d/99-zz.conf").exists(), "nothing may persist"
