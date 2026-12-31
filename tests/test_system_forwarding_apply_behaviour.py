@@ -99,11 +99,10 @@ class Host:
         """Value of the stand-in forwarding control."""
         return (self.root / "ip_forward").read_text(encoding="ascii").strip()
 
-    def converge(self, *, succeeds: bool = True, **switches: object) -> list[str]:
-        """Run the role and return the calls it made, in order."""
+    def variables(self, **switches: object) -> dict[str, object]:
+        """Return the path overrides plus the given role switches."""
         root = self.root
-        (root / "calls.log").write_text("", encoding="utf-8")
-        result = self.harness.converge({
+        return {
             "system_ipv4_forwarding_owner": getpass.getuser(),
             "system_ipv4_forwarding_group": grp.getgrgid(os.getgid()).gr_name,
             "system_ipv4_forwarding_guard_script": str(root / "libexec/guard.py"),
@@ -115,7 +114,12 @@ class Host:
             "system_ipv4_forwarding_guard_unit_directory": str(root / "units"),
             "system_ipv4_forwarding_nft": str(root / "bin/nft"),
             **switches,
-        })
+        }
+
+    def converge(self, *, succeeds: bool = True, **switches: object) -> list[str]:
+        """Run the role and return the calls it made, in order."""
+        (self.root / "calls.log").write_text("", encoding="utf-8")
+        result = self.harness.converge(self.variables(**switches))
         assert result.is_successful() is succeeds, result
         return self.calls
 
@@ -198,7 +202,23 @@ def test_a_second_run_leaves_the_running_unit_alone(host: Host) -> None:
 
     calls = host.converge(system_ipv4_forwarding=True)
 
-    _position(calls, "fake_systemd", "started")
+    _position(calls, "fake_systemd", "('state', 'started')")
+    assert not [call for call in calls if "restarted" in call], calls
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["fresh", "enabled"])
+def test_check_mode_changes_nothing_on_the_host(host: Host, enabled: bool) -> None:
+    """A dry run starts no unit, loads no table and writes no value."""
+    if enabled:
+        host.converge(system_ipv4_forwarding=True)
+    before = (host.forwarding, (host.root / "table").exists())
+    (host.root / "calls.log").write_text("", encoding="utf-8")
+
+    result = host.harness.check(host.variables(system_ipv4_forwarding=True))
+
+    assert result.is_successful(), result
+    assert host.calls == [], "no recorder or nft call may be made"
+    assert (host.forwarding, (host.root / "table").exists()) == before, "unchanged"
 
 
 def test_forwarding_is_off_before_the_guard_is_removed(host: Host) -> None:

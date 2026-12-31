@@ -24,6 +24,9 @@ case "$1" in
   list)
     [ -e {root}/table ] || exit 1
     [ -e {root}/accepting ] && {{ echo "hook forward policy accept;"; exit 0; }}
+    [ -e {root}/drops-elsewhere ] && {{
+      echo "type filter hook forward priority filter; policy accept;"
+      echo "type filter hook input priority filter; policy drop;"; exit 0; }}
     echo "type filter hook forward priority filter; policy drop;" ;;
   *) rm -f {root}/table ;;
 esac
@@ -91,11 +94,15 @@ def test_the_guard_is_verified_before_forwarding_comes_on(guest: Guest) -> None:
     """Load, read back, and only then write the value."""
     assert guest.run("on") == 0, "enabling must succeed"
 
-    assert guest.calls == ["-f forwarding=0", "list forwarding=0"], guest.calls
+    assert guest.calls == [
+        "list forwarding=0",
+        "-f forwarding=0",
+        "list forwarding=0",
+    ], guest.calls
     assert guest.forwarding == "1", "forwarding must be on"
 
 
-@pytest.mark.parametrize("fault", ["bad-rules", "accepting"])
+@pytest.mark.parametrize("fault", ["bad-rules", "accepting", "drops-elsewhere"])
 @pytest.mark.parametrize("before", ["0", "1"])
 def test_an_unverified_guard_leaves_forwarding_off(
     guest: Guest, fault: str, before: str
@@ -108,6 +115,22 @@ def test_an_unverified_guard_leaves_forwarding_off(
     assert guest.forwarding == "0", "forwarding must be off"
 
 
+@pytest.mark.parametrize("fault", [None, "bad-rules"])
+def test_an_absent_guard_is_never_loaded_with_forwarding_on(
+    guest: Guest, fault: str | None
+) -> None:
+    """Forwarding found on is turned off before the guard is loaded."""
+    if fault:
+        (guest.root / fault).touch()
+    (guest.root / "ip_forward").write_text("1\n", encoding="ascii")
+
+    guest.run("on")
+
+    loads = [call for call in guest.calls if call.startswith("-f")]
+    assert loads == ["-f forwarding=0"], guest.calls
+    assert guest.forwarding == ("0" if fault else "1"), "the end state is wrong"
+
+
 def test_a_flushed_guard_is_reloaded_with_forwarding_off(guest: Guest) -> None:
     """Forwarding goes off before the repair and returns after verification."""
     guest.run("on")
@@ -118,6 +141,7 @@ def test_a_flushed_guard_is_reloaded_with_forwarding_off(guest: Guest) -> None:
 
     assert guest.calls == [
         "list forwarding=1",
+        "list forwarding=0",
         "-f forwarding=0",
         "list forwarding=0",
     ], guest.calls

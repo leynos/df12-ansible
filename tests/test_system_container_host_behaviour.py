@@ -134,6 +134,16 @@ def _managed(host: Host) -> list[str]:
     return [name for name in names if (host.root / name).exists()]
 
 
+def test_the_role_entry_point_includes_both_task_files() -> None:
+    """The fixture writes its own entry point, so hold the real one to it."""
+    tasks = yaml.safe_load((ROLE_DIR / "tasks/main.yml").read_text(encoding="utf-8"))
+
+    included = [task.get("ansible.builtin.include_tasks") for task in tasks]
+
+    assert "rootless_kind.yml" in included, included
+    assert "ipv4_forwarding.yml" in included, included
+
+
 def test_nothing_is_managed_by_default(tmp_path: Path) -> None:
     """A host that asks for neither feature is left alone."""
     host = _make_host(tmp_path)

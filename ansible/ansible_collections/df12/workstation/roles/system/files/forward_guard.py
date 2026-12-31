@@ -67,10 +67,10 @@ class Guard:
         if self.rules is None:
             return True
         listed = self._nft("list", "table", *TABLE)
-        return (
-            listed.returncode == 0
-            and "hook forward" in listed.stdout
-            and "policy drop" in listed.stdout
+        # Hook and policy belong to one chain only when they share its line.
+        return listed.returncode == 0 and any(
+            "hook forward" in line and "policy drop" in line
+            for line in listed.stdout.splitlines()
         )
 
     def forwarding(self) -> str:
@@ -106,6 +106,9 @@ class Guard:
             If the guard does not load or cannot be verified.
         """
         if self.rules is not None:
+            # Nothing may be forwarded while an absent guard is being loaded.
+            if not self.is_loaded():
+                self.set_forwarding("0")
             loaded = self._nft("-f", str(self.rules))
             if loaded.returncode != 0 or not self.is_loaded():
                 self.set_forwarding("0")
