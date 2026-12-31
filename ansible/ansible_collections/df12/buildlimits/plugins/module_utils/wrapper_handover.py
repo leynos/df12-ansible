@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import typing as typ
+from pathlib import PurePosixPath
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -245,7 +246,10 @@ def plan_restore(
     """Plan putting back every recorded prior value still displaced.
 
     A setting that no longer holds the managed value was changed by someone
-    else since the takeover, so it is left alone and reported.
+    else since the takeover, so it is left alone and reported. A top-level
+    ``env`` entry of a Codex ``config.toml`` is the exception to restoring:
+    Codex ignores that table, so the managed value is removed and no earlier
+    one is written.
 
     Parameters
     ----------
@@ -270,7 +274,10 @@ def plan_restore(
     warnings = []
     for entry in record:
         value = current[entry.address]
-        if value == entry.prior:
+        ignored = _codex_ignores(entry)
+        # A managed value in the ignored table goes even if it was there before.
+        undisplaced = value == entry.prior and not (ignored and value == entry.managed)
+        if undisplaced or (ignored and value is None):
             continue
         if value != entry.managed:
             warnings.append(
@@ -278,13 +285,25 @@ def plan_restore(
                 "takeover and is left as it is"
             )
             continue
-        if entry.prior is None:
+        if entry.prior is None or ignored:
             changes.append(Change(entry.path, entry.format, entry.key, "absent"))
         else:
             changes.append(
                 Change(entry.path, entry.format, entry.key, "present", entry.prior)
             )
     return changes, warnings
+
+
+def _codex_ignores(entry: Entry) -> bool:
+    """Report whether an entry names Codex's ignored top-level ``env`` table.
+
+    Returns
+    -------
+    bool
+        Whether writing this key would put back a table Codex warns about.
+    """
+    in_codex = PurePosixPath(entry.path).parts[-2:] == (".codex", "config.toml")
+    return in_codex and entry.key.split(".", maxsplit=1)[0] == "env"
 
 
 def _may_replace(

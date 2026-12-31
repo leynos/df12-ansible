@@ -1,0 +1,269 @@
+"""Find writers of Codex's environment variables in an ``ansible`` tree.
+
+Test support for ``test_codex_env_writers``. Task files are parsed, with role
+defaults, role variables and literal loops substituted into each task;
+templates, copied files and plugin code are read as text.
+"""
+
+from __future__ import annotations
+
+import re
+import typing as typ
+
+import yaml
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    from pathlib import Path
+
+_CONFIG: typ.Final = re.compile(r"(\.codex/|CODEX_HOME\S*/)config\.toml")
+_ENV_TEXT: typ.Final = re.compile(
+    r"^\s*\[\s*env\s*[\].]|^\s*env(\.[\w{} ]+)?\s*=|shell_environment_policy",
+    re.MULTILINE,
+)
+_ENV_CODE: typ.Final = re.compile(
+    r"""\b(data|document|doc|config)(\[\s*["']env["']\s*\]\s*=(?!=)"""
+    r"""|\.setdefault\(\s*["']env["'])|["']\[env\]"""
+)
+_ENV_KEY_TEXT: typ.Final = re.compile(
+    r"""\bkey:\s*["']?env(\.|["']|\s*$)|\[env\]""", re.MULTILINE
+)
+_REFERENCE: typ.Final = re.compile(r"\{\{\s*([\w.]+)[^{}]*\}\}")
+_CONTENT: typ.Final = ("line", "block", "content", "replace")
+
+
+def scanned_files(root: Path) -> list[Path]:
+    """Return the files under *root* that can change a managed host.
+
+    Returns
+    -------
+    list[Path]
+        Every file outside test trees and vaults.
+    """
+    skipped = {"molecule", "tests", "vault", "__pycache__"}
+    return sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file()
+        and not skipped & set(path.relative_to(root).parts)
+        and "vault" not in path.name
+    )
+
+
+def code_offenders(root: Path) -> list[str]:
+    """Return plugins, other than the central module, that build the table.
+
+    Returns
+    -------
+    list[str]
+        The offending files.
+    """
+    return [
+        str(path)
+        for path in scanned_files(root)
+        if path.suffix == ".py"
+        and "plugins" in path.parts
+        and path.name != "codex_cli_env.py"
+        and "codex" in (text := path.read_text(encoding="utf-8")).lower()
+        and _ENV_CODE.search(text)
+    ]
+
+
+def text_offenders(root: Path) -> list[str]:
+    """Return list entries whose raw text writes the table to a Codex file.
+
+    Returns
+    -------
+    list[str]
+        The offending files.
+    """
+    suffixes = {".yml", ".yaml", ".j2", ".toml", ".sh"}
+    return [
+        str(path)
+        for path in scanned_files(root)
+        if path.suffix in suffixes
+        for block in re.split(r"(?m)^\s*(?=- )", path.read_text(encoding="utf-8"))
+        if _CONFIG.search(block)
+        and _ENV_KEY_TEXT.search(block)
+        and "state: absent" not in block
+    ]
+
+
+def task_offenders(root: Path) -> list[str]:
+    """Return tasks and settings entries that write Codex's variables.
+
+    Returns
+    -------
+    list[str]
+        One ``file: target`` line per offending mapping.
+    """
+    offenders = []
+    for path in scanned_files(root):
+        if path.suffix not in {".yml", ".yaml"}:
+            continue
+        role = path.parent.parent
+        variables = _role_variables(role)
+        for node in _mappings(yaml.load(path.read_text("utf-8"), _Loader)):
+            offenders.extend(
+                f"{path}: {reason}" for reason in _reasons(node, variables, role)
+            )
+    return offenders
+
+
+class _Loader(yaml.SafeLoader):
+    """Read Ansible's own tags, such as ``!vault``, as plain nothing."""
+
+
+_Loader.add_multi_constructor("!", lambda *_args: None)
+
+
+def _mappings(node: object) -> cabc.Iterator[dict[str, typ.Any]]:
+    """Yield every mapping in a parsed YAML document.
+
+    Yields
+    ------
+    dict[str, Any]
+        Each mapping, outermost first.
+    """
+    if isinstance(node, dict):
+        yield typ.cast("dict[str, typ.Any]", node)
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            yield from _mappings(item)
+
+
+def _role_variables(role: Path) -> dict[str, object]:
+    """Return the role's defaults and variables.
+
+    Returns
+    -------
+    dict[str, object]
+        Variable names and their unrendered values.
+    """
+    variables: dict[str, object] = {}
+    for name in ("defaults/main.yml", "vars/main.yml"):
+        if (path := role / name).is_file():
+            variables |= yaml.load(path.read_text("utf-8"), _Loader) or {}
+    return variables
+
+
+def _render(value: object, variables: dict[str, object]) -> str:
+    """Substitute the variables whose values are known.
+
+    Returns
+    -------
+    str
+        The text, with unknown references left as written.
+    """
+
+    def known(match: re.Match[str]) -> str:
+        """Look up one dotted reference.
+
+        Returns
+        -------
+        str
+            The value, or the reference itself.
+        """
+        found: object = variables
+        for part in match[1].split("."):
+            if not isinstance(found, dict) or part not in found:
+                return match[0]
+            found = found[part]
+        return str(found)
+
+    text = str(value)
+    for _ in range(4):
+        text = _REFERENCE.sub(known, text)
+    return text
+
+
+def _items(task: dict[str, typ.Any], variables: dict[str, object]) -> list[object]:
+    """Return a task's loop items when they can be read.
+
+    Returns
+    -------
+    list[object]
+        The literal or role-variable items, or a single empty one.
+    """
+    loop = task.get("loop", task.get("with_items"))
+    if isinstance(loop, str) and (match := _REFERENCE.fullmatch(loop.strip())):
+        loop = variables.get(match[1])
+    return loop if isinstance(loop, list) and loop else [None]
+
+
+def _reasons(
+    node: dict[str, typ.Any], variables: dict[str, object], role: Path
+) -> cabc.Iterator[str]:
+    """Yield why a mapping writes Codex's variables, if it does.
+
+    Yields
+    ------
+    str
+        The offending target.
+    """
+    scope = variables | (node.get("vars") or {})
+    for item in _items(node, scope):
+        local = scope if item is None else scope | {"item": item}
+        if _sets_key(node, local):
+            yield _render(node.get("key"), local)
+        for name, arguments in node.items():
+            if _writes_text(str(name).rsplit(".", 1)[-1], arguments, local, role):
+                yield f"{name}: {arguments}"
+
+
+def _sets_key(node: dict[str, typ.Any], variables: dict[str, object]) -> bool:
+    """Report a ``path`` and ``key`` pair that writes a variable.
+
+    This covers ``toml_file`` arguments and entries of settings lists alike.
+
+    Returns
+    -------
+    bool
+        Whether the pair targets the table, or a key that cannot be told.
+    """
+    if "key" not in node or node.get("state") == "absent":
+        return False
+    if not _CONFIG.search(_render(node.get("path"), variables)):
+        return False
+    key = _render(node["key"], variables)
+    first = key.split(".", maxsplit=1)[0]
+    return first in {"env", "shell_environment_policy"} or "{{" in first
+
+
+def _writes_text(
+    module: str, arguments: object, variables: dict[str, object], role: Path
+) -> bool:
+    """Report a text-writing task that puts variables in a Codex file.
+
+    Returns
+    -------
+    bool
+        Whether the task's target is a Codex file and its payload sets them,
+        or cannot be read.
+    """
+    if module in {"shell", "command", "raw"}:
+        text = _render(arguments, variables)
+        return bool(_CONFIG.search(text)) and "env" in text
+    writers = {"lineinfile", "blockinfile", "replace", "copy", "template", "ini_file"}
+    if module not in writers or not isinstance(arguments, dict):
+        return False
+    target = " ".join(
+        _render(arguments[name], variables)
+        for name in ("path", "dest", "file")
+        if name in arguments
+    )
+    if not _CONFIG.search(target) or arguments.get("state") == "absent":
+        return False
+    if module == "ini_file":
+        section = _render(arguments.get("section"), variables)
+        return section.startswith(("env", "shell_environment_policy", "{{"))
+    payload = [_render(arguments[n], variables) for n in _CONTENT if n in arguments]
+    if "src" in arguments:
+        source = _render(arguments["src"], variables)
+        folder = "templates" if module == "template" else "files"
+        path = role / folder / source
+        if not path.is_file():
+            return True
+        payload.append(path.read_text(encoding="utf-8"))
+    return any(_ENV_TEXT.search(text) for text in payload)

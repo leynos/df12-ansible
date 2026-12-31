@@ -1,9 +1,10 @@
 """Keep ``codex_cli_env`` the only writer of Codex's environment variables.
 
-Codex ignores a top-level ``env`` table and warns about it, so no task may
-write one. The tool-shell variables have one module; the compile-admission
-hand-over keeps its own write, which restores earlier values, and names its
-keys in the caller's settings rather than in a task.
+Codex ignores a top-level ``env`` table and warns about it, so no task,
+template or module may write one. The tool-shell variables have one module.
+The compile-admission hand-over keeps its own write of the keys its caller
+names, and its role test covers what it may restore. The checks that read
+the tree are in ``codex_env_scan``.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import tomllib
 import typing as typ
 
+import codex_env_scan as scan
 import pytest
 import yaml
 from ansible_collections.df12.agent_configs.plugins.modules import codex_cli_env
@@ -18,87 +20,154 @@ from ansible_module_runner import run_module
 from conftest import REPO_ROOT
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
-_ANSIBLE: typ.Final = REPO_ROOT / "ansible"
-_WRITERS: typ.Final = ("df12.agent_configs.toml_file", "toml_file")
+_CONFIG: typ.Final = "{{ ansible_env.HOME }}/.codex/config.toml"
+# One planted regression for each class of writer: the task, then any role
+# files it needs. Each must be caught, so the scan cannot pass vacuously.
+_PLANTED: typ.Final = {
+    "toml_file": (
+        {"toml_file": {"path": _CONFIG, "key": "env.A", "value": "1"}},
+        {},
+    ),
+    "policy-key": (
+        {
+            "df12.agent_configs.toml_file": {
+                "path": _CONFIG,
+                "key": "shell_environment_policy.set.A",
+                "value": "1",
+            }
+        },
+        {},
+    ),
+    "path-and-key-from-defaults": (
+        {"toml_file": {"path": "{{ role_path }}", "key": "{{ role_key }}"}},
+        {"defaults/main.yml": "role_path: /h/.codex/config.toml\nrole_key: env.A\n"},
+    ),
+    "key-from-a-loop": (
+        {
+            "toml_file": {"path": _CONFIG, "key": "{{ item.key }}"},
+            "loop": [{"key": "env.A"}],
+        },
+        {},
+    ),
+    "key-that-cannot-be-told": (
+        {"toml_file": {"path": _CONFIG, "key": "{{ somewhere_else }}"}},
+        {},
+    ),
+    "lineinfile": (
+        {"ansible.builtin.lineinfile": {"path": _CONFIG, "line": "[env]"}},
+        {},
+    ),
+    "blockinfile": (
+        {"blockinfile": {"path": _CONFIG, "block": "[env]\nA = '1'\n"}},
+        {},
+    ),
+    "copy": (
+        {"copy": {"dest": _CONFIG, "content": "env.A = '1'\n"}},
+        {},
+    ),
+    "template": (
+        {"ansible.builtin.template": {"src": "codex.toml.j2", "dest": _CONFIG}},
+        {"templates/codex.toml.j2": "[env]\nA = '{{ a }}'\n"},
+    ),
+    "ini_file": (
+        {"community.general.ini_file": {"path": _CONFIG, "section": "env"}},
+        {},
+    ),
+    "shell": (
+        {"ansible.builtin.shell": "printf '[env]' >> ~/.codex/config.toml"},
+        {},
+    ),
+}
 
 
-def _tasks(node: object) -> cabc.Iterator[dict[str, typ.Any]]:
-    """Yield every mapping in a parsed YAML document."""
-    if isinstance(node, dict):
-        yield typ.cast("dict[str, typ.Any]", node)
-        node = list(node.values())
-    if isinstance(node, list):
-        for item in node:
-            yield from _tasks(item)
-
-
-def _yaml_files() -> list[Path]:
-    """Return the task and playbook files that can change a managed host."""
-    return sorted(
-        path
-        for pattern in ("*.yml", "*.yaml")
-        for path in _ANSIBLE.rglob(pattern)
-        if not {"molecule", "tests", "vault"} & set(path.parts)
-        and "vault" not in path.name
-    )
-
-
-def _codex_env_writes(document: object) -> list[str]:
-    """Return the keys that ``toml_file`` tasks write for Codex's variables."""
-    found = []
-    for task in _tasks(document):
-        for module in _WRITERS:
-            arguments = task.get(module)
-            if not isinstance(arguments, dict):
-                continue
-            if ".codex/config.toml" not in str(arguments.get("path")):
-                continue
-            key = str(arguments.get("key"))
-            removes = arguments.get("state") == "absent"
-            legacy = key.split(".", maxsplit=1)[0] == "env" and not removes
-            if legacy or key.startswith("shell_environment_policy.set"):
-                found.append(key)
-    return found
-
-
-@pytest.mark.parametrize(
-    "key",
-    ["env", "env.{{ item.key }}", "shell_environment_policy.set.A"],
-)
-def test_the_guard_recognizes_a_writer(key: str) -> None:
-    """The scan itself finds the shapes it exists to refuse.
+@pytest.mark.parametrize("planted", _PLANTED)
+def test_the_guard_catches_each_class_of_writer(tmp_path: Path, planted: str) -> None:
+    """A planted regression of every class is reported.
 
     Parameters
     ----------
-    key : str
-        A key a regressing task might write.
+    tmp_path : Path
+        Stands in for an ``ansible`` tree holding one role.
+    planted : str
+        The class of writer planted.
     """
-    task = {
-        "df12.agent_configs.toml_file": {
-            "path": "{{ ansible_env.HOME }}/.codex/config.toml",
-            "key": key,
-            "value": "1",
-        }
-    }
+    task, files = _PLANTED[planted]
+    role = tmp_path / "roles/planted"
+    for name, text in {"tasks/main.yml": yaml.safe_dump([task]), **files}.items():
+        path = role / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
-    found = _codex_env_writes([{"block": [task]}])
+    offenders = scan.task_offenders(tmp_path)
 
-    assert found == [key], found
+    assert offenders, f"{planted} was not caught"
 
 
-def test_no_task_writes_codex_variables_with_toml_file() -> None:
-    """Every role and playbook leaves Codex's variables to ``codex_cli_env``."""
-    files = _yaml_files()
-    offenders = {
-        str(path.relative_to(REPO_ROOT)): keys
-        for path in files
-        if (keys := _codex_env_writes(yaml.safe_load(path.read_text("utf-8"))))
-    }
+@pytest.mark.parametrize(
+    "source",
+    [
+        'CODEX = 1\ndocument["env"] = {}\n',
+        'CODEX = 1\ndata.setdefault("env", {})[name] = value\n',
+        'CODEX = 1\nBLOCK = "[env]\\n"\n',
+    ],
+)
+def test_the_guard_catches_module_code(tmp_path: Path, source: str) -> None:
+    """A plugin that builds the table itself is reported.
 
-    assert files, "the scan found nothing to read"
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for an ``ansible`` tree holding one plugin.
+    source : str
+        The planted code.
+    """
+    plugin = tmp_path / "plugins/modules/planted.py"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text(source, encoding="utf-8")
+
+    offenders = scan.code_offenders(tmp_path)
+
+    assert offenders, source
+
+
+def test_the_text_check_catches_a_planted_writer(tmp_path: Path) -> None:
+    """The check over raw text sees a writer that YAML parsing would miss.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for an ``ansible`` tree holding one file.
+    """
+    (tmp_path / "tasks.yml").write_text(
+        "- name: Write\n  toml_file:\n    path: ~/.codex/config.toml\n    key: env.A\n",
+        encoding="utf-8",
+    )
+
+    offenders = scan.text_offenders(tmp_path)
+
+    assert offenders, "the planted text was not caught"
+
+
+def test_nothing_else_writes_codex_variables() -> None:
+    """Every role, template and plugin leaves them to ``codex_cli_env``.
+
+    What this cannot see: paths or keys supplied by inventory, extra variables,
+    facts or ``include_vars``; values built by Jinja expressions beyond a
+    variable's own name or a literal loop; writes made by programs a task runs
+    without naming the file and the table; and code that assembles the path or
+    the table name at run time.
+    """
+    root = REPO_ROOT / "ansible"
+
+    offenders = (
+        scan.task_offenders(root)
+        + scan.code_offenders(root)
+        + scan.text_offenders(root)
+    )
+
+    assert scan.scanned_files(root), "the scan found nothing to read"
     assert not offenders, offenders
 
 

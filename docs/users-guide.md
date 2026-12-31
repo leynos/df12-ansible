@@ -4788,8 +4788,11 @@ Codex's `shell_environment_policy.set`, Claude's environment settings, a
 `~/.config/environment.d` drop-in and a `~/.bashrc.d` fragment at the adapters.
 It refuses, changing nothing, if a wrapper setting holds a value other than
 `notdeadyet` or sccache. When a setting is removed from the managed list, the
-next enabled run restores its recorded prior value. This removes the old Codex
-`env.*` keys; an empty `[env]` table can remain. The role makes a finishing
+next enabled run restores its recorded prior value. The exception is Codex's
+top-level `env` table, which Codex ignores: no earlier value is written back to
+it, so the managed value is removed and forgotten, when disabling as well as
+when a key moves. An empty `[env]` table can be left behind; Codex warns about
+it until the next `sccache_user` run removes it. The role makes a finishing
 pass when restoration is pending. An operator-changed value is left alone,
 reported in a warning and dropped from the handover record.
 

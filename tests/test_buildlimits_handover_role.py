@@ -149,7 +149,8 @@ def test_enabled_takeover_retires_a_moved_codex_setting(
 
     assert isinstance(migrated, SuccessfulRoleResult), migrated
     codex = tomllib.loads(codex_config.read_text(encoding="utf-8"))
-    assert codex["env"].get("RUSTC_WRAPPER") == prior, codex
+    # Codex ignores ``env``, so no earlier value is given back to it.
+    assert "RUSTC_WRAPPER" not in codex.get("env", {}), codex
     policy = typ.cast("dict[str, object]", codex["shell_environment_policy"])
     policy_set = typ.cast("dict[str, object]", policy["set"])
     assert policy_set["RUSTC_WRAPPER"] == adapter, policy_set
