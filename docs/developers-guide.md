@@ -5325,28 +5325,28 @@ it.
 #### OOM ranking of the control plane
 
 `tasks/oom_ranking.yml` scores `buildlimits-supervisor.service` and
-`buildlimits-sccache.service` with `OOMScoreAdjust` from
-`admission_control_plane_oom_score_adjust` (default 100, the user manager's
-floor for an unprivileged owner). The score is set by the drop-in template
+`buildlimits-sccache.service` with `OOMScoreAdjust`, each from its own opt-in
+variable. The score is set by the drop-in template
 `buildlimits-control-plane-oom.conf.j2`, never in the unit templates:
 `units.yml` dry-runs those, and any change to them records the restart marker
 and queues the graceful supervisor restart, which this setting must not cost.
-`tests/test_buildlimits_oom_ranking.py` pins that split.
+`tests/test_buildlimits_oom_ranking.py` pins that split and runs the task file
+against a controlled `systemctl` and `/proc` tree.
 
-A drop-in applies to later starts after a `daemon-reload`. The task also writes
-the value into `/proc/<MainPID>/oom_score_adj` of each running service, so an
-existing process is re-scored without a restart. A value below the manager's
-floor is refused by the kernel and fails the task.
+A drop-in applies to later starts after a `daemon-reload`, which updates the
+unit's property but not a running process. The task therefore also writes the
+value into `/proc/<MainPID>/oom_score_adj` of each ranked service. A value
+below the manager's floor is refused by the kernel and fails the task.
 
-`OOMScoreAdjust` cannot be set on a slice or a transient scope (verified on a
-user manager: the slice key is "unknown" and
-`systemd-run --scope -p OOMScoreAdjust=` is "Unknown assignment"), and
-`start_scope_argv` in the package sends only `PIDs`, `Slice` and `CollectMode`.
-Ranking compile groups is therefore a package change: write `oom_score_adj` for
-the group process before `StartTransientUnit`. The Molecule scenario's
-`tasks/oom_ranking.yml` stands in for that by raising the hog's own score, and
-checks that the hog, capped by `MemoryMax=64M`, dies while both services keep
-their PIDs.
+The role ranks no compile. `OOMScoreAdjust` cannot be set on a slice or a
+transient scope, so ranking compiles belongs to the buildlimits package, which
+raises the supervisor's launch processes to `compiler_oom_score_adj` (800 by
+default). The role refuses a control-plane score at or above that. A cache-miss
+compile is a child of the sccache server and keeps the server's score until
+[buildlimits issue 112](https://github.com/leynos/buildlimits/issues/112) is
+delivered. The Molecule scenario's `tasks/oom_ranking.yml` raises a memory
+hog's score as the package does, and checks that the hog, capped by
+`MemoryMax=64M`, dies while both services keep their PIDs.
 
 #### Bumping the buildlimits pin
 

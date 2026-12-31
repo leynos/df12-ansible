@@ -1,19 +1,30 @@
-"""The admission role ranks its control plane below compiles for the OOM killer.
+"""The admission role ranks its control plane for the OOM killer, on request.
 
-Issue 89: the supervisor and the managed sccache server must outlive the
-compiles they manage. `OOMScoreAdjust` is an exec property, so neither a slice
-nor a transient scope can carry it; the role sets it on the two services only,
-through drop-ins that a `daemon-reload` picks up, so that a deployment never
-restarts the supervisor on its account.
+`OOMScoreAdjust` is an exec property, so neither a slice nor a transient scope
+can carry it; the role sets it on the two services only, through drop-ins that a
+`daemon-reload` picks up, so that a deployment never restarts the supervisor on
+its account. Each service has its own setting and neither is set by default: the
+buildlimits package raises the processes the supervisor launches, but a
+cache-miss compile is a child of the sccache server and keeps the server's
+score (leynos/buildlimits#112).
+
+The behaviour tests run the actual task file with a controlled `systemctl` and
+`/proc` tree.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
+import sys
+import typing as typ
 
 import pytest
 import yaml
+from role_harness import RoleHarness, RoleHarnessConfig
 from test_buildlimits_unit_contract import ADMISSION, defaults, render
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 TASKS = ADMISSION / "tasks"
 DROP_IN = "buildlimits-control-plane-oom.conf.j2"
@@ -22,22 +33,156 @@ UNITS = (
     "buildlimits-sccache.service.j2",
     "buildlimits.slice.j2",
 )
-# The user manager's floor for an unprivileged owner, and the compile ranking
-# the package must apply to its own groups.
-USER_MANAGER_FLOOR = 100
+SUPERVISOR = "buildlimits-supervisor.service"
+SCCACHE = "buildlimits-sccache.service"
+PIDS = {SUPERVISOR: "101", SCCACHE: "102"}
+INHERITED = "200"
+VARIABLES = (
+    "admission_supervisor_oom_score_adjust",
+    "admission_sccache_oom_score_adjust",
+)
+_SYSTEMCTL = """\
+import os
+import sys
+from pathlib import Path
+
+with Path(os.environ["OOM_TEST_TRACE"]).open("a") as trace:
+    trace.write(" ".join(sys.argv[1:]) + "\\n")
+if "show" in sys.argv:
+    print({"buildlimits-supervisor.service": "101"}.get(sys.argv[-1], "102"))
+"""
 
 
-def test_the_default_sits_at_the_user_manager_floor() -> None:
-    """The control plane takes the lowest score an owner may set."""
-    assert (
-        defaults()["admission_control_plane_oom_score_adjust"] == USER_MANAGER_FLOOR
-    ), "the default is the lowest score an owner can set"
+class _Host:
+    """A controlled owner home, `/proc` tree and user manager."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        collections = tmp_path / "ansible_collections"
+        role = collections / "fixture/admission/roles/oom"
+        for name in ("tasks", "templates"):
+            (role / name).mkdir(parents=True)
+        (role / "tasks/main.yml").write_bytes((TASKS / "oom_ranking.yml").read_bytes())
+        (role / "templates" / DROP_IN).write_bytes(
+            (ADMISSION / "templates" / DROP_IN).read_bytes()
+        )
+        self.home = tmp_path / "home"
+        self.units = self.home / ".config/systemd/user"
+        self.units.mkdir(parents=True)
+        self.proc = tmp_path / "proc"
+        for pid in PIDS.values():
+            (self.proc / pid).mkdir(parents=True)
+            (self.proc / pid / "oom_score_adj").write_text(INHERITED + "\n")
+        binary = tmp_path / "bin"
+        binary.mkdir()
+        script = binary / "systemctl"
+        script.write_text(f"#!{sys.executable}\n{_SYSTEMCTL}", encoding="utf-8")
+        script.chmod(0o755)
+        self.trace = tmp_path / "trace"
+        state = tmp_path / "state"
+        state.mkdir()
+        self.harness = RoleHarness(
+            state,
+            "fixture.admission.oom",
+            config=RoleHarnessConfig(
+                collections_path=collections,
+                repo_root=tmp_path,
+                extra_envvars={
+                    "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
+                    "OOM_TEST_TRACE": str(self.trace),
+                },
+            ),
+        )
+
+    def variables(self, **scores: object) -> dict[str, object]:
+        """Return the role variables, with no score set unless given."""
+        return {
+            "admission_home": str(self.home),
+            "admission_proc_root": str(self.proc),
+            "admission_uid": {"stdout": "1000"},
+            "admission_activate": True,
+            **dict.fromkeys(VARIABLES),
+            **scores,
+        }
+
+    def converge(self, **scores: object) -> bool:
+        """Run the task file and report whether it succeeded."""
+        return self.harness.converge(self.variables(**scores)).is_successful()
+
+    def drop_in(self, unit: str) -> Path:
+        """Return the path of a unit's managed OOM drop-in."""
+        return self.units / f"{unit}.d/10-oom.conf"
+
+    def score(self, unit: str) -> str:
+        """Return the running main process's score."""
+        return (self.proc / PIDS[unit] / "oom_score_adj").read_text().strip()
+
+    def calls(self) -> str:
+        """Return every `systemctl` call made so far."""
+        return self.trace.read_text() if self.trace.exists() else ""
 
 
-def test_the_drop_in_carries_the_configured_score() -> None:
-    """The drop-in renders the role variable into the service section."""
-    unit = render(DROP_IN, admission_control_plane_oom_score_adjust=150)
-    assert unit == {"Service": {"OOMScoreAdjust": ["150"]}}, "only the score"
+@pytest.fixture
+def host(tmp_path: Path) -> _Host:
+    """Provide a controlled host for the ranking tasks."""
+    return _Host(tmp_path)
+
+
+@pytest.mark.parametrize("name", VARIABLES)
+def test_neither_service_is_ranked_by_default(name: str) -> None:
+    """Both settings are opt-in."""
+    assert defaults()[name] is None, f"{name} must be unset by default"
+
+
+def test_the_default_changes_nothing(host: _Host) -> None:
+    """With no score set, the manager and processes are left alone."""
+    assert host.converge()
+
+    assert not host.drop_in(SUPERVISOR).exists()
+    assert not host.drop_in(SCCACHE).exists()
+    assert host.score(SUPERVISOR) == INHERITED
+    assert host.score(SCCACHE) == INHERITED
+    assert not host.calls(), "no manager call is needed"
+
+
+def test_one_setting_ranks_only_its_service(host: _Host) -> None:
+    """The supervisor can be ranked while the sccache server is left alone."""
+    assert host.converge(admission_supervisor_oom_score_adjust=100)
+
+    assert "OOMScoreAdjust=100" in host.drop_in(SUPERVISOR).read_text()
+    assert host.score(SUPERVISOR) == "100", "re-scored without a restart"
+    assert not host.drop_in(SCCACHE).exists()
+    assert host.score(SCCACHE) == INHERITED
+    assert "daemon-reload" in host.calls()
+    assert "restart" not in host.calls()
+
+
+def test_unsetting_a_score_removes_only_the_role_drop_in(host: _Host) -> None:
+    """Turning the setting off removes `10-oom.conf` and reloads."""
+    assert host.converge(admission_sccache_oom_score_adjust=150)
+    owner_drop_in = host.drop_in(SCCACHE).with_name("50-owner.conf")
+    owner_drop_in.write_text("[Service]\n")
+    host.trace.unlink()
+
+    assert host.converge()
+
+    assert not host.drop_in(SCCACHE).exists()
+    assert owner_drop_in.exists(), "the owner's drop-ins are not the role's"
+    assert "daemon-reload" in host.calls()
+
+
+@pytest.mark.parametrize("score", [800, 1000, -1, "low"])
+def test_a_score_that_cannot_rank_below_compiles_is_refused(
+    host: _Host, score: object
+) -> None:
+    """The package scores compiles at 800, so the control plane must be lower."""
+    assert not host.converge(admission_supervisor_oom_score_adjust=score)
+    assert not host.drop_in(SUPERVISOR).exists()
+
+
+def test_the_drop_in_carries_only_the_score() -> None:
+    """The drop-in renders one service directive."""
+    unit = render(DROP_IN, item={"score": 150})
+    assert unit == {"Service": {"OOMScoreAdjust": ["150"]}}
 
 
 @pytest.mark.parametrize("name", UNITS)
@@ -49,21 +194,10 @@ def test_the_restart_triggering_units_do_not_carry_the_score(name: str) -> None:
 
 def test_the_oom_tasks_never_notify_a_restart() -> None:
     """Applying the ranking must not queue the graceful supervisor restart."""
-    tasks = yaml.safe_load((TASKS / "oom_ranking.yml").read_text(encoding="utf-8"))
-    assert tasks, "the role has an OOM ranking task file"
-    for task in tasks:
+    text = (TASKS / "oom_ranking.yml").read_text(encoding="utf-8")
+    for task in yaml.safe_load(text):
         assert "notify" not in task, task["name"]
-    text = (TASKS / "oom_ranking.yml").read_text(encoding="utf-8")
     assert "restart_pending" not in text, "no restart marker is written"
-
-
-def test_both_services_are_ranked_and_applied_live() -> None:
-    """Each service gets a drop-in and has its running process re-scored."""
-    text = (TASKS / "oom_ranking.yml").read_text(encoding="utf-8")
-    for service in ("buildlimits-supervisor.service", "buildlimits-sccache.service"):
-        assert service in text, f"{service} is ranked"
-    assert "oom_score_adj" in text, "the running main process is re-scored"
-    assert "daemon_reload" in text, "new starts pick the drop-in up"
 
 
 def test_the_role_includes_the_ranking_after_activation() -> None:
@@ -72,17 +206,12 @@ def test_the_role_includes_the_ranking_after_activation() -> None:
     assert main.index("activate.yml") < main.index("oom_ranking.yml"), "order"
 
 
-def test_the_variable_is_documented_in_the_argument_specs() -> None:
-    """Operators can discover the setting from the role's argument specs."""
+@pytest.mark.parametrize("name", VARIABLES)
+def test_the_settings_are_in_the_argument_specs(name: str) -> None:
+    """Operators can discover the settings; neither declares a default."""
     specs = yaml.safe_load(
         (ADMISSION / "meta/argument_specs.yml").read_text(encoding="utf-8")
     )
-    options = specs["argument_specs"]["main"]["options"]
-    assert options["admission_control_plane_oom_score_adjust"]["default"] == 100, (
-        "the argument spec states the default"
-    )
-
-
-def test_template_directory_holds_the_drop_in() -> None:
-    """The drop-in template exists beside the unit templates."""
-    assert Path(ADMISSION / "templates" / DROP_IN).is_file(), "template exists"
+    option = specs["argument_specs"]["main"]["options"][name]
+    assert option["type"] == "int"
+    assert "default" not in option

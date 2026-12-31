@@ -4952,32 +4952,42 @@ drain is unknown or retained, or while the supervisor is unhealthy.
 ### Memory pressure and OOM ranking
 
 Under memory pressure the kernel kills the process with the highest adjusted
-score, so the role scores the control plane below the work it manages. It
-writes a drop-in, `10-oom.conf`, beside each of
-`buildlimits-supervisor.service` and `buildlimits-sccache.service` in
-`~/.config/systemd/user/`, with `OOMScoreAdjust` set from
-`admission_control_plane_oom_score_adjust`. The default is 100, the floor of an
-unprivileged owner's user manager: a request below the manager's own score
-cannot be granted, and the run then fails rather than report a ranking that did
-not happen.
+score. The buildlimits package raises every process that the supervisor
+launches to 800 (`compiler_oom_score_adj`). The role can score the two control
+plane services lower. Both settings are unset by default:
 
-Applying the ranking never restarts the supervisor. The drop-ins live outside
-the unit files because a unit-file change owes the supervisor a graceful
-restart. The role reloads the manager, then rewrites `oom_score_adj` of the
-running supervisor and sccache main processes in place, which an owner may
-lower down to that floor. Processes that sccache has already spawned keep the
-score they inherited; the server's later children inherit the new one. A
-restart is not needed for any part of the ranking.
+| Variable                                | Service                          |
+| --------------------------------------- | -------------------------------- |
+| `admission_supervisor_oom_score_adjust` | `buildlimits-supervisor.service` |
+| `admission_sccache_oom_score_adjust`    | `buildlimits-sccache.service`    |
 
-Compile scopes are not ranked by this role. `OOMScoreAdjust` is an exec
-property: neither a slice nor a transient scope has an exec context, so it
-cannot be set on `buildlimits.slice`, `buildlimits-compilers.slice` or a scope,
-and the supervisor creates scopes around processes that already run. Until the
-buildlimits package raises each admitted compile group's `oom_score_adj`
-itself, a compile inherits the score of whatever launched it. The package must
-set it to a value well above the control plane's, such as 800, before it places
-the process in its scope (raising a score is always permitted). Check the live
-ranking with:
+Each takes a whole number from 0 to 799. An unprivileged owner's user manager
+cannot grant a score below its own, commonly 100; such a request fails the run
+rather than report a ranking that did not happen.
+
+Cache-miss compiles are children of the sccache server, not of the supervisor's
+launch process, so they keep the server's score
+([buildlimits issue 112](https://github.com/leynos/buildlimits/issues/112)).
+Lowering the server's score therefore makes those compiles *less* likely to be
+killed than other processes of the owner. Rank the supervisor alone unless
+protecting the whole cache cgroup is what you want.
+
+For a set variable the role writes `10-oom.conf` beside the unit in
+`~/.config/systemd/user/`. Unsetting it removes that file only.
+
+No restart is needed, and none happens. The drop-ins live outside the unit
+files because a unit-file change owes the supervisor a graceful restart:
+
+- the user manager is reloaded, so every later start of the service takes the
+  score;
+- the running main process is re-scored in place, by writing its
+  `/proc/<pid>/oom_score_adj`;
+- processes that the service has already spawned keep the score they
+  inherited, and later ones inherit the new one;
+- after unsetting a variable, running processes keep the old score until the
+  service next restarts.
+
+Check the live ranking with:
 
 ```bash
 for unit in buildlimits-supervisor buildlimits-sccache; do
@@ -4985,9 +4995,6 @@ for unit in buildlimits-supervisor buildlimits-sccache; do
   printf '%s %s\n' "$unit" "$(cat "/proc/$pid/oom_score_adj")"
 done
 ```
-
-`MemoryMax` and `OOMPolicy` for the sccache server are not set by this change;
-they belong to the bound on the server's memory (issue 80).
 
 ### Serialize mold links
 

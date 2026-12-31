@@ -1,10 +1,20 @@
 ---
-# A memory hog inside a compile scope is killed by the scope's own cap, while
-# the supervisor and the managed sccache server stay up with the PIDs they had.
-# They also rank below the hog: the role scores them at the user manager's
-# floor, and the hog raises its own score the way the package must for real
-# compile groups (a slice or scope cannot carry OOMScoreAdjust). The hog is
-# bounded twice, by a 64M scope cap and by a 256 MiB ceiling in its own loop.
+# Ranking is opt-in and the role runs above leave it off, so switch it on here
+# for both services. A memory hog inside a compile scope is then killed by the
+# scope's own cap, while the supervisor and the managed sccache server stay up
+# with the PIDs they had. They also rank below the hog: the role scores them at
+# the user manager's floor, and the hog raises its own score as the package
+# does for the processes its supervisor launches. The hog is bounded twice, by
+# a 64M scope cap and by a 256 MiB ceiling in its own loop.
+- name: Rank both control plane services
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: oom_ranking
+  vars:
+    admission_uid: "{{ admission_verify_uid }}"
+    admission_supervisor_oom_score_adjust: 100
+    admission_sccache_oom_score_adjust: 100
+
 - name: Read the control plane's processes before the hog runs
   ansible.builtin.command:
     argv: [systemctl, --user, show, --property=MainPID, --value, "{{ item }}"]
