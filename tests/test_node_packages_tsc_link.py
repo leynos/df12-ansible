@@ -104,7 +104,8 @@ def test_tsc_runs_the_installed_compiler(
     _harness(tmp_path, home).idempotence(_variables(home))
 
     assert not (home / ".local/bin/tsgo").exists(), "nothing should create it"
-    assert _tsc_version(home) == "Version 7.0.0-fake"
+    version = _tsc_version(home)
+    assert version == "Version 7.0.0-fake", version
 
 
 def test_check_mode_previews_the_repaired_link_without_writing_it(
