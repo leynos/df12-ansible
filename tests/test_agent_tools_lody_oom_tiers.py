@@ -10,7 +10,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
-import typing as typ
+import types
 from pathlib import Path
 
 import pytest
@@ -47,9 +47,9 @@ PARENTS = {10: 1, 11: 10, 12: 11, 13: 12, 14: 13, 20: 1}
 SUPERVISED = {10: "lody", 11: "lody", 12: "agent", 13: "work", 14: "work", 20: "work"}
 
 
-def _load() -> typ.Any:  # ruff: ignore[any-type] - a module loaded from a role's files.
+def _load() -> types.ModuleType:
     spec = importlib.util.spec_from_file_location("lody_oom_tiers", HELPER)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None and spec.loader is not None, "the helper must be importable"
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -120,14 +120,18 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tree:
 
 def test_tiers_follow_the_position_under_the_supervisor() -> None:
     """Lody is the supervisor and worker; agents are the worker's children."""
-    assert tiers.classify(PARENTS, main_pid=10, supervised=True) == SUPERVISED
+    assert tiers.classify(PARENTS, main_pid=10, supervised=True) == SUPERVISED, (
+        "tiers follow parentage"
+    )
 
 
 def test_an_unsupervised_worker_starts_the_agents_itself() -> None:
     """Without the supervisor the main process's children are the agents."""
     found = tiers.classify({10: 1, 11: 10, 12: 11}, main_pid=10, supervised=False)
 
-    assert found == {10: "lody", 11: "agent", 12: "work"}
+    assert found == {10: "lody", 11: "agent", 12: "work"}, (
+        "without a supervisor the children are agents"
+    )
 
 
 def test_a_pass_raises_agents_and_work_only(
@@ -136,19 +140,23 @@ def test_a_pass_raises_agents_and_work_only(
     """Lody keeps the unit's score; the log carries counts, not commands."""
     tree.populate()
 
-    assert tree.run() == 0
+    assert tree.run() == 0, "the pass must succeed"
 
-    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}
-    assert capsys.readouterr().out == "rescored 1 agent, 3 work\n"
+    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}, (
+        "agents and work are raised"
+    )
+    assert capsys.readouterr().out == "rescored 1 agent, 3 work\n", (
+        "counts only, no command lines"
+    )
 
 
 def test_a_higher_score_is_never_lowered(tree: _Tree) -> None:
     """Something else raised it, so it stays."""
     tree.populate(score=900)
 
-    assert tree.run() == 0
+    assert tree.run() == 0, "the pass must succeed"
 
-    assert set(tree.scores().values()) == {900}
+    assert set(tree.scores().values()) == {900}, "nothing is lowered"
 
 
 def test_a_new_worker_and_its_work_are_picked_up(tree: _Tree) -> None:
@@ -159,18 +167,22 @@ def test_a_new_worker_and_its_work_are_picked_up(tree: _Tree) -> None:
 
     tree.run()
 
-    assert tree.scores() == {10: 100, 31: 100, 32: 300}
+    assert tree.scores() == {10: 100, 31: 100, 32: 300}, (
+        "the new worker's tree is tiered"
+    )
 
 
 def test_lowering_lody_is_a_separate_one_off(tree: _Tree) -> None:
     """A running Lody moves to the unit's score; nothing else is lowered."""
     tree.populate(score=200)
-    assert tree.run() == 0
+    assert tree.run() == 0, "the plain pass must succeed"
     assert tree.scores()[11] == 200, "a plain pass never lowers"
 
-    assert tree.run("--lower-lody") == 0
+    assert tree.run("--lower-lody") == 0, "lowering must succeed"
 
-    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}
+    assert tree.scores() == {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}, (
+        "only Lody is lowered"
+    )
 
 
 def test_the_service_cannot_be_asked_to_lower(tree: _Tree) -> None:
@@ -256,23 +268,31 @@ def test_an_unsupported_setting_is_refused(
     tmp_path: Path, settings: dict[str, object]
 ) -> None:
     """Out-of-order tiers would invert the ranking."""
-    assert not _Host(tmp_path).check(**settings)
+    assert not _Host(tmp_path).check(**settings), (
+        "an unsupported setting must be refused"
+    )
 
 
 def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> None:
     """The drop-in, helper and service arrive by reload alone."""
     host = _Host(tmp_path)
 
-    assert host.converge()
+    assert host.converge(), "the tiers must install"
 
-    assert "OOMScoreAdjust=100" in (host.home / DROP_IN).read_text().splitlines()
-    assert (host.home / INSTALLED).read_bytes() == HELPER.read_bytes()
+    assert "OOMScoreAdjust=100" in (host.home / DROP_IN).read_text().splitlines(), (
+        "the drop-in sets the Lody score"
+    )
+    assert (host.home / INSTALLED).read_bytes() == HELPER.read_bytes(), (
+        "the shipped helper is installed"
+    )
     unit = (host.home / SERVICE).read_text()
-    assert "--agent-score 300" in unit and "--work-score 800" in unit
+    assert "--agent-score 300" in unit and "--work-score 800" in unit, (
+        "the unit passes the tier scores"
+    )
     calls = host.calls()
-    assert "daemon-reload" in calls
-    assert "start lody-oom-tiers.service" in calls
-    assert "enable lody-oom-tiers.service" in calls
+    assert "daemon-reload" in calls, "new starts need a reload"
+    assert "start lody-oom-tiers.service" in calls, "the helper is started"
+    assert "enable lody-oom-tiers.service" in calls, "the helper is enabled"
     lody = [call for call in calls if call.endswith("lody-daemon.service")]
     assert all(call.startswith("show ") for call in lody), lody
 
@@ -280,32 +300,36 @@ def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> No
 def test_disabling_removes_what_the_role_installed(tmp_path: Path) -> None:
     """The owner's own drop-ins stay."""
     host = _Host(tmp_path)
-    assert host.converge()
+    assert host.converge(), "the tiers must install"
     owner = (host.home / DROP_IN).with_name("override.conf")
     owner.write_text("[Service]\n")
     host.trace.unlink()
 
-    assert host.converge(agent_tools_lody_oom_tiers_enabled=False)
+    assert host.converge(agent_tools_lody_oom_tiers_enabled=False), (
+        "removal must succeed"
+    )
 
     for path in (DROP_IN, SERVICE, INSTALLED):
         assert not (host.home / path).exists(), path
-    assert owner.exists()
-    assert "daemon-reload" in host.calls()
+    assert owner.exists(), "the owner's drop-ins stay"
+    assert "daemon-reload" in host.calls(), "removal needs a reload"
 
 
 def test_disabled_tiers_leave_an_untouched_host_alone(tmp_path: Path) -> None:
     """By default the role does not call the user manager at all."""
     host = _Host(tmp_path)
 
-    assert host.converge(agent_tools_lody_oom_tiers_enabled=False)
+    assert host.converge(agent_tools_lody_oom_tiers_enabled=False), (
+        "a disabled run must succeed"
+    )
 
-    assert not host.calls()
+    assert not host.calls(), "no manager call by default"
 
 
 def test_the_tiers_are_off_by_default() -> None:
     """The role changes nothing until the owner opts in."""
     defaults = (ROLE / "defaults/main.yml").read_text(encoding="utf-8")
-    assert "\nagent_tools_lody_oom_tiers_enabled: false\n" in defaults
+    assert "\nagent_tools_lody_oom_tiers_enabled: false\n" in defaults, "off by default"
 
 
 def test_nothing_in_the_tier_tasks_restarts_lody() -> None:
@@ -313,4 +337,4 @@ def test_nothing_in_the_tier_tasks_restarts_lody() -> None:
     text = (ROLE / "tasks/lody_oom_tiers.yml").read_text(encoding="utf-8")
     for block in text.split("- name:"):
         if "state: restarted" in block:
-            assert "name: lody-oom-tiers.service" in block
+            assert "name: lody-oom-tiers.service" in block, "only the helper restarts"
