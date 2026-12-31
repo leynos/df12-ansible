@@ -79,13 +79,12 @@ def test_the_handover_keeps_claude_env_values_as_text(
         "value": "45",
     }
 
-    result = make_harness(tmp_path).converge(
-        {
-            "ansible_env": {"HOME": str(home)},
-            "handover_settings": [setting],
-            "handover_systemctl": str(home / "bin/systemctl"),
-        }
-    )
+    result = make_harness(tmp_path).converge({
+        "ansible_env": {"HOME": str(home)},
+        "handover_settings": [setting],
+        "handover_systemctl": str(home / "bin/systemctl"),
+    })
 
     assert result.is_successful(), result
-    assert _claude_env(home)["BUILD_LIMITS_HEARTBEAT_SECS"] == "45"
+    env = _claude_env(home)
+    assert env["BUILD_LIMITS_HEARTBEAT_SECS"] == "45", env
