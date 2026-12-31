@@ -95,7 +95,7 @@ def test_a_hash_within_a_path_is_part_of_it() -> None:
 
 
 def test_a_comment_may_follow_an_entry() -> None:
-    """A ``#`` after white space starts a comment, as hand-written lists have."""
+    """A ``#`` after white space starts a comment, as handwritten lists have."""
     text = "/var/cache-* 1 # old cache\n/var/y 1\t#note\n"
     assert [p for p, _ in config.parse(text, "/home/owner")] == [
         "/var/cache-*",
