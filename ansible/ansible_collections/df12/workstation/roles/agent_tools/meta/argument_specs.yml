@@ -257,6 +257,33 @@ argument_specs:
         description:
           - Persistent C(TasksMax=) for the Lody daemon unit; empty leaves the
             limit unmanaged.
+      agent_tools_lody_oom_tiers_enabled:
+        type: bool
+        default: false
+        description:
+          - Install the OOM-score tiers for the Lody daemon unit, so that
+            builds and tests are killed before agents and Lody. Needs
+            C(agent_tools_enable_lody), not an auth token.
+      agent_tools_lody_oom_score_lody:
+        type: int
+        default: 100
+        description:
+          - C(OOMScoreAdjust=) of the Lody unit and its own processes.
+      agent_tools_lody_oom_score_agent:
+        type: int
+        default: 300
+        description:
+          - Score of the processes the Lody worker starts, the agent CLIs.
+      agent_tools_lody_oom_score_work:
+        type: int
+        default: 800
+        description:
+          - Score of everything an agent starts, such as builds and tests.
+      agent_tools_lody_oom_tier_interval:
+        type: float
+        default: 2
+        description:
+          - Seconds between passes of C(lody-oom-tiers.service).
       agent_tools_lody_admission_guard_path:
         type: path
         default: /usr/local/libexec/codegraph-admission-guard.py

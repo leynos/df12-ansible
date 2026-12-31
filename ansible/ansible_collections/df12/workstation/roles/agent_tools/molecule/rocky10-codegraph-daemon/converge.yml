@@ -107,6 +107,16 @@
           XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
           DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
 
+    - name: Apply the Lody OOM tiers
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: lody_oom_tiers.yml
+      vars:
+        agent_tools_lody_oom_tiers_enabled: true
+        agent_tools_systemd_user_environment:
+          XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
+
     - name: Retire the user-scoped CodeGraph daemon
       ansible.builtin.include_role:
         name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

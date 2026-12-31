@@ -1729,6 +1729,53 @@ login, restart, or start work. The existing restart behaviour remains tied to a
 changed Lody package or service unit, and an inactive service is started as
 before.
 
+### Lody OOM tiers
+
+Lody, every agent it runs and every build or test an agent starts share the
+control group of `lody-daemon.service`, and all inherit one OOM score. At the
+group's memory limit the kernel then kills the largest process, which may be
+the Lody worker, and every running turn is cut off. The opt-in tiers rank them
+so that builds and tests die first. They apply wherever the unit runs under a
+memory limit, however that limit is set, and need `agent_tools_enable_lody` but
+no auth token.
+
+| Variable                             | Default | Meaning                                          |
+| ------------------------------------ | ------- | ------------------------------------------------ |
+| `agent_tools_lody_oom_tiers_enabled` | `false` | Install the tiers                                |
+| `agent_tools_lody_oom_score_lody`    | `100`   | The unit and Lody's own processes                |
+| `agent_tools_lody_oom_score_agent`   | `300`   | What the Lody worker starts: the agent CLIs      |
+| `agent_tools_lody_oom_score_work`    | `800`   | Everything below an agent: builds, tests, shells |
+| `agent_tools_lody_oom_tier_interval` | `2`     | Seconds between passes                           |
+
+The role writes `zz-agent-tools-oom.conf` beside the unit, which sets
+`OOMScoreAdjust` to the Lody score, and installs `lody-oom-tiers.service`. The
+service reads the unit's processes every interval and only ever raises a score;
+it never signals anything. It places processes by their position under the
+unit's main process, not by their command lines, so a process started below the
+worker is an agent even if it is another `lody` command. A new process inherits
+its parent's score, so it stays at that score for at most one interval.
+
+Scores below the user manager's own, commonly 100, cannot be granted.
+`OOMScoreAdjust` only chooses the victim: set `OOMPolicy=continue` on the unit,
+in a drop-in of your own, or systemd stops the whole service after the kill.
+
+Nothing restarts Lody. The role reloads the user manager, which makes the next
+start of the unit take the score, and moves the already running Lody processes
+to it once. Agents already running are raised by the next pass. Restarting
+`lody-oom-tiers.service` itself, which the role does when the helper or its
+settings change, affects no other process.
+
+Under memory pressure a build or test now ends with SIGKILL (exit 137) before
+the agent or Lody does. See it with:
+
+```bash
+journalctl --user -u lody-daemon.service    # the OOM kills
+journalctl --user -u lody-oom-tiers.service # the tiering, as counts
+```
+
+Set `agent_tools_lody_oom_tiers_enabled` to false to remove what the role
+installed. Running processes keep their scores until they exit.
+
 ### Shared Lody storage
 
 The dedicated CodeGraph engine runs as a different user, so it reads the Lody

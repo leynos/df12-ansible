@@ -1079,6 +1079,9 @@
 - name: Manage Lody daemon service tasks
   ansible.builtin.import_tasks: lody_daemon.yml
 
+- name: Manage Lody OOM tier tasks
+  ansible.builtin.import_tasks: lody_oom_tiers.yml
+
 # Retire the user-scoped CodeGraph engine unit. The engine itself is a system
 # unit owned by the root entry point `codegraph_engine.yml`, because inotify is
 # charged per UID; this import only removes what ADR 008 introduced.

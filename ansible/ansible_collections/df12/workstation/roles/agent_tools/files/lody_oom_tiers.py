@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Tier the OOM-killer scores of the processes in Lody's unit.
+
+Lody, every agent it runs and every build an agent starts share one control
+group, and all of them inherit one score, so at the group's memory limit the
+kernel kills the largest process, which may be the Lody worker. This helper
+ranks them: Lody's own processes keep the unit's score, agents are raised, and
+everything below an agent is raised further.
+
+Processes are placed by their position under the unit's main process, never by
+their command lines, so an agent cannot pose as Lody. The service loop only
+ever raises a score and never signals anything. `--once --lower-lody` is the
+role's one-off step that moves an already running Lody down to the unit's new
+score, so that no restart is needed.
+
+Examples
+--------
+>>> parents = {10: 1, 11: 10, 12: 11, 13: 12}
+>>> tiers = classify(parents, main_pid=10, supervised=True)
+>>> [tiers[pid] for pid in (10, 11, 12, 13)]
+['lody', 'lody', 'agent', 'work']
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - asks the user manager.
+import sys
+import time
+from pathlib import Path
+
+# The supervising subcommand: its child, not itself, starts the agents.
+SUPERVISOR_ARGUMENT = b"daemon-runner"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Options:
+    """The command line settings of one run."""
+
+    unit: str
+    scores: dict[str, int]
+    interval: float
+    once: bool
+    lower_lody: bool
+    proc_root: Path
+    cgroup_root: Path
+
+
+@dataclasses.dataclass(slots=True)
+class Pass:
+    """The scores one pass changed, per tier, and the writes refused."""
+
+    changed: dict[str, int] = dataclasses.field(default_factory=dict)
+    refused: int = 0
+
+
+def classify(
+    parents: dict[int, int], *, main_pid: int, supervised: bool
+) -> dict[int, str]:
+    """Place each process of the unit in a tier.
+
+    Parameters
+    ----------
+    parents : dict[int, int]
+        Each process in the unit's control group, mapped to its parent.
+    main_pid : int
+        The unit's main process.
+    supervised : bool
+        Whether the main process is Lody's supervisor, whose children are Lody
+        too, rather than the worker itself.
+
+    Returns
+    -------
+    dict[int, str]
+        ``lody``, ``agent`` or ``work`` for each process. A process whose
+        parent has gone, or is outside the unit, is ``work``.
+    """
+    lody = {main_pid}
+    if supervised:
+        lody |= {pid for pid, parent in parents.items() if parent == main_pid}
+    workers = lody - {main_pid} if supervised else lody
+
+    def tier(pid: int) -> str:
+        if pid in lody:
+            return "lody"
+        return "agent" if parents[pid] in workers else "work"
+
+    return {pid: tier(pid) for pid in parents}
+
+
+def parent_of(proc_root: Path, pid: int) -> int | None:
+    """Read a process's parent.
+
+    Returns
+    -------
+    int | None
+        The parent, or None once the process has exited.
+    """
+    try:
+        text = (proc_root / str(pid) / "stat").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return None
+    # The command name is parenthesised and may itself hold spaces or brackets.
+    return int(text.rpartition(")")[2].split()[1])
+
+
+def group_parents(proc_root: Path, group: Path) -> dict[int, int]:
+    """Map every process in a control group and its subgroups to its parent.
+
+    Returns
+    -------
+    dict[int, int]
+        Each process still running, with its parent.
+    """
+    parents: dict[int, int] = {}
+    for members in group.rglob("cgroup.procs"):
+        try:
+            pids = members.read_text(encoding="ascii").split()
+        except OSError:
+            continue
+        for pid in map(int, pids):
+            parent = parent_of(proc_root, pid)
+            if parent is not None:
+                parents[pid] = parent
+    return parents
+
+
+def is_supervised(proc_root: Path, main_pid: int) -> bool:
+    """Report whether the unit's main process is Lody's supervisor.
+
+    Returns
+    -------
+    bool
+        True when its arguments name the supervising subcommand.
+    """
+    try:
+        command = (proc_root / str(main_pid) / "cmdline").read_bytes()
+    except OSError:
+        return False
+    return SUPERVISOR_ARGUMENT in command.split(b"\0")
+
+
+def unit_processes(options: Options) -> tuple[int, dict[int, int]]:
+    """Ask the user manager for the unit and read its processes.
+
+    Returns
+    -------
+    tuple[int, dict[int, int]]
+        The main process, or 0 when the unit is not running, and each process
+        with its parent.
+    """
+    command = ["systemctl", "--user", "show", options.unit]
+    command.append("--property=MainPID,ControlGroup")
+    # The arguments are fixed but for the unit name the owner configured, and
+    # systemctl is found on the service's own PATH.
+    shown = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    ).stdout
+    properties = dict(line.partition("=")[::2] for line in shown.splitlines())
+    main_pid = int(properties.get("MainPID") or 0)
+    group = properties.get("ControlGroup", "").lstrip("/")
+    if not main_pid or not group:
+        return 0, {}
+    return main_pid, group_parents(options.proc_root, options.cgroup_root / group)
+
+
+def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
+    """Move one process to its tier's score, if the direction is allowed."""
+    path = options.proc_root / str(pid) / "oom_score_adj"
+    target = options.scores[tier]
+    try:
+        current = int(path.read_text(encoding="ascii"))
+        lowering = tier == "lody" and options.lower_lody and current > target
+        raising = tier != "lody" and current < target
+        if not (lowering or raising):
+            return
+        path.write_text(f"{target}\n", encoding="ascii")
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    except OSError:
+        result.refused += 1
+        return
+    result.changed[tier] = result.changed.get(tier, 0) + 1
+
+
+def run_pass(options: Options) -> Pass:
+    """Tier the unit's processes once.
+
+    Returns
+    -------
+    Pass
+        What the pass changed and what was refused.
+    """
+    result = Pass()
+    main_pid, parents = unit_processes(options)
+    if main_pid not in parents:
+        return result
+    supervised = is_supervised(options.proc_root, main_pid)
+    tiers = classify(parents, main_pid=main_pid, supervised=supervised)
+    for pid, tier in tiers.items():
+        set_score(options, pid, tier, result)
+    return result
+
+
+def report(result: Pass) -> None:
+    """Log counts, never command lines, for a pass that did or missed something."""
+    if result.changed:
+        counts = ", ".join(
+            f"{count} {tier}" for tier, count in sorted(result.changed.items())
+        )
+        print(f"rescored {counts}", flush=True)
+    if result.refused:
+        print(f"refused {result.refused}", file=sys.stderr, flush=True)
+
+
+def parse(argv: list[str]) -> Options:
+    """Read the command line.
+
+    Returns
+    -------
+    Options
+        The settings of this run.
+    """
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--unit", default="lody-daemon.service")
+    parser.add_argument("--lody-score", type=int, default=100)
+    parser.add_argument("--agent-score", type=int, default=300)
+    parser.add_argument("--work-score", type=int, default=800)
+    parser.add_argument("--interval", type=float, default=2.0)
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--lower-lody", action="store_true")
+    parser.add_argument("--proc-root", type=Path, default=Path("/proc"))
+    parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
+    args = parser.parse_args(argv)
+    if args.lower_lody and not args.once:
+        parser.error("--lower-lody needs --once: the service never lowers a score")
+    return Options(
+        unit=args.unit,
+        scores={
+            "lody": args.lody_score,
+            "agent": args.agent_score,
+            "work": args.work_score,
+        },
+        interval=args.interval,
+        once=args.once,
+        lower_lody=args.lower_lody,
+        proc_root=args.proc_root,
+        cgroup_root=args.cgroup_root,
+    )
+
+
+def main(argv: list[str]) -> int:
+    """Tier once, or until stopped.
+
+    Returns
+    -------
+    int
+        1 when a single pass had a write refused, otherwise 0.
+    """
+    options = parse(argv)
+    if options.once:
+        result = run_pass(options)
+        report(result)
+        return 1 if result.refused else 0
+    while True:
+        try:
+            report(run_pass(options))
+        except (OSError, subprocess.SubprocessError) as error:
+            # The manager may be busy or reloading; the next pass retries.
+            print(f"pass failed: {type(error).__name__}", file=sys.stderr, flush=True)
+        time.sleep(options.interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

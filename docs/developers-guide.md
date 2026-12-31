@@ -1571,6 +1571,19 @@ content was not scanned" instead of "No [event-loop] reading … yet". A
 surviving reading stays visible with an "Incomplete scan" note. A complete
 quiet scan still says the worker has logged nothing yet.
 
+#### Lody OOM tiers
+
+`tasks/lody_oom_tiers.yml` is separate from `lody_daemon.yml` because the
+latter is gated on the auth token and the tiers must apply to a hand-managed
+unit too. It installs `files/lody_oom_tiers.py`, the drop-in and the tier
+service. The helper asks the user manager for `MainPID` and `ControlGroup`,
+walks the group, and places each process by parentage; only the main process's
+arguments are read, to tell the supervisor (`daemon-runner`) from a bare
+worker. The service loop only raises scores. `--once --lower-lody` is the
+role's single lowering step, which spares a restart. Unit and role behaviour
+are pinned in `tests/test_agent_tools_lody_oom_tiers.py`; the
+`rocky10-codegraph-daemon` scenario runs a stand-in tree at a 512 MiB ceiling.
+
 #### Lody daemon task limit
 
 The authenticated Lody service branch manages

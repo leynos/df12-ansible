@@ -234,6 +234,18 @@ agent_tools_codegraph_liveness_restart_window_seconds: 3600
 # an Ansible-owned drop-in; an empty string leaves the limit unmanaged.
 agent_tools_lody_daemon_tasks_max: 16384
 
+# OOM-score tiers for lody-daemon.service, opt-in. Lody, its agents and their
+# builds share one control group, so at its memory limit the kernel kills the
+# largest process, which may be the Lody worker. Enabled, the unit starts at the
+# Lody score and lody-oom-tiers.service raises agents and their descendants
+# every interval (seconds), so that builds and tests die first. An unprivileged
+# owner cannot go below the user manager's own score, commonly 100.
+agent_tools_lody_oom_tiers_enabled: false
+agent_tools_lody_oom_score_lody: 100
+agent_tools_lody_oom_score_agent: 300
+agent_tools_lody_oom_score_work: 800
+agent_tools_lody_oom_tier_interval: 2
+
 # Move the owner's Lody data directory onto shared storage so the dedicated
 # CodeGraph user can read it. The root is bind-mounted at `~/.lody`, so every
 # agent, worktree and MCP configuration keeps the path it already names. See

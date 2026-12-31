@@ -1,0 +1,73 @@
+---
+# The tiers on the running daemon, then their effect at a real memory ceiling:
+# the build dies and the larger worker survives.
+- name: Read the Lody unit's OOM score and the tier service
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemctl', '--user', 'show', 'lody-daemon.service',
+            'lody-oom-tiers.service',
+            '--property=MainPID,ActiveState,OOMScoreAdjust'] }}
+  register: agent_tools_fixture_tiers
+  changed_when: false
+
+- name: Read the daemon's running score
+  ansible.builtin.slurp:
+    src: >-
+      /proc/{{ agent_tools_fixture_tiers.stdout
+      | regex_search('(?m)^MainPID=([0-9]+)$', '\1') | first }}/oom_score_adj
+  register: agent_tools_fixture_daemon_score
+
+- name: Require the daemon at the Lody score with the tier service running
+  ansible.builtin.assert:
+    that:
+      - agent_tools_fixture_tiers.stdout_lines | select('equalto', 'ActiveState=active') | list | length == 2
+      - "'OOMScoreAdjust=100' in agent_tools_fixture_tiers.stdout_lines"
+      - agent_tools_fixture_daemon_score.content | b64decode | trim == '100'
+    fail_msg: "{{ agent_tools_fixture_tiers.stdout }}"
+
+- name: Stage the stand-in process tree
+  ansible.builtin.copy:
+    src: lody_oom_tree.py
+    dest: /tmp/lody_oom_tree.py
+    mode: '0644'
+
+- name: Start the helper against the probe unit
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemd-run', '--user', '--unit=oom-tier-probe-helper', '--collect',
+            '/usr/bin/python3',
+            agent_tools_fixture_owner_home ~ '/.local/libexec/lody-oom-tiers',
+            '--unit', 'oom-tier-probe.service', '--interval', '0.5'] }}
+  changed_when: true
+
+- name: Run the stand-in tree at a 512 MiB ceiling
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemd-run', '--user', '--unit=oom-tier-probe', '--collect',
+            '--wait', '--pipe', '--quiet',
+            '--property=MemoryMax=512M', '--property=MemorySwapMax=0',
+            '--property=OOMPolicy=continue', '--property=OOMScoreAdjust=100',
+            '/usr/bin/python3', '/tmp/lody_oom_tree.py', 'daemon-runner'] }}
+  register: agent_tools_fixture_tier_probe
+  changed_when: true
+  failed_when: false
+
+- name: Stop the probe helper
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemctl', '--user', 'stop', 'oom-tier-probe-helper.service'] }}
+  changed_when: true
+
+- name: Require the build killed and Lody untouched
+  ansible.builtin.assert:
+    that:
+      - "'build growing adj=800' in agent_tools_fixture_tier_probe.stdout"
+      - "'build rc=-9' in agent_tools_fixture_tier_probe.stdout"
+      - "'agent survived adj=300' in agent_tools_fixture_tier_probe.stdout"
+      - "'worker survived adj=100' in agent_tools_fixture_tier_probe.stdout"
+      - "'SURVIVED' not in agent_tools_fixture_tier_probe.stdout"
+    fail_msg: "{{ agent_tools_fixture_tier_probe.stdout }} {{ agent_tools_fixture_tier_probe.stderr }}"
