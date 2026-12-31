@@ -18,8 +18,12 @@ justification and a behavioural test that runs the unit for real.
 
 from __future__ import annotations
 
+import string
+
 import pytest
-from test_buildlimits_unit_contract import TEMPLATES, Unit, render
+from hypothesis import given
+from hypothesis import strategies as st
+from test_buildlimits_unit_contract import TEMPLATES, Unit, parse_unit, render
 
 # Options that make a per-user manager add a private user namespace: those
 # systemd.exec(5) tags "in which case PrivateUsers= is implicitly enabled", and
@@ -102,17 +106,7 @@ def namespacing_directives(unit: Unit) -> list[str]:
     )
 
 
-@pytest.mark.parametrize(
-    "key",
-    [
-        "PrivateTmp",
-        "ProtectSystem",
-        "BindPaths",
-        "BindReadOnlyPaths",
-        "BindLogSockets",
-        "PrivateUsers",
-    ],
-)
+@pytest.mark.parametrize("key", sorted(FORBIDDEN))
 def test_a_namespacing_option_is_reported(key: str) -> None:
     """The guard reports each option that would unshare a user namespace."""
     unit: Unit = {"Service": {key: ["yes"], "NoNewPrivileges": ["yes"]}}
@@ -120,6 +114,51 @@ def test_a_namespacing_option_is_reported(key: str) -> None:
     assert namespacing_directives(unit) == [f"[Service] {key}"], (
         f"{key}= must be refused in a user unit"
     )
+
+
+# systemd ignores whitespace around the equals sign, so the generated text has it.
+_SPACES = st.text(alphabet=" \t", max_size=3)
+_NAMES = st.text(alphabet=string.ascii_letters, min_size=1, max_size=20)
+_VALUES = st.text(
+    alphabet=string.ascii_letters + string.digits + " =/-_.:", max_size=20
+)
+
+
+@st.composite
+def _assignment(draw: st.DrawFn, keys: st.SearchStrategy[str]) -> tuple[str, str]:
+    """Draw a key and one line that assigns a value to it."""
+    key = draw(keys)
+    line = f"{key}{draw(_SPACES)}={draw(_SPACES)}{draw(_VALUES)}"
+    return key, line
+
+
+_ALLOWED_KEYS = _NAMES.filter(lambda name: name not in FORBIDDEN)
+
+
+@given(
+    section=_NAMES,
+    forbidden=_assignment(st.sampled_from(sorted(FORBIDDEN))),
+    others=st.lists(_assignment(_ALLOWED_KEYS), max_size=4),
+)
+def test_a_forbidden_key_is_reported_however_it_is_spaced(
+    section: str, forbidden: tuple[str, str], others: list[tuple[str, str]]
+) -> None:
+    """Any forbidden assignment is reported once, by section and key."""
+    lines = [f"[{section}]", *(line for _, line in others), forbidden[1]]
+
+    reported = namespacing_directives(parse_unit("\n".join(lines)))
+
+    assert reported == [f"[{section}] {forbidden[0]}"], "only the forbidden key"
+
+
+@given(section=_NAMES, others=st.lists(_assignment(_ALLOWED_KEYS), max_size=6))
+def test_a_unit_without_forbidden_keys_reports_nothing(
+    section: str, others: list[tuple[str, str]]
+) -> None:
+    """Other directives, whatever their values, are left alone."""
+    text = "\n".join([f"[{section}]", *(line for _, line in others)])
+
+    assert not namespacing_directives(parse_unit(text)), "nothing is forbidden"
 
 
 @pytest.mark.parametrize("template", USER_UNIT_TEMPLATES)
