@@ -5304,8 +5304,8 @@ root-owned `/` and `/home` appear as uid 65534 and any path-trust check that
 requires the user or root as owner refuses them. `PrivateTmp=yes` broke the
 outcome archive this way. Do not add any of them to a user unit; keep
 `NoNewPrivileges=`, `UMask=` and the cgroup limits. `RestrictNamespaces=`
-filters system calls and needs no namespace, so it is allowed. Use a system unit
-when a service needs real sandboxing.
+filters system calls and needs no namespace, so it is allowed. Use a system
+unit when a service needs real sandboxing.
 `tests/test_buildlimits_user_unit_sandboxing.py` pins the forbidden set against
 every rendered template, and the admission Molecule scenario starts the archive
 service through the user manager (`tasks/archive_service.yml`) so its rendered
