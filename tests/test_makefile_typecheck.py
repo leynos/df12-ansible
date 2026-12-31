@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
 from coderabbit_cli_test_utils import REPO_ROOT
 from makefile_python_paths import PYTHON_PATHS
 from makefile_report import PUBLIC_VIEW
-from test_makefile_fmt import _recorded_invocations, _write_recorders
+from test_makefile_fmt import (
+    MakeRun,
+    _fresh_log_path,
+    _make_environment,
+    _prepare_uv_alias,
+    _recorded_invocations,
+    _write_recorders,
+)
 
 COLLECTION_PATHS = (
     "ansible/ansible_collections/df12/agent_configs/plugins/modules",
@@ -68,11 +74,14 @@ def _subjects_after_scripts_search_path(command: tuple[str, ...]) -> tuple[str, 
     return subjects[2:]
 
 
-def test_typecheck_executes_both_collection_production_trees(tmp_path: Path) -> None:
-    """Production trees, fragments and properties reach the collection check."""
+def _run_typecheck(
+    tmp_path: Path, *, cwd: Path = REPO_ROOT
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Run the real typecheck recipe with a recording ``uv``."""
     recorder = _write_recorders(tmp_path).ruff
-    (tmp_path / "uv").symlink_to(recorder)
-    log_path = tmp_path / "typecheck-commands.jsonl"
+    log_path = _fresh_log_path(tmp_path, "typecheck-commands")
+    if cwd != REPO_ROOT:
+        _prepare_uv_alias(tmp_path, recorder)
     result = subprocess.run(
         [
             "make",
@@ -81,18 +90,27 @@ def test_typecheck_executes_both_collection_production_trees(tmp_path: Path) -> 
             f"UV={recorder}",
             "typecheck",
         ],
-        cwd=REPO_ROOT,
-        env={
-            **os.environ,
-            "PATH": f"{tmp_path}:{os.environ.get('PATH', '')}",
-            "MAKE_FMT_COMMAND_LOG": str(log_path),
-        },
+        cwd=cwd,
+        env=_make_environment(
+            tmp_path,
+            MakeRun(
+                cwd=cwd,
+                log_variable="MAKE_FMT_COMMAND_LOG",
+                log_path=log_path,
+                recorder=recorder,
+            ),
+        ),
         check=False,
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    commands = [arguments for _, arguments in _recorded_invocations(log_path)]
+    return _recorded_invocations(log_path)
+
+
+def test_typecheck_executes_both_collection_production_trees(tmp_path: Path) -> None:
+    """Production trees, fragments and properties reach the collection check."""
+    commands = [arguments for _, arguments in _run_typecheck(tmp_path)]
     # The public half runs one check. The transitional rust-cleanup version
     # probe and package check belong to ``site.mk`` and are held by
     # ``tests/site/test_site_typecheck.py``.
