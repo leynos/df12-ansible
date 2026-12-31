@@ -135,39 +135,45 @@ def test_neither_service_is_ranked_by_default(name: str) -> None:
 
 def test_the_default_changes_nothing(host: _Host) -> None:
     """With no score set, the manager and processes are left alone."""
-    assert host.converge()
+    assert host.converge(), "the unranked converge must succeed"
 
-    assert not host.drop_in(SUPERVISOR).exists()
-    assert not host.drop_in(SCCACHE).exists()
-    assert host.score(SUPERVISOR) == INHERITED
-    assert host.score(SCCACHE) == INHERITED
+    assert not host.drop_in(SUPERVISOR).exists(), "no supervisor drop-in by default"
+    assert not host.drop_in(SCCACHE).exists(), "no sccache drop-in by default"
+    assert host.score(SUPERVISOR) == INHERITED, "the supervisor keeps its score"
+    assert host.score(SCCACHE) == INHERITED, "the sccache server keeps its score"
     assert not host.calls(), "no manager call is needed"
 
 
 def test_one_setting_ranks_only_its_service(host: _Host) -> None:
     """The supervisor can be ranked while the sccache server is left alone."""
-    assert host.converge(admission_supervisor_oom_score_adjust=100)
+    assert host.converge(admission_supervisor_oom_score_adjust=100), (
+        "ranking the supervisor must succeed"
+    )
 
-    assert "OOMScoreAdjust=100" in host.drop_in(SUPERVISOR).read_text()
+    assert "OOMScoreAdjust=100" in host.drop_in(SUPERVISOR).read_text(), (
+        "the drop-in carries the score"
+    )
     assert host.score(SUPERVISOR) == "100", "re-scored without a restart"
-    assert not host.drop_in(SCCACHE).exists()
-    assert host.score(SCCACHE) == INHERITED
-    assert "daemon-reload" in host.calls()
-    assert "restart" not in host.calls()
+    assert not host.drop_in(SCCACHE).exists(), "the unranked service gets no drop-in"
+    assert host.score(SCCACHE) == INHERITED, "the sccache server keeps its score"
+    assert "daemon-reload" in host.calls(), "new starts need a manager reload"
+    assert "restart" not in host.calls(), "nothing may restart"
 
 
 def test_unsetting_a_score_removes_only_the_role_drop_in(host: _Host) -> None:
     """Turning the setting off removes `10-oom.conf` and reloads."""
-    assert host.converge(admission_sccache_oom_score_adjust=150)
+    assert host.converge(admission_sccache_oom_score_adjust=150), (
+        "ranking the sccache server must succeed"
+    )
     owner_drop_in = host.drop_in(SCCACHE).with_name("50-owner.conf")
     owner_drop_in.write_text("[Service]\n")
     host.trace.unlink()
 
-    assert host.converge()
+    assert host.converge(), "unsetting must succeed"
 
-    assert not host.drop_in(SCCACHE).exists()
+    assert not host.drop_in(SCCACHE).exists(), "the role's drop-in goes"
     assert owner_drop_in.exists(), "the owner's drop-ins are not the role's"
-    assert "daemon-reload" in host.calls()
+    assert "daemon-reload" in host.calls(), "removal needs a manager reload"
 
 
 @pytest.mark.parametrize("score", [800, 1000, -1, "low"])
@@ -175,14 +181,16 @@ def test_a_score_that_cannot_rank_below_compiles_is_refused(
     host: _Host, score: object
 ) -> None:
     """The package scores compiles at 800, so the control plane must be lower."""
-    assert not host.converge(admission_supervisor_oom_score_adjust=score)
-    assert not host.drop_in(SUPERVISOR).exists()
+    assert not host.converge(admission_supervisor_oom_score_adjust=score), (
+        "the score must be refused"
+    )
+    assert not host.drop_in(SUPERVISOR).exists(), "a refused score writes nothing"
 
 
 def test_the_drop_in_carries_only_the_score() -> None:
     """The drop-in renders one service directive."""
     unit = render(DROP_IN, item={"score": 150})
-    assert unit == {"Service": {"OOMScoreAdjust": ["150"]}}
+    assert unit == {"Service": {"OOMScoreAdjust": ["150"]}}, "only the score is set"
 
 
 @pytest.mark.parametrize("name", UNITS)
@@ -213,5 +221,5 @@ def test_the_settings_are_in_the_argument_specs(name: str) -> None:
         (ADMISSION / "meta/argument_specs.yml").read_text(encoding="utf-8")
     )
     option = specs["argument_specs"]["main"]["options"][name]
-    assert option["type"] == "int"
-    assert "default" not in option
+    assert option["type"] == "int", "the setting is an integer"
+    assert "default" not in option, "no declared default"
