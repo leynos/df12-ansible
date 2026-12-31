@@ -41,7 +41,6 @@
       - --user
       - --scope
       - --quiet
-      - --collect
       - --unit=oom-ranking-probe.scope
       - --slice=buildlimits-compilers.slice
       - --property=MemoryMax=64M
@@ -63,6 +62,31 @@
   register: admission_verify_oom_hog
   changed_when: true
   failed_when: false
+
+# A non-zero exit alone could be any failure. systemd records the kernel's OOM
+# kill as the scope's result; the failed scope is kept until it has been read.
+- name: Read how the hog's scope ended
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=Result, --value, oom-ranking-probe.scope]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_oom_result
+  changed_when: false
+
+- name: Forget the hog's failed scope
+  ansible.builtin.command:
+    argv: [systemctl, --user, reset-failed, oom-ranking-probe.scope]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  changed_when: true
+
+- name: Require the kernel to have killed the hog for memory
+  ansible.builtin.assert:
+    that:
+      - admission_verify_oom_result.stdout == 'oom-kill'
+    fail_msg: >-
+      the hog's scope ended with Result={{ admission_verify_oom_result.stdout }},
+      rc={{ admission_verify_oom_hog.rc }}
 
 - name: Read the control plane's processes after the hog
   ansible.builtin.command:

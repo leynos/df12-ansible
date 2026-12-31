@@ -4951,10 +4951,13 @@ drain is unknown or retained, or while the supervisor is unhealthy.
 
 ### Memory pressure and OOM ranking
 
-Under memory pressure the kernel kills the process with the highest adjusted
-score. The buildlimits package raises every process that the supervisor
-launches to 800 (`compiler_oom_score_adj`). The role can score the two control
-plane services lower. Both settings are unset by default:
+Under memory pressure the kernel prefers the process with the highest adjusted
+score within the memory domain that is exhausted, whether the host or one
+control group. The score biases that choice and guarantees nothing: memory use
+still counts, and a process outside the domain is never considered. The
+buildlimits package raises every process that the supervisor launches to 800
+(`compiler_oom_score_adj`). The role can score the two control plane services
+lower. Both settings are unset by default:
 
 | Variable                                | Service                          |
 | --------------------------------------- | -------------------------------- |
