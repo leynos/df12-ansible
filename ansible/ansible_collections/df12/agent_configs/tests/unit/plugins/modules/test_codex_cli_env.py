@@ -200,7 +200,8 @@ def test_a_project_configuration_is_addressed_by_scope(tmp_path: Path) -> None:
 
     path = tmp_path / ".codex/config.toml"
     assert result["path"] == str(path), result
-    assert _document(path) == {"shell_environment_policy": {"set": {"A": "1"}}}
+    written = _document(path)
+    assert written == {"shell_environment_policy": {"set": {"A": "1"}}}, written
     mode = path.stat().st_mode & 0o777
     assert mode == 0o600, oct(mode)
 

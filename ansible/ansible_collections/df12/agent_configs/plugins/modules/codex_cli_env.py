@@ -24,6 +24,9 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
     agent_config_common as _agent_config_common,
 )
 from ansible_collections.df12.agent_configs.plugins.module_utils import (
+    config_module_lock as _config_lock,
+)
+from ansible_collections.df12.agent_configs.plugins.module_utils import (
     config_toml_read as _toml_read,
 )
 from ansible_collections.df12.agent_configs.plugins.module_utils import (
@@ -32,10 +35,6 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
 )
 from ansible_collections.df12.agent_configs.plugins.module_utils.config_io import (
     log_operation,
-)
-from ansible_collections.df12.agent_configs.plugins.module_utils.config_module_lock import (
-    absent_state_skips_transaction,
-    module_file_lock,
 )
 
 DOCUMENTATION = r"""
@@ -142,8 +141,22 @@ class _Plan:
     env_removed: bool
 
 
+CONFIG_LOCATIONS = _agent_config_common.ScopedConfigLocations(
+    user_path="~/.codex/config.toml",
+    project_relative_path=str(Path(".codex") / "config.toml"),
+    subject="Codex configuration path",
+    addressed_by=("scope",),
+)
+
+
 def _text_values(module: AnsibleModule) -> dict[str, str]:
-    """Return the requested variables with every value as text."""
+    """Return the requested variables with every value as text.
+
+    Returns
+    -------
+    dict[str, str]
+        The variables; values are empty when they are to be removed.
+    """
     variables: dict[str, object] = module.params["variables"]
     if module.params["state"] == "absent":
         return dict.fromkeys(variables, "")
@@ -158,7 +171,13 @@ def _text_values(module: AnsibleModule) -> dict[str, str]:
 def _policy_table(
     module: AnsibleModule, document: dict, *, create: bool
 ) -> dict | None:
-    """Return ``shell_environment_policy.set``, creating it when asked."""
+    """Return ``shell_environment_policy.set``, creating it when asked.
+
+    Returns
+    -------
+    dict or None
+        The table, or ``None`` when it is absent and not to be created.
+    """
     engine, _ = _toml_read.import_tomlkit(module)
     # The last part stands for a variable; only its parents are traversed.
     return toml_keys.get_parent(
@@ -172,7 +191,13 @@ def _policy_table(
 
 
 def _apply(module: AnsibleModule, path: str, values: dict[str, str]) -> _Plan:
-    """Read the document and change it in memory."""
+    """Read the document and change it in memory.
+
+    Returns
+    -------
+    _Plan
+        The changed document and what changed in it.
+    """
     document, removed_block = _toml_read.load_toml_file(module, path)
     document = typ.cast("dict", document)
     env_removed = "env" in document
@@ -202,7 +227,7 @@ def _apply(module: AnsibleModule, path: str, values: dict[str, str]) -> _Plan:
         document=document,
         before=before,
         after=after,
-        changed=bool(before or after or removed_block or env_removed),
+        changed=any((before, after, removed_block, env_removed)),
         env_removed=env_removed,
     )
 
@@ -210,10 +235,16 @@ def _apply(module: AnsibleModule, path: str, values: dict[str, str]) -> _Plan:
 def _publish(
     module: AnsibleModule, path: str, values: dict[str, str]
 ) -> dict[str, object]:
-    """Change the document under its lock and return the module result."""
+    """Change the document under its lock and return the module result.
+
+    Returns
+    -------
+    dict[str, object]
+        The ``changed``, ``env_removed`` and ``diff`` result keys.
+    """
     target = MANAGED_FILE.with_path(path)
     mode = file_mode.resolve_octal_mode(module, module.params.get("mode"))
-    with module_file_lock(module, path):
+    with _config_lock.module_file_lock(module, path):
         plan = _apply(module, path, values)
         if plan.changed and not module.check_mode:
             engine, _ = _toml_read.import_tomlkit(module)
@@ -254,27 +285,18 @@ def main() -> None:
         },
         supports_check_mode=True,
     )
-    try:
-        path = _agent_config_common.resolve_scoped_config_path(
-            path=module.params.get("path"),
-            scope=module.params["scope"],
-            project_dir=module.params.get("project_dir"),
-            user_path="~/.codex/config.toml",
-            project_relative_path=str(Path(".codex") / "config.toml"),
-        )
-    except ValueError as exc:
-        module.fail_json(msg=str(exc))
+    path = _agent_config_common.resolve_scoped_config_or_fail(
+        module, locations=CONFIG_LOCATIONS
+    )
 
     values = _text_values(module)
     result: dict[str, object] = {"changed": False, "env_removed": False}
     # With no file there is no table to remove, and only new values write one.
     writes = module.params["state"] == "present" and bool(values)
-    if Path(path).exists() or (
-        writes
-        and not absent_state_skips_transaction(
-            module, path, state=module.params["state"]
-        )
-    ):
+    creates = writes and not _config_lock.absent_state_skips_transaction(
+        module, path, state=module.params["state"]
+    )
+    if Path(path).exists() or creates:
         result = _publish(module, path, values)
     module.exit_json(path=path, names=sorted(values), **result)
 

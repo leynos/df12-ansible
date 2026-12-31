@@ -58,9 +58,8 @@ def _codex_env_writes(document: object) -> list[str]:
                 continue
             key = str(arguments.get("key"))
             removes = arguments.get("state") == "absent"
-            if key.startswith("shell_environment_policy.set") or (
-                (key == "env" or key.startswith("env.")) and not removes
-            ):
+            legacy = key.split(".", maxsplit=1)[0] == "env" and not removes
+            if legacy or key.startswith("shell_environment_policy.set"):
                 found.append(key)
     return found
 
@@ -85,7 +84,9 @@ def test_the_guard_recognizes_a_writer(key: str) -> None:
         }
     }
 
-    assert _codex_env_writes([{"block": [task]}]) == [key]
+    found = _codex_env_writes([{"block": [task]}])
+
+    assert found == [key], found
 
 
 def test_no_task_writes_codex_variables_with_toml_file() -> None:
