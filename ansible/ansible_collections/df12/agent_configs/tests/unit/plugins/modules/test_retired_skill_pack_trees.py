@@ -23,8 +23,12 @@ if typ.TYPE_CHECKING:
 
 # Short names over a tiny alphabet, so that files and directories often share
 # prefixes: Git sorts "a.b" before the directory "a" but after the file "a".
-_NAMES = st.text(alphabet="a.-b_é", min_size=1, max_size=3).filter(
-    lambda name: name not in {".", ".."}
+# The words the fingerprint's own records use are names a pack may well hold.
+_NAMES = st.one_of(
+    st.text(alphabet="a.-b_é", min_size=1, max_size=3).filter(
+        lambda name: name not in {".", ".."}
+    ),
+    st.sampled_from(["blob", "mode", "tree", "directory"]),
 )
 _LEAVES = st.tuples(
     st.sampled_from(["100644", "100755", "120000"]),
@@ -53,6 +57,14 @@ def _write(directory: Path, tree: dict) -> None:
             continue
         path.write_text(content, encoding="utf-8")
         path.chmod(0o755 if mode == "100755" else 0o644)
+
+
+def test_an_entry_named_blob_is_an_ordinary_file(tmp_path: Path) -> None:
+    """A directory holding ``blob`` is still a directory."""
+    pack = tmp_path / "pack"
+    _write(pack, {"scripts": {"blob": ("100644", "x")}})
+
+    assert skill_pack_inventory.pack_tree_id(pack) is not None, "must fingerprint"
 
 
 @settings(max_examples=40, deadline=None)

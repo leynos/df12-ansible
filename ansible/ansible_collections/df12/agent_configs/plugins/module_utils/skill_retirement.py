@@ -88,7 +88,25 @@ def _kept_reason(path: Path, trees: frozenset[str], *, managed: bool) -> str | N
         return "managed"
     if path.is_symlink():
         return "symlink"
-    return None if pack_inventory.pack_tree_id(path) in trees else "modified"
+    try:
+        tree = pack_inventory.pack_tree_id(path)
+    except OSError:
+        return "unreadable"
+    return None if tree in trees else "modified"
+
+
+def _may_be_skill(path: Path) -> bool:
+    """Count a directory that cannot be searched, rather than hide it.
+
+    Returns
+    -------
+    bool
+        Whether the directory holds, or may hold, a skill.
+    """
+    try:
+        return (path / "SKILL.md").is_file()
+    except OSError:
+        return True
 
 
 def _survey(root: Path, selections: dict[str, frozenset[str]]) -> _Survey:
@@ -113,19 +131,44 @@ def _survey(root: Path, selections: dict[str, frozenset[str]]) -> _Survey:
                 survey.removed.append(name)
                 continue
             survey.kept.append({"name": name, "reason": reason})
-        if name not in owned and (path / "SKILL.md").is_file():
+        if name not in owned and _may_be_skill(path):
             survey.untracked.append(name)
     return survey
 
 
-def _remove(root: Path, names: list[str]) -> None:
-    """Move each pack aside before deleting it, so none is left half removed."""
+def _put_back(staged: Path, original: Path) -> None:
+    """Return a pack to its place, never overwriting what has appeared there.
+
+    Raises
+    ------
+    OSError
+        If something else now occupies the pack's path.
+    """
+    if original.exists() or original.is_symlink():
+        message = f"{original} reappeared; its earlier content is kept at {staged}"
+        raise OSError(message)
+    staged.rename(original)
+
+
+def _remove(root: Path, selections: dict, survey: _Survey) -> None:
+    """Move each pack aside and delete it only if it still matches there.
+
+    A pack can change between the survey and the move. The staged copy is
+    fingerprinted again, and anything that no longer matches goes back.
+    """
     staging = Path(tempfile.mkdtemp(prefix=".agent-skills-stage-", dir=root))
-    try:
-        for name in names:
-            (root / name).rename(staging / name)
-    finally:
-        shutil.rmtree(staging)
+    for name in list(survey.removed):
+        staged = staging / name
+        (root / name).rename(staged)
+        reason = _kept_reason(staged, selections[name], managed=False)
+        if reason is None:
+            shutil.rmtree(staged)
+            continue
+        _put_back(staged, root / name)
+        survey.removed.remove(name)
+        survey.kept.append({"name": name, "reason": reason})
+    # Only an empty directory goes: nothing unverified is ever deleted.
+    staging.rmdir()
 
 
 def retire_skill_packs(
@@ -157,5 +200,5 @@ def retire_skill_packs(
     with pack_publish.destination_lock(module, root):
         survey = _survey(root, selections)
         if survey.removed and not module.check_mode:
-            _remove(root, survey.removed)
+            _remove(root, selections, survey)
     return {"changed": bool(survey.removed), **dataclasses.asdict(survey)}

@@ -563,8 +563,9 @@ Each value in `trees` is the Git tree ID of the pack as it was published, which
 List one for every version that may be installed. A directory is removed only
 when its tree ID is listed and no manifest tracks it; owner-only file
 permissions do not count as a change. An edited copy, a handwritten skill of
-the same name, a directory with extra content and a symlink are left in place
-and named in the play output.
+the same name, a directory with extra content, a pack that cannot be read in
+full and a symlink are left in place and named in the play output. Each pack is
+checked again after it is moved aside, and put back if it changed.
 
 `agent_tools_report_untracked_skills` also lists every skill that no manifest
 tracks. It removes nothing, because some skills are installed by hand. Both

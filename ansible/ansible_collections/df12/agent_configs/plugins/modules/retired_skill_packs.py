@@ -24,8 +24,10 @@ version_added: "1.0.0"
 description:
   - Removes a directory below a skills root when its name is listed and its Git
     tree ID equals one of the listed trees, ignoring owner-only permissions.
-  - Leaves symlinks, packs owned by C(.agent-skills-git.json) and anything
-    changed since publication, and reports them.
+  - Leaves symlinks, packs owned by C(.agent-skills-git.json), anything
+    changed since publication and anything it cannot read in full, and reports
+    them.
+  - Checks a pack again after moving it aside, and puts it back if it changed.
   - Reports every skill the manifest does not own, without removing it.
 options:
   path:
@@ -72,7 +74,7 @@ removed:
 kept:
   description:
     - Listed names left in place, each with a C(reason) of C(managed),
-      C(symlink) or C(modified).
+      C(symlink), C(modified) or C(unreadable).
   returned: always
   type: list
   elements: dict

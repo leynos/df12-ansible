@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import typing as typ
 from pathlib import Path
 
 from ansible_collections.df12.agent_configs.plugins.module_utils import (
@@ -81,11 +82,19 @@ def installed_files(path: Path) -> dict[str, dict] | None:
     dict or None
         Relative names with Git blob identifiers and modes; none for an unsafe
         root or non-regular content. Empty extra directories count as drift.
+
+    Notes
+    -----
+    Any traversal or read failure raises ``OSError``. A directory that cannot
+    be listed must never be read as an empty one, or the rest of the pack could
+    pass for the whole.
     """
     if path.is_symlink() or not path.is_dir():
         return None
     files = {}
-    for directory, children, names in os.walk(path, followlinks=False):
+    for directory, children, names in os.walk(
+        path, onerror=_raise_walk_error, followlinks=False
+    ):
         parent = Path(directory)
         _classify_directory_links(parent, children, names)
         if not children and not names:
@@ -95,6 +104,11 @@ def installed_files(path: Path) -> dict[str, dict] | None:
             return None
         files.update(metadata)
     return files
+
+
+def _raise_walk_error(error: OSError) -> None:
+    """Stop the walk, which would otherwise skip what it cannot list."""
+    raise error
 
 
 def _classify_directory_links(
@@ -151,6 +165,13 @@ def _recorded_mode(mode: str) -> str:
     return "100755" if int(mode.removeprefix("drift-"), 8) & 0o100 else "100644"
 
 
+class _Blob(typ.NamedTuple):
+    """A file or link leaf; a mapping in the same tree is a directory."""
+
+    mode: str
+    object_id: str
+
+
 def _hash_tree(node: dict) -> str:
     """Hash one nested directory mapping as a Git tree object.
 
@@ -160,9 +181,9 @@ def _hash_tree(node: dict) -> str:
         The tree object ID.
     """
     entries = sorted(
-        _tree_entry("40000", name, _hash_tree(child))
-        if "blob" not in child
-        else _tree_entry(_recorded_mode(child["mode"]), name, child["blob"])
+        _tree_entry(_recorded_mode(child.mode), name, child.object_id)
+        if isinstance(child, _Blob)
+        else _tree_entry("40000", name, _hash_tree(child))
         for name, child in node.items()
     )
     return _git_object("tree", b"".join(entry for _, entry in entries))
@@ -198,7 +219,7 @@ def pack_tree_id(path: Path) -> str | None:
         node = root
         for parent in parents:
             node = node.setdefault(parent, {})
-        node[leaf] = item
+        node[leaf] = _Blob(item["mode"], item["blob"])
     return _hash_tree(root)
 
 
