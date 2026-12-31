@@ -200,6 +200,18 @@ def test_a_deferred_drop_in_is_reloaded_on_activation(tmp_path: Path) -> None:
     assert host.score(SUPERVISOR) == "100", "the running process is re-scored"
 
 
+def test_an_unchanged_score_is_not_reloaded_again(host: _Host) -> None:
+    """A second run with the manager up to date leaves it alone."""
+    assert host.converge(admission_supervisor_oom_score_adjust=100), (
+        "ranking the supervisor must succeed"
+    )
+    host.trace.unlink()
+
+    assert host.converge(admission_supervisor_oom_score_adjust=100), "the run repeats"
+
+    assert "daemon-reload" not in host.calls(), "nothing to reload"
+
+
 @pytest.mark.parametrize("name", VARIABLES)
 def test_the_highest_score_below_the_compiles_is_accepted(
     host: _Host, name: str

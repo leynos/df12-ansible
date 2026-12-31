@@ -4988,8 +4988,9 @@ files because a unit-file change owes the supervisor a graceful restart:
   service next restarts.
 
 With `admission_activate: false` the role only writes or removes the drop-in.
-The next activating run reloads the manager and re-scores the running
-processes.
+The next activating run reloads the manager and applies each configured score
+to the running process. A removed score leaves the running process as it is
+until the service restarts.
 
 Check the live ranking with:
 
