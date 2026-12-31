@@ -541,6 +541,34 @@ DeepSeek-TUI receives only the `agent-browser` repository pack through
 `agent_tools`, under `~/.deepseek/skills`. Its other curated skills remain the
 responsibility of the DeepSeek-TUI collection role or individual-skill API.
 
+### Retired and untracked skills
+
+The repository modules remove a pack that leaves its repository only when their
+ownership manifest tracks it. A pack installed before that manifest existed
+stays behind. List such packs in `agent_tools_retired_skills` to have them
+removed from each eligible agent's skills directory and from
+`~/.deepseek/skills`:
+
+```yaml
+agent_tools_retired_skills:
+  - name: old-skill
+    trees:
+      - 0123456789abcdef0123456789abcdef01234567
+agent_tools_report_untracked_skills: true
+```
+
+Each value in `trees` is the Git tree ID of the pack as it was published, which
+`git rev-parse <commit>:skills/old-skill` prints in the source repository. List
+one for every version that may be installed. A directory is removed only when
+its tree ID is listed and no manifest tracks it; owner-only file permissions do
+not count as a change. An edited copy, a handwritten skill of the same name, a
+directory with extra content and a symlink are left in place and named in the
+play output.
+
+`agent_tools_report_untracked_skills` also lists every skill that no manifest
+tracks. It removes nothing, because some skills are installed by hand. Both
+variables are off by default.
+
 When upgrading an existing host, follow the
 [0.2.0 agent and Python tools migration notes](migration-0.2.0-agent-tools-skills.md)
 for the repository-module skill migration, legacy checkout and Codex directory

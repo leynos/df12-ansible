@@ -18,15 +18,15 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
 )
 
 
-def _git_blob(content: bytes) -> str:
-    """Hash bytes with Git's blob framing independently of the Git executable.
+def _git_object(kind: str, content: bytes) -> str:
+    """Hash bytes with Git's object framing independently of the Git executable.
 
     Returns
     -------
     str
         SHA-1 object identifier, used for content comparison only.
     """
-    header = f"blob {len(content)}\0".encode("ascii")
+    header = f"{kind} {len(content)}\0".encode("ascii")
     return hashlib.sha1(header + content, usedforsecurity=False).hexdigest()
 
 
@@ -43,11 +43,14 @@ def _fingerprint_file(path: Path) -> dict | None:
         # Path.readlink normalizes spelling; Git hashes the raw target (#250).
         # site issue 250
         # ruff: ignore[os-readlink]
-        return {"blob": _git_blob(os.fsencode(os.readlink(path))), "mode": "120000"}
+        return {
+            "blob": _git_object("blob", os.fsencode(os.readlink(path))),
+            "mode": "120000",
+        }
     if not stat.S_ISREG(mode):
         return None
     git_mode = _regular_file_mode(mode)
-    return {"blob": _git_blob(path.read_bytes()), "mode": git_mode}
+    return {"blob": _git_object("blob", path.read_bytes()), "mode": git_mode}
 
 
 def _regular_file_mode(mode: int) -> str:
@@ -120,6 +123,83 @@ def _fingerprint_directory(parent: Path, names: list[str], root: Path) -> dict |
             return None
         files[item.relative_to(root).as_posix()] = metadata
     return files
+
+
+def _tree_entry(mode: str, name: str, object_id: str) -> tuple[bytes, bytes]:
+    """Frame one Git tree entry, keyed as Git sorts it.
+
+    Returns
+    -------
+    tuple of bytes
+        The sort key and the framed entry.
+    """
+    encoded = name.encode("utf-8", "surrogateescape")
+    key = encoded + b"/" if mode == "40000" else encoded
+    return key, mode.encode() + b" " + encoded + b"\0" + bytes.fromhex(object_id)
+
+
+def _recorded_mode(mode: str) -> str:
+    """Reduce owner-only permission drift to the mode Git would record.
+
+    Returns
+    -------
+    str
+        The Git file mode.
+    """
+    if not mode.startswith("drift-"):
+        return mode
+    return "100755" if int(mode.removeprefix("drift-"), 8) & 0o100 else "100644"
+
+
+def _hash_tree(node: dict) -> str:
+    """Hash one nested directory mapping as a Git tree object.
+
+    Returns
+    -------
+    str
+        The tree object ID.
+    """
+    entries = sorted(
+        _tree_entry("40000", name, _hash_tree(child))
+        if "blob" not in child
+        else _tree_entry(_recorded_mode(child["mode"]), name, child["blob"])
+        for name, child in node.items()
+    )
+    return _git_object("tree", b"".join(entry for _, entry in entries))
+
+
+def pack_tree_id(path: Path) -> str | None:
+    """Return the Git tree ID of an installed pack directory.
+
+    Parameters
+    ----------
+    path
+        Pack directory to fingerprint without following links.
+
+    Returns
+    -------
+    str or None
+        Tree ID, or none when the directory holds anything Git would not
+        record, such as an empty directory or a named pipe.
+
+    Examples
+    --------
+    >>> pack_tree_id(Path("/nonexistent/skill")) is None
+    True
+    """
+    files = installed_files(path)
+    if files is None:
+        return None
+    root: dict = {}
+    for name, item in files.items():
+        if item["mode"] == "directory":
+            return None
+        *parents, leaf = name.split("/")
+        node = root
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[leaf] = item
+    return _hash_tree(root)
 
 
 def resolve_skills_root(root: Path) -> Path:

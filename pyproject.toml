@@ -710,6 +710,9 @@ reason = "Both single-file Ansible modules open with the same standard-library i
 [[tool.duplication_gate.allow]]
 members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/config_validators.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/goose_extension_definition.py", "ansible/ansible_collections/df12/packaging/plugins/module_utils/bun_global_report.py"]
 reason = "Only the import headers agree: each imports sibling modules under TYPE_CHECKING, so there is no logic to share."
+[[tool.duplication_gate.allow]]
+members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_retirement.py"]
+reason = "The match is the fully qualified collection import block. Ansible builds a module payload from each import statement, so neither file can take these names through a shared helper."
 [tool.interrogate]
 fail-under = 100
 # `make interrogate` fails on any MISSED row in the detailed report, which only

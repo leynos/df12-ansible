@@ -1392,6 +1392,11 @@ delegating repository operations to the per-agent modules:
   `agent_tools_skill_conflict` defaults to `adopt`. The repository modules'
   standalone defaults remain zero seconds and `fail`. A per-agent override
   changes only that agent's repository list.
+- `agent_tools_retired_skills` and `agent_tools_report_untracked_skills` are
+  empty and `false` by default. Either one includes `tasks/retired_skills.yml`
+  after the repository modules, so that each manifest is current before
+  `retired_skill_packs` reads it. The module holds the publication lock and
+  identifies a retired pack by its Git tree ID, never by name alone.
 - `agent_tools_run_runtime_config`, `agent_tools_configure_codex_features`,
   `agent_tools_install_context_pack`, and
   `agent_tools_configure_factory_droid_runtime` continue to gate their

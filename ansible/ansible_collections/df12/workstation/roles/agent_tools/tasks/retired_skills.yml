@@ -1,0 +1,31 @@
+---
+# Runs after the repository modules, so each manifest is current: a pack they
+# own is theirs to prune. DeepSeek-TUI is not in the agent catalogue.
+- name: Remove unchanged copies of retired skill packs
+  df12.agent_configs.retired_skill_packs:
+    path: "{{ agent_tools_skill_root }}"
+    retired: "{{ agent_tools_retired_skills }}"
+  loop: >-
+    {{ (agent_tools_skill_agents | selectattr('eligible')
+        | map(attribute='skills_dir') | list
+        + [ansible_env.HOME ~ '/.deepseek/skills']) | unique }}
+  loop_control:
+    loop_var: agent_tools_skill_root
+  register: agent_tools_retired_skill_results
+
+- name: Report skills left for the operator
+  ansible.builtin.debug:
+    msg:
+      skills_dir: "{{ agent_tools_skill_result.agent_tools_skill_root }}"
+      retired_but_kept: "{{ agent_tools_skill_result.kept }}"
+      untracked: >-
+        {{ agent_tools_skill_result.untracked
+           if agent_tools_report_untracked_skills | bool else [] }}
+  loop: "{{ agent_tools_retired_skill_results.results }}"
+  loop_control:
+    loop_var: agent_tools_skill_result
+    label: "{{ agent_tools_skill_result.agent_tools_skill_root }}"
+  when: >-
+    agent_tools_skill_result.kept | length > 0
+    or (agent_tools_report_untracked_skills | bool
+        and agent_tools_skill_result.untracked | length > 0)

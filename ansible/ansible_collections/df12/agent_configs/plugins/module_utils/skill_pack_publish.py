@@ -308,7 +308,7 @@ def _register_pack_name(names: dict[str, str], pack: pack_discovery.SkillPack) -
     names[pack.name] = source
 
 
-def _destination_lock(
+def destination_lock(
     module: repo_cache.RepositoryModule, root: Path
 ) -> contextlib.AbstractContextManager:
     """Select a writable destination lock only outside check mode.
@@ -378,7 +378,7 @@ def manage_skill_repository_packs(
         not sources.pending,
         frozenset(options.get("coordinated_owners", [])),
     )
-    with _destination_lock(module, root):
+    with destination_lock(module, root):
         pack_inventory.resolve_skills_root(root)
         plan = pack_manifest.build_publication_plan(root, sources.packs, request)
         if plan.changed and not module.check_mode:
