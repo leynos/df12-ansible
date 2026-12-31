@@ -204,6 +204,28 @@ def test_a_pack_that_changes_on_its_way_out_is_put_back(
     )
 
 
+def test_a_pack_put_back_without_its_skill_file_is_not_a_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is still kept, but there is no untracked skill to report."""
+    pack, tree = _published(tmp_path / "skills")
+    real_rename = Path.rename
+
+    def rename(source: Path, target: Path) -> Path:
+        """Remove the skill file just before the pack is moved aside."""
+        if source == pack:
+            (pack / "SKILL.md").rename(pack / "notes.md")
+        return real_rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+    result = _retire(tmp_path / "skills", tree)
+
+    assert result["kept"] == [{"name": "old", "reason": "modified"}], result
+    assert result["untracked"] == [], result
+    assert (pack / "notes.md").is_file(), "the pack must be back in place"
+
+
 def test_check_mode_leaves_the_whole_tree_untouched(tmp_path: Path) -> None:
     """A dry run writes nothing: no removal, no staging, no timestamp change."""
     _, tree = _published(tmp_path / "skills")
