@@ -37,7 +37,14 @@
     path: "{{ admission_home }}/.config/systemd/user/{{ item.unit }}.d"
     state: directory
     mode: '0755'
-  loop: "{{ admission_oom_services }}"
+  # Spelt out so that the shared directory mode scan can resolve each path.
+  loop:
+    - unit: buildlimits-supervisor.service
+      score: "{{ admission_supervisor_oom_score_adjust }}"
+    - unit: buildlimits-sccache.service
+      score: "{{ admission_sccache_oom_score_adjust }}"
+  loop_control:
+    label: "{{ item.unit }}"
   when: item.score is not none
 
 - name: Install the control-plane OOM drop-ins
