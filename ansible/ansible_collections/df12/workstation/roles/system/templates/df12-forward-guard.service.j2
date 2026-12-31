@@ -11,7 +11,8 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart={{ system_ipv4_forwarding_nft }} -f {{ system_ipv4_forwarding_guard_rules }}
 ExecReload={{ system_ipv4_forwarding_nft }} -f {{ system_ipv4_forwarding_guard_rules }}
-ExecStop={{ system_ipv4_forwarding_nft }} delete table ip df12_forward_guard
+# A flushed ruleset has no table to delete; stopping must still succeed.
+ExecStop=-{{ system_ipv4_forwarding_nft }} delete table ip df12_forward_guard
 
 [Install]
 WantedBy=sysinit.target

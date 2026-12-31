@@ -2125,11 +2125,12 @@ nft list table ip df12_forward_guard
 systemctl is-enabled df12-forward-guard.service
 ```
 
-To roll back, set `system_ipv4_forwarding: false` and run the role again. On a
-host where the role enabled forwarding, it sets the running value to `0`,
-removes the drop-in, then removes the guard. A host where the role never
-enabled forwarding is not touched. `system_ipv4_forwarding_apply: false`
-changes only the files.
+To roll back, set `system_ipv4_forwarding: false` and run the role again.
+Wherever the role's drop-in exists, the run sets the running value to `0`,
+removes the drop-in, then removes the guard. That includes a host where an
+earlier files-only run wrote the drop-in and something else enabled forwarding.
+A host without the drop-in keeps its forwarding value.
+`system_ipv4_forwarding_apply: false` changes only the files.
 
 ### Journal retention
 

@@ -205,6 +205,16 @@ def test_forwarding_arrives_with_its_guard_and_leaves_cleanly(
     ], "forwarding must come with its guard"
     dropin = (tmp_path / "sysctl.d/99-zz.conf").read_text()
     assert "net.ipv4.ip_forward=1" in dropin, dropin
+    unit = (tmp_path / "units/df12-forward-guard.service").read_text().splitlines()
+    for directive in (
+        "DefaultDependencies=no",
+        "Before=systemd-sysctl.service network-pre.target",
+        "WantedBy=sysinit.target",
+    ):
+        assert directive in unit, f"the guard must be up at boot: {directive}"
+    assert any(line.startswith("ExecStop=-") for line in unit), (
+        "stopping must tolerate a table that was already flushed"
+    )
     rules = (tmp_path / "guard.nft").read_text()
     assert "hook forward priority filter; policy drop;" in rules, rules
 
