@@ -4,7 +4,7 @@ The admission role installs every unit below ``~/.config/systemd/user`` and so
 runs it in the owner's *user* manager. systemd.exec(5) (systemd 257, the Rocky
 10 release) says that file-system namespacing is not available to user
 services on its own: the options listed below either implicitly enable
-``PrivateUsers=`` there or are silently ignored without it. When systemd does
+``PrivateUsers=`` there or do not work without it. When systemd does
 add the implicit user namespace, it maps only the owner's uid, so root-owned
 ancestors such as ``/`` and ``/home`` appear as ``nobody`` (uid 65534). The
 archiver's path-trust check accepts a path component only when its owner is the
@@ -19,10 +19,12 @@ justification and a behavioural test that runs the unit for real.
 from __future__ import annotations
 
 import pytest
-from test_buildlimits_unit_contract import TEMPLATES, render
+from test_buildlimits_unit_contract import TEMPLATES, Unit, render
 
-# Options that systemd.exec(5) documents as implicitly enabling PrivateUsers=
-# in a per-user manager ("in which case PrivateUsers= is implicitly enabled").
+# Options that make a per-user manager add a private user namespace: those
+# systemd.exec(5) tags "in which case PrivateUsers= is implicitly enabled", and
+# those that systemd 257 lists in exec_context_need_unprivileged_private_users()
+# (src/core/exec-invoke.c).
 IMPLICIT_PRIVATE_USERS = frozenset({
     "RootDirectory",
     "RootImage",
@@ -47,22 +49,22 @@ IMPLICIT_PRIVATE_USERS = frozenset({
     "ProtectKernelTunables",
     "ProtectKernelModules",
     "ProtectKernelLogs",
-})
-
-# Options that need file-system or user namespacing but that the man page does
-# not tag with the sentence above; it states that this class is "not available"
-# in user services without PrivateUsers=true, so they would be silently inert
-# or would bring the namespace in through another option.
-UNAVAILABLE_WITHOUT_USER_NAMESPACE = frozenset({
     "PrivateUsers",
     "PrivatePIDs",
     "ProtectSystem",
     "ProtectControlGroups",
-    "ProtectProc",
-    "ProcSubset",
     "MountAPIVFS",
     "BindPaths",
     "BindReadOnlyPaths",
+    "BindLogSockets",
+})
+
+# Options that need mount or user namespacing but are in neither list; the man
+# page states that this class is "not available" in user services without
+# PrivateUsers=true, so they would be inert or need a forbidden option.
+UNAVAILABLE_WITHOUT_USER_NAMESPACE = frozenset({
+    "ProtectProc",
+    "ProcSubset",
     "MountImages",
     "ExtensionImages",
     "DelegateNamespaces",
@@ -90,16 +92,40 @@ def test_the_user_unit_templates_are_discovered() -> None:
     )
 
 
-@pytest.mark.parametrize("template", USER_UNIT_TEMPLATES)
-def test_no_user_unit_requests_namespacing(template: str) -> None:
-    """A managed user unit sets no option that needs a user namespace."""
-    unit = render(template)
-    offending = sorted(
+def namespacing_directives(unit: Unit) -> list[str]:
+    """List the directives of a parsed unit that need a user namespace."""
+    return sorted(
         f"[{section}] {key}"
         for section, directives in unit.items()
         for key in directives
         if key in FORBIDDEN
     )
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "PrivateTmp",
+        "ProtectSystem",
+        "BindPaths",
+        "BindReadOnlyPaths",
+        "BindLogSockets",
+        "PrivateUsers",
+    ],
+)
+def test_a_namespacing_option_is_reported(key: str) -> None:
+    """The guard reports each option that would unshare a user namespace."""
+    unit: Unit = {"Service": {key: ["yes"], "NoNewPrivileges": ["yes"]}}
+
+    assert namespacing_directives(unit) == [f"[Service] {key}"], (
+        f"{key}= must be refused in a user unit"
+    )
+
+
+@pytest.mark.parametrize("template", USER_UNIT_TEMPLATES)
+def test_no_user_unit_requests_namespacing(template: str) -> None:
+    """A managed user unit sets no option that needs a user namespace."""
+    offending = namespacing_directives(render(template))
 
     assert not offending, (
         f"{template} runs in the owner's user manager, where {offending} "

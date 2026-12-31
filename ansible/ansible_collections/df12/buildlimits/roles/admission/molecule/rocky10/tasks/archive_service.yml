@@ -37,6 +37,10 @@
 
 # The user manager's journal output is stored in the system journal under the
 # owner's uid, which the owner may not read without the journal group.
+# `systemctl --wait` returns when the unit stops, which does not promise that
+# journald has stored its output, so the read waits for the status line. The
+# last attempt is accepted as it is, so that the assertion below reports a run
+# that never logged one.
 - name: Read the archive service's journal output
   become: true
   become_user: root
@@ -50,6 +54,11 @@
       - "_SYSTEMD_USER_UNIT=buildlimits-outcome-archive.service"
   register: admission_verify_archive_journal
   changed_when: false
+  until: >-
+    admission_verify_archive_journal.stdout is search('(?m)^status: ')
+    or admission_verify_archive_journal.attempts | default(1) >= 10
+  retries: 10
+  delay: 1
 
 - name: Require the archive service to exit successfully reporting status ok
   ansible.builtin.assert:
