@@ -207,6 +207,17 @@ def test_a_deferred_bound_is_reloaded_on_activation(tmp_path: Path) -> None:
     assert "daemon-reload" in host.calls(), "the pending drop-in is loaded"
 
 
+def test_an_unchanged_bound_is_not_reloaded_again(tmp_path: Path) -> None:
+    """A second run with the manager up to date leaves it alone."""
+    host = _Host(tmp_path, anonymous=GIB)
+    assert host.converge(admission_sccache_memory_max="4G"), "the bound must be applied"
+    host.trace.unlink()
+
+    assert host.converge(admission_sccache_memory_max="4G"), "the run repeats"
+
+    assert "daemon-reload" not in host.calls(), "nothing to reload"
+
+
 @pytest.mark.parametrize("anonymous", [None, GIB], ids=["stopped", "small"])
 def test_a_limit_the_server_fits_is_written(
     tmp_path: Path, anonymous: int | None
