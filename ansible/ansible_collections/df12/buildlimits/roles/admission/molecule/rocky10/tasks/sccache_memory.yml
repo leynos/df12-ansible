@@ -1,0 +1,60 @@
+---
+# The bound is opt-in and the role runs above leave it off, so apply one here
+# and require the running unit to carry it with the same main process.
+- name: Read the sccache server's process before it is bounded
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-sccache.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound_before
+  changed_when: false
+
+- name: Bound the sccache server
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Read the bounded unit
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-sccache.service
+      - --property=MainPID,MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound
+  changed_when: false
+
+- name: Require the bound on the same server process
+  ansible.builtin.assert:
+    that:
+      - "('MainPID=' ~ admission_verify_bound_before.stdout) in admission_verify_bound.stdout_lines"
+      - "'MemoryHigh=1073741824' in admission_verify_bound.stdout_lines"
+      - "'MemoryMax=2147483648' in admission_verify_bound.stdout_lines"
+      - "'MemorySwapMax=0' in admission_verify_bound.stdout_lines"
+      - "'OOMPolicy=continue' in admission_verify_bound.stdout_lines"
+    fail_msg: "{{ admission_verify_bound.stdout }}"
+
+- name: Withdraw the bound
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+
+- name: Read the unit after the bound is withdrawn
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, buildlimits-sccache.service, --property=MemoryMax]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_unbounded
+  changed_when: false
+
+- name: Require the server to be unbounded again
+  ansible.builtin.assert:
+    that: admission_verify_unbounded.stdout == 'MemoryMax=infinity'

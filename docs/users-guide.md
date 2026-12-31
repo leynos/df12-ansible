@@ -4949,6 +4949,61 @@ starting `buildlimits-sccache.service` explicitly:
 `systemctl --user start buildlimits-sccache.service`. Do not start it while a
 drain is unknown or retained, or while the supervisor is unhealthy.
 
+### Bound the sccache server's memory
+
+Cache-miss compiles run inside `buildlimits-sccache.service`, so most of its
+memory is compiler memory. By default neither it nor its slice has a limit.
+Four variables of the admission role bound it; each is unset by default and
+writes one directive into the drop-in
+`~/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf`:
+
+| Variable                            | Directive       |
+| ----------------------------------- | --------------- |
+| `admission_sccache_memory_high`     | `MemoryHigh`    |
+| `admission_sccache_memory_max`      | `MemoryMax`     |
+| `admission_sccache_memory_swap_max` | `MemorySwapMax` |
+| `admission_sccache_oom_policy`      | `OOMPolicy`     |
+
+Size the limit for `admission_slots` times the largest single compile, plus the
+server.
+
+#### Throttle or kill
+
+`MemoryHigh` throttles: every cache-miss compile the server holds slows down,
+keeps its tokens longer and can starve queued builds, while the unit looks
+healthy. `MemoryMax` kills, and `OOMPolicy` decides what else goes with the
+victim. The following was observed with sccache 0.14.0 and a server capped at
+256 MiB, with one compile that exceeded the cap and one harmless compile in
+flight. The client set `SCCACHE_IGNORE_SERVER_IO_ERROR=1`, as the buildlimits
+adapter does.
+
+- With `OOMPolicy=stop`, systemd's usual default, the unit failed with
+  `oom-kill` and restarted. Both compiles, the harmless one included, printed
+  `The server looks like it shut down unexpectedly, compiling locally instead`,
+  compiled in the client's own control group and exited 0. The offending
+  compile therefore ran again outside the server's bound.
+- With `OOMPolicy=continue`, only the offending compiler was killed. Its client
+  exited 137, the harmless compile succeeded and the server kept its PID.
+
+To fail the offending build and leave the rest alone, set `MemoryMax` with
+`admission_sccache_oom_policy: continue`.
+
+#### How a change applies
+
+The role reloads the user manager and restarts nothing. The reload applies all
+four directives to the running unit, and removing them (unset the variables)
+takes effect the same way. Because a new `MemoryMax` applies at once, the role
+refuses a limit below the anonymous and shared memory the running server holds.
+Check the applied bound with:
+
+```bash
+systemctl --user show buildlimits-sccache.service \
+  --property=MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
+```
+
+Kills appear in `journalctl --user -u buildlimits-sccache.service` as
+`A process of this unit has been killed by the OOM killer.`
+
 ### Serialize mold links
 
 While admission is enabled, `build_limits_serialize_mold_links`, `true` by

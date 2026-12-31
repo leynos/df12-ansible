@@ -171,6 +171,11 @@
 - name: Configure the supervisor and its user units
   ansible.builtin.include_tasks: units.yml
 
+# The bound is a drop-in, not part of the unit file, so it queues no restart.
+# It is written before activation so that a first start already carries it.
+- name: Bound the managed sccache server's memory
+  ansible.builtin.include_tasks: sccache_memory.yml
+
 - name: Start and verify the supervisor
   ansible.builtin.include_tasks: activate.yml
   when: admission_activate | bool

@@ -61,6 +61,27 @@ argument_specs:
         description:
           - Supervisor soft and hard open-file limit; an integer of at least
             4096, within the user manager's hard limit and the kernel ceiling.
+      admission_sccache_memory_high:
+        type: str
+        description:
+          - MemoryHigh of the managed sccache server, set by a drop-in and
+            applied to the running unit by a manager reload. Unset, no
+            directive is written.
+      admission_sccache_memory_max:
+        type: str
+        description:
+          - MemoryMax of the managed sccache server. The role refuses a limit
+            below the memory the running server cannot give back.
+      admission_sccache_memory_swap_max:
+        type: str
+        description:
+          - MemorySwapMax of the managed sccache server.
+      admission_sccache_oom_policy:
+        type: str
+        choices: [continue, stop]
+        description:
+          - OOMPolicy of the managed sccache server. C(continue) leaves the
+            server running when a compile inside it is killed.
       admission_drain_timeout_seconds:
         type: int
         default: 120

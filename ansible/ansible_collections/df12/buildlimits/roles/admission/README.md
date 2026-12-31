@@ -30,7 +30,12 @@ sccache server as systemd user services. Run the role as the owner, after
    The supervisor unit sets both `LimitNOFILE` values from
    `admission_nofile_limit`; the sccache unit keeps its inherited limits. The
    archive timer is installed disabled and is enabled only by
-   `admission_cache_outcomes_archive_enabled`.
+   `admission_cache_outcomes_archive_enabled`. When any of
+   `admission_sccache_memory_high`, `admission_sccache_memory_max`,
+   `admission_sccache_memory_swap_max` or `admission_sccache_oom_policy` is set
+   (all are unset by default), it bounds the sccache server with a drop-in that
+   a manager reload applies without a restart. See the users' guide, "Bound the
+   sccache server's memory".
 3. When activating, enables the managed sccache unit in `sccache` mode and
    starts the notifying supervisor. The supervisor accounts for any previous
    cache work before opening its pool and listener; systemd starts sccache only

@@ -5322,6 +5322,18 @@ answer fails the run. It runs before the supervisor's units are written, and a
 reload restarts nothing. `tests/test_admission_archive_unit_reload.py` covers
 it.
 
+#### Memory bound of the sccache server
+
+`tasks/sccache_memory.yml` renders the opt-in `admission_sccache_memory_*` and
+`admission_sccache_oom_policy` variables into a drop-in,
+`buildlimits-sccache-memory.conf.j2`, rather than into the unit template:
+`units.yml` dry-runs the template, and a change there queues the graceful
+supervisor restart. A `daemon-reload` applies resource control settings and
+`OOMPolicy` to a running unit, which is also why the task refuses a `MemoryMax`
+below the server's anonymous and shared memory before writing it.
+`tests/test_buildlimits_sccache_memory.py` runs the task file against a
+controlled `systemctl` and control group tree.
+
 #### Bumping the buildlimits pin
 
 `admission_package_rev` in

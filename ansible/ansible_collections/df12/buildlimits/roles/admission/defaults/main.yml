@@ -88,6 +88,18 @@ admission_sccache: "{{ admission_home }}/.cargo/bin/sccache"
 admission_sccache_dir: "{{ admission_home }}/.cache/sccache"
 admission_sccache_cache_size: 120G
 
+# Memory bound of the managed sccache server, each opt-in (null writes nothing).
+# Cache-miss compiles run inside the server's unit, so the bound must hold the
+# slot count times the largest single compile, plus the server itself. Values
+# are systemd sizes such as 48G. See the users' guide, "Bound the sccache
+# server's memory".
+admission_sccache_memory_high: null
+admission_sccache_memory_max: null
+admission_sccache_memory_swap_max: null
+# continue kills only the offending process; systemd's default, stop, takes the
+# whole server down with every compile it holds.
+admission_sccache_oom_policy: null
+
 # Start the user services and verify the supervisor. With false the role only
 # installs and configures.
 admission_activate: true

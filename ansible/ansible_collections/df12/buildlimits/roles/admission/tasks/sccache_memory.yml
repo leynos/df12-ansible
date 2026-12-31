@@ -1,0 +1,132 @@
+---
+# The managed server compiles cache misses inside its own unit, so its memory is
+# mostly compiler memory. The bound is opt-in and lives in a drop-in: a change to
+# the unit file would owe the supervisor a graceful restart, whereas a manager
+# reload applies MemoryHigh, MemoryMax, MemorySwapMax and OOMPolicy to the
+# running unit. Unset, the role removes the drop-in it wrote.
+- name: Require supported sccache server memory settings
+  ansible.builtin.assert:
+    that:
+      - >-
+        item is none
+        or item | string is match('^([0-9]{1,15}[KMGT]?|infinity)$')
+    fail_msg: >-
+      admission_sccache_memory_high, _max and _swap_max must be unset,
+      infinity, or a whole number of bytes with an optional K, M, G or T suffix.
+    quiet: true
+  loop:
+    - "{{ admission_sccache_memory_high }}"
+    - "{{ admission_sccache_memory_max }}"
+    - "{{ admission_sccache_memory_swap_max }}"
+
+- name: Require a supported sccache server OOM policy
+  ansible.builtin.assert:
+    that:
+      - admission_sccache_oom_policy is none or admission_sccache_oom_policy in ['continue', 'stop']
+    fail_msg: admission_sccache_oom_policy must be unset, continue or stop.
+    quiet: true
+
+# A reload applies a new MemoryMax at once, and the kernel kills inside a group
+# that cannot reclaim down to it. Page cache can be reclaimed; anonymous and
+# shared memory cannot be relied on to be, so those must fit. The check covers
+# deferred activation too, because any later reload applies the drop-in.
+- name: Protect a running sccache server from a limit it does not fit
+  when:
+    - admission_sccache_memory_max is not none
+    - admission_sccache_memory_max | string != 'infinity'
+  block:
+    - name: Read the owner's user id for the sccache server
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: admission_sccache_owner_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Read the running sccache server's control group
+      ansible.builtin.command:
+        argv: [systemctl, --user, show, --property=ControlGroup, --value, buildlimits-sccache.service]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_sccache_owner_uid.stdout }}"
+      register: admission_sccache_cgroup
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Read the running sccache server's memory
+      ansible.builtin.slurp:
+        src: >-
+          {{ admission_cgroup_root | default('/sys/fs/cgroup') }}{{
+          admission_sccache_cgroup.stdout | trim }}/memory.stat
+      register: admission_sccache_memory_stat
+      when: admission_sccache_cgroup.stdout | default('') | trim | length > 0
+
+    - name: Require the running sccache server to fit the new limit
+      vars:
+        admission_sccache_memory_counts: >-
+          {{ dict((admission_sccache_memory_stat.content | b64decode).splitlines()
+                  | map('split')) }}
+        admission_sccache_memory_held: >-
+          {{ admission_sccache_memory_counts.anon | int
+             + admission_sccache_memory_counts.shmem | default(0) | int }}
+      ansible.builtin.assert:
+        that:
+          - admission_sccache_memory_held | int < admission_sccache_memory_max | string | human_to_bytes
+        fail_msg: >-
+          buildlimits-sccache.service holds {{ admission_sccache_memory_held }}
+          bytes that it cannot give back, so applying
+          MemoryMax={{ admission_sccache_memory_max }} now would kill inside it.
+          Raise the limit, or apply it while the server holds less.
+        quiet: true
+      when: admission_sccache_memory_stat.content is defined
+
+- name: Gather the sccache server memory directives
+  ansible.builtin.set_fact:
+    admission_sccache_memory_directives: >-
+      {{ {'MemoryHigh': admission_sccache_memory_high,
+          'MemoryMax': admission_sccache_memory_max,
+          'MemorySwapMax': admission_sccache_memory_swap_max,
+          'OOMPolicy': admission_sccache_oom_policy}
+         | dict2items | rejectattr('value', 'none') | list }}
+
+- name: Create the sccache server drop-in directory
+  ansible.builtin.file:
+    path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
+    state: directory
+    mode: '0755'
+  when: admission_sccache_memory_directives | length > 0
+
+- name: Install the sccache server memory drop-in
+  ansible.builtin.template:
+    src: buildlimits-sccache-memory.conf.j2
+    dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
+    mode: '0644'
+  register: admission_sccache_memory_drop_in
+  when: admission_sccache_memory_directives | length > 0
+
+- name: Remove the sccache server memory drop-in that is no longer wanted
+  ansible.builtin.file:
+    path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
+    state: absent
+  register: admission_sccache_memory_removed
+  when: admission_sccache_memory_directives | length == 0
+
+- name: Apply a changed sccache server memory bound by reload
+  when:
+    - admission_activate | bool
+    - >-
+      admission_sccache_memory_drop_in.changed | default(false)
+      or admission_sccache_memory_removed.changed | default(false)
+  block:
+    - name: Read the owner's user id for the memory bound reload
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: admission_sccache_owner_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Reload the owner's user manager for the memory bound
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+        scope: user
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_sccache_owner_uid.stdout }}"
