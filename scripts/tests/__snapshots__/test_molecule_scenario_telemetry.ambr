@@ -1,6 +1,7 @@
 # serializer version: 1
 # name: test_payload_carries_every_field_that_is_set
   dict({
+    'active_high_water': 3,
     'elapsed_ms': 1234,
     'event': 'finish',
     'exit_status': 0,
@@ -8,6 +9,7 @@
     'ordinal': 2,
     'outcome': 'success',
     'parent': 'molecule-scenario-packages-rocky10',
+    'queue_depth': 1,
     'scenario': 'molecule-cleanup-packages-rocky10',
     'trace': 'agent-one-101',
     'worker_limit': 3,

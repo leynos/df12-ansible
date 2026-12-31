@@ -9,7 +9,7 @@ transition deterministic and fake-adapter testable.
 
 import dataclasses
 
-from molecule_scenario_events import _RunServices
+from molecule_scenario_events import RunCounts, _RunServices
 from molecule_scenario_outcomes import (
     _normalise_returncode,
     _record_missing_results,
@@ -48,6 +48,7 @@ class _ScenarioRun:
     results: dict[str, _ScenarioResult] = dataclasses.field(default_factory=dict)
     signal_state: _SignalState = dataclasses.field(init=False)
     next_ordinal: int = 0
+    active_high_water: int = 0
     first_failure: int | None = None
 
     def __post_init__(self) -> None:
@@ -114,7 +115,11 @@ def run_scenarios(
     )
     started_at = runtime.clock.monotonic()
     run.services.runtime.telemetry.emit(
-        run.services.run_event(Event.START, Outcome.START)
+        run.services.run_event(
+            Event.START,
+            Outcome.START,
+            counts=RunCounts(queue_depth=len(config.targets)),
+        )
     )
     _supervise_scenarios(run)
     return _complete_run(run, started_at)
@@ -195,7 +200,11 @@ def _complete_run(run: _ScenarioRun, started_at: float) -> int:
         run.services.run_event(
             Event.FINISH,
             _run_outcome(run),
-            elapsed_ms=run.services.elapsed_since(started_at),
+            counts=RunCounts(
+                elapsed_ms=run.services.elapsed_since(started_at),
+                queue_depth=len(run.config.targets) - run.next_ordinal,
+                active_high_water=run.active_high_water,
+            ),
         )
     )
     return _final_status(run)
@@ -305,6 +314,7 @@ def _admit_one(run: _ScenarioRun, ordinal: int) -> bool:
         run.results[error.target] = _record_start_failure(run.services, ordinal, error)
         return False
     run.signal_state.active[scenario.process.pid] = scenario
+    run.active_high_water = max(run.active_high_water, len(run.signal_state.active))
     run.signal_state.forward_pending(scenario)
     return True
 

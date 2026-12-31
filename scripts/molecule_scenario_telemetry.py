@@ -63,6 +63,15 @@ _STATUS_OUTCOMES = {
     "CLEANUP-FAIL": Outcome.CLEANUP_FAILURE,
 }
 
+_COUNT_FIELDS = (
+    "ordinal",
+    "exit_status",
+    "elapsed_ms",
+    "worker_limit",
+    "queue_depth",
+    "active_high_water",
+)
+
 _FIXED_FIELD_ERROR = "{field} must be one of {allowed!r}, not {value!r}"
 _BOUNDED_FIELD_ERROR = (
     "the {field} field must be a bounded identifier, not a path or unbounded text: "
@@ -190,6 +199,13 @@ class TelemetryEvent:
         Wall-clock duration in whole milliseconds.
     worker_limit:
         Configured maximum number of concurrent scenario processes.
+    queue_depth:
+        Targets not yet admitted: every target on a run's start event, and the
+        targets the run never admitted on its finish event.
+    active_high_water:
+        Most scenario processes active at once during the run, reported on its
+        finish event so a run that never filled its worker limit can be told
+        from one that saturated it.
     trace:
         Bounded identity of the run this event belongs to. Every event of one
         run carries the same trace, so a collector can group its records and
@@ -215,6 +231,8 @@ class TelemetryEvent:
     signal: int | None = None
     elapsed_ms: int | None = None
     worker_limit: int | None = None
+    queue_depth: int | None = None
+    active_high_water: int | None = None
     trace: str | None = None
     parent: str | None = None
 
@@ -233,7 +251,7 @@ class TelemetryEvent:
             value = getattr(self, field)
             if value is not None:
                 _validate_bounded(field, value)
-        for field in ("ordinal", "exit_status", "elapsed_ms", "worker_limit"):
+        for field in _COUNT_FIELDS:
             _validate_count(field, getattr(self, field))
         if self.signal is not None and self.signal < 1:
             message = _SIGNAL_FIELD_ERROR.format(value=self.signal)

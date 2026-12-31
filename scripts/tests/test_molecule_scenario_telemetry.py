@@ -87,6 +87,8 @@ def _cleanup_finish() -> TelemetryEvent:
         exit_status=0,
         elapsed_ms=1234,
         worker_limit=3,
+        queue_depth=1,
+        active_high_water=3,
         trace=bounded_identifier(RUN_TRACE),
         parent=bounded_identifier(SCENARIO_TARGET),
     )
@@ -141,7 +143,15 @@ def test_event_rejects_values_outside_the_fixed_vocabulary(
 
 
 @pytest.mark.parametrize(
-    "field", ["ordinal", "exit_status", "elapsed_ms", "worker_limit"]
+    "field",
+    [
+        "ordinal",
+        "exit_status",
+        "elapsed_ms",
+        "worker_limit",
+        "queue_depth",
+        "active_high_water",
+    ],
 )
 def test_event_rejects_negative_counts(field: str) -> None:
     """Counts are non-negative, so a negative value must be refused."""
@@ -335,4 +345,20 @@ def test_bounding_any_raw_text_yields_an_accepted_label(text: str) -> None:
     )
     assert len(label) <= MAX_IDENTIFIER_LENGTH, (
         f"the bounded form of {text!r} must fit the identifier cap"
+    )
+
+
+def test_run_depth_fields_are_bounded_integers_in_the_payload() -> None:
+    """The queue depth and high-water mark are plain counts in the payload."""
+    event = TelemetryEvent(
+        event=Event.FINISH,
+        operation=Operation.RUN,
+        outcome=Outcome.SUCCESS,
+        worker_limit=4,
+        queue_depth=0,
+        active_high_water=3,
+    )
+    payload = event.payload()
+    assert (payload["queue_depth"], payload["active_high_water"]) == (0, 3), (
+        "the depth fields must be reported as the integers they were given"
     )

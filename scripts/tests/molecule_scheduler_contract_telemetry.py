@@ -34,6 +34,7 @@ def assert_telemetry(contract: RunContract) -> None:
     )
     assert_run_is_traced(contract)
     assert_bounded_worker_limit(contract)
+    assert_run_depth(contract)
     assert_cleanups_name_their_scenario(contract)
     for target, events in grouped.items():
         assert_target_telemetry(contract, target, events)
@@ -128,6 +129,34 @@ def assert_bounded_worker_limit(contract: RunContract) -> None:
             f"the {event.operation} {event.event} event must report the "
             f"configured worker limit"
         )
+
+
+def assert_run_depth(contract: RunContract) -> None:
+    """Assert the run events report the queue depth and the worker high-water.
+
+    The start event reports every target as queued. The finish event reports
+    the targets admission never reached, which must equal the targets without a
+    start event, and a high-water mark no greater than the configured limit or
+    the number of targets that started, and at least one when any started.
+    """
+    simulation = contract.simulation
+    events = simulation.telemetry.select(operation=Operation.RUN)
+    start = next(event for event in events if event.event is Event.START)
+    finish = next(event for event in events if event.event is Event.FINISH)
+    admitted = sum(contract.is_admitted_target(target) for target in simulation.targets)
+    assert start.queue_depth == len(simulation.targets), (  # ruff: ignore[assert] - test helper assertion
+        "the start event must report every target as queued"
+    )
+    assert finish.queue_depth == len(simulation.targets) - admitted, (  # ruff: ignore[assert] - test helper assertion
+        "the finish event must report exactly the targets never admitted"
+    )
+    high_water = finish.active_high_water
+    assert high_water is not None, (  # ruff: ignore[assert] - test helper assertion
+        "the finish event must report the active-worker high-water mark"
+    )
+    assert min(admitted, 1) <= high_water <= min(simulation.jobs, admitted), (  # ruff: ignore[assert] - test helper assertion
+        "the high-water mark must lie between one and the admissible ceiling"
+    )
 
 
 def started_cleanups(simulation: Simulation) -> set[str]:
