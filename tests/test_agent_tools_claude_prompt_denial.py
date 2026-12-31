@@ -130,6 +130,28 @@ def test_the_role_leaves_claude_alone_by_default(tmp_path: Path, home: Path) -> 
     assert not (home / ".claude/settings.json").exists(), result
 
 
+def test_the_runtime_switch_turns_the_setting_off_too(
+    tmp_path: Path, home: Path
+) -> None:
+    """With runtime configuration disabled nothing is read or written.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home the role reads.
+    """
+    (home / ".bun/bin/claude").unlink()
+
+    result = _harness(tmp_path).converge(
+        _enabled(home, agent_tools_run_runtime_config=False)
+    )
+
+    assert result.is_successful(), result
+    assert not (home / ".claude/settings.json").exists(), result
+
+
 @pytest.mark.parametrize(
     "seed",
     ['{"permissions": {"allow": [', '{"permissions": ["Bash"]}', '["permissions"]'],

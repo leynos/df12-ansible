@@ -631,11 +631,12 @@ or whose `permissions` is not an object, fails the run and is left untouched.
 The role also needs `agent_tools_run_runtime_config`.
 
 To roll out, set the variable, preview with `--check --diff`, apply, and read
-the key back with
+the key back from `settings.json` in `agent_tools_claude_config_dir`
+(`~/.claude` unless set), for example with
 `jq .permissions.denyInsteadOfPrompting ~/.claude/settings.json`. Sessions
 already running are not restarted by the role. To roll back, set the variable to
 `false` first, so a later run does not write the key again, then delete the
-key from `settings.json`:
+key from the same file, replacing `~/.claude` when another directory is set:
 
 ```yaml
 - name: Let Claude Code prompt again
