@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import sys
+import time
 import typing as typ
 from pathlib import Path
 
@@ -172,8 +173,11 @@ def test_a_hung_nft_turns_forwarding_off(guest: Guest, hung: str) -> None:
     guest.run("on")
     (guest.root / "table").unlink()
     (guest.root / f"hang-{hung}").touch()
+    started = time.monotonic()
 
     assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
+    # The fake hangs for 30 seconds, so only the time limit ends it sooner.
+    assert time.monotonic() - started < 15, "the hung call must be cut off"
     assert guest.forwarding == "0", "forwarding must be off"
 
 

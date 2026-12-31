@@ -2120,7 +2120,8 @@ Two consequences need saying plainly:
 - The table is in the `inet` family, so it drops forwarded IPv6 packets too. A
   host that already routes IPv6 stops doing so when the guard is loaded.
 - After a ruleset flush, packets can pass unguarded for up to one watch
-  interval, one second.
+  interval, one second. If `nft` itself stalls on that check, the five-second
+  time limit adds to it: about six seconds in all.
 
 While it runs, the unit checks the table every second. If something removes it,
 such as `nft flush ruleset`, the unit sets forwarding to `0`, loads and
