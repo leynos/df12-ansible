@@ -597,9 +597,11 @@ sources.
 
 Each rust-analyzer instance holds its own index, which adds up where many
 agents or editors run at once. With
-`agent_tools_configure_rust_analyzer: true`, the `agent_tools` role manages
-these keys in `~/.config/rust-analyzer/rust-analyzer.toml`
-(`agent_tools_rust_analyzer_config_dir` moves it):
+`agent_tools_configure_rust_analyzer: true`, and
+`agent_tools_run_runtime_config` left on, the `agent_tools` role manages these
+keys in `rust-analyzer/rust-analyzer.toml` under `XDG_CONFIG_HOME`, or under
+`~/.config` when that is unset (`agent_tools_rust_analyzer_config_dir` moves
+it):
 
 | Key                       | Default | Effect                                          |
 | ------------------------- | ------- | ----------------------------------------------- |
