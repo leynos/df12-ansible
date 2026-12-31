@@ -6,6 +6,9 @@ Renumbered from 0008 on 2026-11-23 (duplicate number).
 
 Accepted
 
+Amended on 2026-12-31: see
+[the CI route addendum](#addendum-ci-route-2026-12-31).
+
 ## Context
 
 The repository already combines fast style checks, focused semantic analysis,
@@ -31,11 +34,11 @@ may contain only verified false positives.
 ## Update — 2026-11-14
 
 Skylos now runs as the installed `df12-skylos` command from df12-python-lints
-(pinned by `DF12_GATES_SHA`), and CI runs it through `make lint`. The
-production roots live in `[tool.df12_skylos]` and the exclusion in
-`[tool.skylos] exclude`; the `SKYLOS_*` Makefile variables, the `flock` helper
-and the Makefile contract tests were removed, and the command fixes the hash
-seed that Skylos's module naming depends on.
+(pinned by `DF12_GATES_SHA`), and in CI through the shared-actions
+`df12-skylos` action. The production roots live in `[tool.df12_skylos]` and the
+exclusion in `[tool.skylos] exclude`; the `SKYLOS_*` Makefile variables, the
+`flock` helper and the Makefile contract tests were removed, and the command
+fixes the hash seed that Skylos's module naming depends on.
 
 ## Addendum — 2026-08-27
 
@@ -121,3 +124,9 @@ The lint gate now removes confirmed dead code before it accumulates. Runtime
 framework boundaries are explicit and reviewable in `pyproject.toml`, while new
 exceptions require a conscious contract-test update. Contributors need the
 pinned Makeutil bootstrap before running the full pytest suite.
+
+## Addendum: CI route (2026-12-31)
+
+CI no longer calls the shared-actions `df12-skylos` action. The job already runs
+`make lint`, which runs the gate, so the separate step only repeated it. This
+replaces the CI route named earlier in this record; the rest stands.

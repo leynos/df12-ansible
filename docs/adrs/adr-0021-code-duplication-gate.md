@@ -11,11 +11,14 @@ Update, 2026-11-14: the vendored gate scripts, their tests, the
 `make install-nose` and `make duplication-test` targets, and the detector pins
 in the Makefile and CI were replaced by the `df12-duplication` command from
 `df12-python-lints`, run locally through `make duplication` and in CI through
-`make lint`. The decision to run the gate, the scan scope and the exception
-contract stand; `[tool.nose] version` is now the only detector pin, and the
-implementation notes below describe the earlier vendored form. The scan now
-runs with `top = 0`: every reported family is adjudicated, either refactored
-away or recorded with a specific reason.
+the shared-actions `df12-duplication` action. The decision to run the gate, the
+scan scope and the exception contract stand; `[tool.nose] version` is now the
+only detector pin, and the implementation notes below describe the earlier
+vendored form. The scan now runs with `top = 0`: every reported family is
+adjudicated, either refactored away or recorded with a specific reason.
+
+Amended on 2026-12-31: see
+[the CI route addendum](#addendum-ci-route-2026-12-31).
 
 ## Context
 
@@ -289,3 +292,10 @@ the policy refinements.
 - Site issues 171 and
   site issue 129 for the deferred cross-collection duplication, and site issue
   174 for the key-path scanner extraction
+
+## Addendum: CI route (2026-12-31)
+
+CI no longer calls the shared-actions `df12-duplication` action. The job
+already runs `make lint`, which runs the gate, so the separate step only
+repeated it. This replaces the CI route named earlier in this record; the rest
+stands.
