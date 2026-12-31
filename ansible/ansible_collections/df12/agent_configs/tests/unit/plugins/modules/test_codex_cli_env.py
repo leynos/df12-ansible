@@ -166,15 +166,23 @@ def test_check_mode_works_before_tomlkit_is_installed(
     monkeypatch : pytest.MonkeyPatch
         Pytest's fixture, used to make ``tomlkit`` unimportable.
     """
+    seed = _OTHER + '\n[shell_environment_policy.set]\nA = "old"\n'
+    config.write_text(seed, encoding="utf-8")
     monkeypatch.setitem(sys.modules, "tomlkit", None)
 
     result = run_module(
         codex_cli_env,
-        {"path": str(config), "variables": {"A": "1"}, "_ansible_check_mode": True},
+        {
+            "path": str(config),
+            "variables": {"A": "1", "B": "2"},
+            "_ansible_check_mode": True,
+        },
     )
 
     assert result["changed"] is True, result
-    assert config.read_text(encoding="utf-8") == _OTHER, "check mode wrote the file"
+    expected = {"before": {"A": "old"}, "after": {"A": "1", "B": "2"}}
+    assert result["diff"] == expected, result
+    assert config.read_text(encoding="utf-8") == seed, "check mode wrote the file"
 
 
 def test_a_project_configuration_is_addressed_by_scope(tmp_path: Path) -> None:

@@ -8,6 +8,7 @@ keys in the caller's settings rather than in a task.
 
 from __future__ import annotations
 
+import tomllib
 import typing as typ
 
 import pytest
@@ -115,9 +116,13 @@ def test_the_users_guide_example_runs_as_published(tmp_path: Path) -> None:
     (task,) = yaml.safe_load(example)
     arguments = task["df12.agent_configs.codex_cli_env"]
 
-    result = run_module(
-        codex_cli_env, {**arguments, "path": str(tmp_path / "config.toml")}
-    )
+    config = tmp_path / "config.toml"
+
+    result = run_module(codex_cli_env, {**arguments, "path": str(config)})
+
+    written = tomllib.loads(config.read_text(encoding="utf-8"))
+    policy = written["shell_environment_policy"]["set"]
+    assert policy == arguments["variables"], written
 
     assert result["changed"] is True, result
     assert result["names"] == sorted(arguments["variables"]), result
