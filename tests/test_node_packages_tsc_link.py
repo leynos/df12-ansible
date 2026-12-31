@@ -48,7 +48,9 @@ def home(tmp_path: Path) -> Path:
     return path
 
 
-def _harness(tmp_path: Path, home: Path) -> RoleHarness:
+def _harness(
+    tmp_path: Path, home: Path, extra_env: dict[str, str] | None = None
+) -> RoleHarness:
     """Return a harness for the production role, run as the owner of *home*."""
     return RoleHarness(
         tmp_path / "runner",
@@ -56,7 +58,11 @@ def _harness(tmp_path: Path, home: Path) -> RoleHarness:
         config=RoleHarnessConfig(
             collections_path=_COLLECTIONS,
             # bun_global places packages under the process's own home.
-            extra_envvars={"ANSIBLE_JINJA2_NATIVE": "True", "HOME": str(home)},
+            extra_envvars={
+                "ANSIBLE_JINJA2_NATIVE": "True",
+                "HOME": str(home),
+                **(extra_env or {}),
+            },
         ),
     )
 
@@ -104,6 +110,29 @@ def test_tsc_runs_the_installed_compiler(
     _harness(tmp_path, home).idempotence(_variables(home))
 
     assert not (home / ".local/bin/tsgo").exists(), "nothing should create it"
+    version = _tsc_version(home)
+    assert version == "Version 7.0.0-fake", version
+
+
+def test_an_inherited_bun_bin_directory_does_not_move_the_commands(
+    tmp_path: Path, home: Path
+) -> None:
+    """``BUN_INSTALL_BIN`` in the environment leaves the managed links working.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home the role writes to.
+    """
+    elsewhere = tmp_path / "bun-bin"
+
+    _harness(tmp_path, home, {"BUN_INSTALL_BIN": str(elsewhere)}).idempotence(
+        _variables(home)
+    )
+
+    assert not elsewhere.exists(), "commands belong in ~/.bun/bin"
     version = _tsc_version(home)
     assert version == "Version 7.0.0-fake", version
 

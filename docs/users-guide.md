@@ -4230,6 +4230,10 @@ links `~/.local/bin/tsc` to the `tsgo` executable in `~/.bun/bin`. Earlier
 releases linked `tsc` to `~/.local/bin/tsgo`, which nothing creates, so the
 command did not run; the next run repoints the link.
 
+The role always publishes Bun's global commands in `~/.bun/bin`, because its
+later tasks run and link them there. A `BUN_INSTALL_BIN` in the environment of
+the Ansible run does not change that.
+
 ## agent-browser
 
 The `node_packages` role installs `agent-browser` `0.34.0` globally through

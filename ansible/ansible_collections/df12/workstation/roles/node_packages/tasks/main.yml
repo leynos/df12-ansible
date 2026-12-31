@@ -116,6 +116,8 @@
   # off are reported as skipped and never touched (2026-12-07, DF12-124).
   df12.packaging.bun_global:
     bun_path: "{{ ansible_env.HOME }}/.bun/bin/bun"
+    # The tasks below run and link commands here, whatever BUN_INSTALL_BIN says.
+    global_bin_dir: "{{ ansible_env.HOME }}/.bun/bin"
     packages: "{{ node_packages_bun_packages + node_packages_extra_bun_packages }}"
   vars:
     node_packages_bun_packages:
