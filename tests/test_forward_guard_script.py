@@ -5,9 +5,13 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import sys
+import typing as typ
 from pathlib import Path
 
 import pytest
+
+if typ.TYPE_CHECKING:
+    import types
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (
@@ -33,7 +37,7 @@ esac
 """
 
 
-def _load_script() -> object:
+def _load_script() -> types.ModuleType:
     """Import the role file as a module."""
     spec = importlib.util.spec_from_file_location("forward_guard", SCRIPT)
     assert spec is not None, "the script must be importable"
