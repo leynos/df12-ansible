@@ -1739,21 +1739,37 @@ so that builds and tests are the likeliest to be chosen. They apply wherever
 the unit runs under a memory limit, however that limit is set, and need
 `agent_tools_enable_lody` but no auth token.
 
-| Variable                             | Default | Meaning                                          |
-| ------------------------------------ | ------- | ------------------------------------------------ |
-| `agent_tools_lody_oom_tiers_enabled` | `false` | Install the tiers                                |
-| `agent_tools_lody_oom_score_lody`    | `100`   | The unit and Lody's own processes                |
-| `agent_tools_lody_oom_score_agent`   | `300`   | What the Lody worker starts: the agent CLIs      |
-| `agent_tools_lody_oom_score_work`    | `800`   | Everything below an agent: builds, tests, shells |
-| `agent_tools_lody_oom_tier_interval` | `2`     | Seconds between passes                           |
+| Variable                              | Default                  | Meaning                                |
+| ------------------------------------- | ------------------------ | -------------------------------------- |
+| `agent_tools_lody_oom_tiers_enabled`  | `false`                  | Install the tiers                      |
+| `agent_tools_lody_oom_score_lody`     | `100`                    | The unit and Lody's own processes      |
+| `agent_tools_lody_oom_score_agent`    | `300`                    | Launchers and agent CLIs               |
+| `agent_tools_lody_oom_score_work`     | `800`                    | What agents run: builds, tests, shells |
+| `agent_tools_lody_oom_agent_binaries` | `~/.lody/agent-binaries` | Where the agent CLIs live              |
+| `agent_tools_lody_oom_tier_interval`  | `2`                      | Seconds between passes                 |
 
 The role writes `zz-agent-tools-oom.conf` beside the unit, which sets
-`OOMScoreAdjust` to the Lody score, and installs `lody-oom-tiers.service`. The
-service reads the unit's processes every interval and only ever raises a score;
-it never signals anything. It places processes by their position under the
-unit's main process, not by their command lines, so a process started below the
-worker is an agent even if it is another `lody` command. A new process inherits
-its parent's score, so it stays at that score for at most one interval.
+`OOMScoreAdjust` to the Lody score, and installs `lody-oom-tiers.service`,
+which reads the unit's processes every interval.
+
+The worker starts a launcher for each agent, and the launcher starts the agent
+CLI. The service places them like this:
+
+- a child of the worker is an agent, by its position;
+- a launcher's child is an agent only when its program, as `/proc/<pid>/exe`
+  names it, lies under `agent_tools_lody_oom_agent_binaries`;
+- everything else below an agent is work, including a copy of an agent CLI
+  started deeper in the tree.
+
+Command lines never place a process, so an agent cannot pose as Lody, and a
+`lody` command started below the worker is ranked by its position too. A
+process whose program cannot be read stays work.
+
+The service never signals anything, and it only raises scores, with one
+exception. A launcher's child can be seen before it execs the agent CLI, and is
+then raised as work; once it is classed as an agent, a score equal to the work
+score is brought back to the agent score. A new process inherits its parent's
+score, so it stays at that score for at most one interval.
 
 Scores below the user manager's own, commonly 100, cannot be granted.
 `OOMScoreAdjust` only chooses the victim: set `OOMPolicy=continue` on the unit,

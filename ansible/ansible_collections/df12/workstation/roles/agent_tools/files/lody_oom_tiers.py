@@ -5,20 +5,29 @@ Lody, every agent it runs and every build an agent starts share one control
 group, and all of them inherit one score, so at the group's memory limit the
 kernel kills the largest process, which may be the Lody worker. This helper
 ranks them: Lody's own processes keep the unit's score, agents are raised, and
-everything below an agent is raised further.
+what agents start is raised further.
 
-Processes are placed by their position under the unit's main process, never by
-their command lines, so an agent cannot pose as Lody. The service loop only
-ever raises a score and never signals anything. `--once --lower-lody` is the
-role's one-off step that moves an already running Lody down to the unit's new
-score, so that no restart is needed.
+The tree is the worker, then a launcher it starts for each agent, then the
+agent CLI, then what that runs. A worker's child is an agent by its position. A
+launcher's child is an agent only when its program, as `/proc/<pid>/exe` names
+it, lies under the directory of agent binaries. Command lines never place a
+process, so an agent cannot pose as Lody.
+
+The service loop raises scores and never signals anything, with one exception:
+a launcher's child can be seen before it execs the agent CLI and be raised as
+work, so a process now classed as an agent whose score is exactly the work
+score is brought back to the agent score. `--once --lower-lody` is the role's
+one-off step that moves an already running Lody down to the unit's new score,
+so that no restart is needed.
 
 Examples
 --------
->>> parents = {10: 1, 11: 10, 12: 11, 13: 12}
->>> tiers = classify(parents, main_pid=10, supervised=True)
->>> [tiers[pid] for pid in (10, 11, 12, 13)]
-['lody', 'lody', 'agent', 'work']
+>>> parents = {10: 1, 11: 10, 12: 11, 13: 12, 14: 13}
+>>> tiers = classify(
+...     parents, main_pid=10, supervised=True, runs_agent_binary={13}.__contains__
+... )
+>>> [tiers[pid] for pid in (10, 11, 12, 13, 14)]
+['lody', 'lody', 'agent', 'agent', 'work']
 """
 
 from __future__ import annotations
@@ -28,7 +37,11 @@ import dataclasses
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - asks the user manager.
 import sys
 import time
+import typing as typ
 from pathlib import Path
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 # The supervising subcommand: its child, not itself, starts the agents.
 SUPERVISOR_ARGUMENT = b"daemon-runner"
@@ -45,6 +58,7 @@ class Options:
     lower_lody: bool
     proc_root: Path
     cgroup_root: Path
+    agent_binaries: Path
 
 
 @dataclasses.dataclass(slots=True)
@@ -56,7 +70,11 @@ class Pass:
 
 
 def classify(
-    parents: dict[int, int], *, main_pid: int, supervised: bool
+    parents: dict[int, int],
+    *,
+    main_pid: int,
+    supervised: bool,
+    runs_agent_binary: cabc.Callable[[int], bool],
 ) -> dict[int, str]:
     """Place each process of the unit in a tier.
 
@@ -69,6 +87,8 @@ def classify(
     supervised : bool
         Whether the main process is Lody's supervisor, whose children are Lody
         too, rather than the worker itself.
+    runs_agent_binary : Callable[[int], bool]
+        Whether a process's program is one of the agent binaries.
 
     Returns
     -------
@@ -91,7 +111,12 @@ def classify(
         """
         if pid in lody:
             return "lody"
-        return "agent" if parents[pid] in workers else "work"
+        parent = parents[pid]
+        if parent in workers:
+            return "agent"
+        if parents.get(parent) in workers and runs_agent_binary(pid):
+            return "agent"
+        return "work"
 
     return {pid: tier(pid) for pid in parents}
 
@@ -150,6 +175,22 @@ def is_supervised(proc_root: Path, main_pid: int) -> bool:
     return SUPERVISOR_ARGUMENT in command.split(b"\0")
 
 
+def runs_from(proc_root: Path, pid: int, directory: Path) -> bool:
+    """Report whether a process's program lies under a directory.
+
+    Returns
+    -------
+    bool
+        False as well when the program cannot be read. A program replaced while
+        it runs still counts: the link keeps its path.
+    """
+    try:
+        program = (proc_root / str(pid) / "exe").readlink()
+    except OSError:
+        return False
+    return program.is_relative_to(directory)
+
+
 def unit_processes(options: Options) -> tuple[int, dict[int, int]]:
     """Ask the user manager for the unit and read its processes.
 
@@ -186,7 +227,12 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
         current = int(path.read_text(encoding="ascii"))
         lowering = tier == "lody" and options.lower_lody and current > target
         raising = tier != "lody" and current < target
-        if not (lowering or raising):
+        # The one score the service takes back: an agent raised as work before
+        # it had exec'd.
+        correcting = (
+            tier == "agent" and current == options.scores["work"] and current > target
+        )
+        if not (lowering or raising or correcting):
             return
         path.write_text(f"{target}\n", encoding="ascii")
     except (FileNotFoundError, ProcessLookupError):
@@ -210,7 +256,14 @@ def run_pass(options: Options) -> Pass:
     if main_pid not in parents:
         return result
     supervised = is_supervised(options.proc_root, main_pid)
-    tiers = classify(parents, main_pid=main_pid, supervised=supervised)
+    # The kernel names a program by its resolved path.
+    binaries = options.agent_binaries.resolve()
+    tiers = classify(
+        parents,
+        main_pid=main_pid,
+        supervised=supervised,
+        runs_agent_binary=lambda pid: runs_from(options.proc_root, pid, binaries),
+    )
     for pid, tier in tiers.items():
         set_score(options, pid, tier, result)
     return result
@@ -240,6 +293,9 @@ def parse(argv: list[str]) -> Options:
     parser.add_argument("--lody-score", type=int, default=100)
     parser.add_argument("--agent-score", type=int, default=300)
     parser.add_argument("--work-score", type=int, default=800)
+    parser.add_argument(
+        "--agent-binaries", type=Path, default=Path("~/.lody/agent-binaries")
+    )
     parser.add_argument("--interval", type=float, default=2.0)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--lower-lody", action="store_true")
@@ -247,7 +303,7 @@ def parse(argv: list[str]) -> Options:
     parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
     args = parser.parse_args(argv)
     if args.lower_lody and not args.once:
-        parser.error("--lower-lody needs --once: the service never lowers a score")
+        parser.error("--lower-lody needs --once: the service never lowers Lody")
     return Options(
         unit=args.unit,
         scores={
@@ -260,6 +316,7 @@ def parse(argv: list[str]) -> Options:
         lower_lody=args.lower_lody,
         proc_root=args.proc_root,
         cgroup_root=args.cgroup_root,
+        agent_binaries=args.agent_binaries.expanduser(),
     )
 
 

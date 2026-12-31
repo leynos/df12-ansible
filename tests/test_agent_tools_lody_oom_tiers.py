@@ -14,6 +14,8 @@ import types
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -41,13 +43,15 @@ elif words[0] == "is-enabled":
 DROP_IN = ".config/systemd/user/lody-daemon.service.d/zz-agent-tools-oom.conf"
 SERVICE = ".config/systemd/user/lody-oom-tiers.service"
 INSTALLED = ".local/libexec/lody-oom-tiers"
-# The supervisor, its worker, an agent, the agent's build and its compiler, a
-# helper the worker's sibling is not, and an orphan that lost its parent.
-PARENTS = {10: 1, 11: 10, 12: 11, 13: 12, 14: 13, 20: 1}
-SUPERVISED = {10: "lody", 11: "lody", 12: "agent", 13: "work", 14: "work", 20: "work"}
-
-
-RAISED = {10: 100, 11: 100, 12: 300, 13: 800, 14: 800, 20: 800}
+# Supervisor 10, worker 11, launcher 12, agent CLI 13, its build 14 and compiler
+# 15, a second program of the launcher 16, and an orphan 20 that lost its parent.
+PARENTS = {10: 1, 11: 10, 12: 11, 13: 12, 14: 13, 15: 14, 16: 12, 20: 1}
+# Which of them run a program from the agent binaries directory, and its name.
+FROM_AGENT_BINARIES = {13: "claude", 15: "claude"}
+# Process 16 has the same name as the agent CLI but lives elsewhere.
+ELSEWHERE = {16: "claude"}
+RAISED = {10: 100, 11: 100, 12: 300, 13: 300, 14: 800, 15: 800, 16: 800, 20: 800}
+BINARIES = ".lody/agent-binaries"
 
 
 def _load() -> types.ModuleType:
@@ -83,22 +87,41 @@ class _Tree:
         )
         systemctl.chmod(0o755)
         monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        self.binaries = tmp_path / "home" / BINARIES
 
-    def add(self, pid: int, parent: int, score: int = 100, command: str = "x") -> None:
-        """Add one process to the unit."""
+    def add(
+        self,
+        pid: int,
+        parent: int,
+        score: int = 100,
+        command: str = "x",
+        exe: Path | None = Path("/usr/bin/x"),
+    ) -> None:
+        """Add one process to the unit; `exe` None makes its program unreadable."""
         directory = self.proc / str(pid)
         directory.mkdir(parents=True)
         # A command name with spaces and brackets must not move the fields.
         (directory / "stat").write_text(f"{pid} (a) b) c) S {parent} 0 0\n")
         (directory / "cmdline").write_bytes(command.encode() + b"\0")
         (directory / "oom_score_adj").write_text(f"{score}\n")
+        if exe is not None:
+            (directory / "exe").symlink_to(exe)
         with self.members.open("a") as members:
             members.write(f"{pid}\n")
 
+    def agent_binary(self, name: str = "claude") -> Path:
+        """Return a program path inside the default agent binaries directory."""
+        return self.binaries / "1.0" / name
+
     def populate(self, score: int = 100) -> None:
-        """Add a supervised Lody with one agent and its build."""
+        """Add a supervised Lody with a launcher, its agent CLI and a build."""
         for pid, parent in PARENTS.items():
-            self.add(pid, parent, score, "daemon-runner" if pid == 10 else "x")
+            exe = Path("/usr/bin") / ELSEWHERE.get(pid, "x")
+            if pid in FROM_AGENT_BINARIES:
+                exe = self.agent_binary(FROM_AGENT_BINARIES[pid])
+            command = "daemon-runner" if pid == 10 else "x"
+            self.add(pid, parent, score, command, exe)
 
     def scores(self) -> dict[int, int]:
         """Return each process's score."""
@@ -123,20 +146,133 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Tree:
     return _Tree(tmp_path, monkeypatch)
 
 
-def test_tiers_follow_the_position_under_the_supervisor() -> None:
-    """Lody is the supervisor and worker; agents are the worker's children."""
-    assert tiers.classify(PARENTS, main_pid=10, supervised=True) == SUPERVISED, (
-        "tiers follow parentage"
+def test_an_unsupervised_worker_starts_the_launchers_itself(tree: _Tree) -> None:
+    """Without the supervisor the main process is the worker."""
+    tree.add(10, 1)
+    tree.add(11, 10)
+    tree.add(12, 11, exe=tree.agent_binary())
+    tree.add(13, 12)
+
+    assert tree.run() == 0, "the pass must succeed"
+
+    assert tree.scores() == {10: 100, 11: 300, 12: 300, 13: 800}, "one level fewer"
+
+
+def test_an_agent_seen_before_it_execs_is_brought_back(
+    tree: _Tree, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A launcher's child looks like work until it becomes the agent CLI."""
+    tree.add(10, 1, command="daemon-runner")
+    tree.add(11, 10)
+    tree.add(12, 11, 300)
+    tree.add(13, 12, 300)
+    tree.run()
+    assert tree.scores()[13] == 800, "before the exec it is work"
+    (tree.proc / "13/exe").unlink()
+    (tree.proc / "13/exe").symlink_to(tree.agent_binary())
+    capsys.readouterr()
+
+    assert tree.run() == 0, "the pass must succeed"
+
+    assert tree.scores()[13] == 300, "the agent CLI ranks with the agents"
+    assert capsys.readouterr().out == "rescored 1 agent\n", "one correction"
+
+
+@pytest.mark.parametrize("score", [301, 799, 801, 900])
+def test_only_the_work_score_is_taken_back_from_an_agent(
+    tree: _Tree, score: int
+) -> None:
+    """Any other higher score was somebody's choice."""
+    tree.add(10, 1, command="daemon-runner")
+    tree.add(11, 10)
+    tree.add(12, 11, score)
+
+    tree.run()
+
+    assert tree.scores()[12] == score, "left alone"
+
+
+@pytest.mark.parametrize(
+    ("place", "expected"),
+    [("inside", 300), ("same name outside", 800), ("unreadable", 800)],
+)
+def test_the_agent_cli_is_known_by_its_program(
+    tree: _Tree, place: str, expected: int
+) -> None:
+    """A launcher's child is an agent only if its program is an agent binary."""
+    exe = {
+        "inside": tree.agent_binary(),
+        "same name outside": Path("/usr/bin/claude"),
+        "unreadable": None,
+    }[place]
+    tree.add(10, 1, command="daemon-runner")
+    tree.add(11, 10)
+    tree.add(12, 11)
+    # Its arguments name the agent binary, which must count for nothing.
+    tree.add(13, 12, command=str(tree.agent_binary()), exe=exe)
+
+    tree.run()
+
+    assert tree.scores()[13] == expected, place
+
+
+def test_a_replaced_agent_binary_still_counts(tree: _Tree) -> None:
+    """An update unlinks the running program, which the link then says."""
+    tree.add(10, 1, command="daemon-runner")
+    tree.add(11, 10)
+    tree.add(12, 11)
+    tree.add(13, 12, exe=Path(f"{tree.agent_binary()} (deleted)"))
+
+    tree.run()
+
+    assert tree.scores()[13] == 300, "still the agent CLI"
+
+
+@st.composite
+def _trees(draw: st.DrawFn) -> tuple[dict[int, int], set[int]]:
+    """Draw a unit's processes and which of them run an agent binary."""
+    parents = {10: 1}
+    for pid in range(11, 11 + draw(st.integers(0, 14))):
+        parents[pid] = draw(st.sampled_from([1, *parents]))
+    return parents, draw(st.sets(st.sampled_from(sorted(parents))))
+
+
+def _depth(parents: dict[int, int], pid: int) -> int | None:
+    """Count the steps from a process up to the main process, if it gets there."""
+    steps = 0
+    while pid != 10:
+        if pid not in parents:
+            return None
+        pid = parents[pid]
+        steps += 1
+    return steps
+
+
+@given(tree=_trees(), supervised=st.booleans())
+def test_lody_and_agents_are_placed_only_by_the_rules(
+    tree: tuple[dict[int, int], set[int]], supervised: bool
+) -> None:
+    """Lody by position, agents by the two rules, everything else work."""
+    parents, binaries = tree
+    worker = 1 if supervised else 0
+
+    found = tiers.classify(
+        parents,
+        main_pid=10,
+        supervised=supervised,
+        runs_agent_binary=binaries.__contains__,
     )
 
-
-def test_an_unsupervised_worker_starts_the_agents_itself() -> None:
-    """Without the supervisor the main process's children are the agents."""
-    found = tiers.classify({10: 1, 11: 10, 12: 11}, main_pid=10, supervised=False)
-
-    assert found == {10: "lody", 11: "agent", 12: "work"}, (
-        "without a supervisor the children are agents"
-    )
+    for pid in parents:
+        depth = _depth(parents, pid)
+        launched = pid in binaries and depth == worker + 2
+        if depth is not None and depth <= worker:
+            expected = "lody"
+        elif depth == worker + 1 or launched:
+            expected = "agent"
+        else:
+            expected = "work"
+        assert found[pid] == expected, (pid, depth)
 
 
 def test_a_pass_raises_agents_and_work_only(
@@ -148,7 +284,7 @@ def test_a_pass_raises_agents_and_work_only(
     assert tree.run() == 0, "the pass must succeed"
 
     assert tree.scores() == RAISED, "agents and work are raised"
-    assert capsys.readouterr().out == "rescored 1 agent, 3 work\n", (
+    assert capsys.readouterr().out == "rescored 2 agent, 4 work\n", (
         "counts only, no command lines"
     )
 
@@ -252,6 +388,7 @@ class _Host:
             "agent_tools_lody_oom_score_agent": 300,
             "agent_tools_lody_oom_score_work": 800,
             "agent_tools_lody_oom_tier_interval": 2,
+            "agent_tools_lody_oom_agent_binaries": "~/.lody/agent-binaries",
             **settings,
         }
 
@@ -263,8 +400,17 @@ class _Host:
         {"agent_tools_lody_oom_score_work": 1001},
         {"agent_tools_lody_oom_score_lody": -1},
         {"agent_tools_lody_oom_tier_interval": 0},
+        {"agent_tools_lody_oom_agent_binaries": "agents"},
+        {"agent_tools_lody_oom_agent_binaries": "/opt/a dir"},
     ],
-    ids=["agent-above-work", "work-too-high", "negative", "no-interval"],
+    ids=[
+        "agent-above-work",
+        "work-too-high",
+        "negative",
+        "no-interval",
+        "relative",
+        "space",
+    ],
 )
 def test_an_unsupported_setting_is_refused(
     tmp_path: Path, settings: dict[str, object]
@@ -291,6 +437,7 @@ def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> No
     assert "--agent-score 300" in unit and "--work-score 800" in unit, (
         "the unit passes the tier scores"
     )
+    assert "--agent-binaries ~/.lody/agent-binaries" in unit, "the directory"
     assert "--once" not in unit and "--lower-lody" not in unit, (
         "the long-running service only raises"
     )
@@ -314,6 +461,7 @@ def test_configured_scores_reach_the_drop_in_and_service(tmp_path: Path) -> None
         agent_tools_lody_oom_score_agent=350,
         agent_tools_lody_oom_score_work=850,
         agent_tools_lody_oom_tier_interval=7,
+        agent_tools_lody_oom_agent_binaries="/opt/agents",
     ), "the tiers must install"
 
     drop_in = (host.home / DROP_IN).read_text().splitlines()
@@ -324,6 +472,7 @@ def test_configured_scores_reach_the_drop_in_and_service(tmp_path: Path) -> None
         ("--agent-score", "350"),
         ("--work-score", "850"),
         ("--interval", "7"),
+        ("--agent-binaries", "/opt/agents"),
     ):
         assert words[words.index(flag) + 1] == value, flag
 

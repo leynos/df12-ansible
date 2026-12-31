@@ -245,6 +245,11 @@ agent_tools_lody_oom_score_lody: 100
 agent_tools_lody_oom_score_agent: 300
 agent_tools_lody_oom_score_work: 800
 agent_tools_lody_oom_tier_interval: 2
+# The directory holding the agent CLIs that Lody's launchers start. A launcher's
+# child is ranked as an agent only when its program lies under it. The helper
+# raises scores and takes back one only: the work score of a process that turns
+# out to be an agent once it has exec'd.
+agent_tools_lody_oom_agent_binaries: ~/.lody/agent-binaries
 
 # Move the owner's Lody data directory onto shared storage so the dedicated
 # CodeGraph user can read it. The root is bind-mounted at `~/.lody`, so every

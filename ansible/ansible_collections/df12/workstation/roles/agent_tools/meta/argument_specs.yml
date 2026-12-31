@@ -273,12 +273,20 @@ argument_specs:
         type: int
         default: 300
         description:
-          - Score of the processes the Lody worker starts, the agent CLIs.
+          - Score of the launchers the Lody worker starts and of the agent CLIs
+            they run.
       agent_tools_lody_oom_score_work:
         type: int
         default: 800
         description:
           - Score of everything an agent starts, such as builds and tests.
+      agent_tools_lody_oom_agent_binaries:
+        type: str
+        default: ~/.lody/agent-binaries
+        description:
+          - Directory of the agent CLIs, absolute or beginning C(~/). A
+            launcher's child is ranked as an agent only when its program lies
+            under it.
       agent_tools_lody_oom_tier_interval:
         type: float
         default: 2

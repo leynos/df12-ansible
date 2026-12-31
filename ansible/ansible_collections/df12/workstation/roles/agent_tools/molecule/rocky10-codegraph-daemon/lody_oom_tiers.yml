@@ -32,6 +32,17 @@
     dest: /tmp/lody_oom_tree.py
     mode: '0644'
 
+- name: Stage a stand-in agent binary
+  ansible.builtin.command:
+    argv:
+      - install
+      - -D
+      - -m
+      - '0755'
+      - /usr/bin/python3
+      - /tmp/lody-agent-binaries/agent
+  changed_when: true
+
 - name: Start the helper against the probe unit
   ansible.builtin.command:
     argv: >-
@@ -39,7 +50,8 @@
          + ['systemd-run', '--user', '--unit=oom-tier-probe-helper', '--collect',
             '/usr/bin/python3',
             agent_tools_fixture_owner_home ~ '/.local/libexec/lody-oom-tiers',
-            '--unit', 'oom-tier-probe.service', '--interval', '0.5'] }}
+            '--unit', 'oom-tier-probe.service', '--interval', '0.5',
+            '--agent-binaries', '/tmp/lody-agent-binaries'] }}
   changed_when: true
 
 - name: Run the stand-in tree at a 512 MiB ceiling
@@ -50,7 +62,8 @@
             '--wait', '--pipe', '--quiet',
             '--property=MemoryMax=512M', '--property=MemorySwapMax=0',
             '--property=OOMPolicy=continue', '--property=OOMScoreAdjust=100',
-            '/usr/bin/python3', '/tmp/lody_oom_tree.py', 'daemon-runner'] }}
+            '/usr/bin/python3', '/tmp/lody_oom_tree.py', 'daemon-runner',
+            '/tmp/lody-agent-binaries/agent'] }}
   register: agent_tools_fixture_tier_probe
   changed_when: true
   failed_when: false
@@ -68,6 +81,7 @@
       - "'build growing adj=800' in agent_tools_fixture_tier_probe.stdout"
       - "'build rc=-9' in agent_tools_fixture_tier_probe.stdout"
       - "'agent survived adj=300' in agent_tools_fixture_tier_probe.stdout"
+      - "'launcher survived adj=300' in agent_tools_fixture_tier_probe.stdout"
       - "'worker survived adj=100' in agent_tools_fixture_tier_probe.stdout"
       - "'SURVIVED' not in agent_tools_fixture_tier_probe.stdout"
     fail_msg: "{{ agent_tools_fixture_tier_probe.stdout }} {{ agent_tools_fixture_tier_probe.stderr }}"

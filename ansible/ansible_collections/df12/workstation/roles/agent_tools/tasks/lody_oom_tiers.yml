@@ -14,9 +14,13 @@
       - agent_tools_lody_oom_score_work | int <= 1000
       - agent_tools_lody_oom_tier_interval | string is match('^[0-9]{1,3}(\.[0-9]+)?$')
       - agent_tools_lody_oom_tier_interval | float >= 0.5
+      - >-
+        agent_tools_lody_oom_agent_binaries is
+        match('^(~/|/)[A-Za-z0-9._/+@-]+$')
     fail_msg: >-
       [lody-oom-tiers-invalid] The Lody OOM scores must be integers with
-      lody <= agent <= work <= 1000, and the interval at least 0.5 seconds.
+      lody <= agent <= work <= 1000, the interval at least 0.5 seconds, and the
+      agent binaries directory an absolute or ~/ path without spaces.
     quiet: true
   when:
     - agent_tools_lody_oom_tiers_enabled | bool
@@ -72,6 +76,7 @@
                 --lody-score {{ agent_tools_lody_oom_score_lody | int }} \
                 --agent-score {{ agent_tools_lody_oom_score_agent | int }} \
                 --work-score {{ agent_tools_lody_oom_score_work | int }} \
+                --agent-binaries {{ agent_tools_lody_oom_agent_binaries }} \
                 --interval {{ agent_tools_lody_oom_tier_interval }}
               Restart=always
               RestartSec=5
@@ -122,6 +127,7 @@
               - --lody-score={{ agent_tools_lody_oom_score_lody | int }}
               - --agent-score={{ agent_tools_lody_oom_score_agent | int }}
               - --work-score={{ agent_tools_lody_oom_score_work | int }}
+              - --agent-binaries={{ agent_tools_lody_oom_agent_binaries }}
           register: agent_tools_lody_oom_adopt
           changed_when: "'lody' in agent_tools_lody_oom_adopt.stdout"
 
