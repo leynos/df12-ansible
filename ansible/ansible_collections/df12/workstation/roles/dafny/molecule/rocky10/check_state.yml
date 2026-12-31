@@ -1,9 +1,11 @@
 ---
 - name: Inspect Dafny paths and the install command log during the dry run
-  ansible.builtin.stat:
-    path: "{{ item }}"
-    get_mime: false
-  loop: "{{ dafny_check_paths }}"
+  # One module run observes every path (2026-12-07, DF12-124). `detail` and
+  # `checksum` keep the fields that prove a path was not touched.
+  df12.agent_configs.path_stat_info:
+    paths: "{{ dafny_check_paths }}"
+    detail: true
+    checksum: true
   register: dafny_check_current
 
 - name: Retain Dafny state from before the role
@@ -14,23 +16,22 @@
 - name: Require the dry run to leave Dafny files and install commands unchanged
   ansible.builtin.assert:
     that:
-      - >-
-        (before_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-        == (after_stat | dict2items | rejectattr('key', 'equalto', 'atime') | items2dict)
-    fail_msg: "Dafny check mode changed {{ dafny_check_paths[item] }}"
-  loop: "{{ range(dafny_check_paths | length) | list }}"
-  vars:
-    before_stat: "{{ dafny_check_before.results[item].stat }}"
-    after_stat: "{{ dafny_check_current.results[item].stat }}"
+      # Reading a binary or computing its checksum may update atime, which the
+      # observations never carry.
+      - dafny_check_before.observations == dafny_check_current.observations
+    fail_msg: >-
+      Dafny check mode changed a managed path: before
+      {{ dafny_check_before.observations }}, after
+      {{ dafny_check_current.observations }}
   when: dafny_check_phase == 'after'
 
 - name: Require Dafny to report pending installation and upgrades accurately
   ansible.builtin.assert:
     that:
       - >-
-        dafny_should_install == (not (dafny_check_before.results
-        | selectattr('item', 'equalto', dafny_executable_path)
-        | first).stat.exists)
+        dafny_should_install == (not (dafny_check_before.observations
+        | selectattr('path', 'equalto', dafny_executable_path)
+        | first).exists)
       - >-
         dafny_installation_state.changed
         == ((dafny_should_install | bool) or (dafny_should_update | bool))
