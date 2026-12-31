@@ -224,20 +224,24 @@ argument_specs:
         default: false
         description:
           - >-
-            Persist and apply net.ipv4.ip_forward=1 in the role's own drop-in.
-            Rootless containers do not need it. When turned off again on a host
-            the role had enabled, forwarding is set to 0 and the drop-in removed.
+            Turn on net.ipv4.ip_forward through the role's guard unit, which
+            sets it only after the guard is verified. IPv6 forwarding is never
+            changed. Rootless containers do not need this. Turning it off again
+            on a host the role had enabled sets forwarding to 0 and then removes
+            the guard.
       system_ipv4_forwarding_guard:
         type: bool
         default: true
         description:
           - >-
-            While forwarding is on, install an nftables table that drops every
-            forwarded IPv4 packet. This breaks rootful container and virtual
-            machine routing; disable it only where the host has its own policy.
+            While forwarding is on, keep an nftables table that drops every
+            forwarded IPv4 and IPv6 packet, and turn forwarding off if the table
+            goes. This stops rootful container and virtual machine routing;
+            disable it only where the host has its own forward-hook policy.
       system_ipv4_forwarding_apply:
         type: bool
         default: true
         description:
           - >-
-            Apply the forwarding value and the guard to the running host.
+            Enable and start the guard unit on the running host. When false only
+            the files are written and forwarding is not changed.

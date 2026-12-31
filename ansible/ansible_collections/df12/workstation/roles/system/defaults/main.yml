@@ -112,14 +112,14 @@ system_rootless_kind_prerequisites: false
 # kernel is shared, such as in a container.
 system_rootless_kind_apply: true
 
-# Turn on net.ipv4.ip_forward. Rootless containers do not need it: their
+# Turn on net.ipv4.ip_forward, never IPv6 forwarding. Rootless containers do not need it: their
 # traffic leaves through ordinary host sockets. Enable it only for software
 # that insists on it, or that really routes, because the host then routes
 # packets between its interfaces.
 system_ipv4_forwarding: false
 
 # While forwarding is on, keep an nftables table of the role's own that drops
-# every forwarded IPv4 packet. Disable only on a host that must route, and only
+# every forwarded packet. Disable only on a host that must route, and only
 # with its own forward-hook policy in place.
 system_ipv4_forwarding_guard: true
 

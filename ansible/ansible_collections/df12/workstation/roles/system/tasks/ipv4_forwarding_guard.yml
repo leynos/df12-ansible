@@ -1,9 +1,58 @@
 ---
+# -R follows links, such as 99-sysctl.conf; missing directories are fine.
+- name: Find sysctl files that assign IPv4 forwarding
+  ansible.builtin.command:
+    argv: >-
+      {{ ['grep', '-RlsE',
+          '^\s*-?net[./]ipv4[./](ip_forward|conf[./]all[./]forwarding)\s*=']
+         + system_ipv4_forwarding_sysctl_sources }}
+  register: system_ipv4_forwarding_others
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Report sysctl files that assign IPv4 forwarding
+  ansible.builtin.debug:
+    msg: >-
+      These sysctl files also assign IPv4 forwarding. The guard unit runs after
+      them at boot, but applying them again later can change the value:
+      {{ system_ipv4_forwarding_others.stdout_lines | sort | join(', ') }}
+  when: system_ipv4_forwarding_others.stdout_lines | length > 0
+
+# The kernel changes how redirect settings apply when forwarding is turned on.
+# The role changes none of them; it reports what they were and became.
+- name: Record the redirect settings before enabling forwarding
+  ansible.builtin.command:
+    argv: "{{ system_ipv4_forwarding_redirect_command }}"
+  register: system_ipv4_forwarding_redirects_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Install nftables for the forwarding guard
   ansible.builtin.package:
     name: "{{ system_ipv4_forwarding_package }}"
     state: present
-  when: system_ipv4_forwarding_apply | bool
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - system_ipv4_forwarding_guard | bool
+
+- name: Create the forwarding guard script directory
+  ansible.builtin.file:
+    path: "{{ system_ipv4_forwarding_guard_script | dirname }}"
+    state: directory
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0755"
+
+- name: Install the forwarding guard script
+  ansible.builtin.copy:
+    src: forward_guard.py
+    dest: "{{ system_ipv4_forwarding_guard_script }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0755"
+  register: system_ipv4_forwarding_guard_script_result
 
 - name: Write the forwarding guard rules
   ansible.builtin.template:
@@ -13,6 +62,7 @@
     group: "{{ system_ipv4_forwarding_group }}"
     mode: "0644"
   register: system_ipv4_forwarding_guard_rules_result
+  when: system_ipv4_forwarding_guard | bool
 
 - name: Write the forwarding guard unit
   ansible.builtin.template:
@@ -23,36 +73,88 @@
     mode: "0644"
   register: system_ipv4_forwarding_guard_unit_result
 
-- name: Enable and start the forwarding guard
-  ansible.builtin.systemd_service:
-    name: "{{ system_ipv4_forwarding_guard_unit }}"
-    enabled: true
-    state: >-
-      {{ 'restarted' if (system_ipv4_forwarding_guard_rules_result is changed
-                         or system_ipv4_forwarding_guard_unit_result is changed)
-         else 'started' }}
-    daemon_reload: true
+- name: Look for the rules of a guard the operator has since declined
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_guard_rules }}"
+  register: system_ipv4_forwarding_stale_rules
+  when: not system_ipv4_forwarding_guard | bool
+
+# The new unit knows nothing of the old table, so remove it by hand.
+- name: Remove a declined guard, with forwarding off meanwhile
+  when:
+    - not system_ipv4_forwarding_guard | bool
+    - system_ipv4_forwarding_stale_rules.stat.exists
+  block:
+    - name: Remove the declined guard table
+      ansible.builtin.command:
+        argv:
+          - "{{ system_ipv4_forwarding_python }}"
+          - "{{ system_ipv4_forwarding_guard_script }}"
+          - "off"
+          - --nft
+          - "{{ system_ipv4_forwarding_nft }}"
+          - --control
+          - "{{ system_ipv4_forwarding_control }}"
+          - --rules
+          - "{{ system_ipv4_forwarding_guard_rules }}"
+      changed_when: true
+      when: system_ipv4_forwarding_apply | bool
+
+    - name: Remove the declined guard rules
+      ansible.builtin.file:
+        path: "{{ system_ipv4_forwarding_guard_rules }}"
+        state: absent
+
+# Check mode has no unit to start on a host that never had one.
+- name: Apply forwarding to the running host
   when:
     - system_ipv4_forwarding_apply | bool
-    - not ansible_check_mode
+    - not ansible_check_mode or system_ipv4_forwarding_managed.stat.exists
+  block:
+    - name: Read the live forwarding value
+      ansible.builtin.slurp:
+        src: "{{ system_ipv4_forwarding_control }}"
+      register: system_ipv4_forwarding_live
 
-# A flushed ruleset leaves the oneshot unit active and its table gone.
-- name: Check that the forwarding guard table is loaded
-  ansible.builtin.command:
-    argv: ["{{ system_ipv4_forwarding_nft }}", list, table, ip, df12_forward_guard]
-  register: system_ipv4_forwarding_guard_table
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  when: system_ipv4_forwarding_apply | bool
+    # The unit loads and verifies the guard before it sets the value, and fails
+    # with forwarding off when it cannot. A restart repairs any drift.
+    - name: Enable and start the forwarding guard
+      ansible.builtin.systemd_service:
+        name: "{{ system_ipv4_forwarding_guard_unit }}"
+        enabled: true
+        state: >-
+          {{ 'restarted' if (system_ipv4_forwarding_guard_script_result is changed
+                             or system_ipv4_forwarding_guard_rules_result is changed
+                             or system_ipv4_forwarding_guard_unit_result is changed
+                             or (system_ipv4_forwarding_live.content | b64decode | trim) != '1')
+             else 'started' }}
+        daemon_reload: true
 
-- name: Reload a flushed forwarding guard
-  ansible.builtin.command:
-    argv:
-      - "{{ system_ipv4_forwarding_nft }}"
-      - -f
-      - "{{ system_ipv4_forwarding_guard_rules }}"
-  changed_when: true
-  when:
-    - system_ipv4_forwarding_apply | bool
-    - system_ipv4_forwarding_guard_table.rc != 0
+    - name: Verify that the guard is loaded
+      ansible.builtin.command:
+        argv: ["{{ system_ipv4_forwarding_nft }}", list, table, inet, df12_forward_guard]
+      register: system_ipv4_forwarding_guard_table
+      changed_when: false
+      failed_when: >-
+        system_ipv4_forwarding_guard_table.rc != 0
+        or 'policy drop' not in system_ipv4_forwarding_guard_table.stdout
+      when:
+        - system_ipv4_forwarding_guard | bool
+        - not ansible_check_mode
+
+    - name: Record the redirect settings after enabling forwarding
+      ansible.builtin.command:
+        argv: "{{ system_ipv4_forwarding_redirect_command }}"
+      register: system_ipv4_forwarding_redirects_after
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report changed redirect settings
+      ansible.builtin.debug:
+        msg:
+          before: "{{ system_ipv4_forwarding_redirects_before.stdout_lines | sort }}"
+          after: "{{ system_ipv4_forwarding_redirects_after.stdout_lines | sort }}"
+      when: >-
+        system_ipv4_forwarding_redirects_before.stdout_lines | sort
+        != system_ipv4_forwarding_redirects_after.stdout_lines | sort

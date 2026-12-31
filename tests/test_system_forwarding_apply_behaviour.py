@@ -2,8 +2,9 @@
 
 The role's task files are copied into a disposable role with the three modules
 that would change the machine (package, systemd and sysctl) renamed to
-recorders in the fixture collection. ``nft`` and the ``sysctl`` command are fake scripts. Every
-condition and the task order are the role's own.
+recorders in the fixture collection. ``nft`` is a fake script. The systemd recorder runs the start and stop
+commands of the unit the role wrote, so the role's real guard script runs
+against a file that stands in for ``ip_forward``.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import getpass
 import grp
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,7 @@ FIXTURE_FILES = (
     "tasks/ipv4_forwarding_guard_remove.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
+    "files/forward_guard.py",
     "defaults/main.yml",
     "vars/main.yml",
     "meta/argument_specs.yml",
@@ -36,13 +39,11 @@ RECORDERS = {
         "fake_systemd",
         ("name", "enabled", "state", "daemon_reload"),
     ),
-    "ansible.posix.sysctl": (
-        "fake_sysctl",
-        ("name", "value", "state", "sysctl_file", "sysctl_set", "reload"),
-    ),
 }
 RECORDER_MODULE = """#!/usr/bin/python
 import os
+import shlex
+import subprocess
 
 from ansible.module_utils.basic import AnsibleModule
 
@@ -52,27 +53,32 @@ def main():
     given = {{k: v for k, v in module.params.items() if v is not None}}
     with open({log!r}, "a", encoding="utf-8") as stream:
         stream.write("{name} " + repr(sorted(given.items())) + "\\n")
-    if "{name}" == "fake_sysctl":
-        with open(given["sysctl_file"], "w", encoding="utf-8") as stream:
-            stream.write(given["name"] + "=" + given["value"] + "\\n")
-    if "{name}" == "fake_systemd" and os.path.exists({broken!r}):
-        module.fail_json(msg="the unit failed to start")
+    if "{name}" == "fake_systemd":
+        wanted = "ExecStopPost=" if given["state"] == "stopped" else "ExecStartPre="
+        if given["state"] != "started":
+            with open({unit!r}, encoding="utf-8") as stream:
+                for line in stream:
+                    if line.startswith(wanted):
+                        command = shlex.split(line[len(wanted):])
+                        run = subprocess.run(command, capture_output=True, text=True)
+                        if run.returncode:
+                            module.fail_json(msg=run.stderr)
     module.exit_json(changed=False)
 
 
 main()
 """
 FAKE_NFT = """#!/bin/sh
-echo "nft $*" >> "{log}"
-[ "$1" = list ] && [ ! -e "{root}/table" ] && exit 1
-if [ "$1" = -f ]; then
+echo "nft $1 forwarding=$(cat {root}/ip_forward)" >> "{log}"
+case "$1" in
+  -f)
     [ -e "{root}/bad-rules" ] && exit 1
-    touch "{root}/table"
-fi
-exit 0
-"""
-FAKE_SYSCTL = """#!/bin/sh
-echo "sysctl $*" >> "{log}"
+    touch "{root}/table" ;;
+  list)
+    [ -e "{root}/table" ] || exit 1
+    echo "type filter hook forward priority filter; policy drop;" ;;
+  *) rm -f "{root}/table" ;;
+esac
 """
 
 
@@ -88,6 +94,11 @@ class Host:
         """Calls made by the last run, in order."""
         return (self.root / "calls.log").read_text(encoding="utf-8").splitlines()
 
+    @property
+    def forwarding(self) -> str:
+        """Value of the stand-in forwarding control."""
+        return (self.root / "ip_forward").read_text(encoding="ascii").strip()
+
     def converge(self, *, succeeds: bool = True, **switches: object) -> list[str]:
         """Run the role and return the calls it made, in order."""
         root = self.root
@@ -95,7 +106,10 @@ class Host:
         result = self.harness.converge({
             "system_ipv4_forwarding_owner": getpass.getuser(),
             "system_ipv4_forwarding_group": grp.getgrgid(os.getgid()).gr_name,
-            "system_ipv4_forwarding_dropin": str(root / "sysctl.d/99-zz.conf"),
+            "system_ipv4_forwarding_guard_script": str(root / "libexec/guard.py"),
+            "system_ipv4_forwarding_python": sys.executable,
+            "system_ipv4_forwarding_control": str(root / "ip_forward"),
+            "system_ipv4_forwarding_redirect_command": ["true"],
             "system_ipv4_forwarding_sysctl_sources": [str(root / "sysctl.d")],
             "system_ipv4_forwarding_guard_rules": str(root / "guard.nft"),
             "system_ipv4_forwarding_guard_unit_directory": str(root / "units"),
@@ -118,13 +132,14 @@ def _write_fixture(role: Path, log: Path) -> None:
             )
         (role / name).parent.mkdir(parents=True, exist_ok=True)
         (role / name).write_text(text, encoding="utf-8")
+    unit = log.parent / "units/df12-forward-guard.service"
     for recorder, keys in RECORDERS.values():
         (modules / f"{recorder}.py").write_text(
             RECORDER_MODULE.format(
                 name=recorder,
                 keys=keys,
                 log=str(log),
-                broken=str(log.parent / "broken-unit"),
+                unit=str(unit),
             ),
             encoding="utf-8",
         )
@@ -141,18 +156,17 @@ def host(tmp_path: Path) -> Host:
     )
     for directory in ("bin", "sysctl.d", "units"):
         (tmp_path / directory).mkdir()
-    for name, script in (("nft", FAKE_NFT), ("sysctl", FAKE_SYSCTL)):
-        (tmp_path / "bin" / name).write_text(
-            script.format(log=log, root=tmp_path), encoding="utf-8"
-        )
-        (tmp_path / "bin" / name).chmod(0o755)
+    (tmp_path / "ip_forward").write_text("0\n", encoding="ascii")
+    (tmp_path / "bin/nft").write_text(
+        FAKE_NFT.format(log=log, root=tmp_path), encoding="utf-8"
+    )
+    (tmp_path / "bin/nft").chmod(0o755)
     harness = RoleHarness(
         tmp_path / "runner",
         "dev_env_rocky_tests.role_harness.forward_fixture",
         config=RoleHarnessConfig(
             collections_path=collections,
             repo_root=tmp_path,
-            extra_envvars={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
         ),
     )
     return Host(harness=harness, root=tmp_path)
@@ -165,27 +179,26 @@ def _position(calls: list[str], *fragments: str) -> int:
     return found[0]
 
 
-def test_the_guard_is_running_before_forwarding_is_applied(host: Host) -> None:
-    """Install, enable and start the guard, then set the live value."""
+def test_the_guard_is_verified_before_forwarding_is_on(host: Host) -> None:
+    """Install, then let the unit load, verify and enable."""
     calls = host.converge(system_ipv4_forwarding=True)
 
     installed = _position(calls, "fake_package", "nftables")
     started = _position(calls, "fake_systemd", "df12-forward-guard", "restarted")
-    loaded = _position(calls, f"nft -f {host.root / 'guard.nft'}")
-    enabled = _position(calls, "fake_sysctl", "('sysctl_set', True)")
-    assert installed < started < loaded < enabled, calls
+    loaded = _position(calls, "nft -f forwarding=0")
+    assert installed < started < loaded, calls
+    assert host.forwarding == "1", "forwarding must be on"
     assert (host.root / "table").exists(), "the guard table must be loaded"
+    assert not list((host.root / "sysctl.d").iterdir()), "no sysctl.d file"
 
 
-def test_a_flushed_guard_table_is_loaded_again(host: Host) -> None:
-    """The unit stays active after a flush, so the table itself is checked."""
+def test_a_second_run_leaves_the_running_unit_alone(host: Host) -> None:
+    """Nothing changed, so nothing is restarted."""
     host.converge(system_ipv4_forwarding=True)
-    (host.root / "table").unlink()
 
     calls = host.converge(system_ipv4_forwarding=True)
 
-    _position(calls, f"nft -f {host.root / 'guard.nft'}")
-    assert (host.root / "table").exists(), "the guard table must be back"
+    _position(calls, "fake_systemd", "started")
 
 
 def test_forwarding_is_off_before_the_guard_is_removed(host: Host) -> None:
@@ -194,18 +207,30 @@ def test_forwarding_is_off_before_the_guard_is_removed(host: Host) -> None:
 
     calls = host.converge(system_ipv4_forwarding=False)
 
-    off = _position(calls, "sysctl -w net.ipv4.ip_forward=0")
-    stopped = _position(calls, "fake_systemd", "stopped")
-    assert off < stopped, calls
+    removals = [call for call in calls if call.startswith("nft add")]
+    assert removals, calls
+    assert all(call.endswith("forwarding=0") for call in removals), calls
+    assert (host.forwarding, (host.root / "table").exists()) == ("0", False), calls
     assert not (host.root / "guard.nft").exists(), "the rules must be removed"
 
 
-@pytest.mark.parametrize("fault", ["broken-unit", "bad-rules"])
-def test_forwarding_stays_off_when_the_guard_fails(host: Host, fault: str) -> None:
-    """A unit that will not start, or rules that will not load, stop the run."""
-    (host.root / fault).touch()
+def test_declining_the_guard_later_removes_the_old_table(host: Host) -> None:
+    """A host that starts routing must not keep a stale drop table."""
+    host.converge(system_ipv4_forwarding=True)
 
-    calls = host.converge(succeeds=False, system_ipv4_forwarding=True)
+    host.converge(system_ipv4_forwarding=True, system_ipv4_forwarding_guard=False)
 
-    assert not [call for call in calls if "fake_sysctl" in call], calls
-    assert not (host.root / "sysctl.d/99-zz.conf").exists(), "nothing may persist"
+    assert (host.forwarding, (host.root / "table").exists()) == ("1", False), (
+        "forwarding stays on without the table"
+    )
+    assert not (host.root / "guard.nft").exists(), "the rules must be removed"
+
+
+def test_forwarding_stays_off_and_the_run_fails_without_a_guard(host: Host) -> None:
+    """Rules that will not load stop the run."""
+    (host.root / "bad-rules").touch()
+
+    host.converge(succeeds=False, system_ipv4_forwarding=True)
+
+    assert host.forwarding == "0", "forwarding must be off"
+    assert not (host.root / "table").exists(), "no table was loaded"

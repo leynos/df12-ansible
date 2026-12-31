@@ -1,0 +1,122 @@
+---
+# Every packet here crosses this guest from one network namespace to another.
+- name: Verify the forward guard with real packets
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Build the two sides
+      ansible.builtin.command: /usr/local/bin/packets.sh topology
+      changed_when: true
+
+    - name: Show that a forwarded packet passes without the guard
+      ansible.builtin.shell: |
+        set -eu
+        systemctl stop df12-forward-guard.service
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
+        ! nft list table inet df12_forward_guard || exit 1
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+        echo 1 > /proc/sys/net/ipv6/conf/all/forwarding
+        /usr/local/bin/packets.sh send 4
+        /usr/local/bin/packets.sh send 6
+      changed_when: true
+
+    - name: Show that the guard drops the same packets
+      ansible.builtin.shell: |
+        set -eu
+        systemctl start df12-forward-guard.service
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+        ! /usr/local/bin/packets.sh send 6 || exit 1
+        echo 0 > /proc/sys/net/ipv6/conf/all/forwarding
+      changed_when: true
+
+    - name: Flush the ruleset and expect the guard back
+      ansible.builtin.shell: |
+        set -eu
+        nft flush ruleset
+        sleep 4
+        nft list table inet df12_forward_guard | grep -q 'policy drop'
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
+        [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 0 ]
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+      changed_when: true
+
+    - name: Break the guard and expect forwarding off
+      ansible.builtin.shell: |
+        set -eu
+        cp /etc/df12-forward-guard.nft /root/guard.good
+        echo 'not a ruleset' > /etc/df12-forward-guard.nft
+        ! systemctl restart df12-forward-guard.service || exit 1
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+      changed_when: true
+
+    - name: Reboot with the guard still broken
+      ansible.builtin.include_tasks: reboot.yml
+
+    - name: Expect forwarding off after that boot
+      ansible.builtin.shell: |
+        set -eu
+        ! systemctl is-active df12-forward-guard.service || exit 1
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
+        /usr/local/bin/packets.sh topology
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+        cp /root/guard.good /etc/df12-forward-guard.nft
+      changed_when: true
+
+    - name: Reboot with the guard repaired
+      ansible.builtin.include_tasks: reboot.yml
+
+    - name: Expect guarded forwarding after that boot
+      ansible.builtin.shell: |
+        set -eu
+        systemctl is-active df12-forward-guard.service
+        nft list table inet df12_forward_guard | grep -q 'policy drop'
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
+        [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 0 ]
+        /usr/local/bin/packets.sh topology
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+      changed_when: true
+
+    - name: Run the role with a guard that cannot be loaded
+      block:
+        - name: Apply the forwarding tasks with a failing nft
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: ipv4_forwarding.yml
+          vars:
+            system_ipv4_forwarding: true
+            system_ipv4_forwarding_nft: /usr/bin/false
+
+        - name: Reject a run that succeeded without a guard
+          ansible.builtin.set_fact:
+            system_forwarding_unguarded_run_succeeded: true
+      rescue:
+        - name: Read forwarding after the failed run
+          ansible.builtin.command: cat /proc/sys/net/ipv4/ip_forward
+          register: system_forwarding_after_failure
+          changed_when: false
+
+        - name: Require forwarding off after the failed run
+          ansible.builtin.assert:
+            that: system_forwarding_after_failure.stdout == '0'
+
+    - name: Require that the unguarded run failed
+      ansible.builtin.assert:
+        that: not system_forwarding_unguarded_run_succeeded | default(false)
+
+    - name: Turn forwarding off again
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: false
+
+    - name: Expect neither forwarding nor guard
+      ansible.builtin.shell: |
+        set -eu
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
+        ! nft list table inet df12_forward_guard || exit 1
+        ! test -e /etc/df12-forward-guard.nft || exit 1
+      changed_when: false

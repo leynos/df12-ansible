@@ -69,6 +69,7 @@ MOLECULE_SCENARIO_TARGETS = \
 	molecule-scenario-packages-rocky10-gh-opt-out \
 	molecule-scenario-packages-rocky10-gh-partial-keyring \
 	molecule-scenario-system-rocky10 \
+	molecule-scenario-system-rocky10-forwarding \
 	molecule-scenario-shellcheck-rocky10 \
 	molecule-scenario-shellcheck-rocky10-link \
 	molecule-scenario-infra-tools-rocky10 \
@@ -904,6 +905,13 @@ molecule-scenario-system-rocky10:
 	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
 	  $(MOLECULE) test -s rocky10 -d $(MOLECULE_DRIVER)
 
+molecule-scenario-system-rocky10-forwarding:
+	cd ansible/ansible_collections/df12/workstation/roles/system && \
+	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
+	  ANSIBLE_COLLECTIONS_PATH=$(MOLECULE_COLLECTIONS_INSTALL_ROOT):$(ANSIBLE_COLLECTIONS_ROOT):~/.ansible/collections:/usr/share/ansible/collections \
+	  CONTAINER_DRIVER=$(MOLECULE_DRIVER) \
+	  $(MOLECULE) test -s rocky10-forwarding -d $(MOLECULE_DRIVER)
+
 molecule-scenario-shellcheck-rocky10:
 	cd ansible/ansible_collections/df12/workstation/roles/shellcheck && \
 	  MOLECULE_INSTANCE_SUFFIX=$(MOLECULE_INSTANCE_SUFFIX) \
@@ -1226,6 +1234,7 @@ molecule-cleanup-packages-rocky10-gh-local-origin: MOLECULE_CLEANUP_DIRECTORY = 
 molecule-cleanup-packages-rocky10-gh-opt-out: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
 molecule-cleanup-packages-rocky10-gh-partial-keyring: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/packages
 molecule-cleanup-system-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/system
+molecule-cleanup-system-rocky10-forwarding: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/system
 molecule-cleanup-shellcheck-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/shellcheck
 molecule-cleanup-shellcheck-rocky10-link: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/shellcheck
 molecule-cleanup-infra-tools-rocky10: MOLECULE_CLEANUP_DIRECTORY = ansible/ansible_collections/df12/workstation/roles/infra_tools
@@ -1262,6 +1271,7 @@ molecule-cleanup-packages-rocky10-gh-migration: MOLECULE_CLEANUP_SCENARIO = rock
 molecule-cleanup-packages-rocky10-gh-local-origin: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-local-origin
 molecule-cleanup-packages-rocky10-gh-opt-out: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-opt-out
 molecule-cleanup-packages-rocky10-gh-partial-keyring: MOLECULE_CLEANUP_SCENARIO = rocky10-gh-partial-keyring
+molecule-cleanup-system-rocky10-forwarding: MOLECULE_CLEANUP_SCENARIO = rocky10-forwarding
 molecule-cleanup-shellcheck-rocky10-link: MOLECULE_CLEANUP_SCENARIO = rocky10-link
 molecule-cleanup-infra-tools-rocky10-update: MOLECULE_CLEANUP_SCENARIO = rocky10-update
 molecule-cleanup-agent-tools-rocky10-codegraph-daemon: MOLECULE_CLEANUP_SCENARIO = rocky10-codegraph-daemon

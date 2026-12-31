@@ -2097,40 +2097,62 @@ environments that share a kernel.
 Rootless containers do not need `net.ipv4.ip_forward` on the host: their
 traffic leaves through ordinary host sockets, and Podman enables forwarding
 inside its own network namespace. Set `system_ipv4_forwarding: true` only for
-software that insists on the host value, or on a host that routes.
+software that insists on the host value, or on a host that routes. The role
+never changes IPv6 forwarding.
 
 With forwarding on, a host routes packets that arrive for addresses it does not
 own, on any interface. Do not rely on Podman or an inactive firewall to stop
-them. By default the role therefore also installs `df12-forward-guard.service`,
-which loads an nftables table whose forward chain drops every IPv4 packet. It
-starts before `systemd-sysctl.service`. The guard stops rootful containers and
-virtual machines from routing; a host that needs them must set
-`system_ipv4_forwarding_guard: false` and supply its own forward-hook policy.
+them. The role therefore turns forwarding on only through
+`df12-forward-guard.service`, which works in this order:
 
-The role writes `/etc/sysctl.d/99-zz-df12-ipv4-forward.conf`, applies only that
-key, and names other sysctl files that also assign IPv4 forwarding. Writing the
-value also sets forwarding on every existing interface. A tool that flushes the
-whole nftables ruleset removes the guard until the next run of the role or
-`systemctl restart df12-forward-guard.service`. NetworkManager can set
-forwarding per interface; inspect its `ipv4.forwarding` setting on each
+1. load the `inet df12_forward_guard` nftables table, whose forward chain drops
+   every IPv4 and IPv6 packet;
+2. read the table back from the kernel and check its hook and policy;
+3. set `net.ipv4.ip_forward=1`.
+
+If the table cannot be loaded or verified, the unit sets forwarding to `0` and
+fails, and so does the role. The same unit runs at boot, after
+`systemd-sysctl.service` and before the network. The role writes no `sysctl.d`
+file: `systemd-sysctl` would apply it whether or not the guard had loaded.
+
+While it runs, the unit checks the table every second. If something removes it,
+such as `nft flush ruleset`, the unit sets forwarding to `0`, loads and
+verifies the table, then restores forwarding. A host can therefore forward
+unguarded for up to about a second after a flush. Stopping the unit sets
+forwarding to `0` before it removes the table.
+
+The guard stops rootful containers and virtual machines from routing. A host
+that needs them must set `system_ipv4_forwarding_guard: false` and supply its
+own forward-hook policy.
+
+The kernel applies the ICMP redirect settings differently once forwarding is
+on. The role changes none of them; it prints the `accept_redirects` and
+`send_redirects` values before and after when they differ. Writing the
+forwarding value also sets it on every existing interface. NetworkManager can
+set forwarding per interface; inspect its `ipv4.forwarding` setting on each
 connection if an interface does not follow the global value.
 
-To check for drift without changing anything, run the play in check mode: a
-disabled runtime value or a missing drop-in is reported as a change. To verify
-on the host:
+To verify on the host:
 
 ```shell
-sysctl net.ipv4.ip_forward net.ipv4.conf.all.forwarding
-nft list table ip df12_forward_guard
+sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding
+nft list table inet df12_forward_guard
 systemctl is-enabled df12-forward-guard.service
+systemctl is-active df12-forward-guard.service
 ```
 
-To roll back, set `system_ipv4_forwarding: false` and run the role again.
-Wherever the role's drop-in exists, the run sets the running value to `0`,
-removes the drop-in, then removes the guard. That includes a host where an
-earlier files-only run wrote the drop-in and something else enabled forwarding.
-A host without the drop-in keeps its forwarding value.
-`system_ipv4_forwarding_apply: false` changes only the files.
+To roll back, set `system_ipv4_forwarding: false` and run the role again. The
+run stops the unit, sets forwarding to `0`, then removes the table and the
+unit's files. Without the role, the same order is:
+
+```shell
+systemctl disable --now df12-forward-guard.service
+sysctl -w net.ipv4.ip_forward=0
+```
+
+A host where the role never installed its unit keeps its forwarding value.
+`system_ipv4_forwarding_apply: false` writes or removes the files without
+starting or stopping the unit or changing forwarding.
 
 ### Journal retention
 

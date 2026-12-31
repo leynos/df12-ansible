@@ -1,76 +1,16 @@
 ---
-- name: Look for the managed forwarding drop-in and guard unit
+- name: Look for the managed forwarding unit
   ansible.builtin.stat:
-    path: "{{ item }}"
-  loop:
-    - "{{ system_ipv4_forwarding_dropin }}"
-    - "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+    path: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
   register: system_ipv4_forwarding_managed
 
-# The guard goes in before forwarding comes on, and out only after it is off.
-- name: Install the forwarding guard
+- name: Enable IPv4 forwarding behind its guard
   ansible.builtin.include_tasks: ipv4_forwarding_guard.yml
-  when:
-    - system_ipv4_forwarding | bool
-    - system_ipv4_forwarding_guard | bool
-
-- name: Enable IPv4 forwarding
   when: system_ipv4_forwarding | bool
-  block:
-    # -R follows links, such as 99-sysctl.conf; missing directories are fine.
-    - name: Find other sysctl files that assign IPv4 forwarding
-      ansible.builtin.command:
-        argv: >-
-          {{ ['grep', '-RlsE',
-              '^\s*-?net[./]ipv4[./](ip_forward|conf[./]all[./]forwarding)\s*=']
-             + system_ipv4_forwarding_sysctl_sources }}
-      register: system_ipv4_forwarding_others
-      changed_when: false
-      failed_when: false
-      check_mode: false
 
-    - name: Report other sysctl files that assign IPv4 forwarding
-      ansible.builtin.debug:
-        msg: >-
-          Other sysctl files also assign IPv4 forwarding and can override it
-          when they are applied:
-          {{ system_ipv4_forwarding_other_paths | join(', ') }}
-      vars:
-        system_ipv4_forwarding_other_paths: >-
-          {{ system_ipv4_forwarding_others.stdout_lines
-             | reject('equalto', system_ipv4_forwarding_dropin) | sort }}
-      when: system_ipv4_forwarding_other_paths | length > 0
-
-    # Only the named key is applied; no other sysctl setting is reloaded.
-    - name: Persist and apply IPv4 forwarding
-      ansible.posix.sysctl:
-        name: net.ipv4.ip_forward
-        value: "1"
-        state: present
-        sysctl_file: "{{ system_ipv4_forwarding_dropin }}"
-        sysctl_set: "{{ system_ipv4_forwarding_apply | bool }}"
-        reload: false
-
-# Only a host where the role turned forwarding on has the drop-in, so no other
-# host's forwarding is touched.
+# Only a host where the role installed its unit is touched.
 - name: Turn off the forwarding this role enabled
-  when:
-    - not system_ipv4_forwarding | bool
-    - system_ipv4_forwarding_managed.results[0].stat.exists
-  block:
-    - name: Turn IPv4 forwarding off in the running kernel
-      ansible.builtin.command:
-        argv: [sysctl, -w, net.ipv4.ip_forward=0]
-      changed_when: true
-      when: system_ipv4_forwarding_apply | bool
-
-    - name: Remove the managed forwarding drop-in
-      ansible.builtin.file:
-        path: "{{ system_ipv4_forwarding_dropin }}"
-        state: absent
-
-- name: Remove the forwarding guard
   ansible.builtin.include_tasks: ipv4_forwarding_guard_remove.yml
   when:
-    - not (system_ipv4_forwarding | bool and system_ipv4_forwarding_guard | bool)
-    - system_ipv4_forwarding_managed.results[1].stat.exists
+    - not system_ipv4_forwarding | bool
+    - system_ipv4_forwarding_managed.stat.exists

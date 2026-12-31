@@ -36,6 +36,7 @@ FIXTURE_FILES = (
     "tasks/ipv4_forwarding_guard_remove.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
+    "files/forward_guard.py",
     "defaults/main.yml",
     "vars/main.yml",
     "meta/argument_specs.yml",
@@ -72,7 +73,8 @@ class Host:
             "system_rootless_kind_modprobe": str(root / "bin/modprobe"),
             "system_ipv4_forwarding_owner": getpass.getuser(),
             "system_ipv4_forwarding_group": grp.getgrgid(os.getgid()).gr_name,
-            "system_ipv4_forwarding_dropin": str(root / "sysctl.d/99-zz.conf"),
+            "system_ipv4_forwarding_guard_script": str(root / "libexec/guard.py"),
+            "system_ipv4_forwarding_redirect_command": ["true"],
             "system_ipv4_forwarding_sysctl_sources": [str(root / "sysctl.d")],
             "system_ipv4_forwarding_guard_rules": str(root / "guard.nft"),
             "system_ipv4_forwarding_guard_unit_directory": str(root / "units"),
@@ -87,7 +89,7 @@ class Host:
         return log.read_text().splitlines() if log.exists() else []
 
 
-def _make_host(tmp_path: Path) -> Host:
+def _make_host(tmp_path: Path, *registers: str) -> Host:
     """Create the fixture role, fake tools and a foreign sysctl file."""
     collections = tmp_path / "ansible_collections"
     role = collections / "dev_env_rocky_tests/role_harness/roles/kind_fixture"
@@ -115,7 +117,7 @@ def _make_host(tmp_path: Path) -> Host:
         config=RoleHarnessConfig(
             collections_path=collections,
             repo_root=tmp_path,
-            result_registers=("system_ipv4_forwarding_others",),
+            result_registers=registers,
         ),
     )
     return Host(harness=harness, root=tmp_path)
@@ -125,7 +127,7 @@ def _managed(host: Host) -> list[str]:
     """Return the managed files present, relative to the tree."""
     names = (
         "modules-load.conf",
-        "sysctl.d/99-zz.conf",
+        "libexec/guard.py",
         "guard.nft",
         "units/df12-forward-guard.service",
     )
@@ -199,25 +201,32 @@ def test_forwarding_arrives_with_its_guard_and_leaves_cleanly(
     host.harness.idempotence(host.variables(system_ipv4_forwarding=True))
 
     assert _managed(host) == [
-        "sysctl.d/99-zz.conf",
+        "libexec/guard.py",
         "guard.nft",
         "units/df12-forward-guard.service",
     ], "forwarding must come with its guard"
-    dropin = (tmp_path / "sysctl.d/99-zz.conf").read_text()
-    assert "net.ipv4.ip_forward=1" in dropin, dropin
+    assert list((tmp_path / "sysctl.d").iterdir()) == [
+        tmp_path / "sysctl.d/10-foreign.conf"
+    ], "systemd-sysctl must not be able to enable forwarding without the guard"
     unit = (tmp_path / "units/df12-forward-guard.service").read_text().splitlines()
     for directive in (
         "DefaultDependencies=no",
-        "Before=systemd-sysctl.service network-pre.target",
+        "After=local-fs.target systemd-modules-load.service systemd-sysctl.service",
+        "Before=network-pre.target shutdown.target",
         "WantedBy=sysinit.target",
+        "Restart=always",
     ):
-        assert directive in unit, f"the guard must be up at boot: {directive}"
-    stop = (
-        'ExecStop=/usr/sbin/nft "add table ip df12_forward_guard; '
-        'delete table ip df12_forward_guard"'
-    )
-    assert stop in unit, "stopping must tolerate a flushed table and report failure"
+        assert directive in unit, f"the guard must hold at boot: {directive}"
+    for action, prefix in (
+        ("on", "ExecStartPre="),
+        ("watch", "ExecStart="),
+        ("off", "ExecStopPost="),
+    ):
+        command = next(line for line in unit if line.startswith(prefix))
+        assert f"guard.py {action} " in command, command
+        assert f"--rules {tmp_path / 'guard.nft'}" in command, command
     rules = (tmp_path / "guard.nft").read_text()
+    assert "table inet df12_forward_guard {" in rules, "IPv6 is covered too"
     assert "hook forward priority filter; policy drop;" in rules, rules
 
     host.harness.idempotence(host.variables())
@@ -237,12 +246,17 @@ def test_the_guard_can_be_declined_for_a_host_that_routes(tmp_path: Path) -> Non
     )
 
     assert result.is_successful(), result
-    assert _managed(host) == ["sysctl.d/99-zz.conf"], "no guard may be installed"
+    assert _managed(host) == [
+        "libexec/guard.py",
+        "units/df12-forward-guard.service",
+    ], "no rules may be installed"
+    unit = (tmp_path / "units/df12-forward-guard.service").read_text()
+    assert "--rules" not in unit, unit
 
 
 def test_a_foreign_assignment_is_found_behind_a_link(tmp_path: Path) -> None:
     """Drift is reported even when the file is a link, as 99-sysctl.conf is."""
-    host = _make_host(tmp_path)
+    host = _make_host(tmp_path, "system_ipv4_forwarding_others")
     (tmp_path / "local.conf").write_text("net/ipv4/ip_forward=0\n", encoding="utf-8")
     (tmp_path / "sysctl.d/99-sysctl.conf").symlink_to(tmp_path / "local.conf")
 

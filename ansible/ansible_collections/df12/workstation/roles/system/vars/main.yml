@@ -69,8 +69,6 @@ system_rootless_kind_modinfo: modinfo
 system_rootless_kind_modprobe: modprobe
 system_ipv4_forwarding_owner: root
 system_ipv4_forwarding_group: root
-# Sorts after 99-sysctl.conf, the link to /etc/sysctl.conf, so it wins.
-system_ipv4_forwarding_dropin: /etc/sysctl.d/99-zz-df12-ipv4-forward.conf
 system_ipv4_forwarding_sysctl_sources:
   - /etc/sysctl.d
   - /run/sysctl.d
@@ -82,3 +80,13 @@ system_ipv4_forwarding_nft: /usr/sbin/nft
 system_ipv4_forwarding_guard_rules: /etc/df12-forward-guard.nft
 system_ipv4_forwarding_guard_unit_directory: /etc/systemd/system
 system_ipv4_forwarding_guard_unit: df12-forward-guard.service
+system_ipv4_forwarding_guard_script: /usr/local/libexec/df12-forward-guard/forward_guard.py
+system_ipv4_forwarding_python: /usr/bin/python3
+system_ipv4_forwarding_control: /proc/sys/net/ipv4/ip_forward
+system_ipv4_forwarding_redirect_command:
+  - grep
+  - -r
+  - --include=accept_redirects
+  - --include=send_redirects
+  - .
+  - /proc/sys/net/ipv4/conf

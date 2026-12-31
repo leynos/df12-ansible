@@ -8724,6 +8724,7 @@ The ordered inventory, identical in both fingerprints, was:
 ```text
 molecule-scenario-packages-rocky10
 molecule-scenario-system-rocky10
+molecule-scenario-system-rocky10-forwarding
 molecule-scenario-shellcheck-rocky10
 molecule-scenario-shellcheck-rocky10-link
 molecule-scenario-infra-tools-rocky10

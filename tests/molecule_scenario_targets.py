@@ -21,6 +21,7 @@ PUBLIC_MOLECULE_SCENARIO_TARGETS = (
     "molecule-scenario-packages-rocky10-gh-opt-out",
     "molecule-scenario-packages-rocky10-gh-partial-keyring",
     "molecule-scenario-system-rocky10",
+    "molecule-scenario-system-rocky10-forwarding",
     "molecule-scenario-shellcheck-rocky10",
     "molecule-scenario-shellcheck-rocky10-link",
     "molecule-scenario-infra-tools-rocky10",

@@ -1,0 +1,32 @@
+---
+- name: Prepare the forwarding guest
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
+    - name: Install the packet tools
+      ansible.builtin.dnf:
+        name:
+          - iproute
+          - iputils
+          - nftables
+        state: present
+
+    - name: Install the packet fixture
+      ansible.builtin.copy:
+        src: packets.sh
+        dest: /usr/local/bin/packets.sh
+        mode: "0755"
+
+    # A new namespace may inherit the runner's value; start from forwarding off.
+    - name: Start with IPv4 and IPv6 forwarding off
+      ansible.builtin.shell: |
+        set -eu
+        echo 0 > /proc/sys/net/ipv4/ip_forward
+        echo 0 > /proc/sys/net/ipv6/conf/all/forwarding
+      changed_when: true
