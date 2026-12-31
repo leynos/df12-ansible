@@ -37,11 +37,14 @@ class Guard:
         declined the guard.
     control
         The ``ip_forward`` control of the current network namespace.
+    timeout
+        Seconds one ``nft`` call may take before it counts as failed.
     """
 
     nft: str
     rules: Path | None
     control: Path
+    timeout: float = 5.0
 
     def _nft(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         """Run nft without raising, so that callers can fail closed.
@@ -49,11 +52,21 @@ class Guard:
         Returns
         -------
         subprocess.CompletedProcess
-            The finished command.
+            The finished command, or a failed one if it did not finish in time:
+            a hung ``nft`` must never leave forwarding on and unchecked.
         """
-        return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - nft argv, no shell.
-            [self.nft, *arguments], check=False, capture_output=True, text=True
-        )
+        command = [self.nft, *arguments]
+        try:
+            return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - nft argv, no shell.
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+            )
+        except subprocess.TimeoutExpired:
+            message = f"nft did not answer within {self.timeout} seconds"
+            return subprocess.CompletedProcess(command, 124, "", message)
 
     def is_loaded(self) -> bool:
         """Say whether the kernel's ruleset holds a dropping forward chain.
@@ -189,9 +202,10 @@ def main(arguments: list[str] | None = None) -> int:
         "--control", type=Path, default=Path("/proc/sys/net/ipv4/ip_forward")
     )
     parser.add_argument("--interval", type=float, default=1.0)
+    parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--checks", type=int, help="stop watching after this many")
     options = parser.parse_args(arguments)
-    guard = Guard(options.nft, options.rules, options.control)
+    guard = Guard(options.nft, options.rules, options.control, options.timeout)
     try:
         match options.action:
             case "on":

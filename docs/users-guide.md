@@ -2115,10 +2115,17 @@ fails, and so does the role. The same unit runs at boot, after
 `systemd-sysctl.service` and before the network. The role writes no `sysctl.d`
 file: `systemd-sysctl` would apply it whether or not the guard had loaded.
 
+Two consequences need saying plainly:
+
+- The table is in the `inet` family, so it drops forwarded IPv6 packets too. A
+  host that already routes IPv6 stops doing so when the guard is loaded.
+- After a ruleset flush, packets can pass unguarded for up to one watch
+  interval, one second.
+
 While it runs, the unit checks the table every second. If something removes it,
 such as `nft flush ruleset`, the unit sets forwarding to `0`, loads and
-verifies the table, then restores forwarding. A host can therefore forward
-unguarded for up to about a second after a flush. Stopping the unit sets
+verifies the table, then restores forwarding. An `nft` call that does not
+answer within five seconds counts as a missing table. Stopping the unit sets
 forwarding to `0` before it removes the table.
 
 The guard stops rootful containers and virtual machines from routing. A host

@@ -21,6 +21,8 @@ SCRIPT = (
 # Records each call with the forwarding value the kernel would have had then.
 FAKE_NFT = """#!/bin/sh
 echo "$1 forwarding=$(cat {root}/ip_forward)" >> {root}/calls
+# A hung nft replaces the shell, so that killing it closes the pipes.
+[ -e {root}/hang-$1 ] && exec sleep 30
 case "$1" in
   -f)
     [ -e {root}/bad-rules ] && {{ echo "syntax error" >&2; exit 1; }}
@@ -68,6 +70,8 @@ class Guest:
             str(self.root / "ip_forward"),
             "--interval",
             "0",
+            "--timeout",
+            "0.5",
             *rules,
             *extra,
         ])
@@ -157,6 +161,17 @@ def test_a_guard_that_cannot_come_back_leaves_forwarding_off(guest: Guest) -> No
     guest.run("on")
     (guest.root / "table").unlink()
     (guest.root / "bad-rules").touch()
+
+    assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
+    assert guest.forwarding == "0", "forwarding must be off"
+
+
+@pytest.mark.parametrize("hung", ["-f", "list"])
+def test_a_hung_nft_turns_forwarding_off(guest: Guest, hung: str) -> None:
+    """A check that never answers is a guard that is not there."""
+    guest.run("on")
+    (guest.root / "table").unlink()
+    (guest.root / f"hang-{hung}").touch()
 
     assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
     assert guest.forwarding == "0", "forwarding must be off"
