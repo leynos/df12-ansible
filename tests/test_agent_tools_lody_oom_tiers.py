@@ -72,6 +72,7 @@ class _Tree:
         pid: int,
         parent: int,
         score: int = 100,
+        *,
         command: str = "x",
         exe: Path | None = Path("/usr/bin/x"),
     ) -> None:
@@ -98,7 +99,7 @@ class _Tree:
             if pid in FROM_AGENT_BINARIES:
                 exe = self.agent_binary(FROM_AGENT_BINARIES[pid])
             command = "daemon-runner" if pid == 10 else "x"
-            self.add(pid, parent, score, command, exe)
+            self.add(pid, parent, score, command=command, exe=exe)
 
     def scores(self) -> dict[int, int]:
         """Return each process's score."""
