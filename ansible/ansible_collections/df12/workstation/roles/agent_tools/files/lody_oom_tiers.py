@@ -16,9 +16,9 @@ process, so an agent cannot pose as Lody.
 The service loop raises scores and never signals anything, with one exception:
 a launcher's child can be seen before it execs the agent CLI and be raised as
 work, so a process now classed as an agent whose score is exactly the work
-score is brought back to the agent score. `--once --lower-lody` is the role's
-one-off step that moves an already running Lody down to the unit's new score,
-so that no restart is needed.
+score is brought back to the agent score. `--once --adopt-lody` is the role's
+one-off step that moves an already running Lody to the unit's new score, up or
+down, so that no restart is needed.
 
 Examples
 --------
@@ -55,7 +55,7 @@ class Options:
     scores: dict[str, int]
     interval: float
     once: bool
-    lower_lody: bool
+    adopt_lody: bool
     proc_root: Path
     cgroup_root: Path
     agent_binaries: Path
@@ -225,14 +225,14 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
     target = options.scores[tier]
     try:
         current = int(path.read_text(encoding="ascii"))
-        lowering = tier == "lody" and options.lower_lody and current > target
+        adopting = tier == "lody" and options.adopt_lody and current != target
         raising = tier != "lody" and current < target
         # The one score the service takes back: an agent raised as work before
         # it had exec'd.
         correcting = (
             tier == "agent" and current == options.scores["work"] and current > target
         )
-        if not (lowering or raising or correcting):
+        if not (adopting or raising or correcting):
             return
         path.write_text(f"{target}\n", encoding="ascii")
     except (FileNotFoundError, ProcessLookupError):
@@ -298,12 +298,12 @@ def parse(argv: list[str]) -> Options:
     )
     parser.add_argument("--interval", type=float, default=2.0)
     parser.add_argument("--once", action="store_true")
-    parser.add_argument("--lower-lody", action="store_true")
+    parser.add_argument("--adopt-lody", action="store_true")
     parser.add_argument("--proc-root", type=Path, default=Path("/proc"))
     parser.add_argument("--cgroup-root", type=Path, default=Path("/sys/fs/cgroup"))
     args = parser.parse_args(argv)
-    if args.lower_lody and not args.once:
-        parser.error("--lower-lody needs --once: the service never lowers Lody")
+    if args.adopt_lody and not args.once:
+        parser.error("--adopt-lody needs --once: the service never moves Lody")
     return Options(
         unit=args.unit,
         scores={
@@ -313,7 +313,7 @@ def parse(argv: list[str]) -> Options:
         },
         interval=args.interval,
         once=args.once,
-        lower_lody=args.lower_lody,
+        adopt_lody=args.adopt_lody,
         proc_root=args.proc_root,
         cgroup_root=args.cgroup_root,
         agent_binaries=args.agent_binaries.expanduser(),

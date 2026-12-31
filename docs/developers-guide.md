@@ -1582,7 +1582,7 @@ walks the group, and places each process by parentage, plus one look at
 only the main process's arguments are read, to tell the supervisor
 (`daemon-runner`) from a bare worker. The service loop raises scores, and takes
 back only the work score of an agent that was seen before it exec'd.
-`--once --lower-lody` is the role's one lowering step for Lody itself, which
+`--once --adopt-lody` is the role's one lowering step for Lody itself, which
 spares a restart. Unit and role behaviour are pinned in
 `tests/test_agent_tools_lody_oom_tiers.py`; the `rocky10-codegraph-daemon`
 scenario runs a stand-in tree at a 512 MiB ceiling.
