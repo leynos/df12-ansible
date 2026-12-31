@@ -17,7 +17,7 @@ only detector pin, and the implementation notes below describe the earlier
 vendored form. The scan now runs with `top = 0`: every reported family is
 adjudicated, either refactored away or recorded with a specific reason.
 
-Amended on 2026-12-31: see [Amendments](#amendments).
+Amended by ADR-0030 (2026-12-31): see [Amendments](#amendments).
 
 ## Context
 
@@ -295,6 +295,8 @@ the policy refinements.
 ## Amendments
 
 ### 2026-12-31: CI route
+
+Amended by [ADR-0030](adr-0030-gates-run-through-make-lint.md).
 
 CI no longer calls the shared-actions `df12-duplication` action. The job
 already runs `make lint`, which runs the gate, so the separate step only
