@@ -4302,7 +4302,10 @@ added by hand. A value that is still wanted belongs in
 `shell_environment_policy.set`, as text; the
 [migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
 Claude receives the values under the JSON `env` object in
-`~/.claude/settings.json`.
+`~/.claude/settings.json`. Claude Code reads every entry there as text, so the
+role writes each one as a JSON string, `"45"` included. Earlier releases stored
+`RUSTC_HEARTBEAT_SECS` as a number; the next run rewrites it and reports one
+change.
 
 Claude also receives a scoped `PATH` value in `~/.claude/settings.json` so
 stop-hook commands can find user-installed tools without changing Codex or the

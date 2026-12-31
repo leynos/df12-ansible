@@ -73,6 +73,24 @@
       changed_when: false
       register: sccache_user_claude_env
 
+    # An equality against "45" can pass on a number once the value has been
+    # templated, so check the stored JSON type of every entry.
+    - name: Assert every Claude env value is stored as text
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json
+            import sys
+
+            with open(sys.argv[1], encoding="utf-8") as handle:
+                env = json.load(handle)["env"]
+            other = sorted(k for k, v in env.items() if not isinstance(v, str))
+            sys.exit(f"not text: {other}" if other else 0)
+          - "{{ verify_home_dir }}/.claude/settings.json"
+      changed_when: false
+
     - name: Inspect the Codex config directory and file
       ansible.builtin.stat:
         path: "{{ item }}"
