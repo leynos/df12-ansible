@@ -23,9 +23,9 @@ entries are retired as part of that run; no separate hand edit is needed.
 Run the site with build limits enabled. The handover restores each retired
 setting to its recorded prior value, or removes it when it was previously
 absent. Codex also warns about an empty `[env]` table, and about a restored
-one; the next `sccache_user` run removes the table. If restoration edits are pending,
-the role keeps their prior values in the handover record and makes a finishing
-pass to confirm the edits before dropping those entries.
+one; the next `sccache_user` run removes the table. If restoration edits are
+pending, the role keeps their prior values in the handover record and makes a
+finishing pass to confirm the edits before dropping those entries.
 
 If an operator changed a managed setting after takeover, the role leaves that
 value unchanged, reports a warning and drops its ownership record for that

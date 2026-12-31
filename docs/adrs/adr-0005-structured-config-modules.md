@@ -485,11 +485,12 @@ the variables and forget the clean-up. It loads and renders the document with
 the helpers above, so the preservation guarantee and its exceptions are
 unchanged.
 
-The compile-admission hand-over (`df12.buildlimits.compiler_wrappers`) keeps its
-own writes to `shell_environment_policy.set`. It records the value each key had
-before the takeover and restores it on give-back, which a declarative writer
-cannot do, and it edits Cargo and Claude settings in the same transaction. The
-ownership rule is one writer per key: a site that hands `RUSTC_WRAPPER` to the
-hand-over sets `sccache_user_manages_rustc_wrapper: false`, and the other keys
-of the two writers do not overlap. A give-back can restore an `env` entry that
-an earlier takeover recorded; the next `sccache_user` run removes it.
+The compile-admission hand-over (`df12.buildlimits.compiler_wrappers`) keeps
+its own writes to `shell_environment_policy.set`. It records the value each key
+had before the takeover and restores it on give-back, which a declarative
+writer cannot do, and it edits Cargo and Claude settings in the same
+transaction. The ownership rule is one writer per key: a site that hands
+`RUSTC_WRAPPER` to the hand-over sets
+`sccache_user_manages_rustc_wrapper: false`, and the other keys of the two
+writers do not overlap. A give-back can restore an `env` entry that an earlier
+takeover recorded; the next `sccache_user` run removes it.

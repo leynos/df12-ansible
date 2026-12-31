@@ -5298,10 +5298,11 @@ because the MCP server modules publish the file as 0600 and a second mode would
 report a change on the next run. Every value under
 `shell_environment_policy.set` must be text, so `sccache_user` writes them with
 `df12.agent_configs.codex_cli_env`, which stores numbers as text and removes
-the top-level `[env]` table that earlier releases wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
-and the 2026-12-17 addendum to
-[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
-has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
+the top-level `[env]` table that earlier releases wrote; see its
+[migration note](migration-0.2.0-codex-sccache-environment.md) and the
+2026-12-17 addendum to [ADR-005](adrs/adr-0005-structured-config-modules.md).
+The instruction limit has its own
+[migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
 would. The `toml_file` tasks that write `~/.codex/config.toml` pass
 `mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,
@@ -6479,12 +6480,12 @@ task-level `no_log: true` when `env` or headers carry secrets.
 `codex_cli_env` owns Codex's environment variables: it writes and removes named
 entries under `shell_environment_policy.set` and removes the top-level `env`
 table. Roles and playbooks use it rather than `toml_file`;
-`tests/test_codex_env_writers.py` fails on a `toml_file` task that writes either
-table.
+`tests/test_codex_env_writers.py` fails on a `toml_file` task that writes
+either table.
 
 The one other writer is the compile-admission hand-over
-(`df12.buildlimits.compiler_wrappers`), which records each value from before the
-takeover and restores it on give-back. Each key still has one writer:
+(`df12.buildlimits.compiler_wrappers`), which records each value from before
+the takeover and restores it on give-back. Each key still has one writer:
 `sccache_user_manages_rustc_wrapper: false` leaves `RUSTC_WRAPPER` to the
 hand-over. See the 2026-12-31 addendum to
 [ADR-005](adrs/adr-0005-structured-config-modules.md).
