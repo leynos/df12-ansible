@@ -1,0 +1,58 @@
+---
+- name: Install nftables for the forwarding guard
+  ansible.builtin.package:
+    name: "{{ system_ipv4_forwarding_package }}"
+    state: present
+  when: system_ipv4_forwarding_apply | bool
+
+- name: Write the forwarding guard rules
+  ansible.builtin.template:
+    src: df12-forward-guard.nft.j2
+    dest: "{{ system_ipv4_forwarding_guard_rules }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0644"
+  register: system_ipv4_forwarding_guard_rules_result
+
+- name: Write the forwarding guard unit
+  ansible.builtin.template:
+    src: df12-forward-guard.service.j2
+    dest: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0644"
+  register: system_ipv4_forwarding_guard_unit_result
+
+- name: Enable and start the forwarding guard
+  ansible.builtin.systemd_service:
+    name: "{{ system_ipv4_forwarding_guard_unit }}"
+    enabled: true
+    state: >-
+      {{ 'restarted' if (system_ipv4_forwarding_guard_rules_result is changed
+                         or system_ipv4_forwarding_guard_unit_result is changed)
+         else 'started' }}
+    daemon_reload: true
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not ansible_check_mode
+
+# A flushed ruleset leaves the oneshot unit active and its table gone.
+- name: Check that the forwarding guard table is loaded
+  ansible.builtin.command:
+    argv: ["{{ system_ipv4_forwarding_nft }}", list, table, ip, df12_forward_guard]
+  register: system_ipv4_forwarding_guard_table
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: system_ipv4_forwarding_apply | bool
+
+- name: Reload a flushed forwarding guard
+  ansible.builtin.command:
+    argv:
+      - "{{ system_ipv4_forwarding_nft }}"
+      - -f
+      - "{{ system_ipv4_forwarding_guard_rules }}"
+  changed_when: true
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - system_ipv4_forwarding_guard_table.rc != 0

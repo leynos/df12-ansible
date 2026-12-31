@@ -102,3 +102,27 @@ system_journald_flush_backoff_seconds: 3600
 # it never reboots, so the host picks the argument up at its next boot. False
 # removes `psi=1` the same way.
 system_psi_enabled: true
+
+# Rootless kind needs four packet-filter modules on the host, which an
+# unprivileged user cannot load. Off by default; turning it off again removes
+# the load list and leaves loaded modules alone.
+system_rootless_kind_prerequisites: false
+
+# Load the missing modules now as well as at boot. Disable only where the
+# kernel is shared, such as in a container.
+system_rootless_kind_apply: true
+
+# Turn on net.ipv4.ip_forward. Rootless containers do not need it: their
+# traffic leaves through ordinary host sockets. Enable it only for software
+# that insists on it, or that really routes, because the host then routes
+# packets between its interfaces.
+system_ipv4_forwarding: false
+
+# While forwarding is on, keep an nftables table of the role's own that drops
+# every forwarded IPv4 packet. Disable only on a host that must route, and only
+# with its own forward-hook policy in place.
+system_ipv4_forwarding_guard: true
+
+# Apply the forwarding setting and the guard to the running host. Disable only
+# where the kernel is shared, such as in a container.
+system_ipv4_forwarding_apply: true

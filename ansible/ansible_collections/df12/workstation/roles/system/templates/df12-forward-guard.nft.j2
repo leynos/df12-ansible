@@ -1,0 +1,9 @@
+# Managed by the df12 system role; change the role variables instead.
+# Declaring the table before deleting it lets the file be applied again.
+table ip df12_forward_guard
+delete table ip df12_forward_guard
+table ip df12_forward_guard {
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}

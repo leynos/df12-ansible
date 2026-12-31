@@ -119,6 +119,14 @@
     selevel: _default
   when: "'sssd-common' in ansible_facts.packages"
 
+# Opt-in container host support; both are no-ops on a host that never enabled
+# them.
+- name: Manage the rootless kind prerequisites
+  ansible.builtin.include_tasks: rootless_kind.yml
+
+- name: Manage IPv4 forwarding and its guard
+  ansible.builtin.include_tasks: ipv4_forwarding.yml
+
 # Kept after the repairs above: it needs grubby and never reboots, so a host
 # without boot entries cannot stop them.
 - name: Manage the PSI kernel argument

@@ -204,3 +204,40 @@ argument_specs:
             without writing anything.
           - The role needs C(grubby). On a host without it, the role warns and
             skips the whole step instead of failing the run.
+      system_rootless_kind_prerequisites:
+        type: bool
+        default: false
+        description:
+          - >-
+            Load the ip_tables, ip6_tables, iptable_nat and ip6table_nat modules,
+            now and at every boot, for rootless kind. A module built into the
+            kernel is accepted and a missing one fails the run. When false, only
+            the role's load list is removed; loaded modules stay loaded.
+      system_rootless_kind_apply:
+        type: bool
+        default: true
+        description:
+          - >-
+            Load missing modules in the running kernel as well as at boot.
+      system_ipv4_forwarding:
+        type: bool
+        default: false
+        description:
+          - >-
+            Persist and apply net.ipv4.ip_forward=1 in the role's own drop-in.
+            Rootless containers do not need it. When turned off again on a host
+            the role had enabled, forwarding is set to 0 and the drop-in removed.
+      system_ipv4_forwarding_guard:
+        type: bool
+        default: true
+        description:
+          - >-
+            While forwarding is on, install an nftables table that drops every
+            forwarded IPv4 packet. This breaks rootful container and virtual
+            machine routing; disable it only where the host has its own policy.
+      system_ipv4_forwarding_apply:
+        type: bool
+        default: true
+        description:
+          - >-
+            Apply the forwarding value and the guard to the running host.

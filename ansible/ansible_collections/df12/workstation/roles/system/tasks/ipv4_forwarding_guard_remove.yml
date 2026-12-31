@@ -1,0 +1,17 @@
+---
+- name: Stop and disable the forwarding guard
+  ansible.builtin.systemd_service:
+    name: "{{ system_ipv4_forwarding_guard_unit }}"
+    enabled: false
+    state: stopped
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not ansible_check_mode
+
+- name: Remove the forwarding guard files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+    - "{{ system_ipv4_forwarding_guard_rules }}"

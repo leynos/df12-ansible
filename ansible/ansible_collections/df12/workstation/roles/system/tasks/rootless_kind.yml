@@ -1,0 +1,61 @@
+---
+- name: Remove the rootless kind module load list
+  ansible.builtin.file:
+    path: "{{ system_rootless_kind_modules_file }}"
+    state: absent
+  when: not system_rootless_kind_prerequisites | bool
+
+- name: Provide the rootless kind packet-filter modules
+  when: system_rootless_kind_prerequisites | bool
+  block:
+    # A module built into the kernel reports "(builtin)"; one the running
+    # kernel cannot provide at all fails here, before anything is written.
+    - name: Find each packet-filter module in the running kernel
+      ansible.builtin.command:
+        argv:
+          - "{{ system_rootless_kind_modinfo }}"
+          - -F
+          - filename
+          - "{{ item }}"
+      loop: "{{ system_rootless_kind_modules }}"
+      register: system_rootless_kind_modinfo_results
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require every packet-filter module
+      ansible.builtin.assert:
+        that: item.rc == 0
+        fail_msg: >-
+          The running kernel has no {{ item.item }} module. Install the
+          kernel-modules package that matches the running kernel, or reboot
+          into the installed kernel, then run the role again.
+        quiet: true
+      loop: "{{ system_rootless_kind_modinfo_results.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Load the packet-filter modules at every boot
+      ansible.builtin.copy:
+        dest: "{{ system_rootless_kind_modules_file }}"
+        content: |
+          # Managed by the df12 system role; change the role variables instead.
+          {% for module in system_rootless_kind_modules %}
+          {{ module }}
+          {% endfor %}
+        owner: "{{ system_ipv4_forwarding_owner }}"
+        group: "{{ system_ipv4_forwarding_group }}"
+        mode: "0644"
+
+    - name: Load the packet-filter modules that are missing now
+      ansible.builtin.command:
+        argv:
+          - "{{ system_rootless_kind_modprobe }}"
+          - "{{ item.item }}"
+        creates: "{{ system_rootless_kind_sys_module_directory }}/{{ item.item }}"
+      loop: >-
+        {{ system_rootless_kind_modinfo_results.results
+           | rejectattr('stdout', 'equalto', '(builtin)') | list }}
+      loop_control:
+        label: "{{ item.item }}"
+      when: system_rootless_kind_apply | bool

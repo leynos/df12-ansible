@@ -2078,6 +2078,59 @@ use without rebooting:
 sudo grubby --info=ALL | grep '^args='
 ```
 
+### Rootless kind prerequisites
+
+Rootless [kind](https://kind.sigs.k8s.io/docs/user/rootless/) needs four
+packet-filter modules that an unprivileged user cannot load. Set
+`system_rootless_kind_prerequisites: true` and the role checks that the running
+kernel provides `ip_tables`, `ip6_tables`, `iptable_nat` and `ip6table_nat`,
+lists them in `/etc/modules-load.d/90-df12-rootless-kind.conf` and loads any
+that are missing. A module built into the kernel is accepted. A module the
+kernel does not provide fails the run before anything is written.
+
+Setting it back to `false` removes the list. Loaded modules stay until the next
+boot. `system_rootless_kind_apply: false` writes the list without loading, for
+environments that share a kernel.
+
+### IPv4 forwarding
+
+Rootless containers do not need `net.ipv4.ip_forward` on the host: their
+traffic leaves through ordinary host sockets, and Podman enables forwarding
+inside its own network namespace. Set `system_ipv4_forwarding: true` only for
+software that insists on the host value, or on a host that routes.
+
+With forwarding on, a host routes packets that arrive for addresses it does not
+own, on any interface. Do not rely on Podman or an inactive firewall to stop
+them. By default the role therefore also installs `df12-forward-guard.service`,
+which loads an nftables table whose forward chain drops every IPv4 packet. It
+starts before `systemd-sysctl.service`. The guard stops rootful containers and
+virtual machines from routing; a host that needs them must set
+`system_ipv4_forwarding_guard: false` and supply its own forward-hook policy.
+
+The role writes `/etc/sysctl.d/99-zz-df12-ipv4-forward.conf`, applies only that
+key, and names other sysctl files that also assign IPv4 forwarding. Writing the
+value also sets forwarding on every existing interface. A tool that flushes the
+whole nftables ruleset removes the guard until the next run of the role or
+`systemctl restart df12-forward-guard.service`. NetworkManager can set
+forwarding per interface; inspect its `ipv4.forwarding` setting on each
+connection if an interface does not follow the global value.
+
+To check for drift without changing anything, run the play in check mode: a
+disabled runtime value or a missing drop-in is reported as a change. To verify
+on the host:
+
+```shell
+sysctl net.ipv4.ip_forward net.ipv4.conf.all.forwarding
+nft list table ip df12_forward_guard
+systemctl is-enabled df12-forward-guard.service
+```
+
+To roll back, set `system_ipv4_forwarding: false` and run the role again. On a
+host where the role enabled forwarding, it sets the running value to `0`,
+removes the drop-in, then removes the guard. A host where the role never
+enabled forwarding is not touched. `system_ipv4_forwarding_apply: false`
+changes only the files.
+
 ### Journal retention
 
 The role writes `/etc/systemd/journald.conf.d/60-dev-env-retention.conf` to
