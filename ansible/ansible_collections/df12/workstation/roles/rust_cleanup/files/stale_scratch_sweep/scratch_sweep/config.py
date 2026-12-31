@@ -1,0 +1,110 @@
+"""Read the list of named scratch globs and expand it into candidates."""
+
+import collections.abc as cabc
+import glob
+import os
+from pathlib import Path
+
+from .sweep import Candidate
+
+_DAY = 86_400
+# ``/a/b`` is the shallowest path that may be swept.
+_LEAST_DEPTH = 2
+
+
+class ConfigError(ValueError):
+    """The configuration names something that must never be swept."""
+
+
+def parse(text: str, home: str) -> list[tuple[str, float]]:
+    """Read ``<glob> <idle days>`` lines; ``#`` starts a comment.
+
+    Returns
+    -------
+    list of tuple
+        Each glob with its idle age in seconds.
+
+    Raises
+    ------
+    ConfigError
+        If a line is malformed, its days are not positive, or its glob is not
+        an absolute path at least two components below the root and outside
+        the home directory's own parents.
+
+    Examples
+    --------
+    >>> parse("~/.cache/x-* 7", "/home/a")
+    [('/home/a/.cache/x-*', 604800.0)]
+    """
+    rules = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not (fields := line.split("#", 1)[0].split()):
+            continue
+        try:
+            pattern, days = fields
+            idle = float(days) * _DAY
+        except ValueError as error:
+            msg = f"line {number}: expected '<glob> <idle days>'"
+            raise ConfigError(msg) from error
+        if pattern == "~" or pattern.startswith("~/"):
+            pattern = f"{home}{pattern[1:]}"
+        if idle <= 0 or not _is_safe_pattern(pattern, home):
+            msg = f"line {number}: refusing {fields[0]!r} with {days} days"
+            raise ConfigError(msg)
+        rules.append((pattern, idle))
+    return rules
+
+
+def _is_safe_pattern(pattern: str, home: str) -> bool:
+    """Report whether a glob stays clear of broad directories.
+
+    Returns
+    -------
+    bool
+        Whether it may be swept.
+    """
+    parts = pattern.split("/")
+    is_absolute = not parts[0]
+    is_plain = not {".", ".."}.intersection(parts) and "**" not in pattern
+    literal = os.path.normpath(pattern)
+    is_deep = literal.count("/") >= _LEAST_DEPTH
+    holds_home = f"{home}/".startswith(f"{literal}/")
+    return all((is_absolute, is_plain, is_deep, not holds_home))
+
+
+def load(path: Path, *, remove_git: bool = False) -> cabc.Iterator[Candidate]:
+    """Yield the directories the configuration file's globs match.
+
+    Yields
+    ------
+    Candidate
+        Each real directory matched, once.
+
+    Examples
+    --------
+    >>> list(load(Path("/nonexistent")))
+    Traceback (most recent call last):
+    ...
+    FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent'
+    """
+    home = os.path.realpath(Path.home())
+    seen: set[str] = set()
+    for pattern, idle in parse(path.read_text(encoding="utf-8"), home):
+        for match in sorted(glob.glob(pattern)):  # ruff: ignore[glob] - patterns are absolute strings
+            match = match.rstrip("/")
+            if match not in seen and _is_candidate(match, home):
+                seen.add(match)
+                yield Candidate(match, idle, remove_git=remove_git)
+
+
+def _is_candidate(match: str, home: str) -> bool:
+    """Report whether a match is a real directory that does not hold home.
+
+    Returns
+    -------
+    bool
+        Whether it may be swept.
+    """
+    if os.path.islink(match) or not os.path.isdir(match):  # ruff: ignore[os-path-isdir, os-path-islink] - paths stay strings
+        return False
+    return not f"{home}/".startswith(f"{match}/")

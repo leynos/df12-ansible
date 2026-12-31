@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove idle scratch directories
+
+[Service]
+Type=oneshot
+Nice=19
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+# The command stops starting new work after its own time budget; this only
+# bounds a run that has stalled. A killed run is recovered by the next one.
+TimeoutStartSec=2h
+ExecStart="{{ rust_cleanup_scratch_sweep_command }}"{{ ' --dry-run' if rust_cleanup_scratch_sweep_dry_run | bool else '' }}

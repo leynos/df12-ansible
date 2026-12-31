@@ -4330,6 +4330,30 @@ root, a pin bump between two real releases, or an active tree held by a live
 Cargo process: the tool's own repository tests those, and the scenario's active
 tree is protected by recent activity alone.
 
+### The stale scratch sweep
+
+`roles/rust_cleanup/files/stale_scratch_sweep` is a standard-library package
+that must run on the managed host's `/usr/bin/python3` (3.12 or newer). It is
+the one place this repository removes directories by age; extend it rather than
+writing another walker. It deletes user data, so each protection has a test in
+`tests/test_scratch_sweep_*.py` that fails when the protection is removed. Keep
+it so: a new guard needs a test that a planted fault trips. Every test builds
+its fixtures below `tmp_path`; never point the sweep at a real temporary or
+home directory from a test.
+
+- `tree.py` judges one tree through directory descriptors. Any doubt raises
+  `Kept`.
+- `activity.py` reads processes, locks and mounts from `/proc` in one pass.
+  Text from command lines and environments must never leave it.
+- `sweep.py` handles candidates in batches of 64, so that `/proc` is scanned
+  three times per batch rather than per tree.
+- `quarantine.py` and `recovery.py` rename, delete and recover. The journal
+  record is written before the rename and marked before the first removal.
+  Renames use `renameat2(RENAME_NOREPLACE)`, because `rename` replaces an empty
+  directory.
+
+A new module must also be listed in `rust_cleanup_scratch_sweep_files`.
+
 ## Rust Glancer role
 
 The `rust_glancer` role in `df12.workstation` installs the

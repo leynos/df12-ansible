@@ -1,0 +1,9 @@
+[Unit]
+Description=Remove idle scratch directories on a schedule
+
+[Timer]
+OnCalendar={{ rust_cleanup_scratch_sweep_schedule }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

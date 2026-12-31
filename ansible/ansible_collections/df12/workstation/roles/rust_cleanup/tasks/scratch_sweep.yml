@@ -1,0 +1,33 @@
+---
+- name: Create the scratch sweep directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ rust_cleanup_home }}/.local/lib/stale-scratch-sweep/scratch_sweep"
+    - "{{ rust_cleanup_home }}/.local/bin"
+
+- name: Install the scratch sweep package
+  ansible.builtin.copy:
+    src: "stale_scratch_sweep/{{ item }}"
+    dest: "{{ rust_cleanup_scratch_sweep_library }}/{{ item }}"
+    mode: '0644'
+  loop: "{{ rust_cleanup_scratch_sweep_files }}"
+
+- name: Install the stale-scratch-sweep command
+  ansible.builtin.template:
+    src: stale-scratch-sweep.j2
+    dest: "{{ rust_cleanup_scratch_sweep_command }}"
+    mode: '0755'
+
+- name: Write the scratch glob list
+  ansible.builtin.template:
+    src: stale-scratch-sweep.conf.j2
+    dest: "{{ rust_cleanup_home }}/.config/stale-scratch-sweep.conf"
+    mode: '0644'
+
+- name: Schedule the scratch sweep
+  ansible.builtin.include_tasks: user_timer.yml
+  vars:
+    rust_cleanup_unit: stale-scratch-sweep

@@ -1,0 +1,12 @@
+[Unit]
+Description=Prune the uv cache
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+# The prune needs the cache's exclusive lock. It waits for it and gives up
+# rather than forcing, so running installs keep their files.
+Environment=UV_LOCK_TIMEOUT=3600
+TimeoutStartSec=75min
+ExecStart="{{ rust_cleanup_uv }}" cache prune

@@ -1,0 +1,45 @@
+---
+# Both timers are enabled and running, and the installed sweep removes an idle
+# tree on this platform's interpreter. The command refuses root, the owner in
+# this scenario, so a throwaway user runs a copy against its own fixtures.
+- name: Read the state of the sweep timers
+  ansible.builtin.command:
+    argv: [systemctl, --user, "{{ item[0] }}", "{{ item[1] }}.timer"]
+  environment:
+    XDG_RUNTIME_DIR: "{{ rust_cleanup_fx_user_runtime }}"
+  loop: "{{ ['is-enabled', 'is-active'] | product(['stale-scratch-sweep', 'uv-cache-prune']) }}"
+  changed_when: false
+
+- name: Run the installed command's help
+  ansible.builtin.command:
+    argv: [/root/.local/bin/stale-scratch-sweep, --help]
+  changed_when: false
+
+- name: Create the fixture user
+  ansible.builtin.user:
+    name: sweeper
+
+- name: Copy the installed package where the fixture user can read it
+  ansible.builtin.copy:
+    src: /root/.local/lib/stale-scratch-sweep/
+    dest: /var/tmp/sweep-app/
+    remote_src: true
+    mode: '0755'
+
+- name: Sweep the fixtures as the fixture user
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      base=/home/sweeper/fixtures
+      mkdir -p "$base/idle/a" "$base/fresh"
+      echo data > "$base/idle/a/file"
+      touch -d '3 days ago' "$base/idle/a/file" "$base/idle/a" "$base/idle"
+      echo "$base/* 1" > /home/sweeper/sweep.conf
+      /usr/bin/python3 -I -B /var/tmp/sweep-app \
+        --config /home/sweeper/sweep.conf --state-directory /home/sweeper/state
+      test ! -e "$base/idle"
+      test -d "$base/fresh"
+  become: true
+  become_method: ansible.builtin.su
+  become_user: sweeper
+  changed_when: true

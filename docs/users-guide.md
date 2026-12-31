@@ -434,6 +434,91 @@ a service unit.
 A directory that only `--config` or a Cargo alias redirects cannot be named, so
 the launcher neither locks it nor waits for a cleaner that holds it.
 
+### Sweeping scratch directories
+
+`rust-cleanup` removes only Cargo target directories. Two further user timers
+of the same role, both off by default, deal with other scratch:
+`stale-scratch-sweep`, and a nightly `uv cache prune` that waits up to an hour
+for the cache lock and never forces it.
+
+The sweep reads `~/.config/stale-scratch-sweep.conf`, which the role writes from
+`rust_cleanup_scratch_sweep_globs`, one `<glob> <days>` line each. To add a
+glob, add an entry to that variable and run the role. Each matching real
+directory is judged, and removed, as a whole. It is removed only when nothing
+in it has been modified for the given days. Only modification times count, at
+any depth, so reading a tree does not keep it.
+
+A tree is also kept when:
+
+- it holds `.git` at any depth, unless
+  `rust_cleanup_scratch_sweep_remove_git` is true; a worktree locked with
+  `git worktree lock` is kept even then;
+- a process has a file open or mapped in it, works in it, or names a path in it
+  on its command line or in its environment (these are compared in memory and
+  never logged);
+- a file in it is locked or leased, as a running Cargo build's is;
+- it holds an entry owned by someone else, a socket, FIFO or device, an
+  unreadable directory or a mount point;
+- its name is reserved (`systemd-private-*`, the X11 and ICE socket
+  directories, `tmux-*`, `ssh-*`), or it is very large or deep (more than
+  1,000,000 entries or 100 levels).
+
+Symbolic links are removed as entries and never followed. Read-only directories
+in a tree that is being removed are made writable first.
+
+**Limit.** The sweep is unprivileged. It cannot see the open files or working
+directories of other users' processes, nor of its owner's non-dumpable
+processes (such as `ssh-agent`, or a program that changed its credentials). It
+does not keep everything on their account, or it could remove nothing on an
+ordinary host: a tree is kept for them only when their command line names it,
+when they hold a lock in it, or when it is recent. Each report counts the
+processes it could not inspect. A process that needs a tree to survive longer
+than the idle age without any of these signs should hold a lock in it, or
+modify it.
+
+On a new host, set `rust_cleanup_scratch_sweep_dry_run: true` first: the timer
+then lists in the journal what it would remove, and removes nothing.
+
+To see what a run would remove, without changing anything:
+
+```bash
+stale-scratch-sweep --dry-run --verbose
+```
+
+`--verbose` also lists each kept directory with its reason. The timer's
+results, with counts and estimated bytes, are in the journal:
+
+```bash
+systemctl --user list-timers
+journalctl --user -u stale-scratch-sweep.service
+```
+
+#### While a tree is being removed
+
+The sweep checks a tree, then renames it to `.sweeping-<random>` beside its old
+name, checks it again, and only then deletes it. During that second check, a
+process that opens the old path is told it does not exist, and one that creates
+the name anew gets a new, empty directory. A process that already had a file or
+directory of the tree open keeps it, is noticed, and causes the tree to be
+given its name back. If the name has been taken meanwhile, both are kept and
+the report says where the older one is. The sweep never renames over anything.
+
+A run that is killed leaves a record under
+`${XDG_STATE_HOME:-~/.local/state}/stale-scratch-sweep/`. The next run restores
+a tree that had only been renamed. It finishes a removal that had begun only if
+the tree is still idle, and otherwise restores what is left. A dry run reports
+such trees and changes nothing. Do not delete the state directory while a
+`.sweeping-*` directory exists.
+
+To stop either timer after switching its variable off:
+
+```bash
+systemctl --user disable --now stale-scratch-sweep.timer uv-cache-prune.timer
+```
+
+Units of these names that were installed by hand are replaced by the role's, so
+only one timer of each remains.
+
 ## Playbook Output
 
 The site playbook uses Ansible's default stdout callback with YAML result

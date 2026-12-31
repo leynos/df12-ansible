@@ -30,6 +30,32 @@ At the pinned commit, some partially cleaned build output is also deleted. See
 the
 [partial-output migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-partial-output.md).
 
+## Stale scratch sweep and uv cache prune
+
+Two further user timers are opt-in, and the role leaves any existing units
+alone while their switch is off.
+
+| Variable                                | Default            | Meaning                                 |
+| --------------------------------------- | ------------------ | --------------------------------------- |
+| `rust_cleanup_scratch_sweep_enabled`    | `false`            | Install the sweep and its timer.        |
+| `rust_cleanup_scratch_sweep_globs`      | `[]`               | `path` and `days` of each scratch glob. |
+| `rust_cleanup_scratch_sweep_schedule`   | `*-*-* 00/6:20:00` | `OnCalendar` expression of the sweep.   |
+| `rust_cleanup_scratch_sweep_remove_git` | `false`            | Remove idle trees that hold `.git`.     |
+| `rust_cleanup_scratch_sweep_dry_run`    | `false`            | The timer only reports.                 |
+| `rust_cleanup_uv_cache_prune_enabled`   | `false`            | Install the `uv cache prune` timer.     |
+| `rust_cleanup_uv_cache_prune_schedule`  | `*-*-* 04:00:00`   | `OnCalendar` expression of the prune.   |
+
+```yaml
+rust_cleanup_scratch_sweep_enabled: true
+rust_cleanup_scratch_sweep_globs:
+  - path: ~/.cache/*-coverage-target
+    days: 7
+```
+
+See
+[Sweeping scratch directories](../../../../../../docs/users-guide.md#sweeping-scratch-directories)
+for what is kept, the dry run and recovery.
+
 ## Running Cargo under the build-tree lease
 
 With `rust_cleanup_lease_cargo: true` the role replaces rustup's `cargo` proxy

@@ -100,3 +100,13 @@
   when:
     - not ansible_check_mode
     - rust_cleanup_timer_runtime_state.rc in [3, 4]
+
+- name: Install the stale scratch sweep
+  ansible.builtin.include_tasks: scratch_sweep.yml
+  when: rust_cleanup_scratch_sweep_enabled | bool
+
+- name: Schedule the uv cache prune
+  ansible.builtin.include_tasks: user_timer.yml
+  vars:
+    rust_cleanup_unit: uv-cache-prune
+  when: rust_cleanup_uv_cache_prune_enabled | bool

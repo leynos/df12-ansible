@@ -1,0 +1,5 @@
+# Managed by the rust_cleanup Ansible role.
+# <glob> <idle days>
+{% for entry in rust_cleanup_scratch_sweep_globs %}
+{{ entry.path }} {{ entry.days }}
+{% endfor %}
