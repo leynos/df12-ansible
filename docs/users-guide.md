@@ -617,11 +617,11 @@ too:
 It does not remove the workspace trust dialogue or the approval of project MCP
 servers. Answer both once before leaving a session unattended.
 
-| Variable                                       | Default                 | Meaning                                                      |
-| ---------------------------------------------- | ----------------------- | ------------------------------------------------------------ |
-| `agent_tools_claude_deny_instead_of_prompting` | `false`                 | Write the setting; `false` leaves whatever the file holds    |
-| `agent_tools_claude_config_dir`                | `~/.claude`             | Directory holding `settings.json`; match `CLAUDE_CONFIG_DIR` |
-| `agent_tools_claude_executable`                | `~/.bun/bin/claude`     | Command whose version is checked                             |
+| Variable                                       | Default             | Meaning                                                      |
+| ---------------------------------------------- | ------------------- | ------------------------------------------------------------ |
+| `agent_tools_claude_deny_instead_of_prompting` | `false`             | Write the setting; `false` leaves whatever the file holds    |
+| `agent_tools_claude_config_dir`                | `~/.claude`         | Directory holding `settings.json`; match `CLAUDE_CONFIG_DIR` |
+| `agent_tools_claude_executable`                | `~/.bun/bin/claude` | Command whose version is checked                             |
 
 The setting needs Claude Code 2.1.319 or later, and the run fails without
 writing when the command is older or missing; a check-mode run on a host that
@@ -633,8 +633,8 @@ The role also needs `agent_tools_run_runtime_config`.
 To roll out, set the variable, preview with `--check --diff`, apply, and read
 the key back with
 `jq .permissions.denyInsteadOfPrompting ~/.claude/settings.json`. Sessions
-already running are not restarted by the role. To roll back, set the variable
-to `false` first, so a later run does not write the key again, then delete the
+already running are not restarted by the role. To roll back, set the variable to
+`false` first, so a later run does not write the key again, then delete the
 key from `settings.json`:
 
 ```yaml
