@@ -3125,9 +3125,11 @@ profile. The default profile installs these developer-facing commands:
 - `@astudioplus/codegraph-mcp`, which provides `codegraph-mcp` and requires
   trusted post-install execution for its native server setup.
 
-Both commands are published in Bun's global bin directory (`~/.bun/bin` by
-default) and are expected on the managed shell `PATH`. Keep the package
-selection in
+Both commands are published in Bun's global bin directory and are expected on
+the managed shell `PATH`. The task "Install Node packages globally via bun"
+sets that directory to `~/.bun/bin` through `global_bin_dir`, because later
+tasks run and link commands there. A `BUN_INSTALL_BIN` in the environment of
+the Ansible run does not change it. Keep the package selection in
 `ansible/ansible_collections/df12/workstation/roles/node_packages/tasks/main.yml`.
 When changing a package's lifecycle behaviour, update its `trust_postinstall`
 and `trust_postinstall_reason` fields and the corresponding assertions in the
@@ -3136,6 +3138,18 @@ preserve the `node_packages`-before-`mcp_cli` ordering in `ansible/site.yml`.
 The site playbook also runs `node_packages` before `agent_tools`, which is
 required because the engine's root entry point stages the CodeGraph native
 server that `node_packages` installs globally.
+
+The role links `~/.local/bin/tsc` to `~/.bun/bin/tsgo`, the executable that Bun
+publishes for `@typescript/native-preview`. Do not point the link at
+`~/.local/bin/tsgo`: nothing creates that file.
+`tests/test_node_packages_tsc_link.py` runs the whole role with the real
+`bun_global` module and the Molecule scenario's `fake-bun.py`. It starts from
+an absent link and from a dangling one, runs `tsc --version`, repeats the run,
+and covers check mode and an inherited `BUN_INSTALL_BIN`. Its `home` fixture
+installs `fake-bun.py` as the owner's own `~/.bun/bin/bun`, where the role
+looks for the runtime. The helpers in `tests/test_fake_bun_utils.py` do not fit
+here: they load the `agent_tools` scenario's fake Bun, which does not answer
+`tsc --version`.
 
 The role bootstraps Bun itself from a pinned, checksummed release archive
 rather than the upstream `curl | bash` installer. That download follows the
@@ -10340,12 +10354,13 @@ distribution fixtures; the `uv_tools` role's uv install loop with a fake uv
 fixture, including executable PATH checks for Ansible workflow tools and the
 `molecule-plugins[podman]` dependency for Molecule's Podman driver; the
 `node_packages` role's Bun global install flow with a fake Bun fixture,
-including trusted postinstall handling for `css-view`; the `paths` role's
-managed PATH precedence for login shells; the `coderabbit_cli` and `cursor_cli`
-roles' local installer fixtures; the `rustup` role scenario, which verifies the
-stat-based Cargo detection path, pinned rustup-init download, non-login-shell
-PATH behaviour, and idempotent skip after the bootstrap pass; the DeepSeek-TUI
-role scenario, which uses a fake Bun fixture with file locking around its JSONL
+including trusted postinstall handling for `css-view` and a run of the managed
+`tsc --version`, which `fake-bun.py` answers; the `paths` role's managed PATH
+precedence for login shells; the `coderabbit_cli` and `cursor_cli` roles' local
+installer fixtures; the `rustup` role scenario, which verifies the stat-based
+Cargo detection path, pinned rustup-init download, non-login-shell PATH
+behaviour, and idempotent skip after the bootstrap pass; the DeepSeek-TUI role
+scenario, which uses a fake Bun fixture with file locking around its JSONL
 command log and verifies persisted package metadata plus rendered DeepSeek-TUI
 configuration after the idempotence pass; the `user` role scenario, which seeds
 the managed owner user into an unrelated group before installing `mock`, then
