@@ -20,6 +20,9 @@ import typing as typ
 
 import pytest
 import yaml
+from admission_package_install import write_uv_stub
+from admission_systemctl_stub import write_delegating_systemctl
+from conftest import REPO_ROOT
 from role_harness import RoleHarness, RoleHarnessConfig
 from test_buildlimits_unit_contract import ADMISSION, defaults, render
 
@@ -51,20 +54,26 @@ with Path(os.environ["OOM_TEST_TRACE"]).open("a") as trace:
 if "--property=NeedDaemonReload" in sys.argv:
     print(os.environ.get("OOM_TEST_STALE", "no"))
 elif "show" in sys.argv:
-    print({"buildlimits-supervisor.service": "101"}.get(sys.argv[-1], "102"))
+    pid = {"buildlimits-supervisor.service": "101"}.get(sys.argv[-1], "102")
+    print(os.environ.get("OOM_TEST_MAIN_PID", pid))
 """
 
 
 class _Host:
     """A controlled owner home, `/proc` tree and user manager."""
 
-    def __init__(self, tmp_path: Path, *, stale: str = "no") -> None:
+    def __init__(
+        self, tmp_path: Path, *, stale: str = "no", main_pid: str | None = None
+    ) -> None:
         """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/admission/roles/oom"
         for name in ("tasks", "templates"):
             (role / name).mkdir(parents=True)
         (role / "tasks/main.yml").write_bytes((TASKS / "oom_ranking.yml").read_bytes())
+        (role / "tasks/oom_ranking_validate.yml").write_bytes(
+            (TASKS / "oom_ranking_validate.yml").read_bytes()
+        )
         (role / "templates" / DROP_IN).write_bytes(
             (ADMISSION / "templates" / DROP_IN).read_bytes()
         )
@@ -93,6 +102,7 @@ class _Host:
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "OOM_TEST_TRACE": str(self.trace),
                     "OOM_TEST_STALE": stale,
+                    **({"OOM_TEST_MAIN_PID": main_pid} if main_pid else {}),
                 },
             ),
         )
@@ -228,6 +238,47 @@ def test_a_score_that_cannot_rank_below_compiles_is_refused(
     assert not host.converge(**{name: score}), "the score must be refused"
     assert not host.drop_in(SUPERVISOR).exists(), "a refused score writes nothing"
     assert not host.drop_in(SCCACHE).exists(), "a refused score writes nothing"
+
+
+def test_a_stopped_service_still_gets_its_drop_in(tmp_path: Path) -> None:
+    """MainPID 0 has nothing to re-score; the next start reads the drop-in."""
+    host = _Host(tmp_path, main_pid="0")
+
+    assert host.converge(admission_supervisor_oom_score_adjust=100), "must succeed"
+
+    assert host.drop_in(SUPERVISOR).exists(), "written for the next start"
+    assert host.score(SUPERVISOR) == INHERITED, "no process was touched"
+
+
+@pytest.mark.parametrize("name", VARIABLES)
+def test_the_role_refuses_a_bad_score_before_changing_anything(
+    tmp_path: Path, name: str
+) -> None:
+    """The whole role stops before it installs a package or writes a unit."""
+    home = tmp_path / "home"
+    harness = RoleHarness(
+        tmp_path / "runner",
+        "df12.buildlimits.admission",
+        config=RoleHarnessConfig(
+            collections_path=REPO_ROOT / "ansible/ansible_collections",
+            extra_envvars={
+                "PATH": f"{write_delegating_systemctl(tmp_path)}{os.pathsep}"
+                f"{os.environ['PATH']}",
+            },
+        ),
+    )
+
+    result = harness.converge({
+        "admission_home": str(home),
+        "admission_uv": str(write_uv_stub(home)),
+        "admission_activate": False,
+        "ansible_env": {"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        name: 800,
+    })
+
+    assert not result.is_successful(), "800 must be refused"
+    assert not (home / ".config").exists(), "validation precedes configuration"
+    assert not (home / ".local/bin/uv.log").exists(), "and every call to uv"
 
 
 def test_the_drop_in_carries_only_the_score() -> None:

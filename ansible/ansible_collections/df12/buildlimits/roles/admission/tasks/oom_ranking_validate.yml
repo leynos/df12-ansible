@@ -1,0 +1,18 @@
+---
+# The buildlimits package raises the processes the supervisor launches to 800
+# (compiler_oom_score_adj). A score at or above that would invert the ranking.
+# The role imports this before its first change; the ranking tasks import it
+# again for a caller that runs them alone.
+- name: Require a control-plane OOM score below the compiles
+  ansible.builtin.assert:
+    that:
+      - item is none or item | string | trim is match('^[0-9]{1,3}$')
+      - item is none or item | int < 800
+    fail_msg: >-
+      admission_supervisor_oom_score_adjust and
+      admission_sccache_oom_score_adjust must be unset or integers from 0 to
+      799; the buildlimits package scores compiles at 800.
+    quiet: true
+  loop:
+    - "{{ admission_supervisor_oom_score_adjust }}"
+    - "{{ admission_sccache_oom_score_adjust }}"

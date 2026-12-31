@@ -14,6 +14,9 @@
     fail_msg: Recording cache outcomes requires cache_mode sccache.
     quiet: true
 
+- name: Require supported control-plane OOM scores
+  ansible.builtin.import_tasks: oom_ranking_validate.yml
+
 # The package rejects the same values at start-up. Checking here stops the run
 # before the role has written the file and restarted the supervisor. The digit
 # match precedes `int` for the reason given below: an overlong string would
