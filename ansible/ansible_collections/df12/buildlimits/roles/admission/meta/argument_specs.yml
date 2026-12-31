@@ -78,10 +78,10 @@ argument_specs:
           - MemorySwapMax of the managed sccache server.
       admission_sccache_oom_policy:
         type: str
-        choices: [continue, stop]
         description:
-          - OOMPolicy of the managed sccache server. C(continue) leaves the
-            server running when a compile inside it is killed.
+          - OOMPolicy of the managed sccache server, C(continue) or C(stop).
+            C(continue) leaves the server running when a compile inside it is
+            killed.
       admission_drain_timeout_seconds:
         type: int
         default: 120
