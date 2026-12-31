@@ -106,30 +106,75 @@
 
     # -- Stand-in engine package in the owner's Bun tree --------------------
 
+    # One module call for the whole vector; every parent precedes its child
+    # because the module refuses to create a directory it was not told about.
     - name: Create the owner's Bun package directories
-      ansible.builtin.file:
-        path: "{{ agent_tools_fixture_owner_home }}/{{ item }}"
-        state: directory
-        owner: "{{ agent_tools_fixture_owner_user }}"
-        group: "{{ agent_tools_fixture_owner_user }}"
-        mode: '0755'
-      loop:
-        - .bun
-        - .bun/bin
-        - .bun/install
-        - .bun/install/global
-        - .bun/install/global/node_modules
-        - .bun/install/global/node_modules/@astudioplus
-        - .bun/install/global/node_modules/@astudioplus/codegraph-mcp
-        - .bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin
-        - .local
-        - .local/bin
-        - .codegraph
-        - .codegraph/fastembed_cache
-        - .config
-        - .config/systemd
-        - .config/systemd/user
-        - .config/systemd/user/codegraph-daemon.service.d
+      codegraph_fixture_directories:
+        directories:
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/bin"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install/global"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules/@astudioplus"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules/@astudioplus/codegraph-mcp"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.bun/install/global/node_modules/@astudioplus/codegraph-mcp/bin"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.local"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.local/bin"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.codegraph"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.codegraph/fastembed_cache"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.config"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.config/systemd"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.config/systemd/user"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
+          - path: "{{ agent_tools_fixture_owner_home }}/.config/systemd/user/codegraph-daemon.service.d"
+            owner: "{{ agent_tools_fixture_owner_user }}"
+            group: "{{ agent_tools_fixture_owner_user }}"
+            mode: '0755'
 
     - name: Install the pinned CodeGraph engine contract marker
       ansible.builtin.copy:
@@ -329,36 +374,48 @@
     - name: Install and start the existing Lody daemon as the owner
       ansible.builtin.include_tasks: prepare_lody_daemon.yml
 
-    - name: Install the isolated managed-engine failure-sequence verifier
-      ansible.builtin.copy:
-        src: files/verify_failure_sequence.py
-        dest: /usr/local/bin/verify-codegraph-failure-sequence
-        mode: '0755'
+    # The controller builds one reproducible archive from the manifest below and
+    # the target extracts it, so staging costs two remote operations however
+    # many files are listed. `src` is relative to this scenario's `files/`.
+    - name: Require the Molecule ephemeral directory for the bundle
+      ansible.builtin.assert:
+        that: lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') | length > 0
+        fail_msg: MOLECULE_EPHEMERAL_DIRECTORY is not set; run through Molecule.
+      delegate_to: localhost
+      become: false
 
-    - name: Install the CodeGraph fixture support modules
-      ansible.builtin.copy:
-        src: "files/{{ item }}.py"
-        dest: "/usr/local/bin/{{ item }}.py"
-        mode: '0644'
-      loop:
-        - codegraph_fixture_support
-        - codegraph_fixture_clients
-        - codegraph_fixture_catalogue
-        - codegraph_fixture_systemd
-        - codegraph_fixture_processes
-        - codegraph_fixture_observation
-        - codegraph_fixture_procfs
-        - codegraph_fixture_queries
-        - codegraph_fixture_timing
-        - codegraph_fixture_history
-        - codegraph_fixture_journal
-        - codegraph_fixture_liveness
-        - codegraph_fixture_liveness_query
-        - codegraph_fixture_diagnostics
-        - codegraph_fixture_ownership
-        - codegraph_fixture_repositories
-        - codegraph_fixture_scopes
-        - codegraph_fixture_owner
-        - codegraph_fixture_down_state
-        - codegraph_fixture_inotify
-        - codegraph_fixture_watches
+    - name: Build the fixture support bundle on the controller
+      codegraph_fixture_bundle:
+        src_root: "{{ playbook_dir }}/files"
+        archive: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/codegraph-fixture-support.tar"
+        files:
+          - {src: verify_failure_sequence.py, dest: verify-codegraph-failure-sequence, mode: '0755'}
+          - {src: codegraph_fixture_support.py, dest: codegraph_fixture_support.py, mode: '0644'}
+          - {src: codegraph_fixture_clients.py, dest: codegraph_fixture_clients.py, mode: '0644'}
+          - {src: codegraph_fixture_catalogue.py, dest: codegraph_fixture_catalogue.py, mode: '0644'}
+          - {src: codegraph_fixture_systemd.py, dest: codegraph_fixture_systemd.py, mode: '0644'}
+          - {src: codegraph_fixture_processes.py, dest: codegraph_fixture_processes.py, mode: '0644'}
+          - {src: codegraph_fixture_observation.py, dest: codegraph_fixture_observation.py, mode: '0644'}
+          - {src: codegraph_fixture_procfs.py, dest: codegraph_fixture_procfs.py, mode: '0644'}
+          - {src: codegraph_fixture_queries.py, dest: codegraph_fixture_queries.py, mode: '0644'}
+          - {src: codegraph_fixture_timing.py, dest: codegraph_fixture_timing.py, mode: '0644'}
+          - {src: codegraph_fixture_history.py, dest: codegraph_fixture_history.py, mode: '0644'}
+          - {src: codegraph_fixture_journal.py, dest: codegraph_fixture_journal.py, mode: '0644'}
+          - {src: codegraph_fixture_liveness.py, dest: codegraph_fixture_liveness.py, mode: '0644'}
+          - {src: codegraph_fixture_liveness_query.py, dest: codegraph_fixture_liveness_query.py, mode: '0644'}
+          - {src: codegraph_fixture_diagnostics.py, dest: codegraph_fixture_diagnostics.py, mode: '0644'}
+          - {src: codegraph_fixture_ownership.py, dest: codegraph_fixture_ownership.py, mode: '0644'}
+          - {src: codegraph_fixture_repositories.py, dest: codegraph_fixture_repositories.py, mode: '0644'}
+          - {src: codegraph_fixture_scopes.py, dest: codegraph_fixture_scopes.py, mode: '0644'}
+          - {src: codegraph_fixture_owner.py, dest: codegraph_fixture_owner.py, mode: '0644'}
+          - {src: codegraph_fixture_down_state.py, dest: codegraph_fixture_down_state.py, mode: '0644'}
+          - {src: codegraph_fixture_inotify.py, dest: codegraph_fixture_inotify.py, mode: '0644'}
+          - {src: codegraph_fixture_watches.py, dest: codegraph_fixture_watches.py, mode: '0644'}
+      delegate_to: localhost
+      become: false
+      register: agent_tools_fixture_support_bundle
+
+    - name: Install the isolated verifier and the CodeGraph fixture support modules
+      ansible.builtin.unarchive:
+        src: "{{ agent_tools_fixture_support_bundle.archive }}"
+        dest: /usr/local/bin
