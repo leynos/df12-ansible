@@ -2,6 +2,7 @@
 
 import collections.abc as cabc
 import glob
+import math
 import os
 from pathlib import Path
 
@@ -17,7 +18,7 @@ class ConfigError(ValueError):
 
 
 def parse(text: str, home: str) -> list[tuple[str, float]]:
-    """Read ``<glob> <idle days>`` lines; ``#`` starts a comment.
+    """Read ``<glob> <idle days>`` lines; a line starting ``#`` is a comment.
 
     Returns
     -------
@@ -38,7 +39,7 @@ def parse(text: str, home: str) -> list[tuple[str, float]]:
     """
     rules = []
     for number, line in enumerate(text.splitlines(), 1):
-        if not (fields := line.split("#", 1)[0].split()):
+        if not (fields := line.split()) or fields[0].startswith("#"):
             continue
         try:
             pattern, days = fields
@@ -48,11 +49,22 @@ def parse(text: str, home: str) -> list[tuple[str, float]]:
             raise ConfigError(msg) from error
         if pattern == "~" or pattern.startswith("~/"):
             pattern = f"{home}{pattern[1:]}"
-        if idle <= 0 or not _is_safe_pattern(pattern, home):
+        if not _is_age(idle) or not _is_safe_pattern(pattern, home):
             msg = f"line {number}: refusing {fields[0]!r} with {days} days"
             raise ConfigError(msg)
         rules.append((pattern, idle))
     return rules
+
+
+def _is_age(seconds: float) -> bool:
+    """Report whether an idle age can be compared with a file's time.
+
+    Returns
+    -------
+    bool
+        ``False`` for zero, negative, infinite and not-a-number ages.
+    """
+    return math.isfinite(seconds) and seconds > 0
 
 
 def _is_safe_pattern(pattern: str, home: str) -> bool:

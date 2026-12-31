@@ -26,17 +26,37 @@
     remote_src: true
     mode: '0755'
 
+# The list is the one the role wrote for the converge's glob.
+- name: Copy the role's glob list where the fixture user can read it
+  ansible.builtin.copy:
+    src: /root/.config/stale-scratch-sweep.conf
+    dest: /var/tmp/sweep-app.conf
+    remote_src: true
+    mode: '0644'
+
+- name: Read the installed command
+  ansible.builtin.slurp:
+    src: /root/.local/bin/stale-scratch-sweep
+  register: rust_cleanup_fx_sweep_command
+
+- name: Require the command to read that list
+  vars:
+    rust_cleanup_fx_config_argument: '--config "/root/.config/stale-scratch-sweep.conf"'
+  ansible.builtin.assert:
+    that:
+      - rust_cleanup_fx_config_argument in rust_cleanup_fx_sweep_command.content | b64decode
+    quiet: true
+
 - name: Sweep the fixtures as the fixture user
   ansible.builtin.shell:
     cmd: |
       set -eu
-      base=/home/sweeper/fixtures
+      base=/var/tmp/rust-cleanup-scratch
       mkdir -p "$base/idle/a" "$base/fresh"
       echo data > "$base/idle/a/file"
       touch -d '3 days ago' "$base/idle/a/file" "$base/idle/a" "$base/idle"
-      echo "$base/* 1" > /home/sweeper/sweep.conf
       /usr/bin/python3 -I -B /var/tmp/sweep-app \
-        --config /home/sweeper/sweep.conf --state-directory /home/sweeper/state
+        --config /var/tmp/sweep-app.conf --state-directory /home/sweeper/state
       test ! -e "$base/idle"
       test -d "$base/fresh"
   become: true

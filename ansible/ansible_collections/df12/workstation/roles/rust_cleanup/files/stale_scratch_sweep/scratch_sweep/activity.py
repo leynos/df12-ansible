@@ -174,6 +174,9 @@ class Host:
             msg = f"cannot read {error.filename}: {error.strerror}"
             raise ProbeError(msg) from error
         mention = _mention_pattern(watched)
+        # Of its own process only the working directory counts: the sweep's
+        # descriptors are on the very trees it is judging.
+        _read_link(self.proc / "self" / "cwd", found)
         for pid in pids:
             if int(pid) != os.getpid():
                 _read_process(self.proc / pid, mention, found)

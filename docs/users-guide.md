@@ -448,6 +448,11 @@ directory is judged, and removed, as a whole. It is removed only when nothing
 in it has been modified for the given days. Only modification times count, at
 any depth, so reading a tree does not keep it.
 
+A glob must be absolute or start with `~/`, hold no spaces, `..`, `.` or `**`,
+and be at least two components deep. The command refuses the root, the home
+directory and the home directory's parents, and an age must be a positive
+number. One refused line stops the whole run with an error in the journal.
+
 A tree is also kept when:
 
 - it holds `.git` at any depth, unless

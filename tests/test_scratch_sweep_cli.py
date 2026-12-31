@@ -24,6 +24,8 @@ from scratch_sweep_support import age, make_tree
         "/tmp/a/** 1",
         "/tmp/a 0",
         "/tmp/a -1",
+        "/tmp/a nan",
+        "/tmp/a inf",
         "/tmp/a",
         "/tmp/a soon",
     ],
@@ -34,6 +36,7 @@ def test_a_glob_that_could_reach_too_far_is_refused(line: str) -> None:
         config.parse(line, "/home/owner")
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="the command refuses root")
 def test_the_command_sweeps_only_idle_real_directories_that_match(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -76,9 +79,16 @@ def test_the_command_refuses_to_run_as_root(
     )
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="the command refuses root")
 def test_a_missing_configuration_fails_without_sweeping(tmp_path: Path) -> None:
     """A missing configuration fails without sweeping."""
     arguments = ["--config", str(tmp_path / "none")]
     assert cli.main([*arguments, "--state-directory", str(tmp_path)]) == 1, (
         "expected cli.main([*arguments, '--state-directory', str(tmp_path)]"
     )
+
+
+def test_a_hash_within_a_path_is_part_of_it() -> None:
+    """Only a line that begins with ``#`` is a comment."""
+    text = "  # note 1\n/var/x#y/* 1\n"
+    assert config.parse(text, "/home/owner") == [("/var/x#y/*", 86_400.0)], text

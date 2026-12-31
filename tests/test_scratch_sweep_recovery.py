@@ -98,6 +98,7 @@ def test_recovery_keeps_both_when_the_name_is_taken(tmp_path: Path) -> None:
     tree.mkdir()
     report = sweep(tmp_path)
     assert "both kept" in report.notes[0], "expected 'both kept' in report.notes[0]"
+    assert listing(tmp_path / "journal"), "expected the record to stay"
     (moved,) = tmp_path.glob(".sweeping-*")
     assert (moved / "a" / "b" / "file").exists(), (
         "expected (moved / 'a' / 'b' / 'file').exists()"

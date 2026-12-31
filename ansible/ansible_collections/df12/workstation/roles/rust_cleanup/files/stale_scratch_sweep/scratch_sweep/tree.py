@@ -184,6 +184,7 @@ class _Walk:
         self.rules = rules
         self.activity = activity
         self.found = Inventory(top=(0, 0), mount=mount)
+        self.names = 0
 
     def note(self, status: os.stat_result, *, recent_counts: bool) -> None:
         """Record one entry, or raise because it protects the tree.
@@ -194,6 +195,10 @@ class _Walk:
             If the tree must stay.
         """
         is_directory = stat.S_ISDIR(status.st_mode)
+        # Counted per name: hard links share one inventory entry.
+        self.names += 1
+        if self.names > self.rules.max_entries:
+            raise Kept(Reason.TOO_LARGE)
         if status.st_uid != self.rules.uid:
             raise Kept(Reason.FOREIGN_OWNER)
         kind = stat.S_IFMT(status.st_mode)
@@ -206,8 +211,6 @@ class _Walk:
         if status.st_ino not in self.found.entries:
             self.found.size += status.st_blocks * 512
         self.found.entries[status.st_ino] = None if is_directory else status.st_mtime_ns
-        if len(self.found.entries) > self.rules.max_entries:
-            raise Kept(Reason.TOO_LARGE)
 
     def directory(self, descriptor: int, depth: int) -> None:
         """Walk the entries of an open directory.
@@ -222,9 +225,11 @@ class _Walk:
         if mount_id(descriptor) != self.found.mount:
             raise Kept(Reason.MOUNT)
         try:
-            names = [found.name for found in os.scandir(descriptor)]
-            for name in names:
-                self.entry(descriptor, name, depth)
+            # Read one at a time, so a huge directory meets the bound before
+            # its names are all in memory.
+            with os.scandir(descriptor) as entries:
+                for found in entries:
+                    self.entry(descriptor, found.name, depth)
         except PermissionError as error:
             raise Kept(Reason.UNREADABLE) from error
         except FileNotFoundError as error:

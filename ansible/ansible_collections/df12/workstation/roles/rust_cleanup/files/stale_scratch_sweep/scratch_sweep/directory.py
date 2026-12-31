@@ -6,6 +6,8 @@ import os
 
 from .tree import Kept, Reason
 
+_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
 
 @contextlib.contextmanager
 def held(path: str) -> cabc.Iterator[int]:
@@ -16,24 +18,46 @@ def held(path: str) -> cabc.Iterator[int]:
     int
         The open directory.
 
-    Raises
-    ------
-    Kept
-        If any component is a link, or the directory cannot be opened.
-
     Examples
     --------
     >>> with held("/") as descriptor:
     ...     descriptor > 0
     True
     """
-    if os.path.realpath(path) != path:
-        raise Kept(Reason.LINKED_PARENT)
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError as error:
-        raise Kept(Reason.UNREADABLE) from error
+    descriptor = _open_without_links(path)
     try:
         yield descriptor
     finally:
         os.close(descriptor)
+
+
+def _open_without_links(path: str) -> int:
+    """Open an absolute path one component at a time, following no link.
+
+    Checking the path first and then opening it would follow a link put in
+    between.
+
+    Returns
+    -------
+    int
+        A descriptor for the directory.
+
+    Raises
+    ------
+    Kept
+        If the tree must stay.
+    """
+    if not path.startswith("/") or os.path.normpath(path) != path:
+        raise Kept(Reason.LINKED_PARENT)
+    descriptor = os.open("/", _FLAGS)
+    for name in filter(None, path.split("/")):
+        try:
+            child = os.open(name, _FLAGS, dir_fd=descriptor)
+        except NotADirectoryError as error:
+            raise Kept(Reason.LINKED_PARENT) from error
+        except OSError as error:
+            raise Kept(Reason.UNREADABLE) from error
+        finally:
+            os.close(descriptor)
+        descriptor = child
+    return descriptor

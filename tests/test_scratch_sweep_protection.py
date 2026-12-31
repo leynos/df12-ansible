@@ -255,6 +255,7 @@ def test_a_tree_beyond_the_walk_bounds_is_kept(
         os.close(descriptor)
 
 
+@pytest.mark.skipif(os.getuid() == 0, reason="root reads everything")
 def test_a_process_that_cannot_be_inspected_is_counted(tmp_path: Path) -> None:
     """A process that cannot be inspected is counted."""
     proc = fake_proc(tmp_path)
@@ -268,3 +269,43 @@ def test_a_process_that_cannot_be_inspected_is_counted(tmp_path: Path) -> None:
         )
     finally:
         (process / "fd").chmod(0o755)
+
+
+def test_the_tree_the_sweep_itself_is_run_from_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sweep started inside a tree does not remove it from under itself."""
+    tree = make_tree(tmp_path)
+    monkeypatch.chdir(tree / "a")
+    assert reason(sweep(tmp_path, tree)) in {"in-use", "referenced"}, "expected kept"
+    assert (tree / "top").exists(), "expected the tree to stay"
+
+
+def test_a_parent_swapped_for_a_link_is_not_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No component of a candidate's directory is followed if it is a link."""
+    real = tmp_path / "real"
+    (real / "inner").mkdir(parents=True)
+    tree = make_tree(real / "inner")
+    (tmp_path / "alias").symlink_to(real)
+    # As if the link appeared just after the path had been checked.
+    monkeypatch.setattr(os.path, "realpath", lambda path, **_: os.fspath(path))
+    report = sweep(tmp_path, tmp_path / "alias" / "inner" / "tree")
+    assert reason(report) == "linked-parent", "expected the link to be refused"
+    assert tree.exists(), "expected the tree to stay"
+
+
+def test_every_name_counts_towards_the_entry_bound(tmp_path: Path) -> None:
+    """Hard links to one file are separate entries."""
+    tree = make_tree(tmp_path)
+    for number in range(20):
+        (tree / f"link{number}").hardlink_to(tree / "top")
+    age(tree)
+    rules = tree_module.Rules(os.getuid(), float("inf"), max_entries=10)
+    descriptor = os.open(tmp_path, os.O_RDONLY)
+    try:
+        with pytest.raises(tree_module.Kept, match="too-large"):
+            tree_module.inspect(descriptor, str(tree), rules, Host().snapshot(()))
+    finally:
+        os.close(descriptor)
