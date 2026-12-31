@@ -4974,18 +4974,24 @@ keeps its tokens longer and can starve queued builds, while the unit looks
 healthy. `MemoryMax` kills, and `OOMPolicy` decides what else goes with the
 victim. The following was observed with sccache 0.14.0 and a server capped at
 256 MiB, with one compile that exceeded the cap and one harmless compile in
-flight. The client set `SCCACHE_IGNORE_SERVER_IO_ERROR=1`, as the buildlimits
-adapter does.
+flight. A program that allocates memory stood in for the offending compiler.
+The client set `SCCACHE_IGNORE_SERVER_IO_ERROR=1`, as the buildlimits adapter
+does.
 
 - With `OOMPolicy=stop`, systemd's usual default, the unit failed with
   `oom-kill` and restarted. Both compiles, the harmless one included, printed
   `The server looks like it shut down unexpectedly, compiling locally instead`,
   compiled in the client's own control group and exited 0. The offending
   compile therefore ran again outside the server's bound.
-- With `OOMPolicy=continue`, only the offending compiler was killed. Its client
+- With `OOMPolicy=continue`, only the offending process was killed. Its client
   exited 137, the harmless compile succeeded and the server kept its PID.
 
-To fail the offending build and leave the rest alone, set `MemoryMax` with
+That is one observation, not a guarantee. The kernel chooses the victim among
+the processes in the unit, usually the one using the most memory, which need
+not be the one whose allocation failed. It can be another compile, or the
+server itself; if the server is killed, its unit stops and restarts and every
+client in flight falls back as it does with `stop`. To make losing a single
+build the usual outcome, set `MemoryMax` with
 `admission_sccache_oom_policy: continue`.
 
 #### How a change applies
@@ -4993,9 +4999,12 @@ To fail the offending build and leave the rest alone, set `MemoryMax` with
 The role reloads the user manager and restarts nothing. The reload applies all
 four directives to the running unit, and removing them (unset the variables)
 takes effect the same way. Because a new `MemoryMax` applies at once, the role
-refuses a limit below the anonymous and shared memory the running server holds.
-With `admission_activate: false` the role only writes or removes the drop-in,
-and the next activating run reloads the manager.
+refuses a limit below the anonymous and shared memory the running server holds,
+and stops if the user manager is running but cannot say. It also refuses a size
+that systemd would ignore: a zero `MemoryHigh` or `MemoryMax`, or 8 EiB and
+above. A zero `MemorySwapMax` is allowed and forbids swap. With
+`admission_activate: false` the role only writes or removes the drop-in, and
+the next activating run reloads the manager.
 
 Check the applied bound with:
 

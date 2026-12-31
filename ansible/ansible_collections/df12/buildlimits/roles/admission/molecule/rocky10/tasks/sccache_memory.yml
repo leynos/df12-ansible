@@ -1,9 +1,14 @@
 ---
 # The bound is opt-in and the role runs above leave it off, so apply one here
 # and require the running unit to carry it with the same main process.
-- name: Read the sccache server's process before it is bounded
-  ansible.builtin.command:
-    argv: [systemctl, --user, show, --property=MainPID, --value, buildlimits-sccache.service]
+- name: Read the sccache server before it is bounded
+  ansible.builtin.command: &admission_verify_read_unit
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-sccache.service
+      - --property=MainPID,ControlGroup,MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
   register: admission_verify_bound_before
@@ -20,13 +25,7 @@
     admission_sccache_oom_policy: continue
 
 - name: Read the bounded unit
-  ansible.builtin.command:
-    argv:
-      - systemctl
-      - --user
-      - show
-      - buildlimits-sccache.service
-      - --property=MainPID,MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
+  ansible.builtin.command: *admission_verify_read_unit
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
   register: admission_verify_bound
@@ -35,12 +34,34 @@
 - name: Require the bound on the same server process
   ansible.builtin.assert:
     that:
-      - "('MainPID=' ~ admission_verify_bound_before.stdout) in admission_verify_bound.stdout_lines"
+      - >-
+        admission_verify_bound.stdout_lines | select('match', 'MainPID=[1-9]') | list
+        == admission_verify_bound_before.stdout_lines | select('match', 'MainPID=') | list
       - "'MemoryHigh=1073741824' in admission_verify_bound.stdout_lines"
       - "'MemoryMax=2147483648' in admission_verify_bound.stdout_lines"
       - "'MemorySwapMax=0' in admission_verify_bound.stdout_lines"
       - "'OOMPolicy=continue' in admission_verify_bound.stdout_lines"
     fail_msg: "{{ admission_verify_bound.stdout }}"
+
+# The properties say what the manager was told; these say what the kernel holds.
+- name: Read the kernel's limits for the bounded server
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_bound.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+  register: admission_verify_bound_kernel
+
+- name: Require the kernel to hold the bound
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_verify_bound_kernel.results | map(attribute='content')
+        | map('b64decode') | map('trim') | list == ['1073741824', '2147483648']
 
 - name: Withdraw the bound
   ansible.builtin.include_role:
@@ -48,13 +69,17 @@
     tasks_from: sccache_memory
 
 - name: Read the unit after the bound is withdrawn
-  ansible.builtin.command:
-    argv: [systemctl, --user, show, buildlimits-sccache.service, --property=MemoryMax]
+  ansible.builtin.command: *admission_verify_read_unit
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
   register: admission_verify_unbounded
   changed_when: false
 
-- name: Require the server to be unbounded again
+- name: Require the server to be as it was before the bound
   ansible.builtin.assert:
-    that: admission_verify_unbounded.stdout == 'MemoryMax=infinity'
+    that:
+      - "'MemoryHigh=infinity' in admission_verify_unbounded.stdout_lines"
+      - "'MemoryMax=infinity' in admission_verify_unbounded.stdout_lines"
+      - "'MemorySwapMax=infinity' in admission_verify_unbounded.stdout_lines"
+      - admission_verify_unbounded.stdout == admission_verify_bound_before.stdout
+    fail_msg: "{{ admission_verify_unbounded.stdout }}"

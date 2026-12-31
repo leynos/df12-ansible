@@ -44,6 +44,8 @@ with Path(os.environ["MEMORY_TEST_TRACE"]).open("a") as trace:
     trace.write(" ".join(sys.argv[1:]) + "\\n")
 if "--property=NeedDaemonReload" in sys.argv:
     print(os.environ["MEMORY_TEST_STALE"])
+elif os.environ["MEMORY_TEST_ACTIVE"] == "unanswered":
+    sys.exit("Failed to connect to bus: Connection refused")
 elif "show" in sys.argv and os.environ["MEMORY_TEST_ACTIVE"] == "yes":
     print("{CGROUP}")
 """
@@ -58,9 +60,13 @@ class _Host:
         *,
         anonymous: int | None,
         shared: int = 0,
-        stale: str = "no",
+        manager: str = "current",
     ) -> None:
-        """Lay out the fake host under `root`."""
+        """Lay out the fake host.
+
+        `manager` is `current`, `stale` (it awaits a reload), `silent` (it does
+        not answer) or `absent`.
+        """
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/admission/roles/memory"
         for name in ("tasks", "templates"):
@@ -80,6 +86,12 @@ class _Host:
         (group / "memory.stat").write_text(
             f"anon {anonymous or 0}\nfile {500 * GIB}\nshmem {shared}\n"
         )
+        self.runtime = tmp_path / "runtime"
+        if manager != "absent":
+            private = self.runtime / str(os.getuid()) / "systemd/private"
+            private.parent.mkdir(parents=True)
+            private.touch()
+        active = "no" if anonymous is None else "yes"
         binary = tmp_path / "bin"
         binary.mkdir()
         script = binary / "systemctl"
@@ -97,8 +109,10 @@ class _Host:
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "MEMORY_TEST_TRACE": str(self.trace),
-                    "MEMORY_TEST_STALE": stale,
-                    "MEMORY_TEST_ACTIVE": "no" if anonymous is None else "yes",
+                    "MEMORY_TEST_STALE": "yes" if manager == "stale" else "no",
+                    "MEMORY_TEST_ACTIVE": (
+                        "unanswered" if manager in {"silent", "absent"} else active
+                    ),
                 },
             ),
         )
@@ -108,6 +122,7 @@ class _Host:
         result = self.harness.converge({
             "admission_home": str(self.home),
             "admission_cgroup_root": str(self.cgroups),
+            "admission_runtime_root": str(self.runtime),
             "admission_activate": True,
             **dict.fromkeys(SETTINGS),
             **settings,
@@ -184,6 +199,28 @@ def test_a_limit_below_unreclaimable_memory_is_refused(tmp_path: Path) -> None:
     assert "daemon-reload" not in host.calls(), "a refused limit is not applied"
 
 
+def test_a_manager_that_does_not_answer_stops_the_run(tmp_path: Path) -> None:
+    """A limit that could not be checked against the server is not written."""
+    host = _Host(tmp_path, anonymous=GIB, manager="silent")
+
+    assert not host.converge(
+        admission_activate=False, admission_sccache_memory_max="4G"
+    ), "an unanswered query must stop the run"
+
+    assert not host.drop_in.exists(), "an unchecked limit writes nothing"
+
+
+def test_a_host_without_a_user_manager_is_bounded(tmp_path: Path) -> None:
+    """No server can run without a manager, so there is nothing to protect."""
+    host = _Host(tmp_path, anonymous=None, manager="absent")
+
+    assert host.converge(admission_activate=False, admission_sccache_memory_max="4G"), (
+        "a first deferred run must succeed"
+    )
+
+    assert host.directives() == {"MemoryMax": "4G"}, "the drop-in carries the limit"
+
+
 def test_shared_memory_counts_against_a_new_limit(tmp_path: Path) -> None:
     """Shared memory cannot be dropped like page cache."""
     host = _Host(tmp_path, anonymous=GIB, shared=5 * GIB)
@@ -196,7 +233,7 @@ def test_shared_memory_counts_against_a_new_limit(tmp_path: Path) -> None:
 
 def test_a_deferred_bound_is_reloaded_on_activation(tmp_path: Path) -> None:
     """The later run changes no file, but the manager is still out of date."""
-    host = _Host(tmp_path, anonymous=GIB, stale="yes")
+    host = _Host(tmp_path, anonymous=GIB, manager="stale")
     assert host.converge(admission_activate=False, admission_sccache_memory_max="4G"), (
         "writing the drop-in must succeed"
     )
@@ -237,15 +274,40 @@ def test_a_limit_the_server_fits_is_written(
         ("admission_sccache_memory_high", "lots"),
         ("admission_sccache_memory_swap_max", "-1"),
         ("admission_sccache_oom_policy", "kill"),
+        ("admission_sccache_memory_high", "0"),
+        ("admission_sccache_memory_max", "0"),
+        ("admission_sccache_memory_max", "000G"),
+        ("admission_sccache_memory_high", "8388608T"),
+        ("admission_sccache_memory_swap_max", "999999999999999T"),
     ],
 )
 def test_an_unsupported_value_is_refused(tmp_path: Path, name: str, value: str) -> None:
-    """A malformed directive is ignored by systemd, which leaves no bound."""
-    host = _Host(tmp_path, anonymous=GIB)
+    """Systemd ignores a malformed, zero or oversized limit, leaving no bound.
+
+    The server is stopped, so no other check can refuse the value.
+    """
+    host = _Host(tmp_path, anonymous=None)
 
     assert not host.converge(**{name: value}), "the value must be refused"
 
     assert not host.drop_in.exists(), "a refused value writes nothing"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("admission_sccache_memory_swap_max", "0"),
+        ("admission_sccache_memory_max", "infinity"),
+        ("admission_sccache_memory_high", "8388607T"),
+    ],
+)
+def test_a_value_at_the_edge_is_written(tmp_path: Path, name: str, value: str) -> None:
+    """The refusals above must not cover values that systemd applies."""
+    host = _Host(tmp_path, anonymous=None)
+
+    assert host.converge(**{name: value}), "the value must be accepted"
+
+    assert host.directives() == {SETTINGS[name]: value}, "written as given"
 
 
 def test_the_unit_file_carries_no_bound() -> None:
