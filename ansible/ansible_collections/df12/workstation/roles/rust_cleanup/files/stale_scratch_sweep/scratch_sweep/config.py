@@ -4,10 +4,13 @@ import collections.abc as cabc
 import glob
 import math
 import os
+import re
 from pathlib import Path
 
 from .sweep import Candidate
 
+# A ``#`` inside a path is part of it.
+_COMMENT = re.compile(r"(?:^|\s)#.*")
 _DAY = 86_400
 # ``/a/b`` is the shallowest path that may be swept.
 _LEAST_DEPTH = 2
@@ -18,7 +21,9 @@ class ConfigError(ValueError):
 
 
 def parse(text: str, home: str) -> list[tuple[str, float]]:
-    """Read ``<glob> <idle days>`` lines; a line starting ``#`` is a comment.
+    """Read ``<glob> <idle days>`` lines.
+
+    ``#`` at the start of a line, or after white space, begins a comment.
 
     Returns
     -------
@@ -39,7 +44,7 @@ def parse(text: str, home: str) -> list[tuple[str, float]]:
     """
     rules = []
     for number, line in enumerate(text.splitlines(), 1):
-        if not (fields := line.split()) or fields[0].startswith("#"):
+        if not (fields := _COMMENT.sub("", line).split()):
             continue
         try:
             pattern, days = fields

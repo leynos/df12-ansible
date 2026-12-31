@@ -92,3 +92,12 @@ def test_a_hash_within_a_path_is_part_of_it() -> None:
     """Only a line that begins with ``#`` is a comment."""
     text = "  # note 1\n/var/x#y/* 1\n"
     assert config.parse(text, "/home/owner") == [("/var/x#y/*", 86_400.0)], text
+
+
+def test_a_comment_may_follow_an_entry() -> None:
+    """A ``#`` after white space starts a comment, as hand-written lists have."""
+    text = "/var/cache-* 1 # old cache\n/var/y 1\t#note\n"
+    assert [p for p, _ in config.parse(text, "/home/owner")] == [
+        "/var/cache-*",
+        "/var/y",
+    ], text

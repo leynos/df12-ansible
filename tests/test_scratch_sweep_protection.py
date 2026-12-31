@@ -309,3 +309,15 @@ def test_every_name_counts_towards_the_entry_bound(tmp_path: Path) -> None:
             tree_module.inspect(descriptor, str(tree), rules, Host().snapshot(()))
     finally:
         os.close(descriptor)
+
+
+def test_a_tree_of_exactly_the_entry_bound_is_inspected(tmp_path: Path) -> None:
+    """The bound is the largest tree still judged: five entries here."""
+    tree = make_tree(tmp_path)
+    rules = tree_module.Rules(os.getuid(), float("inf"), max_entries=5)
+    descriptor = os.open(tmp_path, os.O_RDONLY)
+    try:
+        found = tree_module.inspect(descriptor, str(tree), rules, Host().snapshot(()))
+    finally:
+        os.close(descriptor)
+    assert len(found.entries) == 5, sorted(found.entries)
