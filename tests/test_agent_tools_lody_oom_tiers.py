@@ -195,7 +195,7 @@ def test_the_service_cannot_be_asked_to_lower(tree: _Tree) -> None:
 class _Host:
     """A controlled owner home and user manager for the role tasks."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, *, score: str = "100") -> None:
         """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/lody/roles/tiers"
@@ -224,7 +224,7 @@ class _Host:
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "TIER_TEST_TRACE": str(self.trace),
-                    "TIER_TEST_SCORE": "100",
+                    "TIER_TEST_SCORE": score,
                 },
             ),
         )
@@ -291,6 +291,9 @@ def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> No
     assert "--agent-score 300" in unit and "--work-score 800" in unit, (
         "the unit passes the tier scores"
     )
+    assert "--once" not in unit and "--lower-lody" not in unit, (
+        "the long-running service only raises"
+    )
     calls = host.calls()
     wanted = {
         "daemon-reload",
@@ -300,6 +303,29 @@ def test_converge_installs_the_tiers_without_touching_lody(tmp_path: Path) -> No
     assert wanted <= set(calls), "a reload, then the helper started and enabled"
     lody = [call for call in calls if call.endswith("lody-daemon.service")]
     assert all(call.startswith("show ") for call in lody), lody
+
+
+def test_configured_scores_reach_the_drop_in_and_service(tmp_path: Path) -> None:
+    """An owner's own tiers are rendered, not the defaults."""
+    host = _Host(tmp_path, score="150")
+
+    assert host.converge(
+        agent_tools_lody_oom_score_lody=150,
+        agent_tools_lody_oom_score_agent=350,
+        agent_tools_lody_oom_score_work=850,
+        agent_tools_lody_oom_tier_interval=7,
+    ), "the tiers must install"
+
+    drop_in = (host.home / DROP_IN).read_text().splitlines()
+    assert "OOMScoreAdjust=150" in drop_in, "the configured Lody score"
+    words = (host.home / SERVICE).read_text().split()
+    for flag, value in (
+        ("--lody-score", "150"),
+        ("--agent-score", "350"),
+        ("--work-score", "850"),
+        ("--interval", "7"),
+    ):
+        assert words[words.index(flag) + 1] == value, flag
 
 
 def test_disabling_removes_what_the_role_installed(tmp_path: Path) -> None:

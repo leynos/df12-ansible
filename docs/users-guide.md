@@ -1735,9 +1735,9 @@ Lody, every agent it runs and every build or test an agent starts share the
 control group of `lody-daemon.service`, and all inherit one OOM score. At the
 group's memory limit the kernel then kills the largest process, which may be
 the Lody worker, and every running turn is cut off. The opt-in tiers rank them
-so that builds and tests die first. They apply wherever the unit runs under a
-memory limit, however that limit is set, and need `agent_tools_enable_lody` but
-no auth token.
+so that builds and tests are the likeliest to be chosen. They apply wherever
+the unit runs under a memory limit, however that limit is set, and need
+`agent_tools_enable_lody` but no auth token.
 
 | Variable                             | Default | Meaning                                          |
 | ------------------------------------ | ------- | ------------------------------------------------ |
@@ -1757,7 +1757,7 @@ its parent's score, so it stays at that score for at most one interval.
 
 Scores below the user manager's own, commonly 100, cannot be granted.
 `OOMScoreAdjust` only chooses the victim: set `OOMPolicy=continue` on the unit,
-in a drop-in of your own, or systemd stops the whole service after the kill.
+in a separate drop-in, or systemd stops the whole service after the kill.
 
 Nothing restarts Lody. The role reloads the user manager, which makes the next
 start of the unit take the score, and moves the already running Lody processes
@@ -1765,8 +1765,10 @@ to it once. Agents already running are raised by the next pass. Restarting
 `lody-oom-tiers.service` itself, which the role does when the helper or its
 settings change, affects no other process.
 
-Under memory pressure a build or test now ends with SIGKILL (exit 137) before
-the agent or Lody does. See it with:
+Under memory pressure a build or test is now likelier to end with SIGKILL (exit
+137) than the agent or Lody. The scores bias the choice rather than fix an
+order: memory use still counts, so a far larger agent can be chosen first. See
+it with:
 
 ```bash
 journalctl --user -u lody-daemon.service    # the OOM kills
