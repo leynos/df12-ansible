@@ -110,17 +110,30 @@
   register: admission_sccache_memory_removed
   when: admission_sccache_memory_directives | length == 0
 
-- name: Apply a changed sccache server memory bound by reload
-  when:
-    - admission_activate | bool
-    - >-
-      admission_sccache_memory_drop_in.changed | default(false)
-      or admission_sccache_memory_removed.changed | default(false)
+# A run with admission_activate false writes the drop-in without a reload, and a
+# later run then sees no change, so ask the manager whether it is out of date.
+- name: Apply the sccache server memory bound by reload
+  when: admission_activate | bool
   block:
     - name: Read the owner's user id for the memory bound reload
       ansible.builtin.command:
         argv: [id, -u]
       register: admission_sccache_owner_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Ask whether the sccache unit awaits a manager reload
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - show
+          - --property=NeedDaemonReload
+          - --value
+          - buildlimits-sccache.service
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_sccache_owner_uid.stdout }}"
+      register: admission_sccache_stale
       changed_when: false
       check_mode: false
 
@@ -130,3 +143,7 @@
         scope: user
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ admission_sccache_owner_uid.stdout }}"
+      when: >-
+        admission_sccache_memory_drop_in.changed | default(false)
+        or admission_sccache_memory_removed.changed | default(false)
+        or admission_sccache_stale.stdout | default('') == 'yes'

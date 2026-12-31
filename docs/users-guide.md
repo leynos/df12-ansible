@@ -4994,6 +4994,9 @@ The role reloads the user manager and restarts nothing. The reload applies all
 four directives to the running unit, and removing them (unset the variables)
 takes effect the same way. Because a new `MemoryMax` applies at once, the role
 refuses a limit below the anonymous and shared memory the running server holds.
+With `admission_activate: false` the role only writes or removes the drop-in,
+and the next activating run reloads the manager.
+
 Check the applied bound with:
 
 ```bash

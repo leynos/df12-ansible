@@ -42,7 +42,9 @@ from pathlib import Path
 
 with Path(os.environ["MEMORY_TEST_TRACE"]).open("a") as trace:
     trace.write(" ".join(sys.argv[1:]) + "\\n")
-if "show" in sys.argv and os.environ["MEMORY_TEST_ACTIVE"] == "yes":
+if "--property=NeedDaemonReload" in sys.argv:
+    print(os.environ["MEMORY_TEST_STALE"])
+elif "show" in sys.argv and os.environ["MEMORY_TEST_ACTIVE"] == "yes":
     print("{CGROUP}")
 """
 
@@ -50,7 +52,14 @@ if "show" in sys.argv and os.environ["MEMORY_TEST_ACTIVE"] == "yes":
 class _Host:
     """A controlled owner home, control group tree and user manager."""
 
-    def __init__(self, tmp_path: Path, *, anonymous: int | None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        anonymous: int | None,
+        shared: int = 0,
+        stale: str = "no",
+    ) -> None:
         """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/admission/roles/memory"
@@ -69,7 +78,7 @@ class _Host:
         group.mkdir(parents=True)
         # Page cache is reclaimable, so it must not count against a new limit.
         (group / "memory.stat").write_text(
-            f"anon {anonymous or 0}\nfile {500 * GIB}\nshmem 0\n"
+            f"anon {anonymous or 0}\nfile {500 * GIB}\nshmem {shared}\n"
         )
         binary = tmp_path / "bin"
         binary.mkdir()
@@ -88,6 +97,7 @@ class _Host:
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "MEMORY_TEST_TRACE": str(self.trace),
+                    "MEMORY_TEST_STALE": stale,
                     "MEMORY_TEST_ACTIVE": "no" if anonymous is None else "yes",
                 },
             ),
@@ -172,6 +182,29 @@ def test_a_limit_below_unreclaimable_memory_is_refused(tmp_path: Path) -> None:
 
     assert not host.drop_in.exists(), "a refused limit writes nothing"
     assert "daemon-reload" not in host.calls(), "a refused limit is not applied"
+
+
+def test_shared_memory_counts_against_a_new_limit(tmp_path: Path) -> None:
+    """Shared memory cannot be dropped like page cache."""
+    host = _Host(tmp_path, anonymous=GIB, shared=5 * GIB)
+
+    assert not host.converge(admission_sccache_memory_max="4G"), (
+        "the limit must be refused"
+    )
+    assert not host.drop_in.exists(), "a refused limit writes nothing"
+
+
+def test_a_deferred_bound_is_reloaded_on_activation(tmp_path: Path) -> None:
+    """The later run changes no file, but the manager is still out of date."""
+    host = _Host(tmp_path, anonymous=GIB, stale="yes")
+    assert host.converge(admission_activate=False, admission_sccache_memory_max="4G"), (
+        "writing the drop-in must succeed"
+    )
+    assert "daemon-reload" not in host.calls(), "a deferred run does not reload"
+
+    assert host.converge(admission_sccache_memory_max="4G"), "activation succeeds"
+
+    assert "daemon-reload" in host.calls(), "the pending drop-in is loaded"
 
 
 @pytest.mark.parametrize("anonymous", [None, GIB], ids=["stopped", "small"])
