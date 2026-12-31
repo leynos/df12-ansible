@@ -21,6 +21,7 @@ EXPECTED_COLLECTIONS: typ.Final = (
     "agent_configs",
     "buildlimits",
     "packaging",
+    "scaleway",
     "workstation",
 )
 LICENCE_TITLE: typ.Final = "ISC License"

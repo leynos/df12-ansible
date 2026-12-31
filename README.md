@@ -44,6 +44,9 @@ collections:
   - name: https://github.com/leynos/df12-ansible.git#/ansible/ansible_collections/df12/buildlimits
     type: git
     version: <commit>
+  - name: https://github.com/leynos/df12-ansible.git#/ansible/ansible_collections/df12/scaleway
+    type: git
+    version: <commit>
   - name: https://github.com/leynos/df12-ansible.git#/ansible/ansible_collections/df12/workstation
     type: git
     version: <commit>
@@ -85,6 +88,8 @@ ______________________________________________________________________
 - `df12.packaging` — modules for Bun, uv and `cargo-binstall` installs.
 - `df12.buildlimits` — roles that install build admission control and its
   supervisor.
+- `df12.scaleway` — a module that creates a Scaleway block storage volume and
+  attaches it to an instance.
 
 Each collection's own README lists what it contains.
 
