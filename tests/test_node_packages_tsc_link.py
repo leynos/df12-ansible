@@ -9,7 +9,7 @@ scenario's fake Bun, so no package is downloaded, and then execute ``tsc``.
 from __future__ import annotations
 
 import shutil
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - Runs the link the role made.
+import subprocess
 import typing as typ
 
 import pytest
@@ -72,7 +72,7 @@ def _variables(home: Path) -> dict[str, object]:
 
 def _tsc_version(home: Path) -> str:
     """Run the managed ``tsc --version`` and return what it printed."""
-    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - The path is under the test home.
+    completed = subprocess.run(
         [str(home / ".local/bin/tsc"), "--version"],
         check=True,
         capture_output=True,
