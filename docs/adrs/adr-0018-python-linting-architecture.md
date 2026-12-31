@@ -31,11 +31,11 @@ may contain only verified false positives.
 ## Update — 2026-11-14
 
 Skylos now runs as the installed `df12-skylos` command from df12-python-lints
-(pinned by `DF12_GATES_SHA`), and in CI through the shared-actions
-`df12-skylos` action. The production roots live in `[tool.df12_skylos]` and the
-exclusion in `[tool.skylos] exclude`; the `SKYLOS_*` Makefile variables, the
-`flock` helper and the Makefile contract tests were removed, and the command
-fixes the hash seed that Skylos's module naming depends on.
+(pinned by `DF12_GATES_SHA`), and CI runs it through `make lint`. The
+production roots live in `[tool.df12_skylos]` and the exclusion in
+`[tool.skylos] exclude`; the `SKYLOS_*` Makefile variables, the `flock` helper
+and the Makefile contract tests were removed, and the command fixes the hash
+seed that Skylos's module naming depends on.
 
 ## Addendum — 2026-08-27
 

@@ -79,15 +79,15 @@ detector. [ADR 0021](adrs/adr-0021-code-duplication-gate.md) is the
 authoritative record: detector choice, scan scope, thresholds, the exception
 contract, and the `make` commands (`duplication`, `duplication-allow`). The
 gate is the installed `df12-duplication` command from df12-python-lints, pinned
-by `DF12_GATES_SHA` in the Makefile and run in CI through the shared-actions
-`df12-duplication` action; it uses the Rust detector `nose 0.20.0`.
-`make duplication` runs `df12-duplication install` first, which downloads the
-binary to `.tools/nose/nose` by default and verifies it against the digest
-table shipped in the package. A missing prebuilt release fails provisioning;
-nothing compiles. The scan runs with `top = 0`, so every reported family is
-either refactored away or carries a reasoned `[[tool.duplication_gate.allow]]`
-entry. Its allowlist uses POSIX file locking and directory operations: run on
-Linux or WSL; native Windows is unsupported.
+by `DF12_GATES_SHA` in the Makefile and run in CI through `make lint`; it uses
+the Rust detector `nose 0.20.0`. `make duplication` runs
+`df12-duplication install` first, which downloads the binary to
+`.tools/nose/nose` by default and verifies it against the digest table shipped
+in the package. A missing prebuilt release fails provisioning; nothing
+compiles. The scan runs with `top = 0`, so every reported family is either
+refactored away or carries a reasoned `[[tool.duplication_gate.allow]]` entry.
+Its allowlist uses POSIX file locking and directory operations: run on Linux or
+WSL; native Windows is unsupported.
 
 Two practice notes belong here rather than there.
 
@@ -7476,11 +7476,11 @@ There is deliberately no Make target for this cleanup, because it destroys
 state; the guard test covers the ongoing contract instead.
 
 Skylos runs as the installed `df12-skylos` command from df12-python-lints
-(pinned by `DF12_GATES_SHA`; CI runs the shared-actions `df12-skylos` action).
-It scans the production roots in `[tool.df12_skylos]` while excluding the
-`tests` directory (`[tool.skylos] exclude`). It is a blocking gate in strict
-mode. The configuration keeps exact typed entrypoint rules for verified runtime
-paths that Skylos cannot follow through injected collaborators. These lint
+(pinned by `DF12_GATES_SHA`; CI runs it through `make lint`). It scans the
+production roots in `[tool.df12_skylos]` while excluding the `tests` directory
+(`[tool.skylos] exclude`). It is a blocking gate in strict mode. The
+configuration keeps exact typed entrypoint rules for verified runtime paths
+that Skylos cannot follow through injected collaborators. These lint
 reachability declarations do not change production Python behaviour.
 
 Most rules name their symbols with a module-qualified `full_name`, some with a
@@ -9172,8 +9172,9 @@ name one commit, because Ubicloud's transparent cache intercepts a known
 version of that action and a partial repin would quietly send one lane's
 traffic to GitHub's cache instead.
 
-The `lint-test` workflow no longer caches the nose detector itself: the
-shared-actions `df12-duplication` action provisions and verifies it.
+The `lint-test` workflow no longer caches the nose detector itself:
+`df12-duplication install`, which `make duplication` runs, provisions and
+verifies it.
 
 CI scripts share three helpers: `ci_environment.environment_default()` treats
 blank variables as unset; `ci_subcommand.dispatch_subcommand()` reports

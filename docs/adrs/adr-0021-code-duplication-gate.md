@@ -11,11 +11,11 @@ Update, 2026-11-14: the vendored gate scripts, their tests, the
 `make install-nose` and `make duplication-test` targets, and the detector pins
 in the Makefile and CI were replaced by the `df12-duplication` command from
 `df12-python-lints`, run locally through `make duplication` and in CI through
-the shared-actions `df12-duplication` action. The decision to run the gate, the
-scan scope and the exception contract stand; `[tool.nose] version` is now the
-only detector pin, and the implementation notes below describe the earlier
-vendored form. The scan now runs with `top = 0`: every reported family is
-adjudicated, either refactored away or recorded with a specific reason.
+`make lint`. The decision to run the gate, the scan scope and the exception
+contract stand; `[tool.nose] version` is now the only detector pin, and the
+implementation notes below describe the earlier vendored form. The scan now
+runs with `top = 0`: every reported family is adjudicated, either refactored
+away or recorded with a specific reason.
 
 ## Context
 
