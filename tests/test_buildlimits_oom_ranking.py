@@ -48,7 +48,9 @@ from pathlib import Path
 
 with Path(os.environ["OOM_TEST_TRACE"]).open("a") as trace:
     trace.write(" ".join(sys.argv[1:]) + "\\n")
-if "show" in sys.argv:
+if "--property=NeedDaemonReload" in sys.argv:
+    print(os.environ.get("OOM_TEST_STALE", "no"))
+elif "show" in sys.argv:
     print({"buildlimits-supervisor.service": "101"}.get(sys.argv[-1], "102"))
 """
 
@@ -56,7 +58,7 @@ if "show" in sys.argv:
 class _Host:
     """A controlled owner home, `/proc` tree and user manager."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, *, stale: str = "no") -> None:
         """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/admission/roles/oom"
@@ -90,6 +92,7 @@ class _Host:
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "OOM_TEST_TRACE": str(self.trace),
+                    "OOM_TEST_STALE": stale,
                 },
             ),
         )
@@ -105,9 +108,10 @@ class _Host:
             **scores,
         }
 
-    def converge(self, **scores: object) -> bool:
+    def converge(self, *, activate: bool = True, **scores: object) -> bool:
         """Run the task file and report whether it succeeded."""
-        return self.harness.converge(self.variables(**scores)).is_successful()
+        variables = self.variables(admission_activate=activate, **scores)
+        return self.harness.converge(variables).is_successful()
 
     def drop_in(self, unit: str) -> Path:
         """Return the path of a unit's managed OOM drop-in."""
@@ -142,7 +146,7 @@ def test_the_default_changes_nothing(host: _Host) -> None:
     assert not host.drop_in(SCCACHE).exists(), "no sccache drop-in by default"
     assert host.score(SUPERVISOR) == INHERITED, "the supervisor keeps its score"
     assert host.score(SCCACHE) == INHERITED, "the sccache server keeps its score"
-    assert not host.calls(), "no manager call is needed"
+    assert "daemon-reload" not in host.calls(), "nothing to reload"
 
 
 def test_one_setting_ranks_only_its_service(host: _Host) -> None:
@@ -169,23 +173,50 @@ def test_unsetting_a_score_removes_only_the_role_drop_in(host: _Host) -> None:
     owner_drop_in = host.drop_in(SCCACHE).with_name("50-owner.conf")
     owner_drop_in.write_text("[Service]\n")
     host.trace.unlink()
+    assert host.score(SCCACHE) == "150", "the running server was re-scored"
 
     assert host.converge(), "unsetting must succeed"
+
+    assert host.score(SCCACHE) == "150", "a running process keeps its score"
 
     assert not host.drop_in(SCCACHE).exists(), "the role's drop-in goes"
     assert owner_drop_in.exists(), "the owner's drop-ins are not the role's"
     assert "daemon-reload" in host.calls(), "removal needs a manager reload"
 
 
+def test_a_deferred_drop_in_is_reloaded_on_activation(tmp_path: Path) -> None:
+    """The later run changes no file, but the manager is still out of date."""
+    host = _Host(tmp_path, stale="yes")
+    assert host.converge(activate=False, admission_supervisor_oom_score_adjust=100), (
+        "writing the drop-in must succeed"
+    )
+    assert not host.calls(), "a deferred run leaves the manager alone"
+
+    assert host.converge(admission_supervisor_oom_score_adjust=100), (
+        "activation must succeed"
+    )
+
+    assert "daemon-reload" in host.calls(), "the pending drop-in is loaded"
+    assert host.score(SUPERVISOR) == "100", "the running process is re-scored"
+
+
+@pytest.mark.parametrize("name", VARIABLES)
+def test_the_highest_score_below_the_compiles_is_accepted(
+    host: _Host, name: str
+) -> None:
+    """799 still ranks below a compile."""
+    assert host.converge(**{name: 799}), "799 must be accepted"
+
+
+@pytest.mark.parametrize("name", VARIABLES)
 @pytest.mark.parametrize("score", [800, 1000, -1, "low"])
 def test_a_score_that_cannot_rank_below_compiles_is_refused(
-    host: _Host, score: object
+    host: _Host, name: str, score: object
 ) -> None:
     """The package scores compiles at 800, so the control plane must be lower."""
-    assert not host.converge(admission_supervisor_oom_score_adjust=score), (
-        "the score must be refused"
-    )
+    assert not host.converge(**{name: score}), "the score must be refused"
     assert not host.drop_in(SUPERVISOR).exists(), "a refused score writes nothing"
+    assert not host.drop_in(SCCACHE).exists(), "a refused score writes nothing"
 
 
 def test_the_drop_in_carries_only_the_score() -> None:

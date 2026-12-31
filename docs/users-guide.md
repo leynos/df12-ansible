@@ -4970,7 +4970,7 @@ launch process, so they keep the server's score
 ([buildlimits issue 112](https://github.com/leynos/buildlimits/issues/112)).
 Lowering the server's score therefore makes those compiles *less* likely to be
 killed than other processes of the owner. Rank the supervisor alone unless
-protecting the whole cache cgroup is what you want.
+protecting the whole cache cgroup is the intended policy.
 
 For a set variable the role writes `10-oom.conf` beside the unit in
 `~/.config/systemd/user/`. Unsetting it removes that file only.
@@ -4986,6 +4986,10 @@ files because a unit-file change owes the supervisor a graceful restart:
   inherited, and later ones inherit the new one;
 - after unsetting a variable, running processes keep the old score until the
   service next restarts.
+
+With `admission_activate: false` the role only writes or removes the drop-in.
+The next activating run reloads the manager and re-scores the running
+processes.
 
 Check the live ranking with:
 

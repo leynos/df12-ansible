@@ -34,8 +34,8 @@ sccache server as systemd user services. Run the role as the owner, after
    `admission_supervisor_oom_score_adjust` or
    `admission_sccache_oom_score_adjust` is set (both are unset by default), it
    also writes a `10-oom.conf` drop-in that sets `OOMScoreAdjust` on that
-   service and re-scores its running main process without a restart. See the
-   users' guide, "Memory pressure and OOM ranking".
+   service and, when activating, re-scores its running main process without a
+   restart. See the users' guide, "Memory pressure and OOM ranking".
 3. When activating, enables the managed sccache unit in `sccache` mode and
    starts the notifying supervisor. The supervisor accounts for any previous
    cache work before opening its pool and listener; systemd starts sccache only

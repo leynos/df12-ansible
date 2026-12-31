@@ -57,6 +57,25 @@
   register: admission_oom_removed
   when: item.score is none
 
+# A run with admission_activate false writes a drop-in without a reload, and a
+# later run then sees no change, so ask the manager whether it is out of date.
+- name: Ask whether a control-plane unit awaits a manager reload
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - --property=NeedDaemonReload
+      - --value
+      - "{{ item.unit }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  loop: "{{ admission_oom_services }}"
+  register: admission_oom_stale
+  changed_when: false
+  check_mode: false
+  when: admission_activate | bool
+
 - name: Reload the owner's user manager for the OOM drop-ins
   ansible.builtin.systemd_service:
     daemon_reload: true
@@ -65,7 +84,10 @@
     XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
   when:
     - admission_activate | bool
-    - admission_oom_drop_ins.changed or admission_oom_removed.changed
+    - >-
+      admission_oom_drop_ins.changed or admission_oom_removed.changed
+      or admission_oom_stale.results | selectattr('stdout', 'defined')
+         | selectattr('stdout', 'equalto', 'yes') | list | length > 0
 
 - name: Read each ranked service's main process
   ansible.builtin.command:
