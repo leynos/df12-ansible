@@ -91,15 +91,16 @@ def _watch(process: subprocess.Popen[str]) -> Outcome:
                 for entry in event["permission_denials"]
             ]
             return Outcome(asked=False, denials=denials)
-    pytest.fail("the session ended without a result")
+    return pytest.fail("the session ended without a result")
 
 
 def _session(home: Path, command: str) -> Outcome:
     """Have a fresh Claude Code call ``Bash`` with *command* and report."""
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
-    with ModelStub([ToolStep("Bash", {"command": command})]) as stub:
-        process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - Fixed argv, no shell.
+    with (
+        ModelStub([ToolStep("Bash", {"command": command})]) as stub,
+        subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - Fixed argv, no shell.
             [
                 _claude(),
                 "-p",
@@ -128,7 +129,8 @@ def _session(home: Path, command: str) -> Outcome:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
-        )
+        ) as process,
+    ):
         try:
             assert process.stdin is not None, "stdin is piped"
             message = {"role": "user", "content": "Run the command as scripted."}
@@ -140,7 +142,6 @@ def _session(home: Path, command: str) -> Outcome:
             return dataclasses.replace(outcome, answered=bool(stub.results))
         finally:
             process.kill()
-            process.wait(timeout=10)
 
 
 def _seed(home: Path) -> Path:
