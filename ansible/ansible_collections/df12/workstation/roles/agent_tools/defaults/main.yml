@@ -49,6 +49,18 @@ agent_tools_configure_codex_features: true
 # off (`project_doc_max_bytes`). Zero leaves Codex's own limit, 32768 bytes
 # unless the user has set another, alone.
 agent_tools_codex_project_doc_max_bytes: 0
+# A memory-lean user configuration for rust-analyzer, for hosts whose editors
+# or agents still start it. Off by default. Each key of the settings is a
+# dot-separated path in rust-analyzer.toml; keys not named here are kept.
+agent_tools_configure_rust_analyzer: false
+agent_tools_rust_analyzer_config_dir: >-
+  {{ ansible_env.XDG_CONFIG_HOME | default(ansible_env.HOME ~ '/.config', true)
+  }}/rust-analyzer
+agent_tools_rust_analyzer_settings:
+  cachePriming.enable: false
+  cachePriming.numThreads: 1
+  numThreads: 2
+  lru.capacity: 64
 # Keep the default production install path intact while allowing isolated
 # Molecule fixtures to exercise local runtime configuration without a network
 # request to the pinned context_pack installer.
