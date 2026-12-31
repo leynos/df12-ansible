@@ -164,7 +164,7 @@ def _make_harness(tmp_path: Path) -> RoleHarness:
     local_bin.mkdir(parents=True)
     local_bin.chmod(0o755)  # mkdir applied the umask; match a managed host.
     (local_bin / "firecrawl-mcp").symlink_to(home / ".bun/bin/firecrawl-mcp")
-    (local_bin / "tsc").symlink_to(local_bin / "tsgo")
+    (local_bin / "tsc").symlink_to(home / ".bun/bin/tsgo")
     return RoleHarness(
         tmp_path,
         ROLE_NAME,

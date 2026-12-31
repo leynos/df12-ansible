@@ -13,6 +13,7 @@ module = AnsibleModule(
     argument_spec={
         'packages': {'type': 'list', 'elements': 'dict'},
         'bun_path': {'type': 'str', 'required': True},
+        'global_bin_dir': {'type': 'str'},
         'spec': {'type': 'str'},
         'version': {'type': 'str'},
         'trust_postinstall': {'type': 'bool'},
