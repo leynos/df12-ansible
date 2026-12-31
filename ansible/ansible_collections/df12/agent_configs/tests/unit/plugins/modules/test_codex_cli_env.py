@@ -86,8 +86,9 @@ def test_variables_are_written_as_text_once_and_the_rest_survives(
     ],
     ids=("header-table", "inline-table", "dotted-keys", "empty-table"),
 )
+@pytest.mark.parametrize("state", ["present", "absent"])
 def test_every_spelling_of_the_env_table_is_removed(
-    config: Path, head: str, tail: str
+    config: Path, head: str, tail: str, state: str
 ) -> None:
     """The ignored table goes even when no variable is named.
 
@@ -99,11 +100,15 @@ def test_every_spelling_of_the_env_table_is_removed(
         Legacy settings ahead of the first table.
     tail : str
         A legacy table after the other settings.
+    state : str
+        The requested state, which does not change the removal.
     """
     config.write_text(head + _OTHER + tail, encoding="utf-8")
 
-    first = run_module(codex_cli_env, {"path": str(config)})
-    second = run_module(codex_cli_env, {"path": str(config)})
+    args = {"path": str(config), "state": state}
+
+    first = run_module(codex_cli_env, args)
+    second = run_module(codex_cli_env, args)
 
     assert first["env_removed"] is True, first
     assert second["changed"] is False, second

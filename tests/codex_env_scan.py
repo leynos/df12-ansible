@@ -64,8 +64,7 @@ def code_offenders(root: Path) -> list[str]:
         if path.suffix == ".py"
         and "plugins" in path.parts
         and path.name != "codex_cli_env.py"
-        and "codex" in (text := path.read_text(encoding="utf-8")).lower()
-        and _ENV_CODE.search(text)
+        and _ENV_CODE.search(path.read_text(encoding="utf-8"))
     ]
 
 

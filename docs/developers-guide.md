@@ -5304,15 +5304,15 @@ the top-level `[env]` table that earlier releases wrote; see its
 The instruction limit has its own
 [migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
-would. The `toml_file` tasks that write `~/.codex/config.toml` pass
-`mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,
-and the `codex_cli_env` task in `sccache_user`. The MCP server and subagent
-tasks pass no mode. Their modules, `codex_cli_mcp` and `codex_cli_subagent`,
-replace the file with a new one that only its owner can read whenever they
-change it. The `~/.codex` directory tasks use `0700`, and `agent_tools` ends
-its Codex writers with `codex_config_private.yml`, which tightens a file that
-no setting changed. A `toml_file` task with no mode would keep an existing
-file's mode, which is how a `0644` file survived.
+would. The tasks that write `~/.codex/config.toml` pass `mode: '0600'`: the
+`toml_file` tasks for the goals feature and the instruction limit in
+`agent_tools`, and the `codex_cli_env` task in `sccache_user`. The MCP server
+and subagent tasks pass no mode. Their modules, `codex_cli_mcp` and
+`codex_cli_subagent`, replace the file with a new one that only its owner can
+read whenever they change it. The `~/.codex` directory tasks use `0700`, and
+`agent_tools` ends its Codex writers with `codex_config_private.yml`, which
+tightens a file that no setting changed. A `toml_file` task with no mode would
+keep an existing file's mode, which is how a `0644` file survived.
 `tests/test_codex_config_private.py` runs these tasks against a home that holds
 `0644` and `0640` files, and the `agent_tools` and `sccache_user` Molecule
 scenarios plant one and assert `0600` after converge; see the

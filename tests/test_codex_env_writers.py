@@ -108,9 +108,9 @@ def test_the_guard_catches_each_class_of_writer(tmp_path: Path, planted: str) ->
 @pytest.mark.parametrize(
     "source",
     [
-        'CODEX = 1\ndocument["env"] = {}\n',
-        'CODEX = 1\ndata.setdefault("env", {})[name] = value\n',
-        'CODEX = 1\nBLOCK = "[env]\\n"\n',
+        'document["env"] = {}\n',
+        'data.setdefault("env", {})[name] = value\n',
+        'BLOCK = "[env]\\n"\n',
     ],
 )
 def test_the_guard_catches_module_code(tmp_path: Path, source: str) -> None:
