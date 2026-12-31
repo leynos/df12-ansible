@@ -9,7 +9,8 @@
   delegate_to: localhost
   changed_when: true
 
-- name: Wait for the boot to settle
+# No module reports or waits for the boot state.
+- name: Wait for the boot to settle  # noqa: command-instead-of-module
   ansible.builtin.command: systemctl is-system-running --wait
   register: system_forwarding_boot
   changed_when: false
