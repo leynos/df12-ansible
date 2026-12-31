@@ -154,8 +154,13 @@ def test_the_runtime_switch_turns_the_setting_off_too(
 
 @pytest.mark.parametrize(
     "seed",
-    ['{"permissions": {"allow": [', '{"permissions": ["Bash"]}', '["permissions"]'],
-    ids=("malformed", "permissions-is-a-list", "root-is-a-list"),
+    [
+        '{"permissions": {"allow": [',
+        '{"permissions": ["Bash"]}',
+        '{"permissions": null}',
+        '["permissions"]',
+    ],
+    ids=("malformed", "permissions-is-a-list", "permissions-is-null", "root-is-a-list"),
 )
 def test_a_document_that_cannot_be_merged_is_refused_untouched(
     tmp_path: Path, home: Path, seed: str

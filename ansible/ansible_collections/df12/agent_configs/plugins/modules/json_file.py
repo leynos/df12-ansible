@@ -46,6 +46,9 @@ description:
   - Manage nested values inside a JSON object file
     without treating the file as raw text.
   - Dot-separated keys address nested objects. Escape literal dots as C(\.).
+  - A missing intermediate object is created. An intermediate key holding any
+    other value, C(null) included, fails a C(state=present) task and leaves the
+    file untouched.
 options:
   path:
     description:
@@ -106,15 +109,19 @@ def _child_object(
 ) -> dict[str, typ.Any]:
     """Select or create one child object while validating its existing type.
 
+    An explicit ``null`` is the owner's value, not a missing key, so it is not
+    replaced. A removal finds nothing below it.
+
     Returns
     -------
     dict[str, Any]
         The validated child object.
     """
-    child = parent.get(part)
-    if child is None:
-        child = {}
-        parent[part] = child
+    if part not in parent:
+        parent[part] = {}
+    child = parent[part]
+    if child is None and module.params["state"] == "absent":
+        return {}
     if not isinstance(child, dict):
         module.fail_json(msg=f"Expected '{part}' to be a JSON object")
     return child

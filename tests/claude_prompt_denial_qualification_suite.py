@@ -203,8 +203,17 @@ def test_with_the_role_setting_the_call_is_denied(tmp_path: Path, home: Path) ->
     assert not (home / "workspace/unlisted-marker").exists(), "nothing ran"
 
 
-def test_an_explicit_deny_rule_still_denies(tmp_path: Path, home: Path) -> None:
-    """Adding the setting does not relax a rule the owner wrote.
+@pytest.mark.parametrize(
+    "with_setting", [False, True], ids=("rule-alone", "rule-and-setting")
+)
+def test_an_explicit_deny_rule_still_denies(
+    tmp_path: Path, home: Path, *, with_setting: bool
+) -> None:
+    """The rule denies by itself, and adding the setting does not relax it.
+
+    The permission host never answers, so a call that only reached a prompt
+    would be reported as asked. Without the setting, a call that is neither
+    asked nor run was therefore denied by the rule.
 
     Parameters
     ----------
@@ -212,9 +221,12 @@ def test_an_explicit_deny_rule_still_denies(tmp_path: Path, home: Path) -> None:
         Pytest's per-test directory, which holds the runner's files.
     home : Path
         The throwaway home.
+    with_setting : bool
+        Whether the role has written the setting.
     """
     _seed(home)
-    _apply_role(tmp_path, home)
+    if with_setting:
+        _apply_role(tmp_path, home)
 
     outcome = _session(home, DENIED)
 
