@@ -558,12 +558,13 @@ agent_tools_report_untracked_skills: true
 ```
 
 Each value in `trees` is the Git tree ID of the pack as it was published, which
-`git rev-parse <commit>:skills/old-skill` prints in the source repository. List
-one for every version that may be installed. A directory is removed only when
-its tree ID is listed and no manifest tracks it; owner-only file permissions do
-not count as a change. An edited copy, a handwritten skill of the same name, a
-directory with extra content and a symlink are left in place and named in the
-play output.
+`git rev-parse <commit>:skills/old-skill` prints in the source repository, or
+`<commit>:skill/old-skill` where the repository uses the singular directory.
+List one for every version that may be installed. A directory is removed only
+when its tree ID is listed and no manifest tracks it; owner-only file
+permissions do not count as a change. An edited copy, a handwritten skill of
+the same name, a directory with extra content and a symlink are left in place
+and named in the play output.
 
 `agent_tools_report_untracked_skills` also lists every skill that no manifest
 tracks. It removes nothing, because some skills are installed by hand. Both
