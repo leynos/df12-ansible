@@ -51,6 +51,7 @@ class _Host:
     """A controlled owner home, control group tree and user manager."""
 
     def __init__(self, tmp_path: Path, *, anonymous: int | None) -> None:
+        """Lay out the fake host under `root`."""
         collections = tmp_path / "ansible_collections"
         role = collections / "fixture/admission/roles/memory"
         for name in ("tasks", "templates"):
