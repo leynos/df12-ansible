@@ -11,7 +11,7 @@
 
     - name: Show that a forwarded packet passes without the guard
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         systemctl stop df12-forward-guard.service
         [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
         ! nft list table inet df12_forward_guard || exit 1
@@ -23,7 +23,7 @@
 
     - name: Show that the guard drops the same packets
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         systemctl start df12-forward-guard.service
         [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
         ! /usr/local/bin/packets.sh send 4 || exit 1
@@ -33,7 +33,7 @@
 
     - name: Flush the ruleset and expect the guard back
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         nft flush ruleset
         sleep 4
         nft list table inet df12_forward_guard | grep -q 'policy drop'
@@ -44,7 +44,7 @@
 
     - name: Break the guard and expect forwarding off
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         cp /etc/df12-forward-guard.nft /root/guard.good
         echo 'not a ruleset' > /etc/df12-forward-guard.nft
         ! systemctl restart df12-forward-guard.service || exit 1
@@ -57,7 +57,7 @@
 
     - name: Expect forwarding off after that boot
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         ! systemctl is-active df12-forward-guard.service || exit 1
         [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
         /usr/local/bin/packets.sh topology
@@ -70,7 +70,7 @@
 
     - name: Expect guarded forwarding after that boot
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         systemctl is-active df12-forward-guard.service
         nft list table inet df12_forward_guard | grep -q 'policy drop'
         [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
@@ -115,7 +115,7 @@
 
     - name: Expect neither forwarding nor guard
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ]
         ! nft list table inet df12_forward_guard || exit 1
         ! test -e /etc/df12-forward-guard.nft || exit 1

@@ -26,7 +26,7 @@
     # A new namespace may inherit the runner's value; start from forwarding off.
     - name: Start with IPv4 and IPv6 forwarding off
       ansible.builtin.shell: |
-        set -eu
+        set -euo pipefail
         echo 0 > /proc/sys/net/ipv4/ip_forward
         echo 0 > /proc/sys/net/ipv6/conf/all/forwarding
       changed_when: true
