@@ -274,11 +274,7 @@ def plan_restore(
     warnings = []
     for entry in record:
         value = current[entry.address]
-        ignored = _codex_ignores(entry)
-        # A managed value in the ignored table goes even if it was there before.
-        removable = ignored and value == entry.managed
-        gone = ignored and value is None
-        if gone or (value == entry.prior and not removable):
+        if _already_restored(entry, value):
             continue
         if value != entry.managed:
             warnings.append(
@@ -286,7 +282,7 @@ def plan_restore(
                 "takeover and is left as it is"
             )
             continue
-        if entry.prior is None or ignored:
+        if entry.prior is None or _codex_ignores(entry):
             changes.append(Change(entry.path, entry.format, entry.key, "absent"))
         else:
             changes.append(
@@ -305,6 +301,21 @@ def _codex_ignores(entry: Entry) -> bool:
     """
     in_codex = PurePosixPath(entry.path).parts[-2:] == (".codex", "config.toml")
     return in_codex and entry.key.split(".", maxsplit=1)[0] == "env"
+
+
+def _already_restored(entry: Entry, value: str | None) -> bool:
+    """Report whether nothing is left to give back for an entry.
+
+    Returns
+    -------
+    bool
+        Whether the setting holds its earlier value, or, in Codex's ignored
+        table, holds nothing. A managed value in that table is still to go,
+        even when it was there before the takeover.
+    """
+    if not _codex_ignores(entry):
+        return value == entry.prior
+    return value is None or (value == entry.prior and value != entry.managed)
 
 
 def _may_replace(
