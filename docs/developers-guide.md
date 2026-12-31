@@ -5296,17 +5296,16 @@ to start on either mistake. `project_doc_max_bytes` must be a number, so the
 native Jinja types (`ANSIBLE_JINJA2_NATIVE`). That task sets no file mode,
 because the MCP server modules publish the file as 0600 and a second mode would
 report a change on the next run. Every value under
-`shell_environment_policy.set` must be text, so the `sccache_user` task renders
-each with `| string`, which stops native types turning `"45"` into `45`.
-`sccache_user` also removes the top-level `[env]` table that earlier releases
-wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
+`shell_environment_policy.set` must be text, so `sccache_user` writes them with
+`df12.agent_configs.codex_cli_env`, which stores numbers as text and removes
+the top-level `[env]` table that earlier releases wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
 and the 2026-12-17 addendum to
 [ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
 has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
 would. The `toml_file` tasks that write `~/.codex/config.toml` pass
 `mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,
-and the environment settings in `sccache_user`. The MCP server and subagent
+and the `codex_cli_env` task in `sccache_user`. The MCP server and subagent
 tasks pass no mode. Their modules, `codex_cli_mcp` and `codex_cli_subagent`,
 replace the file with a new one that only its owner can read whenever they
 change it. The `~/.codex` directory tasks use `0700`, and `agent_tools` ends
@@ -6474,6 +6473,21 @@ The module returns the effective `server` definition and only writes when the
 named entry changes, so reruns are idempotent. `bearer_token_env_var` is marked
 `no_log`, but the returned `server` still reflects the effective values, so use
 task-level `no_log: true` when `env` or headers carry secrets.
+
+## codex_cli_env Module
+
+`codex_cli_env` owns Codex's environment variables: it writes and removes named
+entries under `shell_environment_policy.set` and removes the top-level `env`
+table. Roles and playbooks use it rather than `toml_file`;
+`tests/test_codex_env_writers.py` fails on a `toml_file` task that writes either
+table.
+
+The one other writer is the compile-admission hand-over
+(`df12.buildlimits.compiler_wrappers`), which records each value from before the
+takeover and restores it on give-back. Each key still has one writer:
+`sccache_user_manages_rustc_wrapper: false` leaves `RUSTC_WRAPPER` to the
+hand-over. See the 2026-12-31 addendum to
+[ADR-005](adrs/adr-0005-structured-config-modules.md).
 
 ## claude_code_mcp Module
 

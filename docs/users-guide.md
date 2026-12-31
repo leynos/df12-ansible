@@ -4267,6 +4267,18 @@ warns about it in every session, so the role removes it, including any entries
 added by hand. A value that is still wanted belongs in
 `shell_environment_policy.set`, as text; the
 [migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
+
+The role writes Codex's values with the
+`df12.agent_configs.codex_cli_env` module, which is also the way to set other
+variables for Codex tool shells, per user or per project:
+
+```yaml
+- name: Set a variable for Codex tool shells
+  df12.agent_configs.codex_cli_env:
+    variables:
+      EXAMPLE_HOME: /opt/example
+```
+
 Claude receives the values under the JSON `env` object in
 `~/.claude/settings.json`.
 

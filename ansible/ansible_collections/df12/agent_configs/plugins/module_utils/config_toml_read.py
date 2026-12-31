@@ -69,6 +69,17 @@ class _CheckModeTomlkit:
         return {}
 
     @staticmethod
+    def table() -> TomlMapping:
+        """Return an empty table for a missing parent.
+
+        Returns
+        -------
+        TomlMapping
+            An empty TOML mapping.
+        """
+        return {}
+
+    @staticmethod
     def parse(content: str) -> TomlMapping:
         """Parse TOML with the standard library for check-mode decisions.
 

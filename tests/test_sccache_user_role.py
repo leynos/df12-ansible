@@ -40,8 +40,8 @@ def test_sccache_user_role_uses_structured_config_modules() -> None:
         "sccache_user must manage Codex and Claude settings with structured "
         "file modules instead of fragile text blocks"
     )
-    assert "df12.agent_configs.toml_file" in codex_task, (
-        "sccache_user must manage Codex config.toml through the toml_file module"
+    assert "df12.agent_configs.codex_cli_env" in codex_task, (
+        "sccache_user must manage Codex's environment through codex_cli_env"
     )
     assert "df12.agent_configs.json_file" in claude_task, (
         "sccache_user must manage Claude settings.json through the json_file module"
@@ -106,7 +106,7 @@ def test_sccache_user_role_writes_expected_environment_structure() -> None:
     assert json.loads(claude_json)["env"] == expected_claude_env, (
         "expected sccache_user Claude values to form a valid JSON env object"
     )
-    assert 'loop: "{{ sccache_user_env_vars }}"' in codex_task, (
+    assert "sccache_user_env_vars" in codex_task, (
         "expected Codex task to use the shared sccache_user_env_vars role default"
     )
     assert (
@@ -152,13 +152,10 @@ def test_sccache_user_role_yields_the_wrapper_to_compile_admission() -> None:
     """While admission is enabled, only the handover role writes RUSTC_WRAPPER."""
     tasks = load_yaml_tasks(SCCACHE_USER_TASKS)
     guard = "item.key != 'RUSTC_WRAPPER' or sccache_user_manages_rustc_wrapper | bool"
-    for name in (
-        "Configure sccache environment in Codex config",
-        "Configure sccache environment in Claude settings",
-    ):
-        assert find_yaml_task(tasks, name).get("when") == guard, (
-            f"{name} must skip RUSTC_WRAPPER while admission owns it"
-        )
+    name = "Configure sccache environment in Claude settings"
+    assert find_yaml_task(tasks, name).get("when") == guard, (
+        f"{name} must skip RUSTC_WRAPPER while admission owns it"
+    )
     assert (
         yaml.safe_load(SCCACHE_USER_DEFAULTS.read_text())[
             "sccache_user_manages_rustc_wrapper"
