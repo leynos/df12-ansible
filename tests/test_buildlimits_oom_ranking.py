@@ -108,10 +108,9 @@ class _Host:
             **scores,
         }
 
-    def converge(self, *, activate: bool = True, **scores: object) -> bool:
+    def converge(self, **scores: object) -> bool:
         """Run the task file and report whether it succeeded."""
-        variables = self.variables(admission_activate=activate, **scores)
-        return self.harness.converge(variables).is_successful()
+        return self.harness.converge(self.variables(**scores)).is_successful()
 
     def drop_in(self, unit: str) -> Path:
         """Return the path of a unit's managed OOM drop-in."""
@@ -187,9 +186,9 @@ def test_unsetting_a_score_removes_only_the_role_drop_in(host: _Host) -> None:
 def test_a_deferred_drop_in_is_reloaded_on_activation(tmp_path: Path) -> None:
     """The later run changes no file, but the manager is still out of date."""
     host = _Host(tmp_path, stale="yes")
-    assert host.converge(activate=False, admission_supervisor_oom_score_adjust=100), (
-        "writing the drop-in must succeed"
-    )
+    assert host.converge(
+        admission_activate=False, admission_supervisor_oom_score_adjust=100
+    ), "writing the drop-in must succeed"
     assert not host.calls(), "a deferred run leaves the manager alone"
 
     assert host.converge(admission_supervisor_oom_score_adjust=100), (
