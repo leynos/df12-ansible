@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 import os
+import shutil
 import typing as typ
 from pathlib import Path
 
 import pytest
 from ansible_collections.df12.agent_configs.plugins.module_utils import (
     skill_pack_inventory,
-    skill_pack_manifest,
+)
+from ansible_collections.df12.agent_configs.plugins.module_utils.skill_pack_publish import (
+    manage_skill_repository_packs,
 )
 from ansible_collections.df12.agent_configs.plugins.modules import (
     retired_skill_packs,
 )
 from ansible_collections.df12.agent_configs.tests.unit.plugins.module_utils.test_skill_repo_fixtures import (
+    GitModule,
+    upstream,
+)
+from ansible_collections.df12.agent_configs.tests.unit.plugins.module_utils.test_skill_repo_fixtures import (
     snapshot as filesystem_snapshot,
 )
 from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_test_utils import (
+    AnsibleFailJsonError,
     run_module,
 )
 
@@ -100,13 +108,60 @@ def test_a_listing_error_keeps_the_pack(
 def test_publication_refuses_a_pack_it_cannot_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The publisher must not judge or replace a pack it has only partly seen."""
-    pack, _ = _published(tmp_path / "skills")
-    (pack / "mine").mkdir()
-    _failing_scandir(monkeypatch, pack / "mine")
+    """The publisher must not replace a pack it has only partly seen."""
+    url = upstream(tmp_path / "source")
+    root = tmp_path / "installed"
+    options = {"repositories": [url], "cache_dir": str(tmp_path / "cache")}
+    module = GitModule()
+    manage_skill_repository_packs(module, str(root), "codex", **options)
+    (root / "demo/mine").mkdir()
+    before = filesystem_snapshot(root)
+    _failing_scandir(monkeypatch, root / "demo/mine")
 
     with pytest.raises(OSError, match="Input/output error"):
-        skill_pack_manifest.installed_files(pack)
+        manage_skill_repository_packs(module, str(root), "codex", **options)
+
+    monkeypatch.undo()
+    assert filesystem_snapshot(root) == before, "the installed pack must not change"
+
+
+@_NOT_ROOT
+def test_a_pack_that_cannot_be_deleted_whole_is_left_whole(tmp_path: Path) -> None:
+    """A read-only directory would stop deletion halfway."""
+    pack = tmp_path / "skills/old"
+    (pack / "refs").mkdir(parents=True)
+    (pack / "SKILL.md").write_text("old\n", encoding="utf-8")
+    (pack / "refs/a.md").write_text("a\n", encoding="utf-8")
+    tree = skill_pack_inventory.pack_tree_id(pack)
+    (pack / "refs").chmod(0o500)
+    try:
+        result = _retire(tmp_path / "skills", str(tree))
+    finally:
+        (pack / "refs").chmod(0o755)
+
+    assert result["kept"] == [{"name": "old", "reason": "read-only"}], result
+    assert (pack / "SKILL.md").is_file(), "the pack must stay where it was"
+
+
+def test_a_failed_deletion_leaves_the_rest_in_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What could not be deleted goes back, and the run fails."""
+    pack, tree = _published(tmp_path / "skills")
+
+    def rmtree(path: Path) -> None:
+        """Fail as a disk fault would."""
+        raise OSError(5, "Input/output error", str(path))
+
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
+
+    with pytest.raises(AnsibleFailJsonError, match="Input/output error"):
+        _retire(tmp_path / "skills", tree)
+
+    assert (pack / "SKILL.md").is_file(), "the pack must be back in place"
+    assert not list((tmp_path / "skills").glob(".agent-skills-stage-*")), (
+        "nothing may be left hidden"
+    )
 
 
 def test_a_pack_that_changes_on_its_way_out_is_put_back(

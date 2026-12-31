@@ -9,6 +9,7 @@ directory can: it matches only an exact copy of what the repository published.
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shutil
 import tempfile
@@ -92,7 +93,22 @@ def _kept_reason(path: Path, trees: frozenset[str], *, managed: bool) -> str | N
         tree = pack_inventory.pack_tree_id(path)
     except OSError:
         return "unreadable"
-    return None if tree in trees else "modified"
+    if tree not in trees:
+        return "modified"
+    return None if _is_deletable(path) else "read-only"
+
+
+def _is_deletable(path: Path) -> bool:
+    """Say whether every directory lets its entries be removed.
+
+    Returns
+    -------
+    bool
+        False when deletion would stop partway.
+    """
+    return all(
+        os.access(directory, os.W_OK | os.X_OK) for directory, _, _ in os.walk(path)
+    )
 
 
 def _may_be_skill(path: Path) -> bool:
@@ -150,6 +166,22 @@ def _put_back(staged: Path, original: Path) -> None:
     staged.rename(original)
 
 
+def _delete(staged: Path, original: Path) -> None:
+    """Delete a verified pack, returning to view whatever cannot be deleted.
+
+    Raises
+    ------
+    OSError
+        The deletion failure, once what is left is back in place.
+    """
+    try:
+        shutil.rmtree(staged)
+    except OSError:
+        _put_back(staged, original)
+        staged.parent.rmdir()
+        raise
+
+
 def _remove(root: Path, selections: dict, survey: _Survey) -> None:
     """Move each pack aside and delete it only if it still matches there.
 
@@ -162,7 +194,7 @@ def _remove(root: Path, selections: dict, survey: _Survey) -> None:
         (root / name).rename(staged)
         reason = _kept_reason(staged, selections[name], managed=False)
         if reason is None:
-            shutil.rmtree(staged)
+            _delete(staged, root / name)
             continue
         _put_back(staged, root / name)
         survey.removed.remove(name)
