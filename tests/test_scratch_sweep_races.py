@@ -26,13 +26,13 @@ def test_a_tree_modified_after_inspection_is_kept_whole(
 
     report = sweep(tmp_path, tree, host=Meddler(at=scan, act=modify))
     assert reason(report) in {"recent", "changed"}, (
-        "expected reason(report) in ('recent', 'changed')"
+        "the tree was not kept for the expected reason"
     )
     assert listing(tree) == ["a", "a/b", "a/b/file", "a/b/late", "top"], (
-        "expected listing(tree) == ['a', 'a/b', 'a/b/file', 'a/b/late', 'to"
+        "the directory does not hold what it should"
     )
     assert [p.name.startswith(".sweeping-") for p in moved] == [scan == 3], (
-        "expected [p.name.startswith('.sweeping-') for p in moved] == [scan"
+        "the sweep did not do what this case requires"
     )
 
 
@@ -50,11 +50,9 @@ def test_an_old_file_moved_in_after_the_rename_is_noticed(tmp_path: Path) -> Non
         age(current / "a")  # leave no time for the age rule to see
 
     report = sweep(tmp_path, tree, host=Meddler(at=3, act=move_in))
-    assert reason(report) == "changed", "expected reason(report) == 'changed'"
-    assert (tree / "a" / "arrival").exists(), (
-        "expected (tree / 'a' / 'arrival').exists()"
-    )
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert reason(report) == "changed", "the tree was not kept for the expected reason"
+    assert (tree / "a" / "arrival").exists(), "something that had to survive is gone"
+    assert (tree / "top").exists(), "something that had to survive is gone"
 
 
 def test_a_replaced_candidate_is_never_renamed(
@@ -73,11 +71,11 @@ def test_a_replaced_candidate_is_never_renamed(
         make_tree(tmp_path)
 
     report = sweep(tmp_path, tree, host=Meddler(at=2, act=replace))
-    assert reason(report) == "changed", "expected reason(report) == 'changed'"
-    assert not renames, "expected not renames"
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert reason(report) == "changed", "the tree was not kept for the expected reason"
+    assert not renames, "no rename should have been attempted"
+    assert (tree / "top").exists(), "something that had to survive is gone"
     assert (tmp_path / "elsewhere" / "top").exists(), (
-        "expected (tmp_path / 'elsewhere' / 'top').exists()"
+        "something that had to survive is gone"
     )
 
 
@@ -88,10 +86,10 @@ def test_use_that_begins_after_inspection_stops_the_rename(
     tree = make_tree(tmp_path)
     host = Meddler(at=2, held={(tree / "top").stat().st_ino})
     assert reason(sweep(tmp_path, tree, host=host)) == "in-use", (
-        "expected reason(sweep(tmp_path, tree, host=host)) == 'in-use'"
+        "the tree was not kept for the expected reason"
     )
     assert host.scans == 3, "the tree must be refused without being renamed"
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert (tree / "top").exists(), "something that had to survive is gone"
 
 
 def test_restoring_never_replaces_a_new_directory(tmp_path: Path) -> None:
@@ -106,11 +104,11 @@ def test_restoring_never_replaces_a_new_directory(tmp_path: Path) -> None:
 
     report = sweep(tmp_path, tree, host=Meddler(at=3, act=retake))
     ((_, why),) = report.kept
-    assert "name taken" in why, "expected 'name taken' in why"
-    assert listing(tree) == [], "expected listing(tree) == []"
+    assert "name taken" in why, "the sweep did not do what this case requires"
+    assert listing(tree) == [], "the directory does not hold what it should"
     (moved,) = tmp_path.glob(".sweeping-*")
     assert (moved / "a" / "b" / "file").exists(), (
-        "expected (moved / 'a' / 'b' / 'file').exists()"
+        "something that had to survive is gone"
     )
 
 
@@ -143,8 +141,6 @@ def test_deletion_stops_at_anything_the_inspection_missed(
     monkeypatch.setattr("scratch_sweep.sweep.delete", meddle)
     report = sweep(tmp_path, tree)
     assert reason(report) == "changed-during-removal", (
-        "expected reason(report) == 'changed-during-removal'"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "a" / "b" / "file").exists(), (
-        "expected (tree / 'a' / 'b' / 'file').exists()"
-    )
+    assert (tree / "a" / "b" / "file").exists(), "something that had to survive is gone"

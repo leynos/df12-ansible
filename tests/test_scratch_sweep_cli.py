@@ -50,15 +50,15 @@ def test_the_command_sweeps_only_idle_real_directories_that_match(
     conf.write_text(f"# comment\n{tmp_path}/cache-* 1\n")
     arguments = ["--config", str(conf), "--state-directory", str(tmp_path / "state")]
     assert cli.main([*arguments, "--dry-run"]) == 0, (
-        "expected cli.main([*arguments, '--dry-run']) == 0"
+        "the command exited with the wrong status"
     )
     assert f"would remove: {idle} " in capsys.readouterr().out, (
-        "expected f'would remove: (idle) ' in capsys.readouterr().out"
+        "the report does not say what happened"
     )
-    assert idle.exists(), "expected idle.exists()"
-    assert cli.main(arguments) == 0, "expected cli.main(arguments) == 0"
+    assert idle.exists(), "something that had to survive is gone"
+    assert cli.main(arguments) == 0, "the command exited with the wrong status"
     out = capsys.readouterr().out
-    assert "removed 1 directories" in out, "expected 'removed 1 directories' in out"
+    assert "removed 1 directories" in out, "the report does not say what happened"
     assert "kept 0" in out, "a link or a file must not even be a candidate"
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "cache-file",
@@ -66,7 +66,7 @@ def test_the_command_sweeps_only_idle_real_directories_that_match(
         "conf",
         "state",
         "unmatched",
-    ], "expected sorted(p.name for p in tmp_path.iterdir()) == [ 'cache-fi"
+    ], "the sweep did not do what this case requires"
 
 
 def test_the_command_refuses_to_run_as_root(
@@ -75,7 +75,7 @@ def test_the_command_refuses_to_run_as_root(
     """The command refuses to run as root."""
     monkeypatch.setattr(os, "getuid", lambda: 0)
     assert cli.main(["--state-directory", str(tmp_path)]) == 2, (
-        "expected cli.main(['--state-directory', str(tmp_path)]) == 2"
+        "the command exited with the wrong status"
     )
 
 
@@ -84,7 +84,7 @@ def test_a_missing_configuration_fails_without_sweeping(tmp_path: Path) -> None:
     """A missing configuration fails without sweeping."""
     arguments = ["--config", str(tmp_path / "none")]
     assert cli.main([*arguments, "--state-directory", str(tmp_path)]) == 1, (
-        "expected cli.main([*arguments, '--state-directory', str(tmp_path)]"
+        "the command exited with the wrong status"
     )
 
 

@@ -24,11 +24,11 @@ def test_a_tree_holding_git_at_any_depth_is_kept(tmp_path: Path, kind: str) -> N
         marker.write_text("gitdir: /nowhere\n")
     age(tree)
     assert reason(sweep(tmp_path, tree)) == "git", (
-        "expected reason(sweep(tmp_path, tree)) == 'git'"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert (tree / "top").exists(), "something that had to survive is gone"
     _sweep_removing_git(tmp_path, tree)
-    assert not tree.exists(), "expected not tree.exists()"
+    assert not tree.exists(), "the idle directory should have been removed"
 
 
 def test_a_locked_worktree_is_kept_even_when_git_is_not(tmp_path: Path) -> None:
@@ -40,4 +40,4 @@ def test_a_locked_worktree_is_kept_even_when_git_is_not(tmp_path: Path) -> None:
     (tree / ".git").write_text(f"gitdir: {administration}\n")
     age(tree)
     _sweep_removing_git(tmp_path, tree)
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert (tree / "top").exists(), "something that had to survive is gone"

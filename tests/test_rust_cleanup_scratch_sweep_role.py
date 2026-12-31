@@ -27,22 +27,20 @@ def _render(name: str, **variables: object) -> str:
 )
 def test_each_sweep_is_off_by_default_and_gates_its_tasks(switch: str) -> None:
     """Each sweep is off by default and gates its tasks."""
-    assert DEFAULTS[switch] is False, "expected DEFAULTS[switch] is False"
+    assert DEFAULTS[switch] is False, "the switch must default to off and gate one task"
     gated = [
         task
         for task in load_yaml_tasks(ROLE / "tasks/main.yml")
         if task.get("when") == f"{switch} | bool"
     ]
-    assert len(gated) == 1, "expected len(gated) == 1"
+    assert len(gated) == 1, "the switch must default to off and gate one task"
 
 
 def test_the_installed_files_are_the_whole_package() -> None:
     """The installed files are the whole package."""
     present = sorted(str(path.relative_to(APP)) for path in APP.rglob("*.py"))
     listed = typ.cast("list[str]", VARS["rust_cleanup_scratch_sweep_files"])
-    assert sorted(listed) == present, (
-        "expected sorted(VARS['rust_cleanup_scratch_sweep_files']) == prese"
-    )
+    assert sorted(listed) == present, "the sweep did not do what this case requires"
 
 
 def test_the_rendered_glob_list_is_one_the_command_accepts() -> None:
@@ -53,7 +51,7 @@ def test_the_rendered_glob_list_is_one_the_command_accepts() -> None:
     )
     assert config.parse(text, "/home/owner") == [
         ("/home/owner/.cache/x-*", 7 * 86_400.0)
-    ], "expected config.parse(text, '/home/owner') == [ ('/home/owner/.cac"
+    ], "the glob list was not read as written"
 
 
 @pytest.mark.parametrize("remove_git", [False, True])
@@ -66,9 +64,11 @@ def test_the_command_keeps_git_trees_unless_told(remove_git: bool) -> None:
         rust_cleanup_home="/home/owner",
     )
     assert ("--remove-git" in text) is remove_git, (
-        "expected ('--remove-git' in text) is remove_git"
+        "the rendered file is missing what it must say"
     )
-    assert "/usr/bin/python3 -I -B" in text, "expected '/usr/bin/python3 -I -B' in text"
+    assert "/usr/bin/python3 -I -B" in text, (
+        "the rendered file is missing what it must say"
+    )
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -92,11 +92,13 @@ def test_the_units_run_at_idle_priority_and_never_force_the_uv_lock() -> None:
     prune = _render("uv-cache-prune.service.j2", **variables)
     for unit in (sweep, prune):
         assert "IOSchedulingClass=idle" in unit, (
-            "expected 'IOSchedulingClass=idle' in unit"
+            "the rendered file is missing what it must say"
         )
-        assert "Nice=19" in unit, "expected 'Nice=19' in unit"
+        assert "Nice=19" in unit, "the rendered file is missing what it must say"
     assert 'ExecStart="/bin/uv" cache prune\n' in prune, (
-        "expected 'ExecStart='/bin/uv' cache prunen' in prune"
+        "the rendered file is missing what it must say"
     )
-    assert "--force" not in prune, "expected '--force' not in prune"
-    assert "UV_LOCK_TIMEOUT=3600" in prune, "expected 'UV_LOCK_TIMEOUT=3600' in prune"
+    assert "--force" not in prune, "the rendered file is missing what it must say"
+    assert "UV_LOCK_TIMEOUT=3600" in prune, (
+        "the rendered file is missing what it must say"
+    )

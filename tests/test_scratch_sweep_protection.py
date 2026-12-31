@@ -49,9 +49,9 @@ def test_a_tree_a_process_is_using_is_kept(
     before = listing(tree)
     with holder(code, argument, cwd=cwd):
         assert reason(sweep(tmp_path, tree)) in {"in-use", "referenced"}, (
-            "expected reason(sweep(tmp_path, tree)) in ('in-use', 'referenced')"
+            "the tree was not kept for the expected reason"
         )
-    assert listing(tree) == before, "expected listing(tree) == before"
+    assert listing(tree) == before, "the directory does not hold what it should"
 
 
 def test_a_file_open_under_a_name_outside_the_tree_keeps_it(tmp_path: Path) -> None:
@@ -61,14 +61,12 @@ def test_a_file_open_under_a_name_outside_the_tree_keeps_it(tmp_path: Path) -> N
     outside.hardlink_to(tree / "a" / "b" / "file")
     with holder("import sys; f = open(sys.argv[1])", str(outside)):
         assert reason(sweep(tmp_path, tree, dry_run=True)) == "in-use", (
-            "expected reason(sweep(tmp_path, tree, dry_run=True)) == 'in-use'"
+            "the tree was not kept for the expected reason"
         )
         assert reason(sweep(tmp_path, tree)) == "in-use", (
-            "expected reason(sweep(tmp_path, tree)) == 'in-use'"
+            "the tree was not kept for the expected reason"
         )
-    assert (tree / "a" / "b" / "file").exists(), (
-        "expected (tree / 'a' / 'b' / 'file').exists()"
-    )
+    assert (tree / "a" / "b" / "file").exists(), "something that had to survive is gone"
 
 
 @pytest.mark.parametrize("channel", ["cmdline", "environ"])
@@ -85,10 +83,14 @@ def test_a_tree_only_named_by_a_process_is_kept_and_nothing_is_echoed(
     with holder("", *args, env=env):
         report = sweep(tmp_path, tree, dry_run=True)
         assert reason(sweep(tmp_path, tree)) == "referenced", (
-            "expected reason(sweep(tmp_path, tree)) == 'referenced'"
+            "the tree was not kept for the expected reason"
         )
-    assert reason(report) == "referenced", "expected reason(report) == 'referenced'"
-    assert secret not in repr(report), "expected secret not in repr(report)"
+    assert reason(report) == "referenced", (
+        "the tree was not kept for the expected reason"
+    )
+    assert secret not in repr(report), (
+        "text from a process's environment or arguments leaked"
+    )
 
 
 @pytest.mark.parametrize(
@@ -109,11 +111,9 @@ def test_the_lock_and_mount_tables_are_honoured(
         mounts=f"{tree}/a/b" if table == "mounts" else "",
     )
     assert reason(sweep(tmp_path, tree, host=Host(proc))) == expected, (
-        "expected reason(sweep(tmp_path, tree, host=Host(proc))) == expecte"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "a" / "b" / "file").exists(), (
-        "expected (tree / 'a' / 'b' / 'file').exists()"
-    )
+    assert (tree / "a" / "b" / "file").exists(), "something that had to survive is gone"
 
 
 def test_an_unreadable_mount_table_removes_nothing(tmp_path: Path) -> None:
@@ -121,7 +121,7 @@ def test_an_unreadable_mount_table_removes_nothing(tmp_path: Path) -> None:
     tree = make_tree(tmp_path)
     with pytest.raises(ProbeError):
         sweep(tmp_path, tree, host=Host(tmp_path / "no-proc"))
-    assert tree.exists(), "expected tree.exists()"
+    assert tree.exists(), "something that had to survive is gone"
 
 
 def test_a_directory_on_another_mount_keeps_the_tree(
@@ -137,11 +137,9 @@ def test_a_directory_on_another_mount_keeps_the_tree(
         lambda fd: real(fd) + (os.fstat(fd).st_ino == inner),
     )
     assert reason(sweep(tmp_path, tree)) == "mount", (
-        "expected reason(sweep(tmp_path, tree)) == 'mount'"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "a" / "b" / "file").exists(), (
-        "expected (tree / 'a' / 'b' / 'file').exists()"
-    )
+    assert (tree / "a" / "b" / "file").exists(), "something that had to survive is gone"
 
 
 def test_an_entry_of_another_owner_keeps_the_tree(
@@ -165,9 +163,9 @@ def test_an_entry_of_another_owner_keeps_the_tree(
     report = sweep(tmp_path, tree)
     monkeypatch.undo()
     assert reason(report) == "foreign-owner", (
-        "expected reason(report) == 'foreign-owner'"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert (tree / "top").exists(), "something that had to survive is gone"
 
 
 @pytest.mark.parametrize("kind", ["fifo", "socket"])
@@ -184,9 +182,9 @@ def test_a_special_file_keeps_the_tree(tmp_path: Path, kind: str) -> None:
             os.close(descriptor)
     age(tree)
     assert reason(sweep(tmp_path, tree)) == "special-file", (
-        "expected reason(sweep(tmp_path, tree)) == 'special-file'"
+        "the tree was not kept for the expected reason"
     )
-    assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+    assert (tree / "top").exists(), "something that had to survive is gone"
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root reads everything")
@@ -200,12 +198,12 @@ def test_an_unreadable_directory_keeps_the_whole_tree(
     closed.chmod(mode)
     try:
         assert reason(sweep(tmp_path, tree)) == "unreadable", (
-            "expected reason(sweep(tmp_path, tree)) == 'unreadable'"
+            "the tree was not kept for the expected reason"
         )
         assert closed.stat().st_mode & 0o777 == mode, (
-            "expected closed.stat().st_mode & 0o777 == mode"
+            "the sweep changed the mode of a kept directory"
         )
-        assert (tree / "top").exists(), "expected (tree / 'top').exists()"
+        assert (tree / "top").exists(), "something that had to survive is gone"
     finally:
         closed.chmod(0o755)
 
@@ -217,9 +215,9 @@ def test_a_reserved_name_is_kept(tmp_path: Path, name: str) -> None:
     """A reserved name is kept."""
     tree = make_tree(tmp_path, name)
     assert reason(sweep(tmp_path, tree)) == "reserved", (
-        "expected reason(sweep(tmp_path, tree)) == 'reserved'"
+        "the tree was not kept for the expected reason"
     )
-    assert tree.exists(), "expected tree.exists()"
+    assert tree.exists(), "something that had to survive is gone"
 
 
 def test_a_directory_reached_through_a_link_is_kept(tmp_path: Path) -> None:
@@ -229,9 +227,9 @@ def test_a_directory_reached_through_a_link_is_kept(tmp_path: Path) -> None:
     tree = make_tree(real)
     (tmp_path / "alias").symlink_to(real)
     assert reason(sweep(tmp_path, tmp_path / "alias" / "tree")) == "linked-parent", (
-        "expected reason(sweep(tmp_path, tmp_path / 'alias' / 'tree')) == '"
+        "the tree was not kept for the expected reason"
     )
-    assert tree.exists(), "expected tree.exists()"
+    assert tree.exists(), "something that had to survive is gone"
 
 
 @pytest.mark.parametrize(
@@ -265,7 +263,7 @@ def test_a_process_that_cannot_be_inspected_is_counted(tmp_path: Path) -> None:
     (process / "fd").chmod(0)
     try:
         assert Host(proc).snapshot(()).hidden_processes == 1, (
-            "expected Host(proc).snapshot(()).hidden_processes == 1"
+            "the uninspectable process was not counted"
         )
     finally:
         (process / "fd").chmod(0o755)

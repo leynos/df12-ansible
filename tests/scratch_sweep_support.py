@@ -105,9 +105,9 @@ def holder(
         cwd=cwd,
         env=env,
     ) as process:
-        assert process.stdout is not None, "expected process.stdout is not None"
+        assert process.stdout is not None, "the holder process did not start"
         assert process.stdout.readline().strip() == b"ready", (
-            "expected process.stdout.readline().strip() == b'ready'"
+            "the holder process did not start"
         )
         try:
             yield
