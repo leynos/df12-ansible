@@ -4223,6 +4223,13 @@ Run `css-view` from the managed shell PATH:
 css-view https://example.org --browser chromium --pretty
 ```
 
+## TypeScript compiler
+
+The `node_packages` role installs `@typescript/native-preview` through Bun and
+links `~/.local/bin/tsc` to the `tsgo` executable in `~/.bun/bin`. Earlier
+releases linked `tsc` to `~/.local/bin/tsgo`, which nothing creates, so the
+command did not run; the next run repoints the link.
+
 ## agent-browser
 
 The `node_packages` role installs `agent-browser` `0.34.0` globally through

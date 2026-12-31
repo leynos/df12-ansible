@@ -258,7 +258,12 @@ def install_package(argv: list[str]) -> int:
 
     if package_name == "@typescript/native-preview":
         tsgo = global_bin_dir / "tsgo"
-        tsgo.write_text("#!/usr/bin/env sh\nexit 0\n", encoding="utf-8")
+        tsgo.write_text(
+            "#!/usr/bin/env sh\n"
+            'test "$1" = --version && echo "Version 7.0.0-fake"\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
         tsgo.chmod(tsgo.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     return 0

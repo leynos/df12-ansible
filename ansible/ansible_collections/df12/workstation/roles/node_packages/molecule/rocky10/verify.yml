@@ -202,3 +202,16 @@
           - node_packages_firecrawl_mcp_shim.stat.islnk
           - node_packages_firecrawl_mcp_shim.stat.lnk_source == '/root/.bun/bin/firecrawl-mcp'
         fail_msg: "firecrawl-mcp was not linked into /root/.local/bin"
+
+    # A link can exist and still point nowhere, so run it.
+    - name: Run the managed tsc command
+      ansible.builtin.command:
+        argv: [/root/.local/bin/tsc, --version]
+      changed_when: false
+      register: node_packages_tsc_version
+
+    - name: Assert tsc runs the installed compiler
+      ansible.builtin.assert:
+        that:
+          - node_packages_tsc_version.stdout == 'Version 7.0.0-fake'
+        fail_msg: "~/.local/bin/tsc does not run the tsgo that Bun installed"
