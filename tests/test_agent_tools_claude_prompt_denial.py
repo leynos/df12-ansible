@@ -6,7 +6,11 @@ import json
 import typing as typ
 
 import pytest
+import yaml
+from ansible_collections.df12.agent_configs.plugins.modules import json_file
+from ansible_module_runner import run_module
 from codex_config_support import harness_for, variables
+from conftest import REPO_ROOT
 from role_harness import FailedRoleResult
 
 if typ.TYPE_CHECKING:
@@ -257,3 +261,29 @@ def test_a_configuration_directory_override_receives_the_setting(
     assert result.is_successful(), result
     assert (config_dir / "settings.json").is_file(), result
     assert not (home / ".claude/settings.json").exists(), result
+
+
+def test_the_users_guide_rollback_removes_only_the_key(tmp_path: Path) -> None:
+    """The published rollback task runs and keeps the rest of the file.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for the owner's Claude Code directory.
+    """
+    guide = (REPO_ROOT / "docs/users-guide.md").read_text(encoding="utf-8")
+    marker = "<!-- tested-example: claude-prompt-denial-rollback -->\n```yaml\n"
+    assert guide.count(marker) == 1, "the example must be marked exactly once"
+    (task,) = yaml.safe_load(guide.split(marker)[1].split("\n```\n")[0])
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        '{"permissions": {"allow": ["Read"], "denyInsteadOfPrompting": true}}',
+        encoding="utf-8",
+    )
+
+    run_module(
+        json_file, {**task["df12.agent_configs.json_file"], "path": str(settings)}
+    )
+
+    document = json.loads(settings.read_text(encoding="utf-8"))
+    assert document == {"permissions": {"allow": ["Read"]}}, document

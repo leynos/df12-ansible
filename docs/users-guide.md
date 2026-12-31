@@ -577,7 +577,8 @@ user-systemd environment.
   Codex reports that it loaded only part of a project's instructions. See the
   [migration note](migration-0.2.0-codex-project-doc-budget.md).
 - `agent_tools_claude_deny_instead_of_prompting` defaults to `false`. See
-  [Unattended Claude Code sessions](#unattended-claude-code-sessions).
+  [Unattended Claude Code sessions](#unattended-claude-code-sessions) and the
+  [migration note](migration-0.2.0-claude-prompt-denial.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
@@ -638,6 +639,7 @@ already running are not restarted by the role. To roll back, set the variable to
 `false` first, so a later run does not write the key again, then delete the
 key from the same file, replacing `~/.claude` when another directory is set:
 
+<!-- tested-example: claude-prompt-denial-rollback -->
 ```yaml
 - name: Let Claude Code prompt again
   df12.agent_configs.json_file:
