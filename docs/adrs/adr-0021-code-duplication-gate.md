@@ -17,8 +17,7 @@ only detector pin, and the implementation notes below describe the earlier
 vendored form. The scan now runs with `top = 0`: every reported family is
 adjudicated, either refactored away or recorded with a specific reason.
 
-Amended on 2026-12-31: see
-[the CI route addendum](#addendum-ci-route-2026-12-31).
+Amended on 2026-12-31: see [Amendments](#amendments).
 
 ## Context
 
@@ -293,7 +292,9 @@ the policy refinements.
   site issue 129 for the deferred cross-collection duplication, and site issue
   174 for the key-path scanner extraction
 
-## Addendum: CI route (2026-12-31)
+## Amendments
+
+### 2026-12-31: CI route
 
 CI no longer calls the shared-actions `df12-duplication` action. The job
 already runs `make lint`, which runs the gate, so the separate step only

@@ -6,8 +6,7 @@ Renumbered from 0008 on 2026-11-23 (duplicate number).
 
 Accepted
 
-Amended on 2026-12-31: see
-[the CI route addendum](#addendum-ci-route-2026-12-31).
+Amended on 2026-12-31: see [Amendments](#amendments).
 
 ## Context
 
@@ -125,7 +124,9 @@ framework boundaries are explicit and reviewable in `pyproject.toml`, while new
 exceptions require a conscious contract-test update. Contributors need the
 pinned Makeutil bootstrap before running the full pytest suite.
 
-## Addendum: CI route (2026-12-31)
+## Amendments
+
+### 2026-12-31: CI route
 
 CI no longer calls the shared-actions `df12-skylos` action. The job already runs
 `make lint`, which runs the gate, so the separate step only repeated it. This
