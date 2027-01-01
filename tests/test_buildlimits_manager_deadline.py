@@ -61,8 +61,11 @@ def test_a_failed_restore_is_named_in_the_diagnostic(
     )
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    # The restore retries within the replacement bound, so keep it short.
+    role_vars = refresh_fixture.role_vars()
+    role_vars["guildmaster_client_manager_timeout"] = 10
     start = len(refresh_fixture.events)
-    result = manager.converge(refresh_fixture.role_vars())
+    result = manager.converge(role_vars)
     assert not result.is_successful(), "an unproven replacement must fail"
     events = new_events(refresh_fixture.events, start)
     message = failed_message(events, "Report the failed manager replacement")

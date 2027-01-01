@@ -195,8 +195,10 @@ class RefreshFixture:
                 {"user": "builder", "unit": "buildlimits-sccache.service"},
                 {"user": "builder", "unit": "buildlimits-supervisor.service"},
             ],
-            "guildmaster_drain_timeout": 10,
-            "guildmaster_client_manager_timeout": 10,
+            # The role's defaults, so a loaded host cannot make a behaviour test
+            # trip the timeout. Tests of the deadline pin a short one themselves.
+            "guildmaster_drain_timeout": 600,
+            "guildmaster_client_manager_timeout": 120,
             "guildmaster_analysis_roots": {
                 "proc_root": str(self.proc_root),
                 "linger_root": str(self.linger_root),
