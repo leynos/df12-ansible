@@ -3,10 +3,11 @@
 
 The one place that turns forwarding on. ``on`` loads the nftables guard, checks
 that the kernel's ruleset holds it and only then sets ``ip_forward``. ``watch``
-turns forwarding off as soon as the guard goes or changes, for instance after a
-ruleset flush or an added ``accept`` rule, and puts both back in the same order.
-``off`` turns forwarding off before
-it removes the guard. ``check`` succeeds only if the guard is loaded exactly as
+looks one second after its last check ended; if the guard has gone or changed,
+as after a ruleset flush or an added ``accept`` rule, it turns forwarding off
+and puts both back in the same order. A change is thus seen after about one
+second plus the time of the check. ``off`` turns forwarding off before it
+removes the guard. ``check`` succeeds only if the guard is loaded exactly as
 its rules say, and writes nothing. IPv6 forwarding is never touched.
 """
 
