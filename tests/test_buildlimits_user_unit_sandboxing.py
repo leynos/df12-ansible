@@ -97,7 +97,23 @@ def test_the_user_unit_templates_are_discovered() -> None:
 
 
 def namespacing_directives(unit: Unit) -> list[str]:
-    """List the directives of a parsed unit that need a user namespace."""
+    """List the directives of a parsed unit that need a user namespace.
+
+    Parameters
+    ----------
+    unit : Unit
+        Each section of the unit, with the values assigned to each directive.
+
+    Returns
+    -------
+    list[str]
+        ``[Section] Directive`` for every forbidden directive, sorted.
+
+    Examples
+    --------
+    >>> namespacing_directives({"Service": {"PrivateTmp": ["yes"], "Nice": ["19"]}})
+    ['[Service] PrivateTmp']
+    """
     return sorted(
         f"[{section}] {key}"
         for section, directives in unit.items()

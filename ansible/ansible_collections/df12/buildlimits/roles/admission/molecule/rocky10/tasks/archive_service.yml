@@ -7,11 +7,18 @@
 # as uid 65534, and the archiver's path-trust check then reports the store as
 # `unreadable`. The container has root-owned ancestors, so the same failure
 # reproduces here wherever the kernel permits unprivileged user namespaces.
-- name: Read the time before starting the archive service
+# A start time has whole seconds, so it would admit a line that an earlier run
+# logged in the same second. A cursor admits only what is stored after it.
+- name: Read the journal position before starting the archive service
+  become: true
+  become_user: root
   ansible.builtin.command:
-    argv: [date, '+%Y-%m-%d %H:%M:%S']
-  register: admission_verify_archive_started_at
+    argv: [journalctl, --no-pager, --lines=0, --show-cursor]
+  register: admission_verify_archive_position
   changed_when: false
+  failed_when: >-
+    admission_verify_archive_position.rc != 0
+    or admission_verify_archive_position.stdout is not search('(?m)^-- cursor: \S+$')
 
 - name: Run the managed outcome archive service through the user manager
   ansible.builtin.command:
@@ -49,7 +56,8 @@
       - journalctl
       - --no-pager
       - --output=cat
-      - "--since={{ admission_verify_archive_started_at.stdout }}"
+      - "--after-cursor={{ admission_verify_archive_position.stdout
+         | regex_search('(?m)^-- cursor: (\\S+)$', '\\1') | first }}"
       - "_UID={{ admission_verify_uid.stdout }}"
       - "_SYSTEMD_USER_UNIT=buildlimits-outcome-archive.service"
   register: admission_verify_archive_journal

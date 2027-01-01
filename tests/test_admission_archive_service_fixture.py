@@ -9,7 +9,6 @@ without a container.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import sys
@@ -25,8 +24,25 @@ TASKS = (
     "/molecule/rocky10/tasks/archive_service.yml"
 )
 UNIT = "buildlimits-outcome-archive.service"
+_CURSOR = "s=0123456789abcdef;i=2a;b=fedcba9876543210;m=1;t=2;x=3"
+# The commands the tasks may run, in order: another unit, another manager or
+# another journal query is refused.
+_COMMANDS = [
+    ["journalctl", "--no-pager", "--lines=0", "--show-cursor"],
+    ["systemctl", "--user", "start", "--wait", UNIT],
+    ["systemctl", "--user", "show", UNIT, "--property=Result,ExecMainStatus"],
+    [
+        "journalctl",
+        "--no-pager",
+        "--output=cat",
+        f"--after-cursor={_CURSOR}",
+        "_UID=1000",
+        f"_SYSTEMD_USER_UNIT={UNIT}",
+    ],
+]
 # What the archive leaves behind when it works.
 _WORKING = {
+    "position": f"-- cursor: {_CURSOR}",
     "rc": "0",
     "result": "success",
     "main_status": "0",
@@ -40,28 +56,34 @@ from pathlib import Path
 
 outcome = json.loads(os.environ["ARCHIVE_TEST_OUTCOME"])
 
-name = Path(sys.argv[0]).name
-if name == "journalctl":
+command = [Path(sys.argv[0]).name, *sys.argv[1:]]
+with Path(os.environ["ARCHIVE_TEST_CALLS"]).open("a") as calls:
+    calls.write(json.dumps(command) + "\\n")
+position, start, show, read = json.loads(os.environ["ARCHIVE_TEST_COMMANDS"])
+if command == position:
+    print("-- No entries --", outcome["position"], sep="\\n")
+elif command == read:
     reads = Path(os.environ["ARCHIVE_TEST_READS"])
     count = int(reads.read_text() or "0") + 1
     reads.write_text(str(count))
-    Path(os.environ["ARCHIVE_TEST_QUERY"]).write_text(json.dumps(sys.argv[1:]))
     if count >= int(os.environ["ARCHIVE_TEST_LINE_AT"]):
         print(outcome["journal"])
-elif "show" in sys.argv:
+elif command == show:
     print("Result=" + outcome["result"])
     print("ExecMainStatus=" + outcome["main_status"])
-elif "start" in sys.argv:
+elif command == start:
     sys.exit(int(outcome["rc"]))
+else:
+    sys.exit("unexpected command: " + " ".join(command))
 """
 
 
 class _Run(typ.NamedTuple):
-    """One controlled run of the task file and the journal reads it made."""
+    """One controlled run of the task file and the commands it ran."""
 
     succeeded: bool
     reads: int
-    query: list[str]
+    calls: list[list[str]]
 
 
 def _run(
@@ -81,8 +103,8 @@ def _run(
     Returns
     -------
     _Run
-        Whether the tasks passed, how often the journal was read, and with
-        which arguments.
+        Whether the tasks passed, how often the journal was read for the
+        unit's output, and every command in order.
     """
     collections = tmp_path / "ansible_collections"
     role = collections / "fixture/admission/roles/archive/tasks"
@@ -97,7 +119,7 @@ def _run(
         (binary / name).symlink_to(script)
     reads = tmp_path / "reads"
     reads.write_text("", encoding="utf-8")
-    query = tmp_path / "query"
+    calls = tmp_path / "calls"
     state = tmp_path / "state"
     state.mkdir()
     harness = RoleHarness(
@@ -110,7 +132,8 @@ def _run(
                 "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                 "ARCHIVE_TEST_READS": str(reads),
                 "ARCHIVE_TEST_LINE_AT": str(line_at),
-                "ARCHIVE_TEST_QUERY": str(query),
+                "ARCHIVE_TEST_CALLS": str(calls),
+                "ARCHIVE_TEST_COMMANDS": json.dumps(_COMMANDS),
                 "ARCHIVE_TEST_OUTCOME": json.dumps(_WORKING | (outcome or {})),
             },
         ),
@@ -122,8 +145,8 @@ def _run(
     })
     return _Run(
         result.is_successful(),
-        int(reads.read_text(encoding="utf-8")),
-        json.loads(query.read_text(encoding="utf-8")),
+        int(reads.read_text(encoding="utf-8") or "0"),
+        [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()],
     )
 
 
@@ -172,14 +195,16 @@ def test_one_sign_of_failure_outweighs_an_ok_line(
 
 
 def test_only_this_run_of_the_unit_is_read(tmp_path: Path) -> None:
-    """Another user's, another unit's or an earlier line must not count."""
+    """The position is taken first, and each command names the archive unit."""
     run = _run(tmp_path)
 
     assert run.succeeded, "a working archive must pass"
-    assert "_UID=1000" in run.query, "only the owner's output"
-    assert f"_SYSTEMD_USER_UNIT={UNIT}" in run.query, "only the archive's output"
-    since = [argument for argument in run.query if argument.startswith("--since=")]
-    assert len(since) == 1, "one lower bound"
-    bound = dt.datetime.strptime(since[0], "--since=%Y-%m-%d %H:%M:%S").astimezone()
-    age = dt.datetime.now(tz=dt.UTC) - bound
-    assert dt.timedelta(0) <= age < dt.timedelta(minutes=10), "nothing earlier"
+    assert run.calls == _COMMANDS, "another unit, manager or position was used"
+
+
+def test_a_missing_journal_position_stops_the_check(tmp_path: Path) -> None:
+    """Without a cursor, an earlier run's line could not be told apart."""
+    run = _run(tmp_path, {"position": ""})
+
+    assert not run.succeeded, "the check must not continue without a position"
+    assert run.calls == _COMMANDS[:1], "the unit must not be started"
