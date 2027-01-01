@@ -5,6 +5,7 @@ from __future__ import annotations
 import tomllib
 import typing as typ
 
+import pytest
 from codex_config_support import harness_for, variables
 
 if typ.TYPE_CHECKING:
@@ -127,3 +128,32 @@ def test_other_keys_survive_and_an_override_replaces_the_defaults(
 
     document = tomllib.loads(path.read_text(encoding="utf-8"))
     assert document == {"checkOnSave": True, "numThreads": 4}, document
+
+
+@pytest.mark.parametrize("xdg", ["elsewhere", ""], ids=("set", "empty"))
+def test_the_default_directory_follows_xdg_config_home(
+    tmp_path: Path, home: Path, xdg: str
+) -> None:
+    """The file goes where rust-analyzer looks, without naming the directory.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home the role writes to.
+    xdg : str
+        The directory under the home, or empty for an unset variable.
+    """
+    environment = {"HOME": str(home)}
+    if xdg:
+        environment["XDG_CONFIG_HOME"] = str(home / xdg)
+    role_variables = variables(
+        home, agent_tools_configure_rust_analyzer=True, ansible_env=environment
+    )
+
+    result = _harness(tmp_path).converge(role_variables)
+
+    assert result.is_successful(), result
+    written = home / (xdg or ".config") / "rust-analyzer/rust-analyzer.toml"
+    assert written.is_file(), result
