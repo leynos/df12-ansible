@@ -96,6 +96,10 @@ _FORMS = {
     "raw": "ansible.builtin.raw: dnf -y install acl",
     "late-in-a-shell-line": "ansible.builtin.shell: cd /tmp && dnf makecache",
     "shell-in-args": "ansible.builtin.shell: {}\n  args: {cmd: dnf makecache}",
+    "version-five": "command: dnf5 makecache",
+    "version-four": "command: dnf4 makecache",
+    "version-three-path": "command: /usr/bin/dnf-3 makecache",
+    "version-five-in-a-shell": "shell: dnf5 makecache",
     "full-path": "ansible.builtin.command: /usr/bin/dnf makecache",
     "launched": "ansible.builtin.command: timeout 60 dnf makecache",
     "launched-as-a-user": "ansible.builtin.command: runuser -u root -- dnf makecache",
@@ -129,6 +133,8 @@ def test_every_spelling_of_a_dnf_task_is_found(tmp_path: Path, form: str) -> Non
         "ansible.builtin.command: /usr/bin/which dnf",
         "ansible.builtin.command: {}",
         "ansible.builtin.command: /opt/dnf/status",
+        "ansible.builtin.command: rpm -q dnf5",
+        "ansible.builtin.command: systemctl stop dnf5daemon-server",
     ],
 )
 def test_a_command_given_the_name_as_data_is_left_alone(

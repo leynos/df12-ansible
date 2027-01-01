@@ -85,11 +85,12 @@ def _scenario_runs_dnf(prepare_path: Path) -> bool:
         True also when one names the bootstrap, which declares DNF that cannot
         be seen here. How it names it is for the contract to judge.
     """
-    return any(
-        runs_dnf(task) or _names_bootstrap(task)
+    tasks = [
+        task
         for playbook in scenario_playbooks(prepare_path.parent)
         for task, _guard in play_tasks_with_guards(playbook)
-    )
+    ]
+    return any(runs_dnf(task) or _names_bootstrap(task) for task in tasks)
 
 
 def _role_directory(prepare_path: Path) -> Path:
@@ -130,11 +131,13 @@ def discover_dnf_using_fixtures(root: Path) -> list[Path]:
         playbooks, by a file they import or include, or by the role under
         test, and of each that includes the bootstrap without visible DNF.
     """
-    return [
-        path
-        for path in discover_rocky10_prepare_files(root)
-        if _scenario_runs_dnf(path) or _role_runs_dnf(path)
-    ]
+    found = []
+    for path in discover_rocky10_prepare_files(root):
+        # Read both, so that DNF in one does not hide a malformed file in the other.
+        answers = (_scenario_runs_dnf(path), _role_runs_dnf(path))
+        if any(answers):
+            found.append(path)
+    return found
 
 
 def is_bootstrap_include(task: dict[str, object]) -> bool:

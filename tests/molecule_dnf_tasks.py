@@ -17,9 +17,10 @@ COMMAND_MODULES = tuple(prefix + "command" for prefix in _PREFIXES)
 SHELL_MODULES = tuple(
     prefix + name for prefix in _PREFIXES for name in ("shell", "raw")
 )
-# The program's own name, and not a path or a package that contains it.
+# The program's own name, and not a path or a package that contains it. Each DNF
+# version also has a name of its own: ``dnf`` links to one of them.
 _DNF_PROGRAM = re.compile(
-    r"(?<![\w./-])(?:(?:/usr)?/bin/)?(?:dnf|yum|microdnf)(?![\w./-])"
+    r"(?<![\w./-])(?:(?:/usr)?/bin/)?(?:dnf(?:[45]|-3)?|yum|microdnf)(?![\w./-])"
 )
 # Programs to which the name can only be data. Any other may run what its
 # arguments name, as ``sudo`` and ``runuser`` do, so there is no list of those.

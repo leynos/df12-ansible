@@ -26,6 +26,9 @@ _PLAYBOOKS = {
     "mapping-tasks": f"{_PLAY}  tasks: {{name: Install}}\n",
     "bare-task": f"{play_of(INSTALL)}    - a bare task\n",
     "scalar-handlers": f"{play_of(INSTALL)}  handlers: not-a-list\n",
+    "scalar-handlers-alone": f"{_PLAY}  handlers: not-a-list\n",
+    "bare-handler-alone": f"{_PLAY}  handlers: [a bare task]\n",
+    "scalar-handler-block": f"{_PLAY}  handlers: [{{block: not-a-list}}]\n",
     "scalar-roles": f"{play_of(INSTALL)}  roles: sample\n",
     "scalar-block": play_of("- name: Group\n  block: not-a-list\n"),
 }
@@ -64,6 +67,17 @@ def test_discovery_stops_at_a_malformed_playbook(tmp_path: Path) -> None:
     write_role_file(tmp_path, "molecule/rocky10/converge.yml", "tasks: []\n")
 
     with pytest.raises(TypeError, match=r"converge\.yml: expected a"):
+        discover_dnf_using_fixtures(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["tasks/main.yml", "molecule/rocky10/verify.yml"])
+def test_discovery_reads_on_after_it_has_found_dnf(tmp_path: Path, name: str) -> None:
+    """A scenario already known to need the bootstrap hides no malformed file."""
+    write_role_file(tmp_path, _PREPARE, play_of(BOOTSTRAP, INSTALL))
+    write_role_file(tmp_path, "molecule/rocky10/converge.yml", play_of(INSTALL))
+    write_role_file(tmp_path, name, "not-a-list\n")
+
+    with pytest.raises(TypeError, match=rf"{Path(name).name}: expected a"):
         discover_dnf_using_fixtures(tmp_path)
 
 

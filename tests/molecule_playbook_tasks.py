@@ -310,10 +310,14 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
         before, *after = (play.get(section) for section in PLAY_SECTIONS)
         sections = (before, _listed_roles(play, source), *after)
         ordered = [task for tasks in sections for task in _task_mappings(tasks, source)]
-        handlers = _task_mappings(play.get("handlers"), source)
-        for top_level in (*ordered[:1], *(handlers if ordered else ()), *ordered[1:]):
+        # Read even where no task could notify them, so that a fault is reported.
+        handlers = [
+            list(_flatten_tasks([handler], source))
+            for handler in _task_mappings(play.get("handlers"), source)
+        ]
+        groups = [list(_flatten_tasks([task], source)) for task in ordered]
+        for leaves in (*groups[:1], *(handlers if groups else ()), *groups[1:]):
             guard = len(collected)
-            leaves = _flatten_tasks([top_level], source)
             collected.extend((leaf, guard) for leaf in leaves)
     return collected
 

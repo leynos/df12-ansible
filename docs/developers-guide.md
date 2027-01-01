@@ -663,8 +663,8 @@ includes the role or the play lists it under `roles`. In a play whose handlers
 run DNF, it must be the first task, or stand in an earlier play. The
 transaction may be a module or a command, in any playbook of the scenario, in a
 file that one of them imports or includes, or in any task or handler file of
-the role under test. A command counts when it names `dnf`, `yum` or `microdnf`,
-alone or in `/bin` or `/usr/bin`.
+the role under test. A command counts when it names `dnf`, `dnf-3`, `dnf4`,
+`dnf5`, `yum` or `microdnf`, alone or in `/bin` or `/usr/bin`.
 `tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
 when one lacks the bootstrap. It does not evaluate variables, so a role whose
 DNF task a scenario switches off still needs it. A scenario is not found when
