@@ -175,6 +175,21 @@ def test_the_guard_leaves_near_misses_alone(tmp_path: Path, source: str) -> None
     assert scan.code_offenders(tmp_path) == [], source
 
 
+def test_the_exemption_is_for_one_module_not_for_its_name(tmp_path: Path) -> None:
+    """Another plugin called ``codex_cli_env.py`` is still reported.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for an ``ansible`` tree holding one plugin.
+    """
+    plugin = tmp_path / "other/plugins/modules/codex_cli_env.py"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text('document["env"] = {}\n', encoding="utf-8")
+
+    assert scan.code_offenders(tmp_path) == [str(plugin)], "not the exempt module"
+
+
 def test_the_text_check_catches_a_planted_writer(tmp_path: Path) -> None:
     """The check over raw text sees a writer that YAML parsing would miss.
 

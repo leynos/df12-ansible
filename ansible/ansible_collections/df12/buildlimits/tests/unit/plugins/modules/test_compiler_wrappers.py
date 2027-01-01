@@ -355,6 +355,26 @@ def test_an_escaped_recorded_key_is_removed_not_restored() -> None:
     assert [change.state for change in changes] == ["absent"], changes
 
 
+@pytest.mark.parametrize(
+    "path", ["/h/.codex/side/../config.toml", "/h/.codex//./config.toml"]
+)
+def test_another_spelling_of_the_path_is_the_same_file(path: str) -> None:
+    """The path is classified in its normal form."""
+    with pytest.raises(HandoverError, match=r"shell_environment_policy\.set"):
+        refuse_ignored([Setting(path, "toml", "env.A", "/adapter")])
+
+
+def test_an_ignored_entry_whose_prior_is_the_managed_value_is_removed() -> None:
+    """Nothing reads the table, so an equal earlier value does not keep it."""
+    entry = Entry(_CODEX, "toml", "env.A", "/adapter", "/adapter")
+
+    changes, _warnings = plan_restore(
+        [entry], {entry.address: "/adapter"}, ignored=ignored_addresses([entry])
+    )
+
+    assert [change.state for change in changes] == ["absent"], changes
+
+
 def test_an_escaped_dot_does_not_name_the_ignored_table() -> None:
     r"""``env\\.x`` is one key named ``env.x``, outside the table."""
     refuse_ignored([Setting(_CODEX, "toml", r"env\.x", "/adapter")])

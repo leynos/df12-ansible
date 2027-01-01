@@ -199,3 +199,4 @@ def test_a_bad_record_of_an_absent_file_still_retires(tmp_path: Path) -> None:
     )
 
     assert result["complete"] is True, result
+    assert result["record"] == [], "the entry is retired"

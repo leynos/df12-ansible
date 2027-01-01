@@ -1,7 +1,7 @@
 """Property tests for ``codex_cli_env`` over generated Codex configurations.
 
 Bounds: up to four variables, named by one to eight capitals or underscores;
-text values of up to twenty printable ASCII characters; integers within
+text values of up to twenty printable ASCII characters; booleans; integers within
 ``2**53`` of zero; finite floats. A document holds up to three MCP servers,
 each with its own ``env`` table, up to three variables already in
 ``shell_environment_policy.set``, and optionally the top-level ``env`` table.
@@ -23,7 +23,7 @@ from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_te
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-type Values = dict[str, str | int | float]
+type Values = dict[str, str | int | float | bool]
 
 _NAMES: typ.Final = st.text("ABCDEFGHIJ_", min_size=1, max_size=8)
 _TEXT: typ.Final = st.text(
@@ -31,6 +31,7 @@ _TEXT: typ.Final = st.text(
 )
 _SCALARS: typ.Final = st.one_of(
     _TEXT,
+    st.booleans(),
     st.integers(min_value=-(2**53), max_value=2**53),
     st.floats(allow_nan=False, allow_infinity=False),
 )

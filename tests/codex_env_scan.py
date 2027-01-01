@@ -35,7 +35,9 @@ _ENV_CODE: typ.Final = re.compile(
 # Plugins that may match, each for a stated reason. A Claude or MCP writer that
 # needs an ``env`` mapping of its own is added here with why it is not Codex's.
 _LEGITIMATE_CODE: typ.Final = {
-    "codex_cli_env.py": "the one writer: it removes the table and reports it",
+    "agent_configs/plugins/modules/codex_cli_env.py": (
+        "the one writer: it removes the table and reports it"
+    ),
 }
 _ENV_KEY_TEXT: typ.Final = re.compile(
     r"""\bkey:\s*["']?env(\.|["']|\s*$)|\[env\]""", re.MULTILINE
@@ -75,7 +77,7 @@ def code_offenders(root: Path) -> list[str]:
         for path in scanned_files(root)
         if path.suffix == ".py"
         and "plugins" in path.parts
-        and path.name not in _LEGITIMATE_CODE
+        and not any(path.as_posix().endswith(f"/{known}") for known in _LEGITIMATE_CODE)
         and _ENV_CODE.search(path.read_text(encoding="utf-8"))
     ]
 
