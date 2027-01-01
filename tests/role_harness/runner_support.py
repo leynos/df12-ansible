@@ -10,6 +10,7 @@ import re
 import resource
 import typing as typ
 
+from . import runner_diagnostics
 from .runner_models import (
     ArgumentError,
     FailedRoleResult,
@@ -226,6 +227,7 @@ def _parse_role_result(runner: _RunnerLike) -> RoleResult:
                     "role execution did not produce complete task statistics",
                 ),
             ),
+            diagnostics=runner_diagnostics.collect(runner, events),
         )
 
     changed_count = _sum_stat(stats, "changed")
@@ -243,6 +245,7 @@ def _parse_role_result(runner: _RunnerLike) -> RoleResult:
             failed_count=failed_count,
             argument_errors=argument_errors,
             failure_reasons=failure_reasons,
+            diagnostics=runner_diagnostics.collect(runner, events),
         )
     return SuccessfulRoleResult(
         changed_count=changed_count,

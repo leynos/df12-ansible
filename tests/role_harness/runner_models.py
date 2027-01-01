@@ -257,6 +257,57 @@ class SuccessfulRoleResult(RoleResult):
         return isinstance(self, FailedRoleResult)
 
 
+@dataclasses.dataclass(frozen=True, slots=True, repr=False)
+class RunDiagnostics:
+    """What a failed run was doing when it stopped.
+
+    Parameters
+    ----------
+    exit_status
+        Exit status of the Ansible process, or ``None`` when unknown.
+    state
+        The runner's word for how the run ended.
+    last_task
+        Name of the last task started, or ``None`` when none started.
+    output_tail
+        End of Ansible's display output.
+    error_tail
+        End of its standard error.
+
+    Examples
+    --------
+    >>> print(RunDiagnostics(4, "failed", None, "no such role", ""))
+    <BLANKLINE>
+    exit status: 4; state: failed; last task started: none
+    --- output (end) ---
+    no such role
+    --- standard error (end) ---
+    <BLANKLINE>
+    """
+
+    exit_status: int | None
+    state: str
+    last_task: str | None
+    output_tail: str
+    error_tail: str
+
+    def __repr__(self) -> str:
+        """Lay the report out for an assertion message.
+
+        Returns
+        -------
+        str
+            One heading line, then the two streams.
+        """
+        last = "none" if self.last_task is None else repr(self.last_task)
+        return (
+            f"\nexit status: {self.exit_status}; state: {self.state}; "
+            f"last task started: {last}\n"
+            f"--- output (end) ---\n{self.output_tail}\n"
+            f"--- standard error (end) ---\n{self.error_tail}"
+        )
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class FailedRoleResult(RoleResult):
     """Domain result for an unsuccessful role execution.
@@ -273,6 +324,8 @@ class FailedRoleResult(RoleResult):
         Normalized role argument-spec validation errors.
     failure_reasons
         Stable, structured reasons describing the unsuccessful execution.
+    diagnostics
+        What the run was doing when it stopped, for a person to read.
 
     Raises
     ------
@@ -299,6 +352,8 @@ class FailedRoleResult(RoleResult):
     """
 
     failure_reasons: tuple[RoleFailure, ...]
+    # For a reader, not for comparison: equal outcomes stay equal.
+    diagnostics: RunDiagnostics | None = dataclasses.field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         """Reject a failed result that does not explain its domain failure.

@@ -9636,8 +9636,16 @@ variable, kind, and message. A failed result additionally exposes
 a domain-level diagnostic message. Callers can use these fields to inspect
 failure results without depending on ansible-runner process metadata or raw
 event dictionaries. The harness retains that infrastructure data privately.
-`docs/adrs/adr-0009-role-harness-result-boundary.md` records that boundary
-decision.
+
+A failed result also carries `diagnostics`, a `RunDiagnostics` that the
+assertion message prints: the exit status, the runner's state, the last task
+started, and at most 30 lines and 4,000 characters from the end of each of
+Ansible's output and standard error. It is there for a person to read, takes no
+part in equality, and tests do not branch on it. It is built from Ansible's
+display output, which already censors the results of `no_log` tasks; a value
+that an unmarked task prints appears there too, so mark a task that holds a
+secret. `docs/adrs/adr-0009-role-harness-result-boundary.md` records that
+boundary decision.
 
 `is_successful()` returns `True` only for a `SuccessfulRoleResult`, and
 `has_failures()` returns `True` only for a `FailedRoleResult`. These methods

@@ -96,7 +96,7 @@ def _build_successful(counts: dict[str, int]) -> SuccessfulRoleResult:
     return SuccessfulRoleResult(**counts, argument_errors=())
 
 
-def _build_failed(counts: dict[str, int]) -> FailedRoleResult:
+def _build_failed(counts: dict[str, typ.Any]) -> FailedRoleResult:
     """Build a failed result from a task-count mapping."""
     return FailedRoleResult(
         **counts,
