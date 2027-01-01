@@ -653,14 +653,18 @@ fails outside a container, and a scenario calls it only through the
 
 Every `rocky10` and `rocky10-*` scenario that runs DNF must include that
 bootstrap in `prepare.yml` before its first transaction, because Rocky's mirror
-list is sometimes empty. The include must be a task of the play itself, without
-a `when` and outside any `block`, so that nothing can skip it. The transaction
-may be a module or a command, in any playbook of the scenario, in a file that
-one of them imports or includes, or in any task file of the role under test.
-`tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
-when one lacks the bootstrap. It does not evaluate variables, so a role whose
-DNF task a scenario switches off still needs it. It cannot see DNF run by a
-script, by another role, or in an included file whose name is a template.
+list is sometimes empty. The include must be a task of the play itself, outside
+any `block`. Neither it, its play nor an import that leads to it may have a
+`when` or the `never` tag, so that nothing can skip it. No other role may run
+before it, whether a task includes the role or the play lists it under `roles`.
+The transaction may be a module or a command, in any playbook of the scenario,
+in a file that one of them imports or includes, or in any task file of the role
+under test. A command counts when it names `dnf`, `yum` or `microdnf`, alone or
+in `/bin` or `/usr/bin`. `tests/test_molecule_rocky10_repo_bootstrap.py` finds
+these scenarios and fails when one lacks the bootstrap. It does not evaluate
+variables, so a role whose DNF task a scenario switches off still needs it. A
+scenario is not found when its only DNF run is in a script, in another role, or
+in an included file whose name is a template.
 
 ## External Artefact Downloads
 

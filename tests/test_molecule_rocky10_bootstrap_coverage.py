@@ -151,6 +151,9 @@ _UNCERTAIN = {
     f"  always:\n{_indented(_BOOTSTRAP)}",
     "block": f"- name: Try\n  block:\n{_indented(_PROBE + _BOOTSTRAP)}",
     "condition": f"{_BOOTSTRAP}  when: prepare_wants_repos\n",
+    "never-tag": f"{_BOOTSTRAP}  tags: never\n",
+    "never-among-tags": f"{_BOOTSTRAP}  tags: [repos, never]\n",
+    "never-in-a-string": f"{_BOOTSTRAP}  tags: repos, never\n",
 }
 
 
@@ -167,18 +170,75 @@ def test_a_bootstrap_that_might_not_run_is_refused(
     assert any("unconditional" in text for text in violations), violations
 
 
-def test_a_bootstrap_behind_a_conditional_import_is_refused(tmp_path: Path) -> None:
-    """A condition on the import decides whether the bootstrap runs."""
+@pytest.mark.parametrize("skip", ["when: prepare_wants_repos", "tags: never"])
+def test_a_bootstrap_behind_a_skippable_import_is_refused(
+    tmp_path: Path, skip: str
+) -> None:
+    """A condition or tag on the import decides whether the bootstrap runs."""
     _write(tmp_path, "tasks/main.yml", _INSTALL)
     _write(tmp_path, "molecule/shared/prepare.yml", _play(_BOOTSTRAP))
     path = _write(
         tmp_path,
         "molecule/rocky10/prepare.yml",
-        _import("../shared/prepare.yml") + "  when: prepare_wants_repos\n",
+        f"{_import('../shared/prepare.yml')}  {skip}\n",
     )
 
     violations = bootstrap_contract_violations(path)
     assert any("unconditional" in text for text in violations), violations
+
+
+def test_a_bootstrap_in_a_play_tagged_never_is_refused(tmp_path: Path) -> None:
+    """Ansible skips every task of such a play unless the tag is asked for."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    play = _play(_BOOTSTRAP).replace("  tasks:\n", "  tags: [never]\n  tasks:\n")
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", play)
+
+    violations = bootstrap_contract_violations(path)
+    assert any("unconditional" in text for text in violations), violations
+
+
+def test_a_tag_that_skips_nothing_is_allowed(tmp_path: Path) -> None:
+    """Ansible runs a task with any other tag by default."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    tagged = f"{_BOOTSTRAP}  tags: [repos, nevermore]\n"
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(tagged))
+
+    assert not bootstrap_contract_violations(path), "only `never` skips a task"
+
+
+@pytest.mark.parametrize("section", ["tasks", "pre_tasks"])
+@pytest.mark.parametrize("role", ["sample", "{role: sample}", "'{{ chosen }}'"])
+def test_a_role_listed_in_a_play_runs_before_its_tasks(
+    tmp_path: Path, role: str, section: str
+) -> None:
+    """Ansible runs ``roles`` after ``pre_tasks`` and before ``tasks``."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    play = _play(_BOOTSTRAP).replace("  tasks:\n", f"  {section}:\n")
+    path = _write(
+        tmp_path, "molecule/rocky10/prepare.yml", f"{play}  roles:\n    - {role}\n"
+    )
+
+    violations = bootstrap_contract_violations(path)
+
+    assert bool(violations) is (section == "tasks"), violations
+
+
+@pytest.mark.parametrize(
+    "key", ["ansible.builtin.include_role", "ansible.builtin.import_role"]
+)
+def test_a_role_included_before_the_bootstrap_is_refused(
+    tmp_path: Path, key: str
+) -> None:
+    """What a role runs is not followed, so none may come first."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    include = f"- name: Other\n  {key}: {{name: other}}\n"
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(include, _BOOTSTRAP))
+
+    assert bootstrap_contract_violations(path), "the role could run DNF"
+
+    path.write_text(_play(_BOOTSTRAP, include), encoding="utf-8")
+
+    assert not bootstrap_contract_violations(path), "the bootstrap comes first"
 
 
 def test_a_scenario_without_a_prepare_playbook_is_examined(tmp_path: Path) -> None:
@@ -204,6 +264,7 @@ _COMMANDS = {
     "args": "ansible.builtin.command:\nargs: {argv: [/usr/bin/dnf, makecache]}",
     "string": "ansible.builtin.command: dnf -y install acl",
     "cmd": "ansible.builtin.command: {cmd: yum -y install acl}",
+    "bin-path": "ansible.builtin.command: /bin/dnf -y install acl",
     "shell": "shell: set -e; /usr/bin/dnf -y install acl",
 }
 
@@ -219,7 +280,12 @@ def test_dnf_run_as_a_command_is_found(tmp_path: Path, call: str) -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["cat /etc/dnf/dnf.conf", "rpm -q dnf-plugins-core", "ls /etc/yum.repos.d"],
+    [
+        "cat /etc/dnf/dnf.conf",
+        "rpm -q dnf-plugins-core",
+        "ls /etc/yum.repos.d",
+        "/opt/bin/dnf --version",
+    ],
 )
 def test_a_path_or_package_named_after_dnf_is_not_a_run(
     tmp_path: Path, command: str

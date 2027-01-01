@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+ROLE_IMPORT = "ansible.builtin.import_role"
 NESTED_TASK_KEYS = ("block", "rescue", "always")
 IMPORT_PLAYBOOK_KEYS = ("ansible.builtin.import_playbook", "import_playbook")
 TASK_FILE_KEYS = (
@@ -22,6 +23,8 @@ TASK_FILE_KEYS = (
 # The order in which Ansible runs them, whatever order a play declares.
 PLAY_SECTIONS = ("pre_tasks", "tasks", "post_tasks")
 TASK_FILE_SUFFIXES = (".yml", ".yaml")
+# Ansible runs a task with this tag only when a run asks for the tag.
+SKIPPING_TAG = "never"
 
 
 def _task_mappings(tasks: object) -> cabc.Iterator[dict[str, object]]:
@@ -129,10 +132,15 @@ def play_tasks(path: Path) -> list[dict[str, object]]:
     -------
     list[dict[str, object]]
         Flattened ``pre_tasks``, ``tasks`` and ``post_tasks`` of each play in
-        turn. See :func:`play_tasks_with_guards` for why that lexical order
-        is not Ansible's execution order.
+        turn, without the play's ``roles``. See :func:`play_tasks_with_guards`
+        for why that lexical order is not Ansible's execution order.
     """
-    return [task for task, _guard in play_tasks_with_guards(path)]
+    return [
+        task
+        for play, source, _skippable in _plays(path)
+        for section in PLAY_SECTIONS
+        for task in _flatten_tasks(play.get(section), source)
+    ]
 
 
 def _yaml_list(path: Path) -> list[object]:
@@ -150,6 +158,20 @@ def _yaml_list(path: Path) -> list[object]:
     return typ.cast("list[object]", document)
 
 
+def _is_skippable(entry: dict[str, object]) -> bool:
+    """Return whether a condition or a tag on *entry* could skip it.
+
+    Returns
+    -------
+    bool
+        True for any ``when``, which is not evaluated, and for the ``never``
+        tag, whether the tags are a list or a comma-separated string.
+    """
+    tags = entry.get("tags", ())
+    names = tags if isinstance(tags, list) else str(tags).split(",")
+    return "when" in entry or SKIPPING_TAG in {str(name).strip() for name in names}
+
+
 def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
     """Yield a playbook's plays, with each imported playbook's in its place.
 
@@ -157,20 +179,20 @@ def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
     ------
     tuple[dict[str, object], pathlib.Path, bool]
         Each play in the order Ansible runs them, the file that holds it, and
-        whether a condition on an import could skip it. An import that names
-        no file raises, as it would in Ansible.
+        whether a condition or tag, on the play or on an import, could skip
+        it. An import that names no file raises, as it would in Ansible.
     """
     for play in _task_mappings(_yaml_list(path)):
         imported = [play[key] for key in IMPORT_PLAYBOOK_KEYS if key in play]
         if not imported:
-            yield play, path, False
+            yield play, path, _is_skippable(play)
             continue
-        for inner, source, conditional in _plays(path.parent / str(imported[0])):
-            yield inner, source, conditional or "when" in play
+        for inner, source, skippable in _plays(path.parent / str(imported[0])):
+            yield inner, source, skippable or _is_skippable(play)
 
 
 def unconditional_tasks(path: Path) -> list[dict[str, object]]:
-    """Return the tasks that a playbook runs whatever its conditions decide.
+    """Return the tasks that an ordinary run of a playbook cannot skip.
 
     Parameters
     ----------
@@ -180,18 +202,33 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     Returns
     -------
     list[dict[str, object]]
-        The tasks that stand directly in a play and have no ``when``, in
-        plays that no import makes conditional. A task inside a ``block`` is
-        left out, because an earlier failure there can skip it.
+        The tasks that stand directly in a play, where neither they, the play
+        nor an import that leads to it has a ``when`` or the ``never`` tag. A
+        task inside a ``block`` is left out, because an earlier failure there
+        can skip it.
     """
     return [
         task
-        for play, _source, conditional in _plays(path)
-        if not conditional
+        for play, _source, skippable in _plays(path)
+        if not skippable
         for section in PLAY_SECTIONS
         for task in _task_mappings(play.get(section))
-        if "when" not in task and not _nested_task_sections(task)
+        if not _is_skippable(task) and not _nested_task_sections(task)
     ]
+
+
+def _listed_roles(play: dict[str, object]) -> list[dict[str, object]]:
+    """Return a play's ``roles`` as the role imports that they amount to.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        One ``import_role`` task for each entry, in order.
+    """
+    roles = play.get("roles")
+    if not isinstance(roles, list):
+        return []
+    return [{ROLE_IMPORT: entry} for entry in typ.cast("list[object]", roles)]
 
 
 def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
@@ -211,12 +248,14 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
         inside it, then run ``rescue``; and ``always`` runs regardless. So a
         bootstrap nested in the same construct as a DNF task is not
         guaranteed to have run first, and the construct's start is the only
-        position that is.
+        position that is. A play's ``roles`` stand where Ansible runs them,
+        between ``pre_tasks`` and ``tasks``, each as an ``import_role`` task.
     """
     collected: list[tuple[dict[str, object], int]] = []
-    for play, source, _conditional in _plays(path):
-        for section in PLAY_SECTIONS:
-            for top_level in _task_mappings(play.get(section)):
+    for play, source, _skippable in _plays(path):
+        before, *after = (play.get(section) for section in PLAY_SECTIONS)
+        for tasks in (before, _listed_roles(play), *after):
+            for top_level in _task_mappings(tasks):
                 guard = len(collected)
                 leaves = _flatten_tasks([top_level], source)
                 collected.extend((leaf, guard) for leaf in leaves)

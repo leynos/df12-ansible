@@ -21,6 +21,7 @@ from pathlib import Path
 
 import yaml
 from molecule_playbook_tasks import (
+    ROLE_IMPORT,
     play_tasks,
     play_tasks_with_guards,
     role_tasks,
@@ -48,8 +49,11 @@ COMMAND_MODULES = (
     "shell",
 )
 # The program's own name, and not a path or a package that contains it.
-_DNF_PROGRAM = re.compile(r"(?<![\w./-])(?:/usr/bin/)?(?:dnf|yum|microdnf)(?![\w./-])")
+_DNF_PROGRAM = re.compile(
+    r"(?<![\w./-])(?:(?:/usr)?/bin/)?(?:dnf|yum|microdnf)(?![\w./-])"
+)
 INCLUDE_ROLE_MODULE = "ansible.builtin.include_role"
+ROLE_MODULES = (INCLUDE_ROLE_MODULE, ROLE_IMPORT, "include_role", "import_role")
 
 
 def discover_rocky10_prepare_files(root: Path) -> list[Path]:
@@ -209,6 +213,19 @@ def is_bootstrap_include(task: dict[str, object]) -> bool:
     )
 
 
+def _could_run_dnf(task: dict[str, object]) -> bool:
+    """Return whether *task* runs DNF, or a role whose tasks are not read.
+
+    Returns
+    -------
+    bool
+        True for every role but the bootstrap. Which role a name means, and
+        what it runs, can depend on variables.
+    """
+    runs_role = any(module in task for module in ROLE_MODULES)
+    return _runs_dnf(task) or (runs_role and not is_bootstrap_include(task))
+
+
 def bootstrap_contract_violations(path: Path) -> list[str]:
     """Return the shared-bootstrap contract violations for one fixture.
 
@@ -247,15 +264,16 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
     if tasks[bootstrap_index] not in unconditional_tasks(path):
         problems.append(
             "the bootstrap include must be an unconditional task of a play, "
-            "outside any block, so that nothing can skip it"
+            "outside any block and without the never tag, so that nothing can "
+            "skip it"
         )
 
-    dnf_guards = [guard for task, guard in guarded if _runs_dnf(task)]
+    dnf_guards = [guard for task, guard in guarded if _could_run_dnf(task)]
     # Without one, the role under test runs DNF, which is always after prepare.
     if dnf_guards and bootstrap_index >= dnf_guards[0]:
         problems.append(
             "must include the repository bootstrap before the task guarding "
-            f"its first DNF transaction (bootstrap at {bootstrap_index}, "
+            f"its first DNF transaction or other role (bootstrap at {bootstrap_index}, "
             f"guarding task at {dnf_guards[0]})"
         )
     return problems
