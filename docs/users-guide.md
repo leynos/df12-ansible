@@ -2109,8 +2109,8 @@ them. The role therefore turns forwarding on only through
 1. set `net.ipv4.ip_forward=0`, whatever set it before;
 2. load the `inet df12_forward_guard` nftables table, whose forward chain drops
    every IPv4 and IPv6 packet;
-3. read the table back from the kernel and compare the whole of it with what the
-   rules file declares;
+3. read the table back from the kernel and compare the whole of it with the
+   listing the guard script expects;
 4. set `net.ipv4.ip_forward=1`.
 
 If the table cannot be loaded or verified, the unit sets forwarding to `0` and
@@ -2142,6 +2142,11 @@ rule or a `dormant` flag, the unit sets forwarding to `0`, loads and verifies
 the table, then restores forwarding. If `nft` fails or does not answer within
 five seconds, the unit sets forwarding to `0`, fails and is restarted by
 systemd. Stopping the unit sets forwarding to `0` before it removes the table.
+
+The expected listing is a constant in the script, not a reading of the rules
+file. It matches the file the role writes. A rules file changed on the host is
+not noticed by the watcher while the loaded table still matches; the next load
+of a file that declares anything else fails, with forwarding off.
 
 The guard stops rootful containers and virtual machines from routing. A host
 that needs them must set `system_ipv4_forwarding_guard: false` and supply its

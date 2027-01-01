@@ -16,8 +16,8 @@ forwarded packets, at boot as much as during a run.
 
 A unit the role owns, `df12-forward-guard.service`, is the only thing that sets
 the value. It sets forwarding to `0`, loads an nftables table of the role's own
-whose forward chain drops everything, compares the whole table with what its
-rules file declares, and only then sets `1`. It repeats the comparison every
+whose forward chain drops everything, compares the whole table with a listing
+held in its script, and only then sets `1`. It repeats the comparison every
 second, and on any difference turns forwarding off before it repairs. The role
 writes no `sysctl.d` file.
 
@@ -48,5 +48,10 @@ the table.
 - The guard drops forwarded IPv6 packets too, because its table is in the `inet`
   family.
 - The expected listing in `forward_guard.py` and the rules template must change
-  together. A mismatch leaves forwarding off.
+  together, and a test holds them equal. A mismatch leaves forwarding off. The
+  script does not read the rules file when it compares, so a rules file changed
+  on its own is not noticed until it is next loaded.
+- Declining the guard with `system_ipv4_forwarding_apply: false` rewrites the
+  unit file at once, so the next boot of an enabled unit forwards with no
+  table, while the running system keeps its table until then.
 - A host that routes must decline the guard and supply its own policy.

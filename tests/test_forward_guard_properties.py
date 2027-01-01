@@ -41,14 +41,18 @@ class ForwardGuardMachine(RuleBasedStateMachine):
         self.written: set[Path] = set()
         machine = self
 
-        class FakedGuard(forward_guard.Guard):
-            """The guard with ``nft`` answered by the machine."""
+        class FakedRuleset(forward_guard.Ruleset):
+            """The real reader with ``nft`` answered by the machine."""
 
             def _nft(self, *arguments: str) -> subprocess.CompletedProcess[str]:
                 """Let the machine answer."""
                 return machine.answer(arguments)
 
-        self.guard = FakedGuard("nft", root / "guard.nft", self.control)
+        self.guard = forward_guard.Guard(
+            FakedRuleset("nft"),
+            forward_guard.ForwardingControl(self.control),
+            root / "guard.nft",
+        )
         real_write = Path.write_text
 
         def record(path: Path, data: str, encoding: str | None = None) -> int:

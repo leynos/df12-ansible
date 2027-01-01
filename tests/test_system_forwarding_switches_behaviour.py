@@ -163,3 +163,29 @@ def test_the_role_never_sets_ipv6_forwarding() -> None:
 
     assert files, "the role has files to read"
     assert found == [], found
+
+
+def test_the_declined_guard_is_removed_in_its_own_tasks_and_in_order() -> None:
+    """Stop the watcher, take the table away, and only then drop its rules."""
+    guard = yaml.safe_load(
+        (ROLE_DIR / "tasks/ipv4_forwarding_guard.yml").read_text(encoding="utf-8")
+    )
+    declined = yaml.safe_load(
+        (ROLE_DIR / "tasks/ipv4_forwarding_guard_declined.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    names = [task["name"] for task in guard]
+    include = names.index("Remove a guard the operator has since declined")
+    assert names.index("Write the forwarding guard unit") < include, names
+    assert include < names.index("Apply forwarding to the running host"), names
+    assert guard[include]["ansible.builtin.include_tasks"] == (
+        "ipv4_forwarding_guard_declined.yml"
+    ), guard[include]
+    block = declined[-1]["block"]
+    assert [task["name"] for task in block] == [
+        "Stop the guard unit that still enforces the declined table",
+        "Remove the declined guard table",
+        "Remove the declined guard rules",
+    ], block

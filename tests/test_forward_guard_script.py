@@ -76,7 +76,9 @@ class Guest:
         """Return the guard object behind the script."""
         rules = self.root / "guard.nft" if guarded else None
         return forward_guard.Guard(
-            str(self.root / "nft"), rules, self.root / "ip_forward", 2
+            forward_guard.Ruleset(str(self.root / "nft"), 2),
+            forward_guard.ForwardingControl(self.root / "ip_forward"),
+            rules,
         )
 
     @property
@@ -278,7 +280,7 @@ def test_a_failed_query_is_an_error_and_writes_nothing(
         (guest.root / fault).touch()
 
     with pytest.raises(forward_guard.GuardError):
-        guest.guard().is_loaded()
+        guest.guard().ruleset.is_loaded()
 
     assert guest.forwarding == "1", "a query writes nothing"
     assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
@@ -287,11 +289,11 @@ def test_a_failed_query_is_an_error_and_writes_nothing(
 
 def test_the_query_reports_the_kernel_even_when_declined(guest: Guest) -> None:
     """Declining the guard is the commands' business, not the query's."""
-    assert guest.guard(guarded=False).is_loaded() is False, "no table is listed"
+    assert guest.guard(guarded=False).ruleset.is_loaded() is False, "no table is listed"
     assert guest.guard(guarded=False).restore() is False, "nothing to repair"
     guest.run("on")
-    assert guest.guard().is_loaded() is True, "the loaded table is reported"
-    declined = guest.guard(guarded=False).is_loaded()
+    assert guest.guard().ruleset.is_loaded() is True, "the loaded table is reported"
+    declined = guest.guard(guarded=False).ruleset.is_loaded()
     assert declined is True, "a loaded table is reported to a declined guard too"
 
 
@@ -330,11 +332,15 @@ def test_the_rules_file_declares_what_the_script_expects() -> None:
         if line.strip() not in {"", "}"} and not line.strip().startswith("#")
     ]
 
-    assert statements == [
-        "chain forward {",
-        "type filter hook forward priority filter; policy drop;",
-        "counter",
-    ], statements
+    table, chain, rule = forward_guard.EXPECTED
+    declared = chain["chain"]
+    priority = {0: "filter"}[declared["prio"]]
+    hook = f"type {declared['type']} hook {declared['hook']} priority {priority};"
+    expressions = [next(iter(entry)) for entry in rule["rule"]["expr"]]
+    expected = [f"chain {declared['name']} {{", f"{hook} policy {declared['policy']};"]
+    assert statements[:2] == expected, statements
+    assert statements[2:] == expressions, statements
+    assert table["table"]["name"] == forward_guard.NAME, table
     assert json.loads(GOOD)["nftables"][1:], "the listing holds the table"
     assert forward_guard._table_objects(GOOD) == forward_guard.EXPECTED, (
         "the captured listing is the expected one"

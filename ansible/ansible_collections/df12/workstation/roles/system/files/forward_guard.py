@@ -87,25 +87,13 @@ def _table_objects(listing: str) -> list[dict[str, object]]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Guard:
-    """The guard table and the forwarding control that depends on it.
+class Ruleset:
+    """The guard table in the kernel's ruleset, reached through ``nft``.
 
-    Parameters
-    ----------
-    nft
-        Path of the ``nft`` program.
-    rules
-        File that declares the guard table, or none when the operator has
-        declined the guard.
-    control
-        The ``ip_forward`` control of the current network namespace.
-    timeout
-        Seconds one ``nft`` call may take before it counts as failed.
+    One call that takes longer than ``timeout`` seconds counts as failed.
     """
 
     nft: str
-    rules: Path | None
-    control: Path
     timeout: float = 5.0
 
     def _nft(self, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -134,7 +122,7 @@ class Guard:
             return subprocess.CompletedProcess(command, 127, "", str(error))
 
     def is_loaded(self) -> bool:
-        """Say whether the kernel holds the guard table exactly as loaded.
+        """Say whether the kernel holds the guard table exactly as expected.
 
         Reads the ruleset and writes nothing.
 
@@ -159,8 +147,84 @@ class Guard:
             message = f"nft printed an unreadable ruleset: {error}"
             raise GuardError(message) from error
 
-    def _is_loaded_or_off(self) -> bool:
-        """Query the guard, turning forwarding off if the query itself fails.
+    def load(self, rules: Path) -> str:
+        """Apply a rules file.
+
+        Returns
+        -------
+        str
+            What ``nft`` complained of, or nothing when it applied the file.
+        """
+        loaded = self._nft("-f", str(rules))
+        if loaded.returncode == 0:
+            return ""
+        return loaded.stderr.strip() or f"nft exited with {loaded.returncode}"
+
+    def remove(self) -> None:
+        """Delete the guard table, present or not.
+
+        Raises
+        ------
+        GuardError
+            If the table cannot be removed.
+        """
+        # Adding first lets a flushed table be removed without an error.
+        table = " ".join(TABLE)
+        removed = self._nft(f"add table {table}; delete table {table}")
+        if removed.returncode != 0:
+            message = f"the forward guard was not removed: {removed.stderr.strip()}"
+            raise GuardError(message)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ForwardingControl:
+    """The ``ip_forward`` control of the current network namespace, at ``path``."""
+
+    path: Path
+
+    def read(self) -> str:
+        """Read the forwarding value.
+
+        Returns
+        -------
+        str
+            ``0`` or ``1``.
+
+        Notes
+        -----
+        A control that cannot be read raises ``OSError``.
+        """
+        return self.path.read_text(encoding="ascii").strip()
+
+    def set(self, value: str) -> None:
+        """Write the forwarding value and confirm that the kernel took it.
+
+        Raises
+        ------
+        GuardError
+            If the value read back differs.
+        """
+        if self.read() != value:
+            self.path.write_text(f"{value}\n", encoding="ascii")
+        if self.read() != value:
+            message = f"ip_forward could not be set to {value}"
+            raise GuardError(message)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Guard:
+    """Keep forwarding and the guard table in the only safe order.
+
+    ``rules`` declares the guard table, or is none when the operator has
+    declined the guard.
+    """
+
+    ruleset: Ruleset
+    forwarding: ForwardingControl
+    rules: Path | None
+
+    def _verify_or_disable_forwarding(self) -> bool:
+        """Check the guard, turning forwarding off if the check itself fails.
 
         Returns
         -------
@@ -173,38 +237,10 @@ class Guard:
             If the query fails, once forwarding is off.
         """
         try:
-            return self.is_loaded()
+            return self.ruleset.is_loaded()
         except GuardError:
-            self.set_forwarding("0")
+            self.forwarding.set("0")
             raise
-
-    def forwarding(self) -> str:
-        """Read the forwarding value.
-
-        Returns
-        -------
-        str
-            ``0`` or ``1``.
-
-        Notes
-        -----
-        A control that cannot be read raises ``OSError``.
-        """
-        return self.control.read_text(encoding="ascii").strip()
-
-    def set_forwarding(self, value: str) -> None:
-        """Write the forwarding value and confirm that the kernel took it.
-
-        Raises
-        ------
-        GuardError
-            If the value read back differs.
-        """
-        if self.forwarding() != value:
-            self.control.write_text(f"{value}\n", encoding="ascii")
-        if self.forwarding() != value:
-            message = f"ip_forward could not be set to {value}"
-            raise GuardError(message)
 
     def require_loaded(self) -> None:
         """Fail unless the kernel holds the guard exactly, writing nothing.
@@ -214,8 +250,8 @@ class Guard:
         GuardError
             If the guard is absent or differs, or cannot be read.
         """
-        if not self.is_loaded():
-            message = "the forward guard is not loaded as its rules say"
+        if not self.ruleset.is_loaded():
+            message = "the forward guard is not loaded as expected"
             raise GuardError(message)
 
     def load(self) -> None:
@@ -228,10 +264,10 @@ class Guard:
         """
         if self.rules is None:
             return
-        loaded = self._nft("-f", str(self.rules))
-        if loaded.returncode != 0 or not self._is_loaded_or_off():
-            self.set_forwarding("0")
-            reason = loaded.stderr.strip() or "the kernel lists something else"
+        problem = self.ruleset.load(self.rules)
+        if problem or not self._verify_or_disable_forwarding():
+            self.forwarding.set("0")
+            reason = problem or "the kernel lists something else"
             message = f"the forward guard did not load: {reason}"
             raise GuardError(message)
 
@@ -244,9 +280,9 @@ class Guard:
         guard that cannot be verified stops this before it comes on again.
         """
         if self.rules is not None:
-            self.set_forwarding("0")
+            self.forwarding.set("0")
         self.load()
-        self.set_forwarding("1")
+        self.forwarding.set("1")
 
     def restore(self) -> bool:
         """Repair a lost or altered guard, with forwarding off meanwhile.
@@ -261,31 +297,19 @@ class Guard:
         A guard that cannot be checked or put back fails here with forwarding
         off.
         """
-        if self.rules is None or self._is_loaded_or_off():
+        if self.rules is None or self._verify_or_disable_forwarding():
             return False
-        was = self.forwarding()
-        self.set_forwarding("0")
+        was = self.forwarding.read()
+        self.forwarding.set("0")
         self.load()
-        self.set_forwarding(was)
+        self.forwarding.set(was)
         return True
 
     def disable(self) -> None:
-        """Turn forwarding off, then remove the guard.
-
-        Raises
-        ------
-        GuardError
-            If forwarding stays on or the table cannot be removed.
-        """
-        self.set_forwarding("0")
-        if self.rules is None:
-            return
-        # Adding first lets a flushed table be removed without an error.
-        table = " ".join(TABLE)
-        removed = self._nft(f"add table {table}; delete table {table}")
-        if removed.returncode != 0:
-            message = f"the forward guard was not removed: {removed.stderr.strip()}"
-            raise GuardError(message)
+        """Turn forwarding off, then remove the guard."""
+        self.forwarding.set("0")
+        if self.rules is not None:
+            self.ruleset.remove()
 
 
 def main(
@@ -321,7 +345,11 @@ def main(
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--checks", type=int, help="stop watching after this many")
     options = parser.parse_args(arguments)
-    guard = Guard(options.nft, options.rules, options.control, options.timeout)
+    guard = Guard(
+        Ruleset(options.nft, options.timeout),
+        ForwardingControl(options.control),
+        options.rules,
+    )
     try:
         match options.action:
             case "on":

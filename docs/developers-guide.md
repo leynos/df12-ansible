@@ -10002,23 +10002,29 @@ reads only, and fails the run when the kernel lacks a module;
 missing.
 
 `tasks/ipv4_forwarding.yml` selects among `ipv4_forwarding_discover.yml` (reads
-and reports), `ipv4_forwarding_guard.yml` (writes and applies),
-`ipv4_forwarding_redirects.yml` (reports what changed) and
-`ipv4_forwarding_guard_remove.yml`.
+and reports), `ipv4_forwarding_guard.yml` (writes and applies, and includes
+`ipv4_forwarding_guard_declined.yml`), `ipv4_forwarding_redirects.yml` (reports
+what changed) and `ipv4_forwarding_guard_remove.yml`.
 
 `files/forward_guard.py` is the only writer of `net.ipv4.ip_forward`, and never
 writes an IPv6 setting. The unit `templates/df12-forward-guard.service.j2` runs
 its `on`, `watch` and `off` actions, ordered after `systemd-sysctl.service` and
-before `network-pre.target`; the role runs `check`, which writes nothing.
-`Guard.is_loaded` raises `GuardError` when `nft` cannot be read; the commands
-catch it and set forwarding to `0` first. The `EXPECTED` listing in the script
-and `templates/df12-forward-guard.nft.j2` must change together.
+before `network-pre.target`; the role runs `check`, which writes nothing. The
+script has three parts: `Ruleset` runs `nft` and compares its JSON listing,
+`ForwardingControl` reads and writes `ip_forward`, and `Guard` keeps the order.
+`Ruleset.is_loaded` raises `GuardError` when `nft` cannot be read, and writes
+nothing; `check` reports that failure and leaves forwarding alone. Only the
+commands set forwarding to `0` first. The `EXPECTED` listing in the script and
+`templates/df12-forward-guard.nft.j2` must change together;
+`test_the_rules_file_declares_what_the_script_expects` holds them equal.
 [ADR 0032](adrs/adr-0032-guard-first-ipv4-forwarding.md) records the design.
 
 The tests are:
 
 - `tests/test_forward_guard_script.py`: each action against a recording `nft`,
   with listings in `tests/forward_guard_fakes.py`.
+- `tests/test_forward_guard_coordinator.py`: the order `Guard` keeps, with a
+  fake for each of its parts.
 - `tests/test_forward_guard_properties.py`: a Hypothesis state machine over the
   actions, outside changes and `nft` faults.
 - `tests/test_system_forwarding_apply_behaviour.py`: the role's live path, with

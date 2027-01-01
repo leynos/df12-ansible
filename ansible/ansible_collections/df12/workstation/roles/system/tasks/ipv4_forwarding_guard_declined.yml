@@ -1,0 +1,38 @@
+---
+- name: Look for the rules of a guard the operator has since declined
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_guard_rules }}"
+  register: system_ipv4_forwarding_stale_rules
+
+# The new unit knows nothing of the old table, so remove it by hand.
+- name: Remove a declined guard, with forwarding off meanwhile
+  when:
+    - system_ipv4_forwarding_stale_rules.stat.exists
+    # Without apply the table may stay loaded, so its rules file stays too.
+    - system_ipv4_forwarding_apply | bool
+  block:
+    # A watcher still running with the rules would put the table back.
+    - name: Stop the guard unit that still enforces the declined table
+      ansible.builtin.systemd_service:
+        name: "{{ system_ipv4_forwarding_guard_unit }}"
+        state: stopped
+        daemon_reload: true
+
+    - name: Remove the declined guard table
+      ansible.builtin.command:
+        argv:
+          - "{{ system_ipv4_forwarding_python }}"
+          - "{{ system_ipv4_forwarding_guard_script }}"
+          - "off"
+          - --nft
+          - "{{ system_ipv4_forwarding_nft }}"
+          - --control
+          - "{{ system_ipv4_forwarding_control }}"
+          - --rules
+          - "{{ system_ipv4_forwarding_guard_rules }}"
+      changed_when: true
+
+    - name: Remove the declined guard rules
+      ansible.builtin.file:
+        path: "{{ system_ipv4_forwarding_guard_rules }}"
+        state: absent

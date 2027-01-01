@@ -20,8 +20,11 @@ that:
   them;
 - the guard's table is in the `inet` family, so it also stops a host that
   already routes IPv6;
-- a flushed or altered table is repaired within about a second, and packets can
-  pass during that window;
+- a flushed or altered table is normally repaired within about a second, and
+  packets can pass during that window. If `nft` stalls, the window is about six
+  seconds and forwarding is then turned off; if `nft` fails, forwarding is
+  turned off and the table returns only when `nft` works again. systemd stops
+  retrying after five failed starts in five minutes, leaving forwarding off;
 - a host that must route sets `system_ipv4_forwarding_guard: false` and supplies
   its own forward-hook policy.
 
