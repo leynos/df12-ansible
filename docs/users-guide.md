@@ -571,8 +571,9 @@ and a symlink are left in place and named in the play output. Each pack is
 checked again after it is moved aside, and put back if it changed.
 
 `agent_tools_report_untracked_skills` also lists every skill that no manifest
-tracks. It removes nothing, because some skills are installed by hand. Both
-variables are off by default.
+tracks: each directory that holds a `SKILL.md`, or in which that file cannot be
+checked. Names that start with a dot are not listed. It removes nothing,
+because some skills are installed by hand. Both variables are off by default.
 
 When upgrading an existing host, follow the
 [0.2.0 agent and Python tools migration notes](migration-0.2.0-agent-tools-skills.md)

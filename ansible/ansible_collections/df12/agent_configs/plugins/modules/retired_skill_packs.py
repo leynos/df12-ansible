@@ -23,7 +23,8 @@ short_description: Remove unchanged copies of retired agent skill packs
 version_added: "1.0.0"
 description:
   - Removes a directory below a skills root when its name is listed and its Git
-    tree ID equals one of the listed trees, ignoring owner-only permissions.
+    tree ID equals one of the listed trees. As in Git, the only permission that
+    counts is whether the owner may execute a file.
   - Leaves symlinks, packs owned by C(.agent-skills-git.json), anything
     changed since publication, anything it cannot read in full and anything
     holding a read-only directory, and reports them.
