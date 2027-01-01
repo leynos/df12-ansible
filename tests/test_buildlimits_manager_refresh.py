@@ -20,6 +20,7 @@ import typing as typ
 
 import pytest
 from buildlimits_manager_refresh_events import (
+    explain_failure,
     failed_message,
     item_failure_message,
     new_events,
@@ -27,6 +28,7 @@ from buildlimits_manager_refresh_events import (
 )
 from buildlimits_manager_refresh_fakes import (
     CLIENT_UNIT,
+    DEADLINE_ALLOWANCE,
     ManagerState,
     RefreshFixture,
     write_manager_proc,
@@ -54,7 +56,7 @@ def test_a_stale_manager_is_restarted_once_after_draining(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ]
@@ -89,11 +91,26 @@ def test_an_activating_manager_without_the_group_is_restarted(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ]
     assert len(restarts) == 1, restarts
+
+
+def test_a_slow_manager_query_does_not_fail_the_replacement(
+    refresh_fixture: RefreshFixture, tmp_path: Path
+) -> None:
+    """A host that answers slowly, but answers, is not a failed replacement."""
+    state = ManagerState(manager_groups=(4242,), show_delay=3)
+    prepare(refresh_fixture, state)
+    manager = harness(refresh_fixture, tmp_path)
+    result = manager.converge(refresh_fixture.role_vars())
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
+    calls = refresh_fixture.calls_of("systemctl")
+    assert [argv for argv in calls if "restart" in argv], calls
+    # The delay applies to `show`, so the run must have waited on one.
+    assert [argv for argv in calls if "show" in argv], calls
 
 
 def test_a_manager_that_already_holds_the_group_is_left_running(
@@ -104,7 +121,7 @@ def test_a_manager_that_already_holds_the_group_is_left_running(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ], "an unchanged manager is never restarted"
@@ -130,7 +147,7 @@ def test_a_primary_group_member_is_not_stale(
     )
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ], "a manager whose filesystem group is the device group is current"
@@ -187,7 +204,7 @@ def test_a_manager_that_exits_during_the_drain_is_started_not_restarted(
     write_manager_proc(refresh_fixture, 1, state.restart_groups)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     calls = refresh_fixture.calls_of("systemctl")
     manager_starts = [
         argv
@@ -212,7 +229,9 @@ def test_a_replacement_that_still_lacks_the_group_fails(
     state = ManagerState(manager_groups=(4242,), restart_groups=(4242,))
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
-    result = manager.converge(refresh_fixture.role_vars())
+    role_vars = refresh_fixture.role_vars()
+    role_vars["guildmaster_client_manager_timeout"] = DEADLINE_ALLOWANCE
+    result = manager.converge(role_vars)
     assert not result.is_successful(), "a replacement without the group must fail"
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
@@ -302,7 +321,7 @@ def test_a_stopped_lingering_manager_is_started(
     (refresh_fixture.linger_root / "builder").touch()
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     starts = [
         argv
         for argv in refresh_fixture.calls_of("systemctl")
@@ -322,7 +341,7 @@ def test_a_stopped_manager_without_linger_is_left_alone(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     assert not [
         argv
         for argv in refresh_fixture.calls_of("systemctl")

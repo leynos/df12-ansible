@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import typing as typ
 
+from buildlimits_manager_refresh_events import explain_failure
 from buildlimits_manager_refresh_fakes import ManagerState, RefreshFixture
 from buildlimits_manager_refresh_harness import (
     harness,
@@ -32,7 +33,7 @@ def test_check_mode_reports_the_restart_a_first_grant_would_need(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.check(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     assert result.changed_count > 0, "the planned restart is reported"
     message = report_message(refresh_fixture)
     assert "restarted" in message, message
@@ -52,7 +53,7 @@ def test_check_mode_leaves_a_manager_that_already_holds_the_group_alone(
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
     result = manager.check(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     assert not report_message(refresh_fixture), "a current manager is not reported"
     assert result.changed_count == 0, "check mode predicts no change"
 
@@ -66,7 +67,7 @@ def test_check_mode_reports_a_start_for_a_first_grant_and_stopped_manager(
     (refresh_fixture.linger_root / "builder").touch()
     manager = harness(refresh_fixture, tmp_path)
     result = manager.check(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), explain_failure(result, refresh_fixture.events)
     message = report_message(refresh_fixture)
     assert "started" in message, message
     assert "restarted" not in message, message

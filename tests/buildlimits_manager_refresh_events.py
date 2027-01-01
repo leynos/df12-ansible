@@ -114,6 +114,44 @@ def item_failure_message(events: cabc.Iterable[dict[str, object]], task: str) ->
     return ""
 
 
+def explain_failure(result: object, events: cabc.Iterable[dict[str, object]]) -> str:
+    """Describe a run that should have succeeded.
+
+    The runner's result counts failed tasks without naming them, so each failed
+    task and failed item is listed with its message, in emission order.
+
+    Parameters
+    ----------
+    result
+        The harness's result for the run.
+    events
+        The runner events the run emitted.
+
+    Returns
+    -------
+    str
+        The result, then one ``task: message`` line per failure.
+
+    Examples
+    --------
+    >>> event = {
+    ...     "event": "runner_on_failed",
+    ...     "event_data": {"task": "Stop", "res": {"msg": "timed out"}},
+    ... }
+    >>> print(explain_failure("failed", [event]))
+    failed
+    Stop: timed out
+    """
+    lines = [str(result)]
+    for event in events:
+        if event.get("event") not in {"runner_on_failed", "runner_item_on_failed"}:
+            continue
+        data = typ.cast("dict[str, object]", event.get("event_data", {}))
+        found = typ.cast("dict[str, object]", data.get("res", {}))
+        lines.append(f"{data.get('task')}: {found.get('msg', '')}")
+    return "\n".join(lines)
+
+
 def record_event(events: list[dict[str, object]]) -> cabc.Callable[[object], bool]:
     """Return an event handler that appends to *events* in emission order.
 
