@@ -16,6 +16,8 @@ import os
 import pathlib
 import typing as typ
 
+import yaml
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -187,6 +189,7 @@ class RefreshFixture:
         dict[str, object]
             Role variables naming the fixture roots and one client.
         """
+        defaults = role_defaults()
         return {
             "guildmaster_clients": ["builder"],
             "guildmaster_activate": True,
@@ -195,10 +198,12 @@ class RefreshFixture:
                 {"user": "builder", "unit": "buildlimits-sccache.service"},
                 {"user": "builder", "unit": "buildlimits-supervisor.service"},
             ],
-            # The role's defaults, so a loaded host cannot make a behaviour test
-            # trip the timeout. Tests of the deadline pin a short one themselves.
-            "guildmaster_drain_timeout": 600,
-            "guildmaster_client_manager_timeout": 120,
+            # The fixture role has no defaults of its own, so take the production
+            # role defaults; a deadline test pins a short timeout itself.
+            "guildmaster_drain_timeout": defaults["guildmaster_drain_timeout"],
+            "guildmaster_client_manager_timeout": defaults[
+                "guildmaster_client_manager_timeout"
+            ],
             "guildmaster_analysis_roots": {
                 "proc_root": str(self.proc_root),
                 "linger_root": str(self.linger_root),
@@ -265,6 +270,26 @@ class RefreshFixture:
             The number of `guildmaster_info` calls.
         """
         return len(self.calls_of("guildmaster_info"))
+
+
+def role_defaults() -> dict[str, object]:
+    """Return the guildmaster role defaults the fixture role does not load.
+
+    Returns
+    -------
+    dict[str, object]
+        The defaults document of the production guildmaster role.
+
+    Raises
+    ------
+    TypeError
+        If the defaults file does not hold a mapping.
+    """
+    document = yaml.safe_load((ROLE / "defaults/main.yml").read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        message = "guildmaster role defaults must be a mapping"
+        raise TypeError(message)
+    return typ.cast("dict[str, object]", document)
 
 
 def create_fixture(root: pathlib.Path) -> RefreshFixture:
