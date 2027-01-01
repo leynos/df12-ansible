@@ -4518,8 +4518,9 @@ verifies the policy, then enables the timer.
 
 If a run of the archive service exits `1` and reports `reason: unreadable`, a
 file or directory it needs could not be used. The report uses that reason for
-every filesystem error except a full disk, and a run that stops early shows
-`history: 0 records` whatever is stored, so check these causes in turn:
+every filesystem error except a full disk or an exhausted quota, which it calls
+`no_headroom`, and a run that stops early shows `history: 0 records` whatever
+is stored, so check these causes in turn:
 
 - A sandboxing option in the unit. The managed unit must not set one such as
   `PrivateTmp=yes`: a user manager then runs it in a private user namespace in
