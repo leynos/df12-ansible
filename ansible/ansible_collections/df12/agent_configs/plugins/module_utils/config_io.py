@@ -10,6 +10,7 @@ path.
 from __future__ import annotations
 
 import copy
+import decimal
 import json
 import os
 import shutil
@@ -216,6 +217,68 @@ def remove_path(module: ConfigModule, path: str, *, recursive: bool = False) -> 
     return True
 
 
+class _InexactNumberError(ValueError):
+    """A number that could not be written back as it was read."""
+
+
+def _refuse_constant(token: str) -> typ.NoReturn:
+    """Refuse ``NaN`` and the infinities.
+
+    Raises
+    ------
+    _InexactNumberError
+        Always, carrying the token.
+    """
+    raise _InexactNumberError(token)
+
+
+def _exact(token: str) -> float:
+    """Read one number, refusing one that a float would change.
+
+    Writing the document again would otherwise alter a setting that no task
+    named: ``1e-400`` would become ``0.0``.
+
+    Returns
+    -------
+    float
+        The number.
+
+    Raises
+    ------
+    _InexactNumberError
+        If the float's shortest text does not have the same value.
+    """
+    number = float(token)
+    try:
+        kept = decimal.Decimal(repr(number)) == decimal.Decimal(token)
+    except decimal.InvalidOperation:  # The exponent is beyond any decimal.
+        kept = False
+    if not kept:
+        raise _InexactNumberError(token)
+    return number
+
+
+def _strict_loads(text: str) -> object:
+    """Parse *text*, refusing numbers that would change when written back.
+
+    Returns
+    -------
+    object
+        The parsed value.
+
+    Raises
+    ------
+    json.JSONDecodeError
+        If the text is not JSON; the position of a refused number is that of
+        its first appearance.
+    """
+    try:
+        return json.loads(text, parse_constant=_refuse_constant, parse_float=_exact)
+    except _InexactNumberError as exc:
+        message = f"{exc} is not a number this module can write back unchanged"
+        raise json.JSONDecodeError(message, text, text.find(str(exc))) from exc
+
+
 def load_json_file(
     path: str, default: ConfigurationValue | None = None
 ) -> ConfigurationValue:
@@ -225,14 +288,17 @@ def load_json_file(
     -------
     ConfigurationValue
         The parsed JSON value, or a deep copy of default when the file is absent.
+        ``NaN``, the infinities and numbers that a float cannot hold exactly as
+        written raise :class:`json.JSONDecodeError`, since writing the document
+        back would change them.
     """
     path = expand_path(path)
     if default is None:
         default = {}
     if not Path(path).exists():
         return deep_copy(default)
-    with Path(path).open(encoding="utf-8") as handle:
-        return typ.cast("ConfigurationValue", json.load(handle))
+    text = Path(path).read_text(encoding="utf-8")
+    return typ.cast("ConfigurationValue", _strict_loads(text))
 
 
 def load_json_file_or_fail(

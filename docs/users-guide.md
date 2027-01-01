@@ -498,6 +498,15 @@ reported as a task failure rather than as a successful change. The changed
 result reports configuration changes, not creation of the lock file. Check mode
 does not create a directory or lock file.
 
+`json_file` and `toml_file` compare the type of a value as well as the value,
+so a file holding `1` is corrected to `true`. `json_file` creates missing
+objects on the way to a key, but does not replace an existing value that is not
+an object, `null` included: a `state: present` task fails and leaves the file
+untouched, and a removal below a `null` changes nothing. A JSON file holding
+`NaN`, an infinity or a number that a float would change is refused untouched.
+See the
+[0.2.0 structured-file migration note](migration-0.2.0-json-file-values.md).
+
 Lock transactions also emit bounded `file_lock` log events: a start event, a
 `wait-started` marker when an acquisition begins blocking, a span recording the
 outcome and durations, and a finish event that increments one `lock_<outcome>`
@@ -576,6 +585,9 @@ user-systemd environment.
   alone; Codex's own limit is 32768. Set a larger number, such as `65536`, when
   Codex reports that it loaded only part of a project's instructions. See the
   [migration note](migration-0.2.0-codex-project-doc-budget.md).
+- `agent_tools_claude_deny_instead_of_prompting` defaults to `false`. See
+  [Unattended Claude Code sessions](#unattended-claude-code-sessions) and the
+  [migration note](migration-0.2.0-claude-prompt-denial.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
@@ -589,6 +601,62 @@ gates only its clone. Old skill clones under `~/git` remain on disk but are no
 longer updated. `agent_tools_repos` overrides now apply only to `agent_helper`;
 use an agent catalogue's `skill_repositories` override to change repository
 sources.
+
+### Unattended Claude Code sessions
+
+A Claude Code session that nobody is watching can wait indefinitely on a
+permission prompt. With `agent_tools_claude_deny_instead_of_prompting: true`,
+the `agent_tools` role merges
+[`permissions.denyInsteadOfPrompting`](https://code.claude.com/docs/en/settings-reference#permissions-denyinsteadofprompting)
+into the owner's `settings.json`, and a call that would have waited is denied
+so that the turn continues. It approves nothing: allow rules, the permission
+mode and `PermissionRequest` hooks still decide what runs, and deny rules still
+deny. The role does not set `defaultMode` or change how Claude Code is launched.
+
+The setting is user-scoped, so it applies to the owner's interactive sessions
+too:
+
+- a call that would have prompted is denied, with no prompt;
+- `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode` are left out, so a
+  session in plan mode cannot leave it on its own (agent-team teammates keep
+  the plan-mode tools);
+- an MCP elicitation request is cancelled unless an `Elicitation` hook answers
+  it; and
+- a permission host (`canUseTool` or `--permission-prompt-tool`) is not asked.
+
+It does not remove the workspace trust dialogue or the approval of project MCP
+servers. Answer both once before leaving a session unattended.
+
+| Variable                                       | Default             | Meaning                                                      |
+| ---------------------------------------------- | ------------------- | ------------------------------------------------------------ |
+| `agent_tools_claude_deny_instead_of_prompting` | `false`             | Write the setting; `false` leaves whatever the file holds    |
+| `agent_tools_claude_config_dir`                | `~/.claude`         | Directory holding `settings.json`; match `CLAUDE_CONFIG_DIR` |
+| `agent_tools_claude_executable`                | `~/.bun/bin/claude` | Command whose version is checked                             |
+
+The setting needs Claude Code 2.1.319 or later, and the run fails without
+writing when the command is older or missing; a check-mode run on a host that
+does not have Claude Code yet skips that test, while one that is installed and
+cannot report its version fails the preview too. The write merges one key and
+keeps the rest of the file and its permissions. A file that is not valid JSON,
+or whose `permissions` is not an object, fails the run and is left untouched.
+The role also needs `agent_tools_run_runtime_config`.
+
+To roll out, set the variable, preview with `--check --diff`, apply, and read
+the key back from `settings.json` in `agent_tools_claude_config_dir`
+(`~/.claude` unless set), for example with
+`jq .permissions.denyInsteadOfPrompting ~/.claude/settings.json`. Sessions
+already running are not restarted by the role. To roll back, set the variable to
+`false` first, so a later run does not write the key again, then delete the
+key from the same file, replacing `~/.claude` when another directory is set:
+
+<!-- tested-example: claude-prompt-denial-rollback -->
+```yaml
+- name: Let Claude Code prompt again
+  df12.agent_configs.json_file:
+    path: ~/.claude/settings.json
+    key: permissions.denyInsteadOfPrompting
+    state: absent
+```
 
 ### Repository skill modules
 

@@ -176,3 +176,33 @@ def test_json_file_reports_write_failures(
         },
         "Failed to write JSON file",
     )
+
+
+@pytest.mark.parametrize("key", ["a.b", "outer.a.b"], ids=("first", "deeper"))
+def test_an_explicit_null_is_not_replaced_by_an_object(
+    tmp_path: Path, key: str
+) -> None:
+    """A key below ``null`` fails the module and leaves the file untouched."""
+    path = tmp_path / "settings.json"
+    seed = '{"a": null, "outer": {"a": null}}'
+    path.write_text(seed)
+
+    assert_module_fails(
+        json_file,
+        {"path": str(path), "key": key, "value": "1"},
+        "Expected 'a' to be a JSON object",
+    )
+
+    assert path.read_text() == seed, "the file must not change"
+
+
+def test_removing_below_an_explicit_null_changes_nothing(tmp_path: Path) -> None:
+    """There is nothing under ``null`` to remove, and ``null`` stays."""
+    path = tmp_path / "settings.json"
+    seed = '{"a": null}'
+    path.write_text(seed)
+
+    result = run_module(json_file, {"path": str(path), "key": "a.b", "state": "absent"})
+
+    assert result["changed"] is False, result
+    assert path.read_text() == seed, "the file must not change"

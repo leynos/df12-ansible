@@ -20,6 +20,7 @@ import typing as typ
 
 from .config_io import atomic_write_text, log_operation
 from .key_paths import split_key_path
+from .value_equality import holds
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -285,7 +286,7 @@ def update_key(
         if value is None:
             module.fail_json(msg="value is required when state=present")
         writable = typ.cast("dict[str, typ.Any] | None", parent)
-        if writable is not None and writable.get(leaf) != value:
+        if writable is not None and not holds(writable, leaf, value):
             writable[leaf] = value
             return True
     elif parent is not None and leaf in parent:

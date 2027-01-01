@@ -589,6 +589,9 @@ the vaulted value onto it, so the public repository needs no vault.
 | `agent_tools`    | `agent_tools_goose_provider_keys`, `agent_tools_firecrawl_api_key`, `agent_tools_deepseek_api_key`, `agent_tools_lody_auth_token` (secrets) | the vault values, mapped in `ansible/group_vars/all/agent_tools.yml`; empty when absent; Firecrawl and DeepSeek then fail the role |
 | `agent_tools`    | `agent_tools_install_droid`, `agent_tools_enable_droid_server`, `agent_tools_enable_lody`                                                   | `dev_env_install_droid`, `dev_env_enable_droid_server`, `dev_env_enable_lody`                                                      |
 | `agent_tools`    | `agent_tools_codex_project_doc_max_bytes`                                                                                                   | the limit the owner's projects need; `0` by default, which leaves Codex's own limit                                                |
+| `agent_tools`    | `agent_tools_claude_deny_instead_of_prompting`                                                                                              | `false` by default; `true` needs Claude Code 2.1.319 or later                                                                      |
+| `agent_tools`    | `agent_tools_claude_config_dir`                                                                                                             | the owner's `CLAUDE_CONFIG_DIR` when their sessions set one; `~/.claude` by default                                                |
+| `agent_tools`    | `agent_tools_claude_executable`                                                                                                             | the Claude Code command the owner runs, whose version is checked                                                                   |
 | `agent_tools`    | `agent_tools_skill_repositories`, `agent_tools_deepseek_skill_repositories`                                                                 | the owner's skill repositories (empty by default in the role)                                                                      |
 | `agent_tools`    | `agent_tools_agent_instructions_src`                                                                                                        | `{{ playbook_dir }}/site_files/agent-instructions.md` (no instructions by default)                                                 |
 | `agent_tools`    | `agent_tools_lody_shared_storage_root`                                                                                                      | none (required whenever shared storage is enabled; the site chooses it)                                                            |
@@ -697,7 +700,16 @@ configuration updates:
 Both modules accept a dot-separated `key`, for example `env.RUSTC_WRAPPER`.
 Literal dots can be escaped with a backslash. The modules create missing parent
 objects or tables, preserve unrelated configuration, and support
-`state: present` and `state: absent`.
+`state: present` and `state: absent`. In `json_file`, an explicit `null` on the
+way to a key is not a missing key: a `present` task fails and leaves the file
+untouched, and an `absent` task removes nothing, as the module's
+`DOCUMENTATION` states.
+
+Both modules decide whether a value has changed with
+`module_utils/value_equality.same_value`, which compares types as well as
+values at every depth. Use it, not `==`, in a new writer. `load_json_file`
+raises `json.JSONDecodeError` for `NaN`, the infinities and numbers that a
+float would change, so every caller refuses such a file instead of rewriting it.
 
 `config_mode.py` owns the shared optional-octal mode parser, check-mode-aware
 enforcement, and existing-mode preservation before a replacement write. Its
@@ -4591,6 +4603,18 @@ renames a temporary file into place, so a running server keeps its old file.
   shows rollback makes rust-analyzer the server again, and the project and
   local settings tests show a repository switching rust-analyzer back on and
   the helper reporting it.
+
+## Claude Code prompt denial qualification
+
+The unit tests for `agent_tools/tasks/claude_prompt_denial.yml` prove what the
+role writes. `make test-claude-prompt-denial-qualification` proves that Claude
+Code loads it: it runs the tasks against a throwaway home, then starts headless
+`claude` processes with their own `HOME` and `CLAUDE_CONFIG_DIR`, the model
+stub used by the Rust Glancer suite, and a permission host that never answers.
+Without the setting an unlisted command waits on the host; with it the command
+is denied and listed in `permission_denials`; a deny rule still denies. Run it
+when the task file or the supported Claude Code version changes. It needs
+`claude` on `PATH`, so `tests/conftest.py` keeps it out of `make test`.
 
 ## Concurrent build limits
 
