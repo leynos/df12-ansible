@@ -166,6 +166,31 @@ def test_enabled_takeover_retires_a_moved_codex_setting(
     assert settled.changed_count == 0, settled
 
 
+def test_a_setting_for_the_table_codex_ignores_is_refused(
+    harness: RoleHarness, home: Path
+) -> None:
+    """The takeover cannot be asked to write Codex's top-level ``env``."""
+    codex_config = home / ".codex/config.toml"
+    codex_config.parent.mkdir(parents=True)
+    codex_config.write_text("[features]\ngoals = true\n", encoding="utf-8")
+    cargo_before = (home / ".cargo/config.toml").read_bytes()
+    role_vars = handover_vars(home)
+    settings = typ.cast("list[object]", role_vars["handover_settings"])
+    settings.append({
+        "path": str(codex_config),
+        "format": "toml",
+        "key": "env.RUSTC_WRAPPER",
+        "value": "/adapter",
+    })
+
+    result = harness.converge(role_vars)
+
+    assert isinstance(result, FailedRoleResult), result
+    assert codex_config.read_text("utf-8") == "[features]\ngoals = true\n", result
+    assert (home / ".cargo/config.toml").read_bytes() == cargo_before, result
+    assert not (home / ".local/state/handover.json").exists(), "nothing recorded"
+
+
 def test_an_unknown_wrapper_stops_the_takeover(
     harness: RoleHarness, home: Path
 ) -> None:

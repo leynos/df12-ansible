@@ -2,9 +2,13 @@
 
 import json
 import tomllib
+import typing as typ
 from pathlib import Path
 
+import pytest
 import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
 from ansible_test_utils import extract_task
 from test_yaml_task_utils import find_yaml_task, load_yaml_tasks
 
@@ -162,3 +166,28 @@ def test_sccache_user_role_yields_the_wrapper_to_compile_admission() -> None:
         ]
         is True
     ), "the role owns the wrapper by default; the site yields it explicitly"
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=("role-owns", "handed-over"))
+def test_codex_gets_rustc_wrapper_only_while_the_role_owns_it(*, owned: bool) -> None:
+    """The Codex variables drop ``RUSTC_WRAPPER`` while admission manages it."""
+    (task,) = [
+        task
+        for task in load_yaml_tasks(SCCACHE_USER_TASKS)
+        if task.get("name") == "Configure sccache environment in Codex config"
+    ]
+    defaults = yaml.safe_load(SCCACHE_USER_DEFAULTS.read_text(encoding="utf-8"))
+    templar = Templar(
+        loader=DataLoader(),
+        variables={
+            "ansible_env": {"HOME": "/h"},
+            "sccache_user_env_vars": defaults["sccache_user_env_vars"],
+            "sccache_user_manages_rustc_wrapper": owned,
+        },
+    )
+
+    module = typ.cast("dict[str, str]", task["df12.agent_configs.codex_cli_env"])
+    written = templar.template(module["variables"])
+
+    expected = {key for key in EXPECTED_ENV if owned or key != "RUSTC_WRAPPER"}
+    assert set(written) == expected, written

@@ -694,10 +694,10 @@ configuration updates:
 - `json_file` manages a nested value inside a JSON object file.
 - `toml_file` manages a nested value inside a TOML file using `tomlkit`.
 
-Both modules accept a dot-separated `key`, for example `env.RUSTC_WRAPPER`.
-Literal dots can be escaped with a backslash. The modules create missing parent
-objects or tables, preserve unrelated configuration, and support
-`state: present` and `state: absent`.
+Both modules accept a dot-separated `key`, for example
+`permissions.defaultMode`. Literal dots can be escaped with a backslash. The
+modules create missing parent objects or tables, preserve unrelated
+configuration, and support `state: present` and `state: absent`.
 
 `config_mode.py` owns the shared optional-octal mode parser, check-mode-aware
 enforcement, and existing-mode preservation before a replacement write. Its
@@ -6481,13 +6481,17 @@ task-level `no_log: true` when `env` or headers carry secrets.
 entries under `shell_environment_policy.set` and removes the top-level `env`
 table. Roles and playbooks use it rather than `toml_file`;
 `tests/test_codex_env_writers.py` fails on a `toml_file` task that writes
-either table.
+either table. The guard reads the tree with `tests/codex_env_scan.py`, which
+looks for writers in task files, settings lists, templates, copied files and
+plugin code; what it cannot see is recorded in the docstring of
+`test_nothing_else_writes_codex_variables`.
 
 The one other writer is the compile-admission hand-over
 (`df12.buildlimits.compiler_wrappers`), which records each value from before
-the takeover and restores it on give-back. Each key still has one writer:
-`sccache_user_manages_rustc_wrapper: false` leaves `RUSTC_WRAPPER` to the
-hand-over. See the 2026-12-31 addendum to
+the takeover and restores it on give-back. It refuses a key of the top-level
+`env` table, and never writes an earlier value there. Each key still has one
+writer: `sccache_user_manages_rustc_wrapper: false` leaves `RUSTC_WRAPPER` to
+the hand-over. See the 2026-12-31 addendum to
 [ADR-005](adrs/adr-0005-structured-config-modules.md).
 
 ## claude_code_mcp Module
@@ -6658,10 +6662,10 @@ cannot succeed within the process. `config_lock.py` is scoped to this shared
 sibling-lock contract; it is not a replacement for registry-specific locking
 policies such as bounded retries. Lock-aware paths include the `cursor_cli_mcp`,
 `factory_droid_mcp`, `deepseek_tui_mcp`, `claude_code_mcp`, `codex_cli_mcp`,
-and `codex_cli_subagent` registries; `factory_droid_model`, `json_file`,
-`codex_cli_hook`, `goose_custom_provider`, `toml_file`, and `deepseek_tui_hook`
-also use the shared lock for their configuration updates. Other hook modules
-can use the shared helpers as well.
+and `codex_cli_subagent` registries; `codex_cli_env`, `factory_droid_model`,
+`json_file`, `codex_cli_hook`, `goose_custom_provider`, `toml_file`, and
+`deepseek_tui_hook` also use the shared lock for their configuration updates.
+Other hook modules can use the shared helpers as well.
 
 `df12.agent_configs.mcp_cli_registry` is the intentional exception. It owns a
 caller-supplied private lock path and uses bounded retry acquisition so its
@@ -10215,13 +10219,15 @@ Claude's `env` and Codex's `shell_environment_policy.set` while
 `build_limits_user_serialize_mold_links` is true; a false toggle omits the
 entries, because the handover refuses empty `environment_d` values. The
 handover retires a recorded setting that leaves `handover_settings`, restoring
-its earlier value, and reloads the user manager through `handover_systemctl`
-when it writes or removes an `environment_d` file. The site's
-`test_build_limits_user_mold_jobs.py` renders the role variables with Ansible's
-templar for both toggle values, `tests/test_buildlimits_handover_role.py`
-exercises retirement and the reload with a recorder in place of `systemctl`,
-and the standalone package's group tests guard that the supervisor passes the
-caller's `MOLD_JOBS` through on cached and direct launches.
+its earlier value (except in Codex's ignored top-level `env` table, where the
+managed value is only removed), and reloads the user manager through
+`handover_systemctl` when it writes or removes an `environment_d` file. The
+site's `test_build_limits_user_mold_jobs.py` renders the role variables with
+Ansible's templar for both toggle values,
+`tests/test_buildlimits_handover_role.py` exercises retirement and the reload
+with a recorder in place of `systemctl`, and the standalone package's group
+tests guard that the supervisor passes the caller's `MOLD_JOBS` through on
+cached and direct launches.
 
 mold locks `$XDG_RUNTIME_DIR/mold-lock`, or `/tmp/mold-lock-<user>` without
 that variable. The standalone buildlimits package gives every admitted compiler

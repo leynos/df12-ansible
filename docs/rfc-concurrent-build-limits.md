@@ -603,10 +603,12 @@ the owner's mold links run one at a time under `MOLD_JOBS=1`, and the host
 persists `defer+madvise` transparent huge page defragmentation.
 
 Disabling removes only role-owned settings and restores the recorded prior
-wrapper values after draining. Retain cache data. Restart managed launchers at
-an operator-selected quiet point; existing process environments cannot be
-changed in place. Leave the admission service available until old configured
-clients have exited, so disabling cannot strand them.
+wrapper values after draining. Codex's top-level `env` table, which Codex
+ignores, is the exception: the managed value is removed and nothing earlier is
+written there. Retain cache data. Restart managed launchers at an
+operator-selected quiet point; existing process environments cannot be changed
+in place. Leave the admission service available until old configured clients
+have exited, so disabling cannot strand them.
 
 ## Validation and rollout
 
@@ -887,8 +889,10 @@ recorded prior value if the setting still equals the managed value. Remove the
 key when that prior value was absent. Keep the record until restoration edits
 succeed; if an operator changed the setting, leave it untouched, warn and drop
 the record. A finishing pass rereads the files after pending edits to retire
-the completed entries. This also removes the former Codex `env.*` addresses
-without a separate migration step.
+the completed entries. No earlier value is written into Codex's ignored
+top-level `env` table: the managed value is removed and the record dropped, and
+a setting naming that table is refused. This also removes the former Codex
+`env.*` addresses without a separate migration step.
 
 ### 2026-11-30: Verify capacity only from the current invocation's journal
 

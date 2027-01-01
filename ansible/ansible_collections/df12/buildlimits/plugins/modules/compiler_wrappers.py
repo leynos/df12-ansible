@@ -9,7 +9,9 @@ apply. With ``state=present`` it also retires recorded settings omitted from the
 managed list: it returns edits that restore their earlier values and retains
 those entries until a finishing call confirms the edits. With ``state=absent``
 it restores all recorded values and deletes the record once nothing remains
-displaced. It writes no configuration file itself, so callers keep one
+displaced. A recorded key of Codex's ignored top-level ``env`` table is the
+exception: its managed value is removed and no earlier value is written. It
+writes no configuration file itself, so callers keep one
 structured-file module per format as the only writer of each file.
 """
 
@@ -20,6 +22,7 @@ import typing as typ
 from pathlib import Path
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible_collections.df12.buildlimits.plugins.module_utils import codex_env
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_files as files,
 )
@@ -38,8 +41,14 @@ description:
     first time it is taken over.
   - Refuses the whole takeover if any setting holds a value that is neither
     absent, already managed, nor listed in its O(settings[].replaceable).
+  - Refuses the whole takeover if any setting names a key of the top-level
+    C(env) table in a Codex C(config.toml), which Codex ignores. Name the key
+    under C(shell_environment_policy.set) instead.
   - Returns the edits to apply in RV(changes); apply them with a structured
     TOML or JSON module. This module changes only its own record.
+  - Neither state writes an earlier value into the top-level C(env) table of a
+    Codex C(config.toml), which Codex ignores. The managed value there is removed
+    and its record entry dropped.
   - With O(state=present), restores recorded settings omitted from the managed
     list. Apply those edits and run the module again to finish retirement. If
     an omitted setting changed after takeover, it is left unchanged and warned
@@ -249,6 +258,7 @@ def _take_over(
         The planned edits and the new record.
     """
     settings = settings_from(module.params["settings"])
+    codex_env.refuse_ignored(settings)
     current = {s.address: files.read_value(s.path, s.format, s.key) for s in settings}
     for entry in record:
         if entry.address not in current:
@@ -256,7 +266,7 @@ def _take_over(
                 entry.path, entry.format, entry.key
             )
     entries, changes, warnings, complete = handover.plan_takeover(
-        settings, current, record
+        settings, current, record, ignored=codex_env.ignored_addresses(record)
     )
     for warning in warnings:
         module.warn(warning)
@@ -277,7 +287,9 @@ def _give_back(
         The planned edits and what is left of the record.
     """
     current = {e.address: files.read_value(e.path, e.format, e.key) for e in record}
-    changes, warnings = handover.plan_restore(record, current)
+    changes, warnings = handover.plan_restore(
+        record, current, ignored=codex_env.ignored_addresses(record)
+    )
     for warning in warnings:
         module.warn(warning)
     complete = not changes

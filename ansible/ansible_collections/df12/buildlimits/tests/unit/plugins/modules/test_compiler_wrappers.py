@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from ansible_collections.df12.buildlimits.plugins.module_utils.codex_env import (
+    ignored_addresses,
+    refuse_ignored,
+)
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
     read_value,
     split_key,
@@ -289,7 +293,9 @@ def test_no_value_is_given_back_to_the_table_codex_ignores(
         "/h/.codex/config.toml", "toml", "env.RUSTC_WRAPPER", "/previous", "/adapter"
     )
 
-    changes, warnings = plan_restore([entry], {entry.address: current})
+    changes, warnings = plan_restore(
+        [entry], {entry.address: current}, ignored=ignored_addresses([entry])
+    )
 
     assert [change.state for change in changes] == planned, changes
     assert len(warnings) == warned, warnings
@@ -307,6 +313,19 @@ def test_other_env_tables_get_their_earlier_value_back(path: str, key: str) -> N
     """Only the top-level Codex table is treated as ignored."""
     entry = Entry(path, "toml", key, "/previous", "/adapter")
 
-    changes, _warnings = plan_restore([entry], {entry.address: "/adapter"})
+    changes, _warnings = plan_restore(
+        [entry], {entry.address: "/adapter"}, ignored=ignored_addresses([entry])
+    )
 
     assert [change.value for change in changes] == ["/previous"], changes
+
+
+@pytest.mark.parametrize("path", ["/h/.codex/config.toml", ".codex/config.toml"])
+def test_a_takeover_of_the_ignored_table_is_refused_by_name(path: str) -> None:
+    """The refusal names the key and where to put it instead."""
+    setting = Setting(path, "toml", "env.RUSTC_WRAPPER", "/adapter")
+
+    with pytest.raises(HandoverError, match=r"shell_environment_policy\.set") as raised:
+        refuse_ignored([setting])
+
+    assert f"env.RUSTC_WRAPPER in {path}" in str(raised.value), raised.value

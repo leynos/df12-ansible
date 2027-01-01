@@ -51,6 +51,20 @@ _PLANTED: typ.Final = {
         },
         {},
     ),
+    "path-and-key-from-a-loop-item": (
+        {
+            "toml_file": {"path": "{{ item.path }}", "key": "{{ item.key }}"},
+            "loop": [{"path": _CONFIG, "key": "env.A"}],
+        },
+        {},
+    ),
+    "path-from-task-vars": (
+        {
+            "toml_file": {"path": "{{ target }}", "key": "env.A"},
+            "vars": {"target": _CONFIG},
+        },
+        {},
+    ),
     "key-that-cannot-be-told": (
         {"toml_file": {"path": _CONFIG, "key": "{{ somewhere_else }}"}},
         {},
@@ -110,6 +124,8 @@ def test_the_guard_catches_each_class_of_writer(tmp_path: Path, planted: str) ->
     [
         'document["env"] = {}\n',
         'data.setdefault("env", {})[name] = value\n',
+        'tree["env"] = {}\n',
+        'settings.root.setdefault("env", {})\n',
         'BLOCK = "[env]\\n"\n',
     ],
 )
@@ -153,7 +169,8 @@ def test_the_text_check_catches_a_planted_writer(tmp_path: Path) -> None:
 def test_nothing_else_writes_codex_variables() -> None:
     """Every role, template and plugin leaves them to ``codex_cli_env``.
 
-    What this cannot see: paths or keys supplied by inventory, extra variables,
+    What this cannot see: a table built as part of a larger mapping literal or
+    under a key held in a variable; paths or keys supplied by inventory, extra variables,
     facts or ``include_vars``; values built by Jinja expressions beyond a
     variable's own name or a literal loop; writes made by programs a task runs
     without naming the file and the table; and code that assembles the path or

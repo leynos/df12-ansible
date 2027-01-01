@@ -4787,7 +4787,8 @@ records the current wrapper values, then points Cargo's `~/.cargo/config.toml`,
 Codex's `shell_environment_policy.set`, Claude's environment settings, a
 `~/.config/environment.d` drop-in and a `~/.bashrc.d` fragment at the adapters.
 It refuses, changing nothing, if a wrapper setting holds a value other than
-`notdeadyet` or sccache. When a setting is removed from the managed list, the
+`notdeadyet` or sccache, or if a handover setting names a key of Codex's
+top-level `env` table. When a setting is removed from the managed list, the
 next enabled run restores its recorded prior value. The exception is Codex's
 top-level `env` table, which Codex ignores: no earlier value is written back to
 it, so the managed value is removed and forgotten, when disabling as well as

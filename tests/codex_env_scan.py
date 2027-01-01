@@ -1,7 +1,8 @@
 """Find writers of Codex's environment variables in an ``ansible`` tree.
 
 Test support for ``test_codex_env_writers``. Task files are parsed, with role
-defaults, role variables and literal loops substituted into each task;
+defaults, role variables, task ``vars`` and literal loops substituted into each
+task and its module arguments;
 templates, copied files and plugin code are read as text.
 """
 
@@ -21,10 +22,16 @@ _ENV_TEXT: typ.Final = re.compile(
     r"^\s*\[\s*env\s*[\].]|^\s*env(\.[\w{} ]+)?\s*=|shell_environment_policy",
     re.MULTILINE,
 )
+# An assignment or ``setdefault`` of ``env`` on any name at all.
 _ENV_CODE: typ.Final = re.compile(
-    r"""\b(data|document|doc|config)(\[\s*["']env["']\s*\]\s*=(?!=)"""
-    r"""|\.setdefault\(\s*["']env["'])|["']\[env\]"""
+    r"""[\w\])]\s*\[\s*["']env["']\s*\]\s*=(?!=)"""
+    r"""|\.setdefault\(\s*["']env["']|["']\[env\]"""
 )
+# Plugins that may match, each for a stated reason. A Claude or MCP writer that
+# needs an ``env`` mapping of its own is added here with why it is not Codex's.
+_LEGITIMATE_CODE: typ.Final = {
+    "codex_cli_env.py": "the one writer: it removes the table and reports it",
+}
 _ENV_KEY_TEXT: typ.Final = re.compile(
     r"""\bkey:\s*["']?env(\.|["']|\s*$)|\[env\]""", re.MULTILINE
 )
@@ -51,7 +58,7 @@ def scanned_files(root: Path) -> list[Path]:
 
 
 def code_offenders(root: Path) -> list[str]:
-    """Return plugins, other than the central module, that build the table.
+    """Return plugins, outside the legitimate list, that build the table.
 
     Returns
     -------
@@ -63,7 +70,7 @@ def code_offenders(root: Path) -> list[str]:
         for path in scanned_files(root)
         if path.suffix == ".py"
         and "plugins" in path.parts
-        and path.name != "codex_cli_env.py"
+        and path.name not in _LEGITIMATE_CODE
         and _ENV_CODE.search(path.read_text(encoding="utf-8"))
     ]
 
@@ -101,8 +108,7 @@ def task_offenders(root: Path) -> list[str]:
         if path.suffix not in {".yml", ".yaml"}:
             continue
         role = path.parent.parent
-        variables = _role_variables(role)
-        for node in _mappings(_parse(path)):
+        for node, variables in _scoped(_parse(path), _role_variables(role)):
             offenders.extend(
                 f"{path}: {reason}" for reason in _reasons(node, variables, role)
             )
@@ -126,22 +132,6 @@ def _parse(path: Path) -> object:
     """
     text = path.read_text(encoding="utf-8")
     return yaml.load(text, _Loader)  # ruff: ignore[unsafe-yaml-load] - A SafeLoader.
-
-
-def _mappings(node: object) -> cabc.Iterator[dict[str, typ.Any]]:
-    """Yield every mapping in a parsed YAML document.
-
-    Yields
-    ------
-    dict[str, Any]
-        Each mapping, outermost first.
-    """
-    if isinstance(node, dict):
-        yield typ.cast("dict[str, typ.Any]", node)
-        node = list(node.values())
-    if isinstance(node, list):
-        for item in node:
-            yield from _mappings(item)
 
 
 def _role_variables(role: Path) -> dict[str, object]:
@@ -203,6 +193,33 @@ def _items(task: dict[str, typ.Any], variables: dict[str, object]) -> list[objec
     return loop if isinstance(loop, list) and loop else [None]
 
 
+def _scoped(
+    node: object, scope: dict[str, object]
+) -> cabc.Iterator[tuple[dict[str, typ.Any], dict[str, object]]]:
+    """Yield every mapping with the variables and loop item that reach it.
+
+    A task's ``vars`` and loop item apply to its module arguments too, so they
+    are carried down.
+
+    Yields
+    ------
+    tuple[dict[str, Any], dict[str, object]]
+        A mapping and its variables, once per loop item.
+    """
+    if isinstance(node, list):
+        for child in node:
+            yield from _scoped(child, scope)
+    if not isinstance(node, dict):
+        return
+    mapping = typ.cast("dict[str, typ.Any]", node)
+    own = scope | (mapping.get("vars") or {})
+    for item in _items(mapping, own):
+        local = own if item is None else own | {"item": item}
+        yield mapping, local
+        for child in mapping.values():
+            yield from _scoped(child, local)
+
+
 def _reasons(
     node: dict[str, typ.Any], variables: dict[str, object], role: Path
 ) -> cabc.Iterator[str]:
@@ -213,14 +230,11 @@ def _reasons(
     str
         The offending target.
     """
-    scope = variables | (node.get("vars") or {})
-    for item in _items(node, scope):
-        local = scope if item is None else scope | {"item": item}
-        if _sets_key(node, local):
-            yield _render(node.get("key"), local)
-        for name, arguments in node.items():
-            if _writes_text(str(name).rsplit(".", 1)[-1], arguments, local, role):
-                yield f"{name}: {arguments}"
+    if _sets_key(node, variables):
+        yield _render(node.get("key"), variables)
+    for name, arguments in node.items():
+        if _writes_text(str(name).rsplit(".", 1)[-1], arguments, variables, role):
+            yield f"{name}: {arguments}"
 
 
 def _sets_key(node: dict[str, typ.Any], variables: dict[str, object]) -> bool:
