@@ -73,7 +73,6 @@ class _Tree:
         parent: int,
         score: int = 100,
         *,
-        command: str = "x",
         exe: Path | None = Path("/usr/bin/x"),
     ) -> None:
         """Add one process to the unit; `exe` None makes its program unreadable."""
@@ -81,12 +80,16 @@ class _Tree:
         directory.mkdir(parents=True)
         # A command name with spaces and brackets must not move the fields.
         (directory / "stat").write_text(f"{pid} (a) b) c) S {parent} 0 0\n")
-        (directory / "cmdline").write_bytes(command.encode() + b"\0")
+        (directory / "cmdline").write_bytes(b"x\0")
         (directory / "oom_score_adj").write_text(f"{score}\n")
         if exe is not None:
             (directory / "exe").symlink_to(exe)
         with self.members.open("a") as members:
             members.write(f"{pid}\n")
+
+    def set_command(self, pid: int, command: str) -> None:
+        """Give a process the arguments it was started with."""
+        (self.proc / str(pid) / "cmdline").write_bytes(command.encode() + b"\0")
 
     def agent_binary(self, name: str = "claude") -> Path:
         """Return a program path inside the default agent binaries directory."""
@@ -98,8 +101,8 @@ class _Tree:
             exe = Path("/usr/bin") / ELSEWHERE.get(pid, "x")
             if pid in FROM_AGENT_BINARIES:
                 exe = self.agent_binary(FROM_AGENT_BINARIES[pid])
-            command = "daemon-runner" if pid == 10 else "x"
-            self.add(pid, parent, score, command=command, exe=exe)
+            self.add(pid, parent, score, exe=exe)
+        self.set_command(10, "daemon-runner")
 
     def scores(self) -> dict[int, int]:
         """Return each process's score."""
@@ -140,7 +143,8 @@ def test_an_agent_seen_before_it_execs_is_brought_back(
     tree: _Tree, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A launcher's child looks like work until it becomes the agent CLI."""
-    tree.add(10, 1, command="daemon-runner")
+    tree.add(10, 1)
+    tree.set_command(10, "daemon-runner")
     tree.add(11, 10)
     tree.add(12, 11, 300)
     tree.add(13, 12, 300)
@@ -161,7 +165,8 @@ def test_only_the_work_score_is_taken_back_from_an_agent(
     tree: _Tree, score: int
 ) -> None:
     """Any other higher score was somebody's choice."""
-    tree.add(10, 1, command="daemon-runner")
+    tree.add(10, 1)
+    tree.set_command(10, "daemon-runner")
     tree.add(11, 10)
     tree.add(12, 11, score)
 
@@ -183,11 +188,13 @@ def test_the_agent_cli_is_known_by_its_program(
         "same name outside": Path("/usr/bin/claude"),
         "unreadable": None,
     }[place]
-    tree.add(10, 1, command="daemon-runner")
+    tree.add(10, 1)
+    tree.set_command(10, "daemon-runner")
     tree.add(11, 10)
     tree.add(12, 11)
     # Its arguments name the agent binary, which must count for nothing.
-    tree.add(13, 12, command=str(tree.agent_binary()), exe=exe)
+    tree.add(13, 12, exe=exe)
+    tree.set_command(13, str(tree.agent_binary()))
 
     tree.run()
 
@@ -196,7 +203,8 @@ def test_the_agent_cli_is_known_by_its_program(
 
 def test_a_replaced_agent_binary_still_counts(tree: _Tree) -> None:
     """An update unlinks the running program, which the link then says."""
-    tree.add(10, 1, command="daemon-runner")
+    tree.add(10, 1)
+    tree.set_command(10, "daemon-runner")
     tree.add(11, 10)
     tree.add(12, 11)
     tree.add(13, 12, exe=Path(f"{tree.agent_binary()} (deleted)"))
@@ -278,7 +286,8 @@ def test_a_higher_score_is_never_lowered(tree: _Tree) -> None:
 
 def test_a_new_worker_and_its_work_are_picked_up(tree: _Tree) -> None:
     """A worker restart changes every PID below the supervisor."""
-    tree.add(10, 1, command="daemon-runner")
+    tree.add(10, 1)
+    tree.set_command(10, "daemon-runner")
     tree.add(31, 10)
     tree.add(32, 31)
 
