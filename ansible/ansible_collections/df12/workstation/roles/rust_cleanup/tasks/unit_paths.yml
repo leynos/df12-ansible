@@ -21,7 +21,11 @@
     - name: rust_cleanup_cargo_shim_path
       path: "{{ rust_cleanup_cargo_shim_path if rust_cleanup_lease_cargo | bool else '' }}"
     - name: rust_cleanup_home
-      path: "{{ rust_cleanup_home | default('') if rust_cleanup_lease_cargo | bool else '' }}"
+      path: >-
+        {{ rust_cleanup_home | default('')
+           if rust_cleanup_lease_cargo | bool
+           or rust_cleanup_scratch_sweep_enabled | default(false) | bool
+           or rust_cleanup_uv_cache_prune_enabled | default(false) | bool else '' }}
   loop_control:
     label: "{{ item.name }}"
   vars:

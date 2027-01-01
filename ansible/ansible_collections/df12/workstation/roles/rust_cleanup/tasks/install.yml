@@ -17,6 +17,13 @@
       rust_cleanup_package_repository to install.
     quiet: true
 
+# Before anything is written: a sweep or prune that could not work.
+- name: Check what the sweep and the prune need
+  ansible.builtin.include_tasks: sweep_preflight.yml
+  when: >-
+    rust_cleanup_scratch_sweep_enabled | default(false) | bool
+    or rust_cleanup_uv_cache_prune_enabled | default(false) | bool
+
 - name: Read the uv tool directory
   ansible.builtin.command:
     argv: ["{{ rust_cleanup_uv }}", tool, dir]

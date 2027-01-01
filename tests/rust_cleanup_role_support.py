@@ -29,7 +29,7 @@ from ansible_collections.df12.agent_configs.plugins.modules import toml_file
 from ansible_collections.df12.agent_configs.tests.unit.plugins.modules import (
     module_test_utils,
 )
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/rust_cleanup"
@@ -73,6 +73,8 @@ class _AnsibleUndefined(StrictUndefined):
 # rendered contract equal to what a converged host writes; systemd unit text is
 # not HTML output.
 _ENVIRONMENT = Environment(
+    # Templates import the shared unit-argument macro from their directory.
+    loader=FileSystemLoader(ROLE / "templates"),
     autoescape=False,  # ruff: ignore[jinja2-autoescape-false] - unit text
     undefined=_AnsibleUndefined,
 )

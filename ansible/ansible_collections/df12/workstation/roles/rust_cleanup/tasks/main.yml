@@ -110,3 +110,13 @@
   vars:
     rust_cleanup_unit: uv-cache-prune
   when: rust_cleanup_uv_cache_prune_enabled | bool
+
+- name: Remove the stale scratch sweep while it is off
+  ansible.builtin.include_tasks: scratch_sweep_removal.yml
+  when: not (rust_cleanup_scratch_sweep_enabled | bool)
+
+- name: Remove the uv cache prune while it is off
+  ansible.builtin.include_tasks: user_timer_removal.yml
+  vars:
+    rust_cleanup_unit: uv-cache-prune
+  when: not (rust_cleanup_uv_cache_prune_enabled | bool)

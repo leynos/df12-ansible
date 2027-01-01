@@ -1,5 +1,6 @@
 """Role contracts for the opt-in scratch sweep and uv cache prune."""
 
+import shlex
 import typing as typ
 
 import jinja2
@@ -13,12 +14,38 @@ DEFAULTS = load_yaml_mapping(ROLE / "defaults/main.yml")
 VARS = load_yaml_mapping(ROLE / "vars/main.yml")
 
 
+MARKER = "# Managed by the rust_cleanup Ansible role."
+# Every character the shell or systemd would read for itself.
+AWKWARD_HOME = '/home/a b%h$HOME"q'
+
+
 def _render(name: str, **variables: object) -> str:
-    """Render."""
-    environment = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True)
+    """Render one role template as the template module would."""
+    environment = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(ROLE / "templates"),
+        trim_blocks=True,
+        keep_trailing_newline=True,
+    )
     environment.filters["bool"] = bool
-    source = (ROLE / "templates" / name).read_text(encoding="utf-8")
-    return environment.from_string(source).render(DEFAULTS | variables)
+    environment.filters["quote"] = shlex.quote
+    return environment.get_template(name).render(DEFAULTS | variables)
+
+
+def _task(name: str, task: str) -> dict[str, typ.Any]:
+    """Return the named task of one of the role's task files."""
+    return next(
+        dict(found)
+        for found in load_yaml_tasks(ROLE / "tasks" / name)
+        if found.get("name") == task
+    )
+
+
+def _exec_arguments(unit: str) -> list[str]:
+    """Return what the unit's command receives, as systemd would pass it."""
+    (line,) = [x for x in unit.splitlines() if x.startswith("ExecStart=")]
+    words = shlex.split(line.removeprefix("ExecStart="))
+    assert words[:3] == ["/bin/sh", "-c", 'exec "$$@"'], line
+    return [word.replace("%%", "%").replace("$$", "$") for word in words[4:]]
 
 
 @pytest.mark.parametrize(
@@ -79,7 +106,8 @@ def test_the_timer_only_reports_when_asked_to(dry_run: bool) -> None:
         rust_cleanup_scratch_sweep_command="/bin/sweep",
         rust_cleanup_scratch_sweep_dry_run=dry_run,
     )
-    assert ('ExecStart="/bin/sweep" --dry-run\n' in text) is dry_run, text
+    expected = ["/bin/sweep", *(["--dry-run"] if dry_run else [])]
+    assert _exec_arguments(text) == expected, text
 
 
 def test_the_units_run_at_idle_priority_and_never_force_the_uv_lock() -> None:
@@ -91,14 +119,107 @@ def test_the_units_run_at_idle_priority_and_never_force_the_uv_lock() -> None:
     sweep = _render("stale-scratch-sweep.service.j2", **variables)
     prune = _render("uv-cache-prune.service.j2", **variables)
     for unit in (sweep, prune):
-        assert "IOSchedulingClass=idle" in unit, (
-            "the rendered file is missing what it must say"
-        )
-        assert "Nice=19" in unit, "the rendered file is missing what it must say"
-    assert 'ExecStart="/bin/uv" cache prune\n' in prune, (
-        "the rendered file is missing what it must say"
+        assert "IOSchedulingClass=idle" in unit, "the unit must idle its I/O"
+        assert "Nice=19" in unit, "the unit must idle its processor use"
+    assert _exec_arguments(prune) == ["/bin/uv", "cache", "prune"], prune
+    assert "UV_LOCK_TIMEOUT=3600" in prune, "the prune must wait for the lock"
+
+
+def test_paths_reach_the_units_and_the_command_unaltered() -> None:
+    """A home holding spaces or expansion characters is only ever text."""
+    command = f"{AWKWARD_HOME}/.local/bin/stale-scratch-sweep"
+    uv = f"{AWKWARD_HOME}/.local/bin/uv"
+    sweep = _render(
+        "stale-scratch-sweep.service.j2", rust_cleanup_scratch_sweep_command=command
     )
-    assert "--force" not in prune, "the rendered file is missing what it must say"
-    assert "UV_LOCK_TIMEOUT=3600" in prune, (
-        "the rendered file is missing what it must say"
+    prune = _render("uv-cache-prune.service.j2", rust_cleanup_uv=uv)
+    assert _exec_arguments(sweep) == [command], sweep
+    assert _exec_arguments(prune) == [uv, "cache", "prune"], prune
+    wrapper = _render(
+        "stale-scratch-sweep.j2",
+        rust_cleanup_scratch_sweep_library=f"{AWKWARD_HOME}/lib",
+        rust_cleanup_home=AWKWARD_HOME,
     )
+    words = shlex.split(wrapper.splitlines()[-1])
+    assert words[4] == f"{AWKWARD_HOME}/lib", wrapper
+    assert words[6] == f"{AWKWARD_HOME}/.config/stale-scratch-sweep.conf", wrapper
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "stale-scratch-sweep.service.j2",
+        "stale-scratch-sweep.timer.j2",
+        "uv-cache-prune.service.j2",
+        "uv-cache-prune.timer.j2",
+        "stale-scratch-sweep.j2",
+        "stale-scratch-sweep.conf.j2",
+    ],
+)
+def test_everything_installed_carries_the_marker(template: str) -> None:
+    """Removal knows the role's files by this line."""
+    text = _render(
+        template,
+        rust_cleanup_scratch_sweep_command="/bin/sweep",
+        rust_cleanup_scratch_sweep_library="/lib",
+        rust_cleanup_home="/home/owner",
+        rust_cleanup_uv="/bin/uv",
+    )
+    assert MARKER in text.splitlines()[:2], text
+
+
+def test_removal_takes_only_files_that_carry_the_marker() -> None:
+    """A unit installed by hand under the same name is left alone."""
+    finds = [
+        task["ansible.builtin.find"]
+        for name in ("user_timer_removal.yml", "scratch_sweep_removal.yml")
+        for task in load_yaml_tasks(ROLE / "tasks" / name)
+        if "ansible.builtin.find" in task
+    ]
+    assert len(finds) == 2, finds
+    for find in finds:
+        assert find["contains"] == rf"^{MARKER[:-1]}\.$", find["contains"]
+        assert find["file_type"] == "file", "a masked unit is not the role's"
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [("uv 0.9.4 (x)", True), ("uv 0.13.7", True), ("uv 0.9.3 (x)", False)],
+)
+def test_the_prune_requires_a_uv_that_waits_for_the_lock(
+    version: str, accepted: bool
+) -> None:
+    """An older uv ignores the lock timeout and gives up after five minutes."""
+    task = _task("sweep_preflight.yml", "Require a uv that waits for the lock")
+    (condition,) = task["ansible.builtin.assert"]["that"]
+    environment = jinja2.Environment()
+    environment.tests["version"] = lambda have, want, op: (
+        tuple(map(int, have.split("."))) >= tuple(map(int, want.split(".")))
+    )
+    result = environment.compile_expression(condition)(
+        rust_cleanup_uv_version={"stdout": version}
+    )
+    assert result is accepted, condition
+
+
+@pytest.mark.parametrize(
+    ("identity", "accepted"), [("uid=0(root)", False), ("uid=1000(o)", True)]
+)
+def test_the_sweep_is_refused_for_root_before_anything_is_written(
+    identity: str, accepted: bool
+) -> None:
+    """The command refuses root, so the role does first, and says why."""
+    task = _task("sweep_preflight.yml", "Refuse a sweep as root")
+    (condition,) = task["ansible.builtin.assert"]["that"]
+    result = jinja2.Environment().compile_expression(condition)(
+        rust_cleanup_account={"stdout": identity}
+    )
+    assert result is accepted, condition
+    message = task["ansible.builtin.assert"]["fail_msg"]
+    assert "rust_cleanup_scratch_sweep_enabled" in message, message
+    assert "rust_cleanup_account.stdout" in message, message
+    order = [x.get("name") for x in load_yaml_tasks(ROLE / "tasks/install.yml")]
+    assert order[:2] == [
+        "Require a pinned rust-cleanup package source",
+        "Check what the sweep and the prune need",
+    ], order

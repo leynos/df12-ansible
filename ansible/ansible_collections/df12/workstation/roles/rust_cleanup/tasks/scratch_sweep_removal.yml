@@ -1,0 +1,49 @@
+---
+# Takes the named sweep away again: its timer first, so that nothing new is
+# deleted, then the command and what it read. The state directory stays.
+- name: Remove the units of the stale scratch sweep
+  ansible.builtin.include_tasks: user_timer_removal.yml
+  vars:
+    rust_cleanup_unit: stale-scratch-sweep
+
+- name: Find the managed scratch sweep command and glob list
+  ansible.builtin.find:
+    paths:
+      - "{{ rust_cleanup_home }}/.local/bin"
+      - "{{ rust_cleanup_home }}/.config"
+    patterns:
+      - stale-scratch-sweep
+      - stale-scratch-sweep.conf
+    file_type: file
+    contains: '^# Managed by the rust_cleanup Ansible role\.$'
+  register: rust_cleanup_managed_sweep
+
+# Stopping a run may have left trees set aside, and no later run would restore
+# them. A run over an empty list does only that.
+- name: Restore anything a stopped sweep had set aside
+  ansible.builtin.command:
+    argv:
+      - "{{ rust_cleanup_scratch_sweep_command }}"
+      - --config
+      - /dev/null
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - rust_cleanup_scratch_sweep_command in
+      rust_cleanup_managed_sweep.files | map(attribute='path')
+
+- name: Remove the managed scratch sweep command and glob list
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ rust_cleanup_managed_sweep.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Remove the scratch sweep package
+  ansible.builtin.file:
+    path: "{{ rust_cleanup_scratch_sweep_library }}"
+    state: absent
+  when: >-
+    rust_cleanup_scratch_sweep_command in
+    rust_cleanup_managed_sweep.files | map(attribute='path')
