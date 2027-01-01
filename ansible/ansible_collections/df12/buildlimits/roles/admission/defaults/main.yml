@@ -91,8 +91,8 @@ admission_sccache_cache_size: 120G
 # Memory bound of the managed sccache server, each opt-in (null writes nothing).
 # Cache-miss compiles run inside the server's unit, so the bound must hold the
 # slot count times the largest combined peak of one compiler and the processes it
-# starts, plus the server itself. Values are systemd sizes such as 48G. See the users' guide, "Bound the sccache
-# server's memory".
+# starts, plus the server itself. Values are systemd sizes such as 48G. See the
+# users' guide, "Bound the sccache server's memory".
 admission_sccache_memory_high: null
 admission_sccache_memory_max: null
 admission_sccache_memory_swap_max: null

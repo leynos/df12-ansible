@@ -152,3 +152,38 @@ def test_a_limit_is_refused_exactly_when_the_server_does_not_fit(
         held,
         limit,
     )
+
+
+def _ordered(high: str | None, limit: str | None) -> bool:
+    """Report whether the declared ordering assertion lets the pair through."""
+    name = "Require the sccache server throttle not to exceed its ceiling"
+    variables: dict[str, object] = {
+        "admission_sccache_memory_high": high,
+        "admission_sccache_memory_max": limit,
+    }
+    conditions = typ.cast("list[str]", _task(name)["when"])
+    if not all(_evaluate(line, variables) for line in conditions):
+        return True
+    return all(_evaluate(line, variables) for line in _that(name))
+
+
+_PAIRED_SIZES = st.one_of(
+    st.none(),
+    st.just("infinity"),
+    st.tuples(st.integers(1, 2048), st.sampled_from(UNITS)).map(
+        lambda size: f"{size[0]}{size[1]}"
+    ),
+)
+
+
+@given(_PAIRED_SIZES, _PAIRED_SIZES)
+@example("1024M", "1G")
+@example("1025M", "1G")
+def test_a_throttle_is_refused_exactly_when_it_exceeds_the_ceiling(
+    high: str | None, limit: str | None
+) -> None:
+    """Only two finite sizes can be out of order."""
+    finite = [size for size in (high, limit) if size not in {None, "infinity"}]
+    expected = len(finite) < 2 or _size_in_bytes(finite[0]) <= _size_in_bytes(finite[1])
+
+    assert _ordered(high, limit) is expected, (high, limit)
