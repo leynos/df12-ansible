@@ -4999,6 +4999,8 @@ fit the cap and one harmless compile in flight.
   other two, the kernel killed the harmless compiler too, and both builds
   failed.
 
+These are trial counts on one host, not rates.
+
 The kernel chooses the victims among the processes in the unit, usually the
 ones using the most memory, which need not include the one whose allocation
 failed. It can be another compile, or the server itself. If the server is
