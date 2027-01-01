@@ -18,6 +18,8 @@ from scratch_sweep_support import (
     sweep,
 )
 
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
+
 
 @pytest.mark.parametrize(
     ("code", "options"),
@@ -254,19 +256,23 @@ def test_a_tree_beyond_the_walk_bounds_is_kept(
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root reads everything")
-def test_a_process_that_cannot_be_inspected_is_counted(tmp_path: Path) -> None:
-    """A process that cannot be inspected is counted."""
+def test_every_process_that_cannot_be_inspected_is_counted(tmp_path: Path) -> None:
+    """Other accounts' processes are as unseen as the sweeper's own."""
     proc = fake_proc(tmp_path)
-    process = proc / "4194999"
-    (process / "fd").mkdir(parents=True)
-    (process / "status").write_text(f"Uid:\t{os.getuid()}\t0\t0\t0\n")
-    (process / "fd").chmod(0)
+    closed = []
+    for number, uid in enumerate((os.getuid(), os.getuid() + 1)):
+        process = proc / f"419499{number}"
+        (process / "fd").mkdir(parents=True)
+        (process / "status").write_text(f"Uid:\t{uid}\t0\t0\t0\n")
+        (process / "fd").chmod(0)
+        closed.append(process / "fd")
     try:
-        assert Host(proc).snapshot(()).hidden_processes == 1, (
-            "the uninspectable process was not counted"
+        assert Host(proc).snapshot(()).hidden_processes == 2, (
+            "an uninspectable process was not counted"
         )
     finally:
-        (process / "fd").chmod(0o755)
+        for descriptors in closed:
+            descriptors.chmod(0o755)
 
 
 def test_the_tree_the_sweep_itself_is_run_from_is_kept(

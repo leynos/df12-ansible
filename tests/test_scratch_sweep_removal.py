@@ -4,6 +4,7 @@ import os
 import time
 from pathlib import Path
 
+import pytest
 from scratch_sweep_support import (
     DAY,
     age,
@@ -12,6 +13,8 @@ from scratch_sweep_support import (
     reason,
     sweep,
 )
+
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
 
 
 def test_an_idle_tree_is_removed_with_its_size(tmp_path: Path) -> None:

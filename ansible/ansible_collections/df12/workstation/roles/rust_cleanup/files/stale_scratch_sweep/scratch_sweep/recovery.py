@@ -66,6 +66,9 @@ class _Recovery:
                 self.journal.forget(record)
                 return ""
             return f"left ({verdict.reason})"
+        except OSError as error:
+            # One record's failure must not stop the others.
+            return f"left ({error.strerror or type(error).__name__})"
 
     def _in_parent(self, parent: int, record: Record) -> str:
         """Recover a record whose directory is open.

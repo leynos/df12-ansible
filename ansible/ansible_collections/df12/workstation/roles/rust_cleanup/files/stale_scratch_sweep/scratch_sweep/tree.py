@@ -5,6 +5,7 @@ is reached through a path that someone else could redirect. Any doubt about
 any entry keeps the whole tree.
 """
 
+import contextlib
 import dataclasses as dc
 import enum
 import os
@@ -20,6 +21,10 @@ _RESERVED = re.compile(
     r"systemd-private-.*|\.(X11|ICE|XIM|font|Test)-unix|tmux-\d+|ssh-.*"
     r"|snap-private-tmp|lost\+found|\.sweeping-.*"
 )
+
+
+_BARE = {"HEAD": False, "objects": True, "refs": True}
+_MEASURE_DEPTH = 100
 
 
 class Reason(enum.StrEnum):
@@ -49,6 +54,7 @@ class Reason(enum.StrEnum):
     UNKNOWN_MOUNT = "unknown-mount"
     UNREADABLE = "unreadable"
     DEFERRED = "deferred"
+    ERROR = "error"
 
 
 class Kept(Exception):  # ruff: ignore[error-suffix-on-exception-name] - a verdict, not an error
@@ -77,6 +83,10 @@ class Rules:
         Bounds on the walk; a larger tree is kept.
     resuming : bool
         Ignore the times of directories, which an interrupted removal changed.
+        A file whose change time it moved, by unlinking another link to it,
+        still counts as recent: the tree is then restored, not finished.
+    renamed : bool
+        Ignore the change time of the tree itself, which the rename moved.
 
     Examples
     --------
@@ -90,6 +100,27 @@ class Rules:
     max_depth: int = 100
     max_entries: int = 1_000_000
     resuming: bool = False
+    renamed: bool = False
+
+
+def last_changed(status: os.stat_result) -> float:
+    """Return when an entry was last written, moved in or altered.
+
+    Unpacking an archive or copying with ``cp -a`` keeps old modification
+    times; the change time cannot be set, so it shows that the entry is new.
+
+    Returns
+    -------
+    float
+        The later of the modification and change times.
+
+    Examples
+    --------
+    >>> status = os.stat("/")
+    >>> last_changed(status) >= status.st_mtime
+    True
+    """
+    return max(status.st_mtime, status.st_ctime)
 
 
 @dc.dataclass(slots=True)
@@ -186,7 +217,9 @@ class _Walk:
         self.found = Inventory(top=(0, 0), mount=mount)
         self.names = 0
 
-    def note(self, status: os.stat_result, *, recent_counts: bool) -> None:
+    def note(
+        self, status: os.stat_result, *, recent_counts: bool, renamed: bool = False
+    ) -> None:
         """Record one entry, or raise because it protects the tree.
 
         Raises
@@ -204,7 +237,8 @@ class _Walk:
         kind = stat.S_IFMT(status.st_mode)
         if kind not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}:
             raise Kept(Reason.SPECIAL_FILE)
-        if recent_counts and status.st_mtime > self.rules.newest_allowed:
+        changed = status.st_mtime if renamed else last_changed(status)
+        if recent_counts and changed > self.rules.newest_allowed:
             raise Kept(Reason.RECENT)
         if self.activity.holds((status.st_dev, status.st_ino)):
             raise Kept(Reason.IN_USE)
@@ -224,16 +258,23 @@ class _Walk:
             raise Kept(Reason.TOO_DEEP)
         if mount_id(descriptor) != self.found.mount:
             raise Kept(Reason.MOUNT)
+        # The three names that make a bare repository, and whether each is a
+        # directory.
+        marks: dict[str, bool] = {}
         try:
             # Read one at a time, so a huge directory meets the bound before
             # its names are all in memory.
             with os.scandir(descriptor) as entries:
                 for found in entries:
+                    if found.name in _BARE:
+                        marks[found.name] = found.is_dir(follow_symlinks=False)
                     self.entry(descriptor, found.name, depth)
         except PermissionError as error:
             raise Kept(Reason.UNREADABLE) from error
         except FileNotFoundError as error:
             raise Kept(Reason.CHANGED) from error
+        if marks == _BARE and not self.rules.remove_git:
+            raise Kept(Reason.GIT)
 
     def entry(self, parent: int, name: str, depth: int) -> None:
         """Walk one entry of a directory.
@@ -345,10 +386,68 @@ def inspect(
         raise Kept(Reason.NOT_A_DIRECTORY)
     walk = _Walk(rules, activity, mount_id(parent))
     walk.found.top = (status.st_dev, status.st_ino)
-    walk.note(status, recent_counts=not rules.resuming)
+    walk.note(status, recent_counts=not rules.resuming, renamed=rules.renamed)
     descriptor = open_directory(name, parent)
     try:
         walk.directory(descriptor, 1)
     finally:
         os.close(descriptor)
     return walk.found
+
+
+def measure(parent: int, name: str, max_entries: int = 1_000_000) -> int:
+    """Return the bytes a tree occupies, following no link.
+
+    For reporting what a protection holds back: whatever cannot be read is left
+    out, and the walk stops at ``max_entries``.
+
+    Returns
+    -------
+    int
+        Bytes allocated, counting each inode once.
+
+    Examples
+    --------
+    >>> fd = os.open("/", os.O_RDONLY)
+    >>> measure(fd, "no-such-entry")
+    0
+    >>> os.close(fd)
+    """
+    sizes: dict[int, int] = {}
+    try:
+        status = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        sizes[status.st_ino] = status.st_blocks * 512
+        top = os.open(name, _DIRECTORY, dir_fd=parent)
+    except OSError:
+        return sum(sizes.values())
+    try:
+        _measure_below(top, status.st_dev, sizes, max_entries, _MEASURE_DEPTH)
+    finally:
+        os.close(top)
+    return sum(sizes.values())
+
+
+def _measure_below(
+    descriptor: int,
+    device: int,
+    sizes: dict[int, int],
+    max_entries: int,
+    depth: int,
+) -> None:
+    """Add what an open directory holds."""
+    with contextlib.suppress(OSError), os.scandir(descriptor) as entries:
+        for found in entries:
+            if len(sizes) >= max_entries:
+                return
+            status = found.stat(follow_symlinks=False)
+            if status.st_dev != device:
+                continue
+            sizes[status.st_ino] = status.st_blocks * 512
+            # Depth bounds both the recursion and the open descriptors.
+            if stat.S_ISDIR(status.st_mode) and depth:
+                with contextlib.suppress(OSError):
+                    child = os.open(found.name, _DIRECTORY, dir_fd=descriptor)
+                    try:
+                        _measure_below(child, device, sizes, max_entries, depth - 1)
+                    finally:
+                        os.close(child)

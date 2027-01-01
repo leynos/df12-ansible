@@ -8,6 +8,8 @@ from scratch_sweep import quarantine
 from scratch_sweep.tree import Inventory
 from scratch_sweep_support import Meddler, age, listing, make_tree, reason, sweep
 
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
+
 
 @pytest.mark.parametrize("scan", [2, 3], ids=["before-rename", "after-rename"])
 def test_a_tree_modified_after_inspection_is_kept_whole(

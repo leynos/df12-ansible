@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from scratch_sweep_support import APP, DAY, listing, make_tree, sweep
 
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
+
 # Each case kills the sweep around one call: "before" or "after" it runs.
 STEPS = {
     "recorded": ("quarantine.Journal", "save", "after", 1),
@@ -20,7 +22,9 @@ STEPS = {
 _KILLED = """
 import os, signal, sys
 sys.path.insert(0, {app!r})
-from scratch_sweep import quarantine, sweep
+from scratch_sweep import quarantine, sweep, tree as walk
+if {aged}:
+    walk.last_changed = lambda status: status.st_mtime
 target, name, when, count = {target}, {name!r}, {when!r}, {count}
 real, calls = getattr(target, name), []
 def killing(*args, **kwargs):
@@ -37,7 +41,9 @@ sweep.Sweeper(journal).run([sweep.Candidate({tree!r}, {day})])
 """
 
 
-def _kill_at(step: str, base: Path, tree: Path) -> None:
+def _kill_at(
+    step: str, base: Path, tree: Path, *, idle: float = DAY, aged: bool = True
+) -> None:
     """Kill at."""
     target, name, when, count = STEPS[step]
     script = textwrap.dedent(_KILLED).format(
@@ -48,7 +54,8 @@ def _kill_at(step: str, base: Path, tree: Path) -> None:
         count=count,
         journal=str(base / "journal"),
         tree=str(tree),
-        day=DAY,
+        day=idle,
+        aged=aged,
     )
     result = subprocess.run([sys.executable, "-B", "-c", script], check=False)
     assert result.returncode == -signal.SIGKILL, (

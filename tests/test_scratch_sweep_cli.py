@@ -10,6 +10,8 @@ import pytest
 from scratch_sweep import cli, config
 from scratch_sweep_support import age, make_tree
 
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
+
 
 @pytest.mark.parametrize(
     "line",

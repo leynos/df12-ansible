@@ -7,6 +7,8 @@ from scratch_sweep.quarantine import Journal
 from scratch_sweep.sweep import Candidate, Sweeper
 from scratch_sweep_support import DAY, age, make_tree, reason, sweep
 
+pytestmark = pytest.mark.usefixtures("aged_by_mtime")
+
 
 def _sweep_removing_git(base: Path, tree: Path) -> None:
     """Sweep removing git."""

@@ -16,7 +16,15 @@ from . import directory
 from .activity import Host, Scanner, Snapshot
 from .quarantine import Journal, Record, delete, identity_of, rename_exclusive, restore
 from .recovery import recover
-from .tree import Inventory, Kept, Reason, Rules, inspect, is_reserved
+from .tree import (
+    Inventory,
+    Kept,
+    Reason,
+    Rules,
+    inspect,
+    is_reserved,
+    measure,
+)
 
 BATCH = 64
 
@@ -61,8 +69,10 @@ class Report:
         ``(path, reason)`` for every tree that stayed.
     notes : list of str
         Recovery actions.
+    git : list of tuple
+        ``(path, bytes)`` of every tree kept because it holds a repository.
     hidden_processes : int
-        Most processes of this user that any scan could not inspect.
+        Most processes, of any account, that any scan could not inspect.
 
     Examples
     --------
@@ -73,6 +83,7 @@ class Report:
     removed: list[tuple[str, int]] = dc.field(default_factory=list)
     kept: list[tuple[str, str]] = dc.field(default_factory=list)
     notes: list[str] = dc.field(default_factory=list)
+    git: list[tuple[str, int]] = dc.field(default_factory=list)
     hidden_processes: int = 0
 
     def reasons(self) -> dict[str, int]:
@@ -167,6 +178,10 @@ class Sweeper:
                 judged.append(_Entry(candidate, _judge(candidate, activity)))
             except Kept as verdict:
                 self.report.kept.append((candidate.path, verdict.reason))
+                if verdict.reason == Reason.GIT:
+                    self.report.git.append((candidate.path, _size(candidate.path)))
+            except OSError as error:
+                self.report.kept.append((candidate.path, _failed(error)))
         if not judged:
             return
         if self.dry_run:
@@ -182,14 +197,21 @@ class Sweeper:
         """Set a batch aside, check it again and delete it."""
         activity = self.snapshot(e.candidate.path for e in judged)
         moved: list[tuple[_Entry, Record]] = []
-        for entry in judged:
-            try:
-                moved.append((entry, self._set_aside(entry, activity)))
-            except Kept as verdict:
-                self.report.kept.append((entry.candidate.path, verdict.reason))
-        activity = self.snapshot(e.candidate.path for e, _ in moved)
-        for entry, record in moved:
-            self._finish(entry, record, activity)
+        try:
+            for entry in judged:
+                try:
+                    moved.append((entry, self._set_aside(entry, activity)))
+                except Kept as verdict:
+                    self.report.kept.append((entry.candidate.path, verdict.reason))
+                except OSError as error:
+                    self.report.kept.append((entry.candidate.path, _failed(error)))
+            activity = self.snapshot(e.candidate.path for e, _ in moved)
+            while moved:
+                self._finish(*moved.pop(0), activity)
+        finally:
+            # Whatever stopped the batch, no tree may stay set aside.
+            for _, record in moved:
+                self._put_back(record)
 
     def _set_aside(self, entry: _Entry, activity: Snapshot) -> Record:
         """Rename one tree to its quarantine name.
@@ -220,22 +242,83 @@ class Sweeper:
         return record
 
     def _finish(self, entry: _Entry, record: Record, activity: Snapshot) -> None:
-        """Delete a renamed tree, or give it its name back."""
+        """Delete a renamed tree, or give it its name back.
+
+        A failure keeps this tree, under its quarantine name if it cannot be
+        given its own back, and leaves the rest of the batch to go on.
+        """
+        try:
+            with directory.held(record.parent) as parent:
+                self._delete_or_restore(parent, entry, record, activity)
+        except (Kept, OSError) as error:
+            why = f"{_why(error)}; left as {record.moved} for the next run"
+            self.report.kept.append((entry.candidate.path, why))
+
+    def _delete_or_restore(
+        self, parent: int, entry: _Entry, record: Record, activity: Snapshot
+    ) -> None:
+        """Delete a renamed tree whose parent is open, or restore it."""
         path = entry.candidate.path
-        with directory.held(record.parent) as parent:
-            try:
-                current = _unchanged(entry, activity, record.moved)
-                record.deleting = True
-                self.journal.save(record)
-                delete(parent, record.moved, current)
-            except Kept as verdict:
-                reason: str = verdict.reason
-                if not restore(parent, record, self.journal):
-                    reason = f"{reason}; name taken, kept as {record.moved}"
-                self.report.kept.append((path, reason))
-                return
-            self.journal.forget(record)
+        try:
+            current = _unchanged(entry, activity, record.moved)
+            record.deleting = True
+            self.journal.save(record)
+            delete(parent, record.moved, current)
+        except (Kept, OSError) as error:
+            reason = _why(error)
+            if not restore(parent, record, self.journal):
+                reason = f"{reason}; name taken, kept as {record.moved}"
+            self.report.kept.append((path, reason))
+            return
+        self.journal.forget(record)
         self.report.removed.append((path, entry.inventory.size))
+
+    def _put_back(self, record: Record) -> None:
+        """Restore a tree of an abandoned batch, if that can be done now."""
+        try:
+            with directory.held(record.parent) as parent:
+                restore(parent, record, self.journal)
+        except (Kept, OSError) as error:
+            note = f"{record.parent}/{record.moved}: not restored ({_why(error)})"
+            self.report.notes.append(note)
+
+
+def _why(error: Kept | OSError) -> str:
+    """Say why a tree was kept.
+
+    Returns
+    -------
+    str
+        The reason.
+    """
+    return error.reason if isinstance(error, Kept) else _failed(error)
+
+
+def _failed(error: OSError) -> str:
+    """Describe an error that keeps a tree.
+
+    Returns
+    -------
+    str
+        The reason.
+    """
+    return f"{Reason.ERROR}: {error.strerror or type(error).__name__}"
+
+
+def _size(path: str) -> int:
+    """Measure a tree that is being kept, or return zero.
+
+    Returns
+    -------
+    int
+        Bytes allocated.
+    """
+    parent_path, name = os.path.split(path)
+    try:
+        with directory.held(parent_path) as parent:
+            return measure(parent, name)
+    except (Kept, OSError):
+        return 0
 
 
 def _require_unused(path: str, inventory: Inventory, activity: Snapshot) -> None:
@@ -317,6 +400,7 @@ def _judge(
             uid=os.getuid(),
             newest_allowed=time.time() - idle,
             remove_git=candidate.remove_git,
+            renamed=moved is not None,
         )
         return inspect(parent, path, rules, activity)
 

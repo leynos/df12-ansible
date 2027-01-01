@@ -51,7 +51,9 @@ def _parser() -> argparse.ArgumentParser:
         prog="stale-scratch-sweep",
         description="Remove scratch directories that nothing has used.",
     )
-    parser.add_argument("--dry-run", action="store_true", help="change nothing")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="remove and move nothing"
+    )
     parser.add_argument("--config", type=Path, default=_config_path())
     parser.add_argument(
         "--remove-git", action="store_true", help="do not keep trees holding .git"
@@ -84,15 +86,27 @@ def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
     lines = [f"{verb}: {path} ({size} bytes)" for path, size in report.removed]
     lines += [f"recovery: {note}" for note in report.notes]
     if verbose:
-        lines += [f"kept: {path} ({reason})" for path, reason in report.kept]
+        sizes = dict(report.git)
+        lines += [
+            f"kept: {path} ({reason}, {sizes[path]} bytes)"
+            if path in sizes
+            else f"kept: {path} ({reason})"
+            for path, reason in report.kept
+        ]
     total = sum(size for _, size in report.removed)
     lines.append(
         f"{verb} {len(report.removed)} directories, about {total} bytes; "
         f"kept {len(report.kept)}"
     )
     lines += [f"  {reason}: {count}" for reason, count in report.reasons().items()]
+    if report.git:
+        held = sum(size for _, size in report.git)
+        lines.append(f"kept as git: {len(report.git)} directories, about {held} bytes")
     if report.hidden_processes:
-        lines.append(f"processes not inspectable: {report.hidden_processes}")
+        lines.append(
+            f"processes not inspectable: {report.hidden_processes} "
+            "(what they use is not protected by that)"
+        )
     return "\n".join(line.encode(errors="backslashreplace").decode() for line in lines)
 
 

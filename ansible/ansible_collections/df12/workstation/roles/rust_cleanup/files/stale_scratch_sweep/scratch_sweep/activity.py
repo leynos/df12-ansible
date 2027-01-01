@@ -43,7 +43,7 @@ class Snapshot:
     mounts : set of str
         Every mount point.
     hidden_processes : int
-        Processes of this user whose descriptors could not be read.
+        Processes, of any account, whose descriptors could not be read.
     """
 
     identities: set[tuple[int, int]] = dc.field(default_factory=set)
@@ -207,30 +207,13 @@ def _read_process(
         links = [entry / "cwd", entry / "root", entry / "exe"]
         links += list((entry / "fd").iterdir())
     except PermissionError:
-        if _owned_by_us(entry):
-            found.hidden_processes += 1
+        found.hidden_processes += 1
         return
     except OSError:
         return  # The process has exited.
     for link in links:
         _read_link(link, found)
     _read_maps(entry / "maps", found)
-
-
-def _owned_by_us(entry: Path) -> bool:
-    """Report whether a process belongs to this user.
-
-    Returns
-    -------
-    bool
-        Whether this user owns it.
-    """
-    try:
-        status = (entry / "status").read_text()
-    except OSError:
-        return False
-    uids = re.search(r"^Uid:\s+(\d+)", status, re.MULTILINE)
-    return uids is not None and int(uids[1]) == os.getuid()
 
 
 def _mention_pattern(watched: tuple[str, ...]) -> re.Pattern[str] | None:
