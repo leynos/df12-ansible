@@ -4235,12 +4235,9 @@ because later tasks run and link them there. A `BUN_INSTALL_BIN` in the
 environment of the Ansible run does not change that. The role does not
 reinstall a package that is already at the wanted version, so it does not move
 commands that an earlier installation published elsewhere. On such a host,
-publish them once as the owner, before the next run:
-
-```bash
-BUN_INSTALL_BIN="$HOME/.bun/bin" ~/.bun/bin/bun install -g \
-  agent-browser @typescript/native-preview firecrawl-mcp
-```
+publish them once as the owner, before the next run, as the
+[0.2.0 Bun global command directory migration note](migration-0.2.0-node-packages-bun-global-bin.md)
+describes.
 
 ## agent-browser
 
