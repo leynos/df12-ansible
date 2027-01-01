@@ -615,7 +615,9 @@ with, so the two must agree.
 Set `agent_tools_rust_analyzer_settings` to choose other keys or values. It
 replaces the whole mapping, and keys it does not name are left as they are.
 Build scripts and procedural macros stay enabled, and check-on-save is not
-changed; add `checkOnSave: false` to the mapping to turn it off.
+changed; add `checkOnSave: false` to the mapping to turn it off. Compiler
+errors are then no longer reported, and on a small workspace the memory saved
+at start-up was lost again at the first edit.
 
 With rust-analyzer 1.101.0, a project's `rust-analyzer.toml` setting
 `cachePriming.enable = true` did not turn priming back on, so change these
