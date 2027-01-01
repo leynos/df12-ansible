@@ -58,7 +58,7 @@ rust_cleanup_cargo_proxy_dir: "{{ rust_cleanup_home }}/.local/libexec/rust-clean
 # unless asked, and leaves any existing units alone while they are off.
 #
 # Named scratch directories to remove once nothing in them has been modified
-# for `days`. Each `path` is an absolute or `~/` glob without spaces. Which
+# or otherwise changed for `days`. Each `path` is an absolute or `~/` glob without spaces. Which
 # directories count as scratch is the caller's decision, so the list is empty.
 rust_cleanup_scratch_sweep_enabled: false
 rust_cleanup_scratch_sweep_globs: []

@@ -4341,6 +4341,11 @@ it so: a new guard needs a test that a planted fault trips. Every test builds
 its fixtures below `tmp_path`; never point the sweep at a real temporary or
 home directory from a test.
 
+An entry is idle only if its modification and change times are both old. No
+test can set a change time in the past, so the `aged_by_mtime` fixture replaces
+`tree.last_changed` for tests of anything else; the tests of the age rule
+itself run without it and wait.
+
 - `tree.py` judges one tree through directory descriptors. Any doubt raises
   `Kept`.
 - `activity.py` reads processes, locks and mounts from `/proc` in one pass.

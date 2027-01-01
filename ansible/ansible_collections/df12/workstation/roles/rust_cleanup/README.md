@@ -32,15 +32,16 @@ the
 
 ## Stale scratch sweep and uv cache prune
 
-Two further user timers are opt-in, and the role leaves any existing units
-alone while their switch is off.
+Two further user timers are opt-in. While a switch is off the role removes what
+it installed for it, and leaves units it did not write alone. The sweep is
+refused for root, and the prune needs uv 0.9.4 or newer.
 
 | Variable                                | Default            | Meaning                                 |
 | --------------------------------------- | ------------------ | --------------------------------------- |
 | `rust_cleanup_scratch_sweep_enabled`    | `false`            | Install the sweep and its timer.        |
 | `rust_cleanup_scratch_sweep_globs`      | `[]`               | `path` and `days` of each scratch glob. |
 | `rust_cleanup_scratch_sweep_schedule`   | `*-*-* 00/6:20:00` | `OnCalendar` expression of the sweep.   |
-| `rust_cleanup_scratch_sweep_remove_git` | `false`            | Remove idle trees that hold `.git`.     |
+| `rust_cleanup_scratch_sweep_remove_git` | `false`            | Remove idle trees holding a repository. |
 | `rust_cleanup_scratch_sweep_dry_run`    | `false`            | The timer only reports.                 |
 | `rust_cleanup_uv_cache_prune_enabled`   | `false`            | Install the `uv cache prune` timer.     |
 | `rust_cleanup_uv_cache_prune_schedule`  | `*-*-* 04:00:00`   | `OnCalendar` expression of the prune.   |

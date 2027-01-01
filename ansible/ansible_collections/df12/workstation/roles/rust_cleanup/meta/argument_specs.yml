@@ -126,8 +126,8 @@ argument_specs:
         elements: dict
         default: []
         description:
-          - Directories to remove once nothing in them has been modified for
-            the given number of days.
+          - Directories to remove once nothing in them has been written, moved
+            in or altered for the given number of days.
         options:
           path:
             type: str
@@ -149,7 +149,7 @@ argument_specs:
         default: false
         description:
           - Run the timer with C(--dry-run), so it lists what it would remove
-            in the journal and changes nothing.
+            in the journal and removes nothing.
       rust_cleanup_scratch_sweep_remove_git:
         type: bool
         default: false

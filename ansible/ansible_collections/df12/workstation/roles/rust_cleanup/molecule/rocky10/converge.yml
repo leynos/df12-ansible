@@ -1,8 +1,9 @@
 ---
 # Applies the role at its default pin. Prepare plants the earlier copied-source
 # install, so this first run is also the upgrade; verify reruns this playbook
-# for the fresh-install case. Both opt-in sweeps are on, so idempotence covers
-# their tasks and verify can inspect their timers.
+# for the fresh-install case. The uv prune is on, so idempotence covers its
+# tasks. The scratch sweep is off here: the role refuses it for root, so verify
+# applies it to an unprivileged account.
 - name: Converge rust_cleanup
   hosts: all
   gather_facts: true
@@ -10,10 +11,6 @@
     - env
 
   vars:
-    rust_cleanup_scratch_sweep_enabled: true
-    rust_cleanup_scratch_sweep_globs:
-      - path: /var/tmp/rust-cleanup-scratch/*
-        days: 1
     rust_cleanup_uv_cache_prune_enabled: true
 
   roles:
