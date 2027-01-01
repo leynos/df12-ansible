@@ -17,9 +17,9 @@ forwarded packets, at boot as much as during a run.
 A unit the role owns, `df12-forward-guard.service`, is the only thing that sets
 the value. It sets forwarding to `0`, loads an nftables table of the role's own
 whose forward chain drops everything, compares the whole table with a listing
-held in its script, and only then sets `1`. It repeats the comparison every
-second, and on any difference turns forwarding off before it repairs. The role
-writes no `sysctl.d` file.
+held in its script, and only then sets `1`. It repeats the comparison one
+second after the last one ended, and on any difference turns forwarding off
+before it repairs. The role writes no `sysctl.d` file.
 
 The comparison covers the whole table because the hook and drop policy can both
 be listed while packets pass: an added `accept` rule, or a `dormant` flag on
@@ -38,8 +38,9 @@ the table.
 
 ## Consequences
 
-- Accepted: after a flush or an outside change, packets can pass for up to one
-  watch interval, and about six seconds if `nft` stalls.
+- Accepted: after a flush or an outside change, packets can pass until the next
+  check, about one second plus the time the check takes, and about six seconds
+  if `nft` stalls.
 - Accepted: a `sysctl.d` file that enables forwarding takes effect before the
   unit starts. The unit is ordered before `network-pre.target`, so links that
   NetworkManager or systemd-networkd bring up do not exist yet, and it sets `0`

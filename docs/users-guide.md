@@ -2133,15 +2133,17 @@ Two consequences need saying plainly:
 - The table is in the `inet` family, so it drops forwarded IPv6 packets too. A
   host that already routes IPv6 stops doing so when the guard is loaded.
 - After a ruleset flush, or a change to the table, packets can pass unguarded
-  for up to one watch interval, one second. If `nft` itself stalls on that
-  check, the five-second time limit adds to it: about six seconds in all.
+  until the watcher's next check: about one second plus the time the check
+  takes. If `nft` itself stalls on that check, the five-second time limit adds
+  to it: about six seconds in all.
 
-While it runs, the unit compares the table every second. If the table is gone
-or differs in any way, such as after `nft flush ruleset`, an added `accept`
-rule or a `dormant` flag, the unit sets forwarding to `0`, loads and verifies
-the table, then restores forwarding. If `nft` fails or does not answer within
-five seconds, the unit sets forwarding to `0`, fails and is restarted by
-systemd. Stopping the unit sets forwarding to `0` before it removes the table.
+While it runs, the unit waits one second, compares the table, and repeats. If
+the table is gone or differs in any way, such as after `nft flush ruleset`, an
+added `accept` rule or a `dormant` flag, the unit sets forwarding to `0`, loads
+and verifies the table, then restores forwarding. If `nft` fails or does not
+answer within five seconds, the unit sets forwarding to `0`, fails and is
+restarted by systemd. Stopping the unit sets forwarding to `0` before it
+removes the table.
 
 The expected listing is a constant in the script, not a reading of the rules
 file. It matches the file the role writes. A rules file changed on the host is

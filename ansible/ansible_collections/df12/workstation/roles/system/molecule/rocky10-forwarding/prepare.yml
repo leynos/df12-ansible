@@ -17,11 +17,14 @@
           - nftables
         state: present
 
-    - name: Install the packet fixture
+    - name: Install the packet and wait fixtures
       ansible.builtin.copy:
-        src: packets.sh
-        dest: /usr/local/bin/packets.sh
+        src: "{{ item }}"
+        dest: "/usr/local/bin/{{ item }}"
         mode: "0755"
+      loop:
+        - packets.sh
+        - restored.sh
 
     # A new namespace may inherit the runner's value; start from forwarding off.
     - name: Start with IPv4 and IPv6 forwarding off
