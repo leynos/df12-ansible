@@ -32,6 +32,7 @@ from buildlimits_manager_refresh_fakes import (
     write_manager_proc,
 )
 from buildlimits_manager_refresh_harness import harness, prepare
+from guildmaster_runner_events import run_report
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -53,8 +54,11 @@ def test_a_stale_manager_is_restarted_once_after_draining(
     state = ManagerState(manager_groups=(4242,))
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ]
@@ -88,8 +92,11 @@ def test_an_activating_manager_without_the_group_is_restarted(
     state = ManagerState(manager_groups=(4242,), active_state="activating")
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ]
@@ -103,8 +110,11 @@ def test_a_manager_that_already_holds_the_group_is_left_running(
     state = ManagerState(manager_groups=(990, 4242))
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ], "an unchanged manager is never restarted"
@@ -129,8 +139,11 @@ def test_a_primary_group_member_is_not_stale(
         encoding="utf-8",
     )
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
     ], "a manager whose filesystem group is the device group is current"
@@ -165,8 +178,11 @@ def test_the_holder_barrier_blocks_a_restart(
     state = ManagerState(manager_groups=(4242,), holders=(4242,))
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    # The holder never leaves, so the drain runs to its deadline.
+    role_vars = refresh_fixture.role_vars()
+    role_vars["guildmaster_drain_timeout"] = 10
     start = len(refresh_fixture.events)
-    result = manager.converge(refresh_fixture.role_vars())
+    result = manager.converge(role_vars)
     assert not result.is_successful(), "a held device must stop the run"
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
@@ -186,8 +202,11 @@ def test_a_manager_that_exits_during_the_drain_is_started_not_restarted(
     # The start after a vanished manager gives it the first free identifier.
     write_manager_proc(refresh_fixture, 1, state.restart_groups)
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     calls = refresh_fixture.calls_of("systemctl")
     manager_starts = [
         argv
@@ -212,7 +231,10 @@ def test_a_replacement_that_still_lacks_the_group_fails(
     state = ManagerState(manager_groups=(4242,), restart_groups=(4242,))
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
-    result = manager.converge(refresh_fixture.role_vars())
+    # The readiness proof runs to its deadline, so keep that bound short.
+    role_vars = refresh_fixture.role_vars()
+    role_vars["guildmaster_client_manager_timeout"] = 10
+    result = manager.converge(role_vars)
     assert not result.is_successful(), "a replacement without the group must fail"
     restarts = [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
@@ -264,7 +286,10 @@ def test_an_unknown_drain_state_blocks_the_restart(
     """A drain that cannot be proven blocks every restart."""
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
-    result = manager.converge(refresh_fixture.role_vars())
+    # The unproven drain runs to its deadline rather than waiting on holders.
+    role_vars = refresh_fixture.role_vars()
+    role_vars["guildmaster_drain_timeout"] = 10
+    result = manager.converge(role_vars)
     assert not result.is_successful(), reason
     assert not [
         argv for argv in refresh_fixture.calls_of("systemctl") if "restart" in argv
@@ -301,8 +326,11 @@ def test_a_stopped_lingering_manager_is_started(
     prepare(refresh_fixture, state)
     (refresh_fixture.linger_root / "builder").touch()
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     starts = [
         argv
         for argv in refresh_fixture.calls_of("systemctl")
@@ -321,8 +349,11 @@ def test_a_stopped_manager_without_linger_is_left_alone(
     state = ManagerState(manager_pid=0, manager_groups=())
     prepare(refresh_fixture, state)
     manager = harness(refresh_fixture, tmp_path)
+    start = len(refresh_fixture.events)
     result = manager.converge(refresh_fixture.role_vars())
-    assert result.is_successful(), result
+    assert result.is_successful(), run_report(
+        result, new_events(refresh_fixture.events, start)
+    )
     assert not [
         argv
         for argv in refresh_fixture.calls_of("systemctl")
