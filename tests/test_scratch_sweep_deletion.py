@@ -265,3 +265,29 @@ def test_a_size_that_could_not_be_measured_whole_is_said_to_be_partial(
         closed.chmod(0o700)
     text = cli.render(report, dry_run=True, verbose=False)
     assert "at least" in text, text
+
+
+def test_a_write_between_a_check_and_an_unlink_is_seen_at_the_next_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The renewed change time would hide it; the modification time does not."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "first").write_text("data")
+    (tree / "second").hardlink_to(tree / "first")
+    age(tree)
+    real = os.unlink
+    written: list[str] = []
+
+    def write_then_unlink(name: str, *, dir_fd: int | None = None) -> None:
+        """Write the file after its first name was checked."""
+        if not written and name in {"first", "second"}:
+            descriptor = os.open(name, os.O_WRONLY, dir_fd=dir_fd)
+            os.write(descriptor, b"new!")
+            os.close(descriptor)
+            written.append(({"first", "second"} - {name}).pop())
+        real(name, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", write_then_unlink)
+    assert reason(sweep(tmp_path, tree)) == "changed-during-removal", "not noticed"
+    assert (tree / written[0]).read_text() == "new!", "the new contents were lost"
