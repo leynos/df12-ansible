@@ -8,9 +8,10 @@ import pytest
 from scratch_sweep import cli, judging, recovery
 from scratch_sweep import sweep as sweep_module
 from scratch_sweep import tree as tree_module
-from scratch_sweep.activity import ProbeError
+from scratch_sweep.activity import ProbeError, Snapshot
 from scratch_sweep.quarantine import Journal, Record
 from scratch_sweep.sweep import Candidate, Sweeper
+from scratch_sweep.tree import Inventory, Rules
 from scratch_sweep_support import (
     DAY,
     Meddler,
@@ -54,7 +55,7 @@ def test_a_part_deleted_tree_is_finished_despite_its_own_changes(
     """What the removal itself changed does not stop its completion."""
     tree = make_tree(tmp_path)
     time.sleep(2 * SHORT)
-    _kill_at("part-deleted", tmp_path, tree, idle=SHORT, aged=False)
+    _kill_at("part-deleted", tmp_path, tree, idle=SHORT)
     report = sweep(tmp_path)
     assert listing(tmp_path) == ["journal"], report.notes
 
@@ -169,11 +170,11 @@ def test_an_error_judging_one_tree_keeps_only_that_tree(
     first, second = _roots(tmp_path)
     real = tree_module.inspect
 
-    def broken(parent: int, path: str, *args: object) -> object:
+    def broken(parent: int, path: str, rules: Rules, activity: Snapshot) -> Inventory:
         """Fail for the first tree."""
         if path.startswith(f"{first.parent}/"):
             raise OSError(5, "input/output error")
-        return real(parent, path, *args)
+        return real(parent, path, rules, activity)
 
     monkeypatch.setattr(judging, "inspect", broken)
     report = sweep(tmp_path, first, second)
@@ -196,7 +197,7 @@ def test_an_error_recovering_one_tree_does_not_stop_the_others(
         tree.rename(tree.with_name(record.moved))
     real = recovery.restore
 
-    def once(parent: int, record: object, journal: Journal) -> bool:
+    def once(parent: int, record: Record, journal: Journal) -> bool:
         """Fail for the tree of the first directory."""
         if record.parent == str(first.parent):
             raise OSError(5, "input/output error")
@@ -216,7 +217,7 @@ def test_a_rewrite_that_keeps_the_old_date_stops_the_deletion(
     tree = make_tree(tmp_path)
     real = sweep_module.delete
 
-    def rewrite_first(parent: int, name: str, inventory: object) -> None:
+    def rewrite_first(parent: int, name: str, inventory: Inventory) -> None:
         """Rewrite a file after the last walk, keeping its date."""
         target = tmp_path / name / "top"
         before = target.stat()
@@ -280,7 +281,7 @@ def test_a_linked_file_written_after_the_last_walk_stops_the_deletion(
     age(tree)
     real = sweep_module.delete
 
-    def write_first(parent: int, name: str, inventory: object) -> None:
+    def write_first(parent: int, name: str, inventory: Inventory) -> None:
         """Write the file after the last walk."""
         (tmp_path / name / "top").write_text("new!")
         real(parent, name, inventory)

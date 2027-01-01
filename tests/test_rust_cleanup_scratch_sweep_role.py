@@ -182,6 +182,7 @@ def test_removal_takes_only_files_that_carry_the_marker() -> None:
     ]
     assert len(finds) == 2, finds
     for find in finds:
+        find = typ.cast("dict[str, str]", find)
         assert find["contains"] == rf"^{MARKER[:-1]}\.$", find["contains"]
         assert find["file_type"] == "file", "a masked unit is not the role's"
 
@@ -198,9 +199,14 @@ def test_the_prune_requires_a_uv_that_waits_for_the_lock(
     (condition,) = task["ansible.builtin.assert"]["that"]
     environment = jinja2.Environment()
     compare = {">=": operator.ge, ">": operator.gt}
-    environment.tests["version"] = lambda have, want, op: compare[op](
-        tuple(map(int, have.split("."))), tuple(map(int, want.split(".")))
-    )
+
+    def version_test(have: str, want: str, op: str) -> bool:
+        """Compare dotted versions as Ansible's ``version`` test does."""
+        return compare[op](
+            tuple(map(int, have.split("."))), tuple(map(int, want.split(".")))
+        )
+
+    typ.cast("dict[str, object]", environment.tests)["version"] = version_test
     result = environment.compile_expression(condition)(
         rust_cleanup_uv_version={"stdout": version}
     )

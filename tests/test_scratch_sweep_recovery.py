@@ -41,9 +41,7 @@ sweep.Sweeper(journal).run([sweep.Candidate({tree!r}, {day})])
 """
 
 
-def _kill_at(
-    step: str, base: Path, tree: Path, *, idle: float = DAY, aged: bool = True
-) -> None:
+def _kill_at(step: str, base: Path, tree: Path, idle: float = DAY) -> None:
     """Kill at."""
     target, name, when, count = STEPS[step]
     script = textwrap.dedent(_KILLED).format(
@@ -55,7 +53,8 @@ def _kill_at(
         journal=str(base / "journal"),
         tree=str(tree),
         day=idle,
-        aged=aged,
+        # A test of the age rule itself passes its own, short, idle age.
+        aged=idle == DAY,
     )
     result = subprocess.run([sys.executable, "-B", "-c", script], check=False)
     assert result.returncode == -signal.SIGKILL, (
