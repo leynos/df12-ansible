@@ -4322,13 +4322,16 @@ upgrade, and Molecule's idempotence stage is the second run. Verify then:
   and removes the repair;
 - replaces the stand-in with rustup itself, installed by the `rustup` role's
   pinned `rustup-init`, and checks that a real toolchain install leaves the
-  shim, and that the sweep restores it after a real `rustup self update`.
+  shim, and that the sweep restores it after a real `rustup self update`;
+- checks the prune timer, then creates a `sweeper` account with lingering
+  enabled, applies the scratch sweep to it, runs the service through that
+  account's user manager, and switches it off beside a unit installed by hand.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
-root with root's user manager. It does not exercise a host whose owner is not
-root, a pin bump between two real releases, or an active tree held by a live
-Cargo process: the tool's own repository tests those, and the scenario's active
-tree is protected by recent activity alone.
+root with root's user manager. Only the scratch sweep is exercised for an owner
+who is not root. It does not exercise a pin bump between two real releases, or
+an active tree held by a live Cargo process: the tool's own repository tests
+those, and the scenario's active tree is protected by recent activity alone.
 
 ### The stale scratch sweep
 
@@ -4351,13 +4354,39 @@ itself run without it and wait.
 - `activity.py` reads processes, locks and mounts from `/proc` in one pass.
   Text from command lines and environments must never leave it.
 - `sweep.py` handles candidates in batches of 64, so that `/proc` is scanned
-  three times per batch rather than per tree.
+  three times per batch rather than per tree. The renames come before the last
+  scan, which is why no scan per tree is needed; see
+  [ADR 0031](adrs/adr-0031-remove-idle-scratch-directories.md).
 - `quarantine.py` and `recovery.py` rename, delete and recover. The journal
-  record is written before the rename and marked before the first removal.
-  Renames use `renameat2(RENAME_NOREPLACE)`, because `rename` replaces an empty
+  record is written before the rename. Recovery only gives names back. Renames
+  use `renameat2(RENAME_NOREPLACE)`, because `rename` replaces an empty
   directory.
 
 A new module must also be listed in `rust_cleanup_scratch_sweep_files`.
+`judging.Policy` carries the clock and account that trees are judged against,
+so that a test can set the time.
+
+Besides the example tests, `tests/test_scratch_sweep_properties.py` states with
+Hypothesis that a tree with a changed entry is never wholly removed and that
+recovery after any interruption deletes nothing, and
+`tests/features/stale_scratch_sweep.feature` states what an operator sees.
+
+The package is in the `Makefile`'s `STALE_SCRATCH_SWEEP_PY`, which adds it to
+the lint, type-check and test lanes. Tests import it from the role's `files`
+directory, through `pythonpath` in `pytest.ini` and
+`[tool.ty.environment] extra-paths` in `pyproject.toml`. The Ruff exemptions for
+`tests/scratch_sweep_support.py` allow its fixtures to assert their own
+preconditions and to start interpreter processes that hold files open.
+
+### The uv cache prune timer
+
+`templates/uv-cache-prune.service.j2` runs `uv cache prune` without `--force`,
+with `UV_LOCK_TIMEOUT=3600` so that it waits for running installs, and
+`TimeoutStartSec=75min` to bound a run that has stalled.
+`tasks/sweep_preflight.yml` refuses a uv older than 0.9.4, the first release
+that honours that variable. The variables are
+`rust_cleanup_uv_cache_prune_enabled` and
+`rust_cleanup_uv_cache_prune_schedule`.
 
 ## Rust Glancer role
 

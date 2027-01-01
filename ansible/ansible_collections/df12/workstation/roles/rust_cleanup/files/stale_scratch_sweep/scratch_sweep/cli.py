@@ -69,6 +69,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _at_least(*, partial: bool) -> str:
+    """Return the words that mark a size as partial.
+
+    Returns
+    -------
+    str
+        ``"at least "`` or nothing.
+    """
+    return "at least " if partial else ""
+
+
 def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
     """Return the text of a run's report.
 
@@ -88,7 +99,8 @@ def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
     if verbose:
         sizes = dict(report.git)
         lines += [
-            f"kept: {path} ({reason}, {sizes[path]} bytes)"
+            f"kept: {path} ({reason}, {_at_least(partial=path in report.unmeasured)}"
+            f"{sizes[path]} bytes)"
             if path in sizes
             else f"kept: {path} ({reason})"
             for path, reason in report.kept
@@ -101,7 +113,8 @@ def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
     lines += [f"  {reason}: {count}" for reason, count in report.reasons().items()]
     if report.git:
         held = sum(size for _, size in report.git)
-        lines.append(f"kept as git: {len(report.git)} directories, about {held} bytes")
+        how = "at least" if report.unmeasured else "about"
+        lines.append(f"kept as git: {len(report.git)} directories, {how} {held} bytes")
     if report.hidden_processes:
         lines.append(
             f"processes not inspectable: {report.hidden_processes} "

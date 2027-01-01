@@ -268,9 +268,24 @@ def _empty(descriptor: int, inventory: Inventory) -> None:
             if is_directory:
                 delete(descriptor, name, inventory)
             else:
-                os.unlink(name, dir_fd=descriptor)
+                _unlink(descriptor, name, inventory)
     except OSError as error:
         raise Kept(Reason.CHANGED_DURING_REMOVAL) from error
+
+
+def _unlink(parent: int, name: str, inventory: Inventory) -> None:
+    """Check one file again, remove it, and note what that did to its links."""
+    # The handle outlives the name, so the change time that removing it leaves
+    # on a file with further names can be read from the file itself.
+    handle = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        _expected(parent, name, inventory)
+        os.unlink(name, dir_fd=parent)
+        after = os.fstat(handle)
+        if after.st_nlink:
+            inventory.changed[after.st_ino] = after.st_ctime_ns
+    finally:
+        os.close(handle)
 
 
 def _expected(parent: int, name: str, inventory: Inventory) -> tuple[str, bool]:

@@ -43,7 +43,7 @@ class Snapshot:
     mounts : set of str
         Every mount point.
     hidden_processes : int
-        Processes, of any account, whose descriptors could not be read.
+        Processes, of any account, of which some part could not be read.
     """
 
     identities: set[tuple[int, int]] = dc.field(default_factory=set)
@@ -211,9 +211,10 @@ def _read_process(
         return
     except OSError:
         return  # The process has exited.
-    for link in links:
-        _read_link(link, found)
-    _read_maps(entry / "maps", found)
+    # Each part is read whatever became of the others.
+    refused = [_read_link(link, found) for link in links]
+    refused.append(_read_maps(entry / "maps", found))
+    found.hidden_processes += any(refused)
 
 
 def _mention_pattern(watched: tuple[str, ...]) -> re.Pattern[str] | None:
@@ -248,26 +249,45 @@ def _read_mentions(
         found.paths.add(f"{parent}/{_PATH_ENDS.split(child)[0]}")
 
 
-def _read_link(link: Path, found: Snapshot) -> None:
-    """Add the file behind one process link."""
+def _read_link(link: Path, found: Snapshot) -> bool:
+    """Add the file behind one process link.
+
+    Returns
+    -------
+    bool
+        Whether reading it was refused. Any other failure means that the
+        process or the descriptor has gone.
+    """
     try:
         target = os.fspath(link.readlink())
+        if target.startswith("/"):
+            found.paths.add(target.removesuffix(" (deleted)"))
         status = os.stat(link)  # ruff: ignore[os-stat] - follows the /proc magic link
+    except PermissionError:
+        return True
     except OSError:
-        return
+        return False
     found.identities.add((status.st_dev, status.st_ino))
-    if target.startswith("/"):
-        found.paths.add(target.removesuffix(" (deleted)"))
+    return False
 
 
-def _read_maps(source: Path, found: Snapshot) -> None:
-    """Add every mapped file."""
+def _read_maps(source: Path, found: Snapshot) -> bool:
+    """Add every mapped file.
+
+    Returns
+    -------
+    bool
+        Whether reading the table was refused.
+    """
     try:
         lines = os.fsdecode(source.read_bytes()).splitlines()
+    except PermissionError:
+        return True
     except OSError:
-        return
+        return False
     for line in lines:
         fields = line.split(maxsplit=_MAPS_FIELDS - 1)
         if len(fields) == _MAPS_FIELDS and fields[5].startswith("/"):
             found.inodes.add(int(fields[4]))
             found.paths.add(fields[5].removesuffix(" (deleted)"))
+    return False

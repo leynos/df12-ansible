@@ -17,6 +17,7 @@ from .activity import Host, Scanner, Snapshot
 from .judging import (
     Candidate,
     Entry,
+    Policy,
     failed,
     judge,
     moved_aside,
@@ -46,6 +47,8 @@ class Report:
         Recovery actions.
     git : list of tuple
         ``(path, bytes)`` of every tree kept because it holds a repository.
+    unmeasured : set of str
+        Those whose size could not be measured whole.
     hidden_processes : int
         Most processes, of any account, that any scan could not inspect.
 
@@ -59,6 +62,7 @@ class Report:
     kept: list[tuple[str, str]] = dc.field(default_factory=list)
     notes: list[str] = dc.field(default_factory=list)
     git: list[tuple[str, int]] = dc.field(default_factory=list)
+    unmeasured: set[str] = dc.field(default_factory=set)
     hidden_processes: int = 0
 
     def reasons(self) -> dict[str, int]:
@@ -86,6 +90,8 @@ class Sweeper:
         Report without changing anything.
     deadline : float
         Monotonic time after which no further batch is started.
+    policy : Policy
+        The clock and account trees are judged against.
     scanned : bool
         Whether the host has been scanned in this run.
 
@@ -103,10 +109,13 @@ class Sweeper:
     dry_run: bool = False
     deadline: float = float("inf")
     report: Report = dc.field(default_factory=Report)
+    policy: Policy = dc.field(default_factory=Policy)
     scanned: bool = False
 
-    def snapshot(self, paths: cabc.Iterable[str]) -> Snapshot:
+    def scan_host(self, paths: cabc.Iterable[str]) -> Snapshot:
         """Scan the host, watching the directories that hold ``paths``.
+
+        The report's count of processes not inspected is brought up to date.
 
         Returns
         -------
@@ -138,20 +147,20 @@ class Sweeper:
                 self._sweep_batch(batch)
         if not self.scanned:
             # The report's count of processes no scan could inspect.
-            self.snapshot(())
+            self.scan_host(())
         return self.report
 
     def _sweep_batch(self, batch: list[Candidate]) -> None:
         """Judge one batch and remove what stays idle."""
-        activity = self.snapshot(c.path for c in batch)
+        activity = self.scan_host(c.path for c in batch)
         judged: list[Entry] = []
         for candidate in batch:
             try:
-                judged.append(Entry(candidate, judge(candidate, activity)))
+                judged.append(Entry(candidate, judge(candidate, activity, self.policy)))
             except Kept as verdict:
                 self.report.kept.append((candidate.path, verdict.reason))
                 if verdict.reason == Reason.GIT:
-                    self.report.git.append((candidate.path, size_of(candidate.path)))
+                    self._measure_kept(candidate.path)
             except OSError as error:
                 self.report.kept.append((candidate.path, failed(error)))
         if not judged:
@@ -163,11 +172,18 @@ class Sweeper:
             return
         self._remove(judged)
 
+    def _measure_kept(self, path: str) -> None:
+        """Report how much a kept repository holds."""
+        size, complete = size_of(path)
+        self.report.git.append((path, size))
+        if not complete:
+            self.report.unmeasured.add(path)
+
     def _remove(self, judged: list[Entry]) -> None:
         # Walking a batch takes time, so scan again before renaming: moving a
         # tree that has come back into use should be rare.
         """Set a batch aside, check it again and delete it."""
-        activity = self.snapshot(e.candidate.path for e in judged)
+        activity = self.scan_host(e.candidate.path for e in judged)
         moved: list[tuple[Entry, Record]] = []
         try:
             for entry in judged:
@@ -177,7 +193,7 @@ class Sweeper:
                     self.report.kept.append((entry.candidate.path, verdict.reason))
                 except OSError as error:
                     self.report.kept.append((entry.candidate.path, failed(error)))
-            activity = self.snapshot(e.candidate.path for e, _ in moved)
+            activity = self.scan_host(e.candidate.path for e, _ in moved)
             while moved:
                 self._finish(*moved.pop(0), activity)
         finally:
@@ -227,7 +243,7 @@ class Sweeper:
         """Delete a renamed tree whose parent is open, or restore it."""
         path = entry.candidate.path
         try:
-            current = unchanged(entry, activity, record.moved)
+            current = unchanged(entry, activity, record.moved, self.policy)
             delete(parent, record.moved, current)
         except (Kept, OSError) as error:
             reason = why_kept(error)

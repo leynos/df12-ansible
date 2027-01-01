@@ -485,14 +485,25 @@ A tree is also kept when:
 Symbolic links are removed as entries and never followed. Read-only directories
 in a tree that is being removed are made writable first.
 
-**Limit.** The sweep is unprivileged. It cannot see the open files or working
-directories of other accounts' processes, nor of its owner's non-dumpable
-processes (such as `ssh-agent`, or a program that changed its credentials).
-**Such a process does not protect a tree**: an idle tree that only it holds is
-removed. The tree stays only if the process names it on a readable command
-line, holds a lock in it, or writes to it. Each report counts the processes it
-could not inspect, whoever owns them. A process that needs a tree to survive
-longer than the idle age should hold a lock in it, or modify it.
+**Limits.** The sweep is unprivileged, and cannot see everything that uses a
+tree. **A process that it cannot inspect does not protect one**: an idle tree
+that only such a process holds is removed. That means another account's
+processes and the owner's non-dumpable ones (the user service manager,
+`ssh-agent`, or a program that changed its credentials). The tree stays only if
+the process names it on a readable command line, holds a lock in it, or writes
+to it. The same is true of a descriptor being passed over a Unix socket at the
+moment of the scan, a file registered with `io_uring`, and a handle passed to a
+process started while the scan was running by one that has since exited.
+
+Each report gives the number of processes it could not inspect completely,
+whoever owns them. **On an ordinary host it is never zero**: it counts every
+other account's processes, and a few of the owner's. It says how much of the
+host the sweep cannot see, not that anything went wrong.
+
+A write that arrives between a file's last check and its removal, a matter of
+microseconds, is lost. A process that needs a tree to survive longer than the
+idle age should hold a lock in it, or modify it.
+[ADR 0031](adrs/adr-0031-remove-idle-scratch-directories.md) records the design.
 
 On a new host, set `rust_cleanup_scratch_sweep_dry_run: true` first: the timer
 then lists in the journal what it would remove, and removes nothing.

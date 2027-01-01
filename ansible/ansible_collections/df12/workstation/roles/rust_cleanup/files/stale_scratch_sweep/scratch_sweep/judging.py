@@ -1,5 +1,6 @@
 """One candidate: judged, checked again, set aside, and why it was kept."""
 
+import collections.abc as cabc
 import dataclasses as dc
 import os
 import time
@@ -38,6 +39,20 @@ class Candidate:
     idle_seconds: float
     empty_seconds: float | None = None
     remove_git: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Policy:
+    """The time and the account that trees are judged against.
+
+    Examples
+    --------
+    >>> Policy(clock=lambda: 0.0, uid=1000).clock()
+    0.0
+    """
+
+    clock: cabc.Callable[[], float] = time.time
+    uid: int = dc.field(default_factory=os.getuid)
 
 
 @dc.dataclass(slots=True)
@@ -79,7 +94,9 @@ def moved_aside(parent: int, record: Record) -> bool:
     return True
 
 
-def unchanged(entry: Entry, activity: Snapshot, moved: str) -> Inventory:
+def unchanged(
+    entry: Entry, activity: Snapshot, moved: str, policy: Policy
+) -> Inventory:
     """Inspect a renamed tree again and require what was found before.
 
     Returns
@@ -94,14 +111,18 @@ def unchanged(entry: Entry, activity: Snapshot, moved: str) -> Inventory:
     """
     if activity.names(entry.candidate.path):
         raise Kept(Reason.REFERENCED)
-    current = judge(entry.candidate, activity, moved=moved)
+    current = judge(entry.candidate, activity, policy, moved=moved)
     if current != entry.inventory:
         raise Kept(Reason.CHANGED)
     return current
 
 
 def judge(
-    candidate: Candidate, activity: Snapshot, *, moved: str | None = None
+    candidate: Candidate,
+    activity: Snapshot,
+    policy: Policy,
+    *,
+    moved: str | None = None,
 ) -> Inventory:
     """Inspect a candidate where it now is, raising if it must be kept.
 
@@ -124,8 +145,8 @@ def judge(
         if candidate.empty_seconds is not None and _is_empty(parent, moved or name):
             idle = candidate.empty_seconds
         rules = Rules(
-            uid=os.getuid(),
-            newest_allowed=time.time() - idle,
+            uid=policy.uid,
+            newest_allowed=policy.clock() - idle,
             remove_git=candidate.remove_git,
             renamed=moved is not None,
         )
@@ -174,17 +195,17 @@ def failed(error: OSError) -> str:
     return f"{Reason.ERROR}: {error.strerror or type(error).__name__}"
 
 
-def size_of(path: str) -> int:
-    """Measure a tree that is being kept, or return zero.
+def size_of(path: str) -> tuple[int, bool]:
+    """Measure a tree that is being kept.
 
     Returns
     -------
-    int
-        Bytes allocated.
+    tuple
+        Bytes allocated, and whether the whole tree could be measured.
     """
     parent_path, name = os.path.split(path)
     try:
         with directory.held(parent_path) as parent:
             return measure(parent, name)
     except (Kept, OSError):
-        return 0
+        return 0, False
