@@ -29,6 +29,8 @@ FROM_AGENT_BINARIES = {13: "claude", 15: "claude"}
 ELSEWHERE = {16: "claude"}
 RAISED = {10: 100, 11: 100, 12: 300, 13: 300, 14: 800, 15: 800, 16: 800, 20: 800}
 BINARIES = ".lody/agent-binaries"
+# Worker 10, launcher 11, agent CLI 12 and its build 13, with no supervisor.
+UNSUPERVISED = {10: 100, 11: 300, 12: 300, 13: 800}
 
 
 def _load() -> types.ModuleType:
@@ -136,7 +138,7 @@ def test_an_unsupervised_worker_starts_the_launchers_itself(tree: _Tree) -> None
 
     assert tree.run() == 0, "the pass must succeed"
 
-    assert tree.scores() == {10: 100, 11: 300, 12: 300, 13: 800}, "one level fewer"
+    assert tree.scores() == UNSUPERVISED, "one level fewer"
 
 
 def test_an_agent_seen_before_it_execs_is_brought_back(
