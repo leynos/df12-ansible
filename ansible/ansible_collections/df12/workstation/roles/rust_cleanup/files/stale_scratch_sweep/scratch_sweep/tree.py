@@ -76,6 +76,90 @@ def last_changed(status: os.stat_result) -> float:
     return max(status.st_mtime, status.st_ctime)
 
 
+@dc.dataclass(frozen=True, slots=True)
+class Facts:
+    """What was read about one entry: all that is needed to decide on it.
+
+    Attributes
+    ----------
+    kind : int
+        The file type, as ``stat.S_IFMT`` gives it.
+    owner : int
+        The user ID that owns the entry.
+    changed : float
+        When it was last changed, as the age rule counts it.
+    identity : tuple of int
+        ``(device, inode)``.
+    links : int
+        The number of names the file has.
+    blocks : int
+        Blocks of 512 bytes allocated to it.
+
+    Examples
+    --------
+    >>> Facts(stat.S_IFREG, 1000, 0.0, (1, 2), 1, 8).owner
+    1000
+    """
+
+    kind: int
+    owner: int
+    changed: float
+    identity: tuple[int, int]
+    links: int
+    blocks: int
+
+
+def facts_of(status: os.stat_result, *, renamed: bool) -> Facts:
+    """Translate what the filesystem says into :class:`Facts`.
+
+    ``renamed`` leaves the change time out, for the top directory of a tree
+    that the sweep has itself renamed.
+
+    Returns
+    -------
+    Facts
+        The values the decision takes.
+
+    Examples
+    --------
+    >>> facts_of(os.stat("/"), renamed=False).kind == stat.S_IFDIR
+    True
+    """
+    return Facts(
+        kind=stat.S_IFMT(status.st_mode),
+        owner=status.st_uid,
+        changed=status.st_mtime if renamed else last_changed(status),
+        identity=(status.st_dev, status.st_ino),
+        links=status.st_nlink,
+        blocks=status.st_blocks,
+    )
+
+
+def protects(facts: Facts, rules: Rules, *, in_use: bool) -> Reason | None:
+    """Say why an entry keeps its tree, if it does.
+
+    Nothing is read here: the answer follows from the arguments.
+
+    Returns
+    -------
+    Reason or None
+        The first reason that applies.
+
+    Examples
+    --------
+    >>> facts = Facts(stat.S_IFREG, 1000, 5.0, (1, 2), 1, 8)
+    >>> protects(facts, Rules(uid=1000, newest_allowed=4.0), in_use=False)
+    <Reason.RECENT: 'recent'>
+    """
+    if facts.owner != rules.uid:
+        return Reason.FOREIGN_OWNER
+    if facts.kind not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}:
+        return Reason.SPECIAL_FILE
+    if facts.changed > rules.newest_allowed:
+        return Reason.RECENT
+    return Reason.IN_USE if in_use else None
+
+
 @dc.dataclass(slots=True)
 class Inventory:
     """What a walk found in an eligible tree.
@@ -126,23 +210,17 @@ class _Walk:
         Kept
             If the tree must stay.
         """
-        is_directory = stat.S_ISDIR(status.st_mode)
         # Counted per name: hard links share one inventory entry.
         self.names += 1
         if self.names > self.rules.max_entries:
             raise Kept(Reason.TOO_LARGE)
-        if status.st_uid != self.rules.uid:
-            raise Kept(Reason.FOREIGN_OWNER)
-        kind = stat.S_IFMT(status.st_mode)
-        if kind not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}:
-            raise Kept(Reason.SPECIAL_FILE)
-        changed = status.st_mtime if renamed else last_changed(status)
-        if changed > self.rules.newest_allowed:
-            raise Kept(Reason.RECENT)
-        if self.activity.holds((status.st_dev, status.st_ino)):
-            raise Kept(Reason.IN_USE)
+        facts = facts_of(status, renamed=renamed)
+        in_use = self.activity.holds(facts.identity)
+        if reason := protects(facts, self.rules, in_use=in_use):
+            raise Kept(reason)
+        is_directory = facts.kind == stat.S_IFDIR
         if status.st_ino not in self.found.entries:
-            self.found.size += status.st_blocks * 512
+            self.found.size += facts.blocks * 512
         self.found.entries[status.st_ino] = None if is_directory else status.st_mtime_ns
         if not is_directory:
             self.found.changed[status.st_ino] = status.st_ctime_ns
