@@ -20,6 +20,11 @@ _MAPS_FIELDS = 6
 _PATH_ENDS = re.compile(r"""[\s:,;='"]""")
 
 
+# What reading another process's entry raises once that process has gone. Any
+# other failure means that the part could not be inspected.
+_GONE = (FileNotFoundError, ProcessLookupError)
+
+
 class ProbeError(RuntimeError):
     """The host's state could not be read, so nothing may be removed."""
 
@@ -176,7 +181,7 @@ class Host:
         mention = _mention_pattern(watched)
         # Of its own process only the working directory counts: the sweep's
         # descriptors are on the very trees it is judging.
-        _read_link(self.proc / "self" / "cwd", found)
+        found.hidden_processes += _read_link(self.proc / "self" / "cwd", found)
         for pid in pids:
             if int(pid) != os.getpid():
                 _read_process(self.proc / pid, mention, found)
@@ -203,7 +208,7 @@ def _read_process(
     """Add what one process holds and names.
 
     Every part is read whatever became of the others, and a process of which
-    any part was refused is counted once as not inspected.
+    any part could not be read is counted once as not inspected.
     """
     refused = [
         _read_mentions(entry / name, mention, found) for name in ("cmdline", "environ")
@@ -211,10 +216,10 @@ def _read_process(
     links = [entry / "cwd", entry / "root", entry / "exe"]
     try:
         links += list((entry / "fd").iterdir())
-    except PermissionError:
-        refused.append(True)
-    except OSError:
+    except _GONE:
         return  # The process has exited.
+    except OSError:
+        refused.append(True)
     refused += [_read_link(link, found) for link in links]
     refused.append(_read_maps(entry / "maps", found))
     found.hidden_processes += any(refused)
@@ -244,16 +249,16 @@ def _read_mentions(
     Returns
     -------
     bool
-        Whether reading the text was refused.
+        Whether the text could not be read.
     """
     if mention is None:
         return False
     try:
         text = os.fsdecode(source.read_bytes())
-    except PermissionError:
-        return True
-    except OSError:
+    except _GONE:
         return False
+    except OSError:
+        return True
     for match in mention.finditer(text):
         parent, child = match[1].rstrip("/"), match[2]
         found.paths.add(f"{parent}/{child}")
@@ -267,18 +272,18 @@ def _read_link(link: Path, found: Snapshot) -> bool:
     Returns
     -------
     bool
-        Whether reading it was refused. Any other failure means that the
-        process or the descriptor has gone.
+        Whether it could not be read. A process or descriptor that has gone
+        is not a failure.
     """
     try:
         target = os.fspath(link.readlink())
         if target.startswith("/"):
             found.paths.add(target.removesuffix(" (deleted)"))
         status = os.stat(link)  # ruff: ignore[os-stat] - follows the /proc magic link
-    except PermissionError:
-        return True
-    except OSError:
+    except _GONE:
         return False
+    except OSError:
+        return True
     found.identities.add((status.st_dev, status.st_ino))
     return False
 
@@ -289,14 +294,14 @@ def _read_maps(source: Path, found: Snapshot) -> bool:
     Returns
     -------
     bool
-        Whether reading the table was refused.
+        Whether the table could not be read.
     """
     try:
         lines = os.fsdecode(source.read_bytes()).splitlines()
-    except PermissionError:
-        return True
-    except OSError:
+    except _GONE:
         return False
+    except OSError:
+        return True
     for line in lines:
         fields = line.split(maxsplit=_MAPS_FIELDS - 1)
         if len(fields) == _MAPS_FIELDS and fields[5].startswith("/"):

@@ -219,7 +219,7 @@ class Sweeper:
         record = Record.new(candidate.path, inventory.top)
         with directory.held(record.parent) as parent:
             self.journal.save(record)
-            if not moved_aside(parent, record):
+            if not moved_aside(parent, record, inventory.top_changed):
                 self.journal.forget(record)
                 raise Kept(Reason.CHANGED)
         return record

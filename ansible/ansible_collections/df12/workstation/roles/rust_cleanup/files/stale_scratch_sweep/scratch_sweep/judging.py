@@ -8,7 +8,7 @@ import time
 from . import directory
 from .activity import Snapshot
 from .measure import measure
-from .quarantine import Record, identity_of, rename_exclusive
+from .quarantine import Record, rename_exclusive
 from .tree import Inventory, Rules, inspect, is_reserved
 from .verdicts import Kept, Reason
 
@@ -77,15 +77,31 @@ def require_unused(path: str, inventory: Inventory, activity: Snapshot) -> None:
         raise Kept(Reason.IN_USE)
 
 
-def moved_aside(parent: int, record: Record) -> bool:
-    """Rename the inspected tree, unless something else now has its name.
+def moved_aside(parent: int, record: Record, changed: int) -> bool:
+    """Rename the inspected tree, unless it is no longer what was inspected.
+
+    Something else may have taken its name, or its own metadata may have
+    changed since it was read: ``changed`` is its change time in nanoseconds
+    then. The second walk cannot see that, because the rename moves the change
+    time, so this is the last look before the rename.
 
     Returns
     -------
     bool
         Whether the tree now has its quarantine name.
     """
-    if identity_of(parent, record.original) != (record.device, record.inode):
+    try:
+        # A path descriptor: nothing is opened for reading or writing.
+        held = os.open(record.original, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError:
+        return False
+    try:
+        status = os.fstat(held)
+    finally:
+        os.close(held)
+    if (status.st_dev, status.st_ino) != (record.device, record.inode):
+        return False
+    if status.st_ctime_ns != changed:
         return False
     try:
         rename_exclusive(parent, record.original, record.moved)

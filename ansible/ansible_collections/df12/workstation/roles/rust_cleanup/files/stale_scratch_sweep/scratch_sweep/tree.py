@@ -174,6 +174,10 @@ class Inventory:
     changed : dict
         Change time of every file. Unlinking one name of a file moves it for
         the others; the removal records the new one.
+    top_changed : int
+        Change time of the candidate itself, in nanoseconds, as first read. It
+        is checked once more before the rename, which then moves it, so it
+        takes no part in comparing two walks.
     size : int
         Bytes allocated, counting each inode once.
     mount : int
@@ -188,6 +192,7 @@ class Inventory:
     top: tuple[int, int]
     entries: dict[int, int | None] = dc.field(default_factory=dict)
     changed: dict[int, int] = dc.field(default_factory=dict)
+    top_changed: int = dc.field(default=0, compare=False)
     size: int = 0
     mount: int = 0
 
@@ -365,6 +370,7 @@ def inspect(
         raise Kept(Reason.NOT_A_DIRECTORY)
     walk = _Walk(rules, activity, mount_id(parent))
     walk.found.top = (status.st_dev, status.st_ino)
+    walk.found.top_changed = status.st_ctime_ns
     walk.note(status, renamed=rules.renamed)
     descriptor = open_directory(name, parent)
     try:
