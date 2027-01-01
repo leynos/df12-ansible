@@ -474,3 +474,24 @@ then.
 The [migration note](../migration-0.2.0-codex-sccache-environment.md) tells
 operators how to list existing entries and move those still wanted before the
 first run.
+
+## Addendum — 2026-12-31
+
+`df12.agent_configs.codex_cli_env` is now the collection's writer of Codex's
+environment variables. It replaces the `toml_file` tasks that the previous
+addendum describes: one module writes `shell_environment_policy.set`, stores
+every value as text and removes the top-level `env` key, so a role cannot write
+the variables and forget the clean-up. It loads and renders the document with
+the helpers above, so the preservation guarantee and its exceptions are
+unchanged.
+
+The compile-admission hand-over (`df12.buildlimits.compiler_wrappers`) keeps
+its own writes to `shell_environment_policy.set`. It records the value each key
+had before the takeover and restores it on give-back, which a declarative
+writer cannot do, and it edits Cargo and Claude settings in the same
+transaction. The ownership rule is one writer per key: a site that hands
+`RUSTC_WRAPPER` to the hand-over sets
+`sccache_user_manages_rustc_wrapper: false`, and the other keys of the two
+writers do not overlap. A give-back never writes an earlier value to the
+top-level `env` table: it removes the managed value and drops the record. An
+empty table can be left behind, which the next `sccache_user` run removes.

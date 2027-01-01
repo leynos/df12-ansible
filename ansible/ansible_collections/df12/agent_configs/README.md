@@ -17,6 +17,7 @@ The collection has these module entry points:
 | `claude_code_skill_repos`     | Install Claude Code skill packs from Git repositories.   |
 | `claude_code_subagent`        | Manage Claude Code custom subagents.                     |
 | `coderabbit_cli`              | Install the CodeRabbit CLI.                              |
+| `codex_cli_env`               | Manage the environment of Codex tool shells.             |
 | `codex_cli_hook`              | Manage Codex CLI command hooks.                          |
 | `codex_cli_mcp`               | Manage Codex CLI MCP server definitions.                 |
 | `codex_cli_skill`             | Manage individual Codex CLI skills from content.         |

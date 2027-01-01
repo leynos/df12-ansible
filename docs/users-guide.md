@@ -4301,6 +4301,19 @@ warns about it in every session, so the role removes it, including any entries
 added by hand. A value that is still wanted belongs in
 `shell_environment_policy.set`, as text; the
 [migration note](migration-0.2.0-codex-sccache-environment.md) shows how.
+
+The role writes Codex's values with the `df12.agent_configs.codex_cli_env`
+module, which is also the way to set other variables for Codex tool shells, per
+user or per project:
+
+<!-- tested-example: codex-cli-env-variables -->
+```yaml
+- name: Set a variable for Codex tool shells
+  df12.agent_configs.codex_cli_env:
+    variables:
+      EXAMPLE_HOME: /opt/example
+```
+
 Claude receives the values under the JSON `env` object in
 `~/.claude/settings.json`.
 
@@ -4808,11 +4821,17 @@ records the current wrapper values, then points Cargo's `~/.cargo/config.toml`,
 Codex's `shell_environment_policy.set`, Claude's environment settings, a
 `~/.config/environment.d` drop-in and a `~/.bashrc.d` fragment at the adapters.
 It refuses, changing nothing, if a wrapper setting holds a value other than
-`notdeadyet` or sccache. When a setting is removed from the managed list, the
-next enabled run restores its recorded prior value. This removes the old Codex
-`env.*` keys; an empty `[env]` table can remain. The role makes a finishing
-pass when restoration is pending. An operator-changed value is left alone,
-reported in a warning and dropped from the handover record.
+`notdeadyet` or sccache, or if a handover setting names a key of Codex's
+top-level `env` table. When a setting is removed from the managed list, the
+next enabled run restores its recorded prior value. The exception is Codex's
+top-level `env` table, which Codex ignores: no earlier value is written back to
+it, so the managed value is removed and forgotten, when disabling as well as
+when a key moves. An empty `[env]` table can be left behind; Codex warns about
+it until the next `sccache_user` run removes it. The role makes a finishing
+pass when restoration is pending. Codex's file is recognized by its `.codex`
+directory; one moved with `CODEX_HOME` is treated like any other file. An
+operator-changed value is left alone, reported in a warning and dropped from
+the handover record.
 
 To verify that Codex supplies the wrapper independently of inherited
 environment variables, remove `RUSTC_WRAPPER`, `RUSTDOC`, `BUILD_LIMITS_RUSTUP`

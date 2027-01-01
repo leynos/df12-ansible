@@ -129,10 +129,16 @@ class Change:
 
 
 type Current = cabc.Mapping[tuple[str, str], str | None]
+# Addresses whose file's owner ignores them: nothing is ever given back there.
+type Ignored = cabc.Set[tuple[str, str]]
 
 
 def plan_takeover(
-    settings: cabc.Sequence[Setting], current: Current, record: cabc.Sequence[Entry]
+    settings: cabc.Sequence[Setting],
+    current: Current,
+    record: cabc.Sequence[Entry],
+    *,
+    ignored: Ignored = frozenset(),
 ) -> tuple[list[Entry], list[Change], list[str], bool]:
     """Plan installing the managed values, recording prior values first.
 
@@ -144,6 +150,8 @@ def plan_takeover(
         Each setting's current value, by path and key; ``None`` when absent.
     record : Sequence[Entry]
         The existing record.
+    ignored : Set[tuple[str, str]]
+        Recorded addresses that no earlier value is given back to.
 
     Returns
     -------
@@ -172,7 +180,7 @@ def plan_takeover(
     if error:
         raise HandoverError(error)
     entries, retirement_changes, warnings = _retire_omitted(
-        settings, current, record, recorded
+        settings, current, record, ignored
     )
 
     changes = []
@@ -219,7 +227,7 @@ def _retire_omitted(
     settings: cabc.Sequence[Setting],
     current: Current,
     record: cabc.Sequence[Entry],
-    recorded: dict[tuple[str, str], Entry],
+    ignored: Ignored,
 ) -> tuple[dict[tuple[str, str], Entry], list[Change], list[str]]:
     """Restore recorded settings whose addresses are no longer supplied.
 
@@ -230,9 +238,9 @@ def _retire_omitted(
     """
     supplied_addresses = {setting.address for setting in settings}
     omitted = [entry for entry in record if entry.address not in supplied_addresses]
-    retirement_changes, warnings = plan_restore(omitted, current)
+    retirement_changes, warnings = plan_restore(omitted, current, ignored=ignored)
     pending_addresses = {(change.path, change.key) for change in retirement_changes}
-    entries = dict(recorded)
+    entries = {entry.address: entry for entry in record}
     for entry in omitted:
         if entry.address not in pending_addresses:
             entries.pop(entry.address, None)
@@ -240,12 +248,14 @@ def _retire_omitted(
 
 
 def plan_restore(
-    record: cabc.Sequence[Entry], current: Current
+    record: cabc.Sequence[Entry], current: Current, *, ignored: Ignored = frozenset()
 ) -> tuple[list[Change], list[str]]:
     """Plan putting back every recorded prior value still displaced.
 
     A setting that no longer holds the managed value was changed by someone
-    else since the takeover, so it is left alone and reported.
+    else since the takeover, so it is left alone and reported. An ignored
+    address is the exception to restoring: the managed value is removed and no
+    earlier one is written.
 
     Parameters
     ----------
@@ -253,6 +263,8 @@ def plan_restore(
         The record of the takeover.
     current : Mapping[tuple[str, str], str | None]
         Each recorded setting's current value.
+    ignored : Set[tuple[str, str]]
+        Addresses that no earlier value is given back to.
 
     Returns
     -------
@@ -270,7 +282,7 @@ def plan_restore(
     warnings = []
     for entry in record:
         value = current[entry.address]
-        if value == entry.prior:
+        if _already_restored(entry, value, ignored=entry.address in ignored):
             continue
         if value != entry.managed:
             warnings.append(
@@ -278,13 +290,28 @@ def plan_restore(
                 "takeover and is left as it is"
             )
             continue
-        if entry.prior is None:
+        if entry.prior is None or entry.address in ignored:
             changes.append(Change(entry.path, entry.format, entry.key, "absent"))
         else:
             changes.append(
                 Change(entry.path, entry.format, entry.key, "present", entry.prior)
             )
     return changes, warnings
+
+
+def _already_restored(entry: Entry, value: str | None, *, ignored: bool) -> bool:
+    """Report whether nothing is left to give back for an entry.
+
+    Returns
+    -------
+    bool
+        Whether the setting holds its earlier value, or, where the value is
+        ignored, holds nothing. A managed value there is still to go, even
+        when it was there before the takeover.
+    """
+    if not ignored:
+        return value == entry.prior
+    return value is None or (value == entry.prior and value != entry.managed)
 
 
 def _may_replace(

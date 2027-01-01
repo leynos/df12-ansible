@@ -18,6 +18,12 @@ environment files that it owns outright.
   it after takeover, the role warns, leaves it unchanged and drops its record.
   The environment files are rewritten from `handover_environment` on every run,
   so a value dropped from it disappears from them too.
+- Codex ignores the top-level `env` table of its `config.toml`, so a setting
+  naming a key there is refused before anything changes; name it under
+  `shell_environment_policy.set`. An entry already recorded for that table is
+  not given back: the managed value is removed and no earlier value is written.
+  Codex's file is recognized by its `.codex` directory, so one moved with
+  `CODEX_HOME` is treated like any other file.
 - `state: absent` puts every recorded value back, skipping with a warning any
   setting someone changed after the takeover. It then removes the record and
   the role-owned files. With no record it changes nothing, so a site can run it

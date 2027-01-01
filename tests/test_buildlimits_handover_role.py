@@ -149,7 +149,8 @@ def test_enabled_takeover_retires_a_moved_codex_setting(
 
     assert isinstance(migrated, SuccessfulRoleResult), migrated
     codex = tomllib.loads(codex_config.read_text(encoding="utf-8"))
-    assert codex["env"].get("RUSTC_WRAPPER") == prior, codex
+    # Codex ignores ``env``, so no earlier value is given back to it.
+    assert "RUSTC_WRAPPER" not in codex.get("env", {}), codex
     policy = typ.cast("dict[str, object]", codex["shell_environment_policy"])
     policy_set = typ.cast("dict[str, object]", policy["set"])
     assert policy_set["RUSTC_WRAPPER"] == adapter, policy_set
@@ -163,6 +164,57 @@ def test_enabled_takeover_retires_a_moved_codex_setting(
     settled = harness.idempotence(role_vars)
     assert settled.is_successful(), settled
     assert settled.changed_count == 0, settled
+
+
+def test_a_setting_for_the_table_codex_ignores_is_refused(
+    harness: RoleHarness, home: Path
+) -> None:
+    """The takeover cannot be asked to write Codex's top-level ``env``."""
+    codex_config = home / ".codex/config.toml"
+    codex_config.parent.mkdir(parents=True)
+    codex_config.write_text("[features]\ngoals = true\n", encoding="utf-8")
+    cargo_before = (home / ".cargo/config.toml").read_bytes()
+    role_vars = handover_vars(home)
+    settings = typ.cast("list[object]", role_vars["handover_settings"])
+    settings.append({
+        "path": str(codex_config),
+        "format": "toml",
+        "key": "env.RUSTC_WRAPPER",
+        "value": "/adapter",
+    })
+
+    result = harness.converge(role_vars)
+
+    assert isinstance(result, FailedRoleResult), result
+    assert codex_config.read_text("utf-8") == "[features]\ngoals = true\n", result
+    assert (home / ".cargo/config.toml").read_bytes() == cargo_before, result
+    assert not (home / ".local/state/handover.json").exists(), "nothing recorded"
+
+
+def test_disabling_removes_a_recorded_codex_env_value(
+    harness: RoleHarness, home: Path
+) -> None:
+    """Giving back removes the managed value and writes no earlier one."""
+    codex_config = home / ".codex/config.toml"
+    codex_config.parent.mkdir(parents=True)
+    codex_config.write_text('[env]\nRUSTC_WRAPPER = "/adapter"\n', encoding="utf-8")
+    record = home / ".local/state/handover.json"
+    record.parent.mkdir(parents=True)
+    entry = {
+        "path": str(codex_config),
+        "format": "toml",
+        "key": "env.RUSTC_WRAPPER",
+        "prior": "/opt/previous-wrapper",
+        "managed": "/adapter",
+    }
+    record.write_text(json.dumps({"version": 1, "entries": [entry]}), encoding="utf-8")
+
+    result = harness.converge(handover_vars(home) | {"handover_state": "absent"})
+
+    assert isinstance(result, SuccessfulRoleResult), result
+    written = tomllib.loads(codex_config.read_text(encoding="utf-8"))
+    assert "RUSTC_WRAPPER" not in written.get("env", {}), written
+    assert not record.exists(), "the record is complete and removed"
 
 
 def test_an_unknown_wrapper_stops_the_takeover(

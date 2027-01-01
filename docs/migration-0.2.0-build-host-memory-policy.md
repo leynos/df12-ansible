@@ -49,8 +49,9 @@ A hand-made THP or `MOLD_JOBS` setting conflicts with the managed one. Delete a
 separate drop-in such as `~/.config/environment.d/61-mold-jobs.conf` before
 provisioning: it would keep the variable set after the toggle is switched off.
 A hand-added Claude or Codex entry is recorded as the earlier value and
-restored when the role gives the setting back, rather than removed. Delete
-hand-added `MOLD_JOBS` entries from those files, and delete any handwritten
+restored when the role gives the setting back, rather than removed; nothing is
+restored into Codex's ignored top-level `env` table. Delete hand-added
+`MOLD_JOBS` entries from those files, and delete any handwritten
 `/etc/tmpfiles.d` entry that writes the THP control.
 
 ### Confirm `mold_lock_dir`
@@ -115,10 +116,10 @@ serializing altogether, set `build_limits_serialize_mold_links: false` and run
 `make site`; the play retires the managed value while admission stays enabled.
 It removes `MOLD_JOBS` from `~/.config/environment.d/60-build-limits.conf` and
 `~/.bashrc.d/60-build-limits`, and restores a recorded earlier Claude or Codex
-value, removing it only where none was recorded. Disabling admission does the
-same with the rest of the managed environment. Detaching from admission alone
-is not a rollback: a link that keeps `MOLD_JOBS=1` links under whichever
-`XDG_RUNTIME_DIR` its caller has.
+value, removing it only where none was recorded (and always from Codex's
+top-level `env` table). Disabling admission does the same with the rest of the
+managed environment. Detaching from admission alone is not a rollback: a link
+that keeps `MOLD_JOBS=1` links under whichever `XDG_RUNTIME_DIR` its caller has.
 
 To roll back THP, set `system_thp_defrag: madvise`, the kernel default, keep
 `system_thp_defrag_apply: true`, its default, and rerun the playbook; it

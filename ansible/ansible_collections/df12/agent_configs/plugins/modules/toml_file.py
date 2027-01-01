@@ -92,11 +92,13 @@ author:
 """
 
 EXAMPLES = r"""
-- name: Configure Codex environment variable
+# Codex's environment variables have their own module,
+# df12.agent_configs.codex_cli_env.
+- name: Enable a Codex feature
   df12.agent_configs.toml_file:
     path: ~/.codex/config.toml
-    key: shell_environment_policy.set.RUSTC_WRAPPER
-    value: ~/.local/bin/notdeadyet
+    key: features.goals
+    value: true
     mode: '0600'
 """
 
