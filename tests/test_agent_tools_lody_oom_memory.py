@@ -111,7 +111,7 @@ def test_an_exited_process_is_forgotten(tree: _Tree) -> None:
 
     tiers.run_pass(options, raised)
 
-    assert raised == {}, "dropped once it has exited"
+    assert not raised, "dropped once it has exited"
 
 
 def test_an_unreadable_start_time_leaves_the_score(tree: _Tree) -> None:
