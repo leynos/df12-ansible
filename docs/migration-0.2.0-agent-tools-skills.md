@@ -52,6 +52,11 @@ when it may contain operator-owned skills. Old skill clones under `~/git` are
 also left in place and are no longer updated; remove them manually only when
 they are no longer needed.
 
+A pack that its repository has dropped, and that was installed before the
+ownership manifest existed, can be removed by listing it in
+`agent_tools_retired_skills`. Only an unchanged copy is removed. See
+[retired and untracked skills](users-guide.md#retired-and-untracked-skills).
+
 Use an agent catalogue's `skill_repositories` list to change repository sources.
 `agent_tools_repos` overrides now apply only to `agent_helper`, and
 `agent_tools_clone_remote_repos` controls only the `agent-helper-scripts`

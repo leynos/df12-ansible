@@ -1,0 +1,18 @@
+# What the role reported for the planted packs. The first converge removes the
+# unchanged one; the idempotence run finds nothing left to remove.
+---
+- name: Check what the retirement step reported for the planted packs
+  vars:
+    claude: >-
+      {{ agent_tools_retired_skill_results.results
+         | selectattr('agent_tools_skill_root', 'equalto',
+                      ansible_env.HOME ~ '/.claude/skills')
+         | first }}
+  ansible.builtin.assert:
+    that:
+      - claude.removed in [[], ['retired-fixture']]
+      - >-
+        claude.kept == [{'name': 'edited-fixture', 'reason': 'modified'}]
+      - "'edited-fixture' in claude.untracked"
+      - "'operator-fixture' in claude.untracked"
+    fail_msg: "The retirement step reported {{ claude }}"

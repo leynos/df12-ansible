@@ -1,0 +1,15 @@
+# Role variables for the retirement step. Load them in every play that applies
+# the whole role, after reading agent_tools_fixture_trees from the guest.
+---
+agent_tools_report_untracked_skills: true
+agent_tools_retired_skills:
+  - name: retired-fixture
+    trees:
+      - >-
+        {{ (agent_tools_fixture_trees.content | b64decode
+            | from_json)['retired-fixture'] }}
+  - name: edited-fixture
+    trees:
+      - >-
+        {{ (agent_tools_fixture_trees.content | b64decode
+            | from_json)['edited-fixture'] }}

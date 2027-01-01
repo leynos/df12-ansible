@@ -156,3 +156,14 @@ file changes.
   manifest contains only the runtime-paired `agent-browser` pack. Its other
   curated skills continue through the individual-skill API or their existing
   collection role.
+
+## Addendum, 2027-01-01: retiring unmanaged packs
+
+A pack installed before the ownership manifest existed stays behind when its
+source drops it. The `retired_skill_packs` module removes such an unmanaged
+directory only when its name is listed and its Git tree ID is one of the IDs
+listed with that name, which means it holds the same files and Git modes as a
+published version. Permission differences that Git does not record are ignored.
+This extends the rule above that unrelated operator-owned directories remain
+outside the manifest boundary: a name alone still claims nothing, and packs a
+manifest owns are left to publication.

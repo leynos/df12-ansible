@@ -4,7 +4,7 @@ An Ansible collection for managing filesystem-backed configuration used by
 Claude Code, Codex CLI, CodeRabbit CLI, Cursor CLI, DeepSeek-TUI, Factory Droid
 and goose.
 
-The collection has 41 module entry points:
+The collection has these module entry points:
 
 | Module                        | Purpose                                                  |
 | ----------------------------- | -------------------------------------------------------- |
@@ -49,9 +49,11 @@ The collection has 41 module entry points:
 | `mcp_cli_registry`            | Merge managed MCP server entries into a registry.        |
 | `molecule_rocky_repo_rewrite` | Rewrite Rocky repository files in a Molecule container.  |
 | `path_stat_info`              | Observe many paths with stat field names, read-only.     |
+| `retired_skill_packs`         | Remove unchanged copies of retired skill packs.          |
 | `skill_layout_info`           | Observe skill directories and markers without changes.   |
 | `toml_file`                   | Manage nested values in TOML configuration files.        |
 | `uv_tool`                     | Manage Python command-line tools installed with uv.      |
+| `weave_attributes_cleanup`    | Remove obsolete Weave lines from global Git attributes.  |
 
 The `coderabbit_cli` module installs the CodeRabbit CLI from its release
 archive. It resolves `home_dir` and `install_dir` shorthand, supports an exact
@@ -166,6 +168,11 @@ Roots expand `~` but retain `..`; duplicate group ids and duplicate skill names
 are rejected. Reuse it when a play must confirm an expected skill layout
 without repeating per-target `stat` calls; use the `*_skill_repos` modules to
 change that layout.
+
+The `retired_skill_packs` module covers packs installed before the manifest
+existed. It removes a listed directory only when its Git tree ID is listed and
+the manifest does not track it, and reports the other untracked skills without
+removing them.
 
 The existing `*_skill` modules remain the content-based APIs for managing one
 skill from supplied content. Their interfaces are unchanged. A later

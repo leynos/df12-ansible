@@ -81,9 +81,9 @@ def _prepare_scenario(tmp_path: Path, lock_kind: str) -> _Scenario:
         # Holding the real helper creates the file without duplicating the
         # production destination-path hashing algorithm.
         publication_locks = Path.home() / ".cache/agent-skills-git/locks"
-        with skill_pack_publish._destination_lock(GitModule(), root.resolve()):
+        with skill_pack_publish.destination_lock(GitModule(), root.resolve()):
             watched_lock = next(publication_locks.glob("destination-*.lock"))
-        lock = skill_pack_publish._destination_lock(GitModule(), root.resolve())
+        lock = skill_pack_publish.destination_lock(GitModule(), root.resolve())
     return _Scenario(url, cache, root, watched_lock, lock)
 
 

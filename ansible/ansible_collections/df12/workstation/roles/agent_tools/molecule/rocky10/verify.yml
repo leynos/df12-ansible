@@ -57,6 +57,9 @@
         skills: "{{ verify_deepseek_skills }}"
 
   tasks:
+    - name: Verify what the retirement step removed and kept
+      ansible.builtin.include_tasks: retirement_verify.yml
+
     - name: Read rendered MCP runtime configuration files
       ansible.builtin.command:
         argv:

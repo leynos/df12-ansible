@@ -1392,6 +1392,12 @@ delegating repository operations to the per-agent modules:
   `agent_tools_skill_conflict` defaults to `adopt`. The repository modules'
   standalone defaults remain zero seconds and `fail`. A per-agent override
   changes only that agent's repository list.
+- `agent_tools_retired_skills` and `agent_tools_report_untracked_skills` are
+  empty and `false` by default. Either one includes `tasks/retired_skills.yml`
+  after the repository modules, so that each manifest is current before
+  `retired_skill_packs` reads it. The module takes the publication lock only to
+  remove something, and identifies a retired pack by its name and Git tree ID,
+  never by name alone.
 - `agent_tools_run_runtime_config`, `agent_tools_configure_codex_features`,
   `agent_tools_install_context_pack`, and
   `agent_tools_configure_factory_droid_runtime` continue to gate their
@@ -1719,6 +1725,41 @@ boundary belongs in the collection because the cache, tree and publication
 rules are independent of a particular host inventory; enablement and source
 selection remain role policy.
 
+Publication and retirement read an installed pack through the same
+`installed_files` function in `skill_pack_inventory.py`. It raises `OSError` on
+any traversal or read failure, because a directory that cannot be listed must
+never pass for an empty one. Publication then fails and leaves the pack
+unchanged; retirement keeps the pack and reports it as `unreadable`.
+
+Retirement of unmanaged packs is a second boundary beside publication.
+`retired_skill_packs` delegates to `skill_retirement.py`, which identifies a
+pack by `pack_tree_id` in `skill_pack_inventory.py`. `kept_reason` decides from
+a frozen `PackFacts` value alone; only the probe that builds that value reads
+the disk.
+
+`pack_tree_id` computes the Git tree object ID from the installed files, under
+these rules:
+
+- A regular file is recorded as `100755` when its owner may execute it and as
+  `100644` otherwise. Other permission differences are ignored, as Git ignores
+  them, although publication still treats them as drift.
+- A symbolic link inside the pack is recorded as `120000` with its target text,
+  and is never followed.
+- The result is `None` when the pack directory is itself a link or is not a
+  directory, or when it holds anything that Git does not record, such as an
+  empty directory or a named pipe.
+
+The lock order is:
+
+1. survey without any lock, writing nothing;
+2. if something is to be removed, outside check mode, take
+   `destination_lock`, the same per-root lock that publication holds;
+3. survey again under the lock, then move each pack aside, check it once more
+   and delete it or put it back.
+
+Retirement holds no other lock while it holds that one, so it cannot deadlock
+with publication.
+
 `CacheRefreshPolicy` pairs fetch freshness with an injectable wall clock inside
 `skill_repo_cache.py`; it is limited to repository refresh decisions and fetch
 timestamps. The resolver still accepts an integer as its fourth argument, so
@@ -1850,14 +1891,19 @@ adapter through the repository's Ansible module harness. The main test files are
 `test_skill_repo_cache.py`, `test_skill_pack_discovery.py`,
 `test_skill_pack_publish.py`, `test_skill_pack_publish_rollback.py`,
 `test_skill_repository_process_locks.py`, `test_agent_skill_repos_modules.py`,
-and `test_skill_repos_coordination.py`. The Rocky 10 role fixture creates local
-committed repositories through `fixture_git_repositories.py`; role policy is
-pinned by the `tests/test_agent_tools_*.py` contracts. A repository convergence
-restores a managed pack after individual content edits or an individual
-absent-state operation, so choose distinct pack names when combining the APIs.
-Cross-file fixture APIs are public and have NumPy-style docstrings. Keep shared
-Rocky 10 scenario data and environment setup in `fixture_git_support.py`, Git
-execution in `fixture_git_runner.py`, and collection unit-test helpers in
+and `test_skill_repos_coordination.py`. Retirement is covered by
+`test_retired_skill_packs.py`, `test_retired_skill_pack_safety.py`,
+`test_retired_skill_pack_query.py`, `test_retired_skill_pack_races.py`,
+`test_retired_skill_pack_trees.py`, `test_skill_retirement_policy.py` and, for
+the role wiring, `tests/test_agent_tools_retired_skills_behaviour.py`. The
+Rocky 10 role fixture creates local committed repositories through
+`fixture_git_repositories.py`; role policy is pinned by the
+`tests/test_agent_tools_*.py` contracts. A repository convergence restores a
+managed pack after individual content edits or an individual absent-state
+operation, so choose distinct pack names when combining the APIs. Cross-file
+fixture APIs are public and have NumPy-style docstrings. Keep shared Rocky 10
+scenario data and environment setup in `fixture_git_support.py`, Git execution
+in `fixture_git_runner.py`, and collection unit-test helpers in
 `test_skill_repo_fixtures.py`. The collection snapshot helper records the root,
 directories, and files with their modes, modification times, and bytes, while
 excluding read access times.

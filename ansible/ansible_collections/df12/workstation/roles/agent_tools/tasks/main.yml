@@ -331,6 +331,12 @@
     cache_max_age: "{{ agent_tools_skill_cache_max_age }}"
     conflict: "{{ agent_tools_skill_conflict }}"
 
+- name: Retire superseded skill packs
+  ansible.builtin.include_tasks: retired_skills.yml
+  when: >-
+    agent_tools_retired_skills | length > 0
+    or agent_tools_report_untracked_skills | bool
+
 # Install context_pack tool for agent communication
 - name: Ensure temporary installer directory exists
   ansible.builtin.file:

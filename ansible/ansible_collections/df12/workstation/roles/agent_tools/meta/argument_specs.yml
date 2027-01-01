@@ -166,6 +166,30 @@ argument_specs:
         choices: [adopt, fail]
         description:
           - How the skill modules treat a pack that already exists unmanaged.
+      agent_tools_retired_skills:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Skill packs that their source repository no longer publishes. A
+            directory is removed from an agent's skills directory only when
+            its Git tree ID is listed and no ownership manifest tracks it.
+        options:
+          name:
+            type: str
+            required: true
+            description: Directory name of the retired pack.
+          trees:
+            type: list
+            elements: str
+            required: true
+            description: Full Git tree IDs the pack had when published.
+      agent_tools_report_untracked_skills:
+        type: bool
+        default: false
+        description:
+          - Whether to list the skills that no ownership manifest tracks.
+            Nothing listed is removed.
       agent_tools_run_runtime_config:
         type: bool
         default: true

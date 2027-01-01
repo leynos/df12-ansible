@@ -30,6 +30,14 @@ agent_tools_agent_instructions_src: ''
 agent_tools_skill_cache_max_age: 300
 agent_tools_skill_conflict: adopt
 
+# Skills that their source repository no longer publishes. Each entry has a
+# `name` and a list of `trees`, the Git tree IDs the pack had when published
+# (`git rev-parse <commit>:skills/<name>`). Only an unchanged copy is removed.
+agent_tools_retired_skills: []
+
+# Whether to list the skills no ownership manifest tracks. Nothing is removed.
+agent_tools_report_untracked_skills: false
+
 # Feature switches. The site decides which hosts run Factory Droid, its
 # daemon and the Lody daemon; each is off unless the caller turns it on.
 # `agent_tools_enable_droid_server` implies the client-side Droid surface.
