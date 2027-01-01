@@ -53,8 +53,8 @@ _PLANTED: typ.Final = {
     ),
     "path-and-key-from-a-loop-item": (
         {
-            "toml_file": {"path": "{{ item.path }}", "key": "{{ item.key }}"},
-            "loop": [{"path": _CONFIG, "key": "env.A"}],
+            "toml_file": {"path": "{{ item.file }}", "key": "{{ item.setting }}"},
+            "loop": [{"file": _CONFIG, "setting": "env.A"}],
         },
         {},
     ),

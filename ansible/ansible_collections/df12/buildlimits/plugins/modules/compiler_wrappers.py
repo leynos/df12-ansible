@@ -48,7 +48,9 @@ description:
     TOML or JSON module. This module changes only its own record.
   - Neither state writes an earlier value into the top-level C(env) table of a
     Codex C(config.toml), which Codex ignores. The managed value there is removed
-    and its record entry dropped.
+    and its record entry dropped. A Codex C(config.toml) is recognized by its
+    C(.codex) directory; one moved with C(CODEX_HOME) is treated like any other
+    file.
   - With O(state=present), restores recorded settings omitted from the managed
     list. Apply those edits and run the module again to finish retirement. If
     an omitted setting changed after takeover, it is left unchanged and warned
