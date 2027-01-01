@@ -135,6 +135,8 @@ _UNCERTAIN = {
     "never-tag": f"{BOOTSTRAP}  tags: never\n",
     "never-among-tags": f"{BOOTSTRAP}  tags: [repos, never]\n",
     "never-in-a-string": f"{BOOTSTRAP}  tags: repos, never\n",
+    "notest": f"{BOOTSTRAP}  tags: [notest]\n",
+    "molecule-notest": f"{BOOTSTRAP}  tags: repos, molecule-notest\n",
 }
 
 
@@ -151,7 +153,9 @@ def test_a_bootstrap_that_might_not_run_is_refused(
     assert any("unconditional" in text for text in violations), violations
 
 
-@pytest.mark.parametrize("skip", ["when: prepare_wants_repos", "tags: never"])
+@pytest.mark.parametrize(
+    "skip", ["when: prepare_wants_repos", "tags: never", "tags: notest"]
+)
 def test_a_bootstrap_behind_a_skippable_import_is_refused(
     tmp_path: Path, skip: str
 ) -> None:
@@ -168,10 +172,13 @@ def test_a_bootstrap_behind_a_skippable_import_is_refused(
     assert any("unconditional" in text for text in violations), violations
 
 
-def test_a_bootstrap_in_a_play_tagged_never_is_refused(tmp_path: Path) -> None:
-    """Ansible skips every task of such a play unless the tag is asked for."""
+@pytest.mark.parametrize("tag", ["never", "molecule-notest"])
+def test_a_bootstrap_in_a_play_that_is_skipped_is_refused(
+    tmp_path: Path, tag: str
+) -> None:
+    """Every task of a play has the play's tags."""
     write_role_file(tmp_path, "tasks/main.yml", INSTALL)
-    play = play_of(BOOTSTRAP).replace("  tasks:\n", "  tags: [never]\n  tasks:\n")
+    play = play_of(BOOTSTRAP).replace("  tasks:\n", f"  tags: [{tag}]\n  tasks:\n")
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play)
 
     violations = bootstrap_contract_violations(path)
@@ -184,7 +191,7 @@ def test_a_tag_that_skips_nothing_is_allowed(tmp_path: Path) -> None:
     tagged = f"{BOOTSTRAP}  tags: [repos, nevermore]\n"
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(tagged))
 
-    assert not bootstrap_contract_violations(path), "only `never` skips a task"
+    assert not bootstrap_contract_violations(path), "neither tag skips a task"
 
 
 @pytest.mark.parametrize("section", ["tasks", "pre_tasks"])

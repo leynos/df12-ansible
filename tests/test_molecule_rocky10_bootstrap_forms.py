@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from molecule_rocky10_bootstrap_contract import (
+    BOOTSTRAP_ROLE,
+    BOOTSTRAP_TASKS_FROM,
     bootstrap_contract_violations,
     discover_dnf_using_fixtures,
 )
@@ -48,6 +50,39 @@ def test_a_bootstrap_whose_own_tasks_may_be_skipped_is_refused(tmp_path: Path) -
     assert bootstrap_contract_violations(path), "the condition could skip them all"
 
 
+def test_a_condition_in_the_tasks_args_is_refused(tmp_path: Path) -> None:
+    """Ansible merges a task's ``args`` into the options of its module."""
+    write_role_file(tmp_path, "tasks/main.yml", INSTALL)
+    applied = f"{BOOTSTRAP}  args: {{apply: {{when: false}}}}\n"
+    path = write_role_file(tmp_path, _PREPARE, play_of(applied))
+
+    assert bootstrap_contract_violations(path), "the condition could skip them all"
+
+
+_ROLE = f"name: {BOOTSTRAP_ROLE}, tasks_from: {BOOTSTRAP_TASKS_FROM}"
+
+
+@pytest.mark.parametrize(
+    "include",
+    [
+        f"ansible.builtin.include_role: {{{_ROLE}, apply: {{when: wanted}}}}",
+        f"ansible.builtin.import_role: {{{_ROLE}}}",
+        f"include_role: {{{_ROLE}.yml}}",
+        f"include_role: name={BOOTSTRAP_ROLE} tasks_from={BOOTSTRAP_TASKS_FROM}",
+    ],
+    ids=["applied", "imported", "suffixed", "string"],
+)
+def test_an_invalid_bootstrap_is_reported_without_visible_dnf(
+    tmp_path: Path, include: str
+) -> None:
+    """Naming the bootstrap selects the scenario; its form is then judged."""
+    task = f"- name: Bootstrap Rocky repos\n  {include}\n"
+    path = write_role_file(tmp_path, _PREPARE, play_of(task))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "it must be examined"
+    assert bootstrap_contract_violations(path), "the form must be refused"
+
+
 _FORMS = {
     "yum": "yum: {name: acl}",
     "yum-builtin": "ansible.builtin.yum: {name: acl}",
@@ -59,6 +94,12 @@ _FORMS = {
     "action-argv": "action: {module: command, argv: [dnf, makecache]}",
     "local-action": "local_action: package name=acl",
     "raw": "ansible.builtin.raw: dnf -y install acl",
+    "late-in-a-shell-line": "ansible.builtin.shell: cd /tmp && dnf makecache",
+    "shell-in-args": "ansible.builtin.shell: {}\n  args: {cmd: dnf makecache}",
+    "full-path": "ansible.builtin.command: /usr/bin/dnf makecache",
+    "launched": "ansible.builtin.command: timeout 60 dnf makecache",
+    "launched-shell": "command: {argv: [/bin/bash, -c, dnf makecache]}",
+    "templated-program": "command: '{{ launcher }} dnf makecache'",
 }
 
 
@@ -74,6 +115,25 @@ def test_every_spelling_of_a_dnf_task_is_found(tmp_path: Path, form: str) -> Non
     path.write_text(play_of(BOOTSTRAP, task), encoding="utf-8")
 
     assert not bootstrap_contract_violations(path), "the bootstrap comes first"
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "ansible.builtin.command: {argv: [rpm, -q, dnf]}",
+        "ansible.builtin.command: rpm -q dnf",
+        "ansible.builtin.command: {cmd: rpm -q dnf}",
+        "ansible.builtin.command: {}",
+        "ansible.builtin.command: /opt/dnf/status",
+    ],
+)
+def test_a_command_given_the_name_as_data_is_left_alone(
+    tmp_path: Path, form: str
+) -> None:
+    """Only the program decides, unless that program runs another."""
+    write_role_file(tmp_path, _PREPARE, play_of(f"- name: Query\n  {form}\n"))
+
+    assert not discover_dnf_using_fixtures(tmp_path), "nothing here runs DNF"
 
 
 @pytest.mark.parametrize("form", ["action: ping", "action: {module: ping}", "action:"])

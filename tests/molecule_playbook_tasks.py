@@ -23,8 +23,8 @@ TASK_FILE_KEYS = (
 # The order in which Ansible runs them, whatever order a play declares.
 PLAY_SECTIONS = ("pre_tasks", "tasks", "post_tasks")
 TASK_FILE_SUFFIXES = (".yml", ".yaml")
-# Ansible runs a task with this tag only when a run asks for the tag.
-SKIPPING_TAG = "never"
+# Ansible runs ``never`` only on request; Molecule always skips the other two.
+SKIPPING_TAGS = frozenset({"never", "notest", "molecule-notest"})
 # A loop may have no items, and ``with_*`` is its older spelling.
 LOOP_KEYS = ("loop", "with_")
 # The only pattern that is sure to name every host, without an inventory.
@@ -191,8 +191,8 @@ def _is_skippable(entry: dict[str, object]) -> bool:
     Returns
     -------
     bool
-        True for any ``when`` or loop, which are not evaluated, for the
-        ``never`` tag, whether the tags are a list or a comma-separated
+        True for any ``when`` or loop, which are not evaluated, for a tag in
+        :data:`SKIPPING_TAGS`, whether the tags are a list or a comma-separated
         string, and for ``run_once``, which skips every host but one.
     """
     tags = entry.get("tags", ())
@@ -201,7 +201,7 @@ def _is_skippable(entry: dict[str, object]) -> bool:
         "when" in entry
         or "run_once" in entry
         or any(key.startswith(LOOP_KEYS) for key in entry)
-        or SKIPPING_TAG in {str(name).strip() for name in names}
+        or not SKIPPING_TAGS.isdisjoint(str(name).strip() for name in names)
     )
 
 
@@ -238,7 +238,7 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
         The tasks that stand directly in a play for every host (``hosts:
         all``), where neither they, the play
         nor an import that leads to it has a ``when``, a loop, ``run_once`` or
-        the ``never`` tag. A task inside a ``block`` is left out, because an
+        a tag that is skipped. A task inside a ``block`` is left out, because an
         earlier failure there can skip it.
     """
     return [

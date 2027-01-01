@@ -6123,20 +6123,29 @@ scenario change is described in one place.
 Owns the rule that a Rocky 10 scenario bootstraps its repositories before DNF.
 `discover_dnf_using_fixtures(root)` finds the scenarios that the rule covers,
 and `bootstrap_contract_violations(path)` returns one message for each part of
-the rule that a `prepare.yml` breaks. It decides what counts as DNF and as the
-bootstrap, and leaves reading playbooks to the two modules below. Contract
-tests call it on this repository and on synthetic scenarios.
+the rule that a `prepare.yml` breaks. It decides what counts as the bootstrap,
+and leaves recognizing DNF and reading playbooks to the three modules below. A
+scenario that names the bootstrap in any form is examined; only the exact form
+passes. Contract tests call it on this repository and on synthetic scenarios.
+
+### `tests/molecule_dnf_tasks.py`
+
+Recognizes the tasks that run DNF. `runs_dnf(task)` is true for a module that
+resolves to DNF, for a shell line that names the program anywhere, and for a
+command that runs it, directly or through a launcher such as `sudo`. To any
+other command the name is only data, as in `rpm -q dnf`.
 
 ### `tests/molecule_playbook_tasks.py`
 
 Reads the tasks of a playbook or role. `play_tasks_with_guards(path)` returns
 every task in the order Ansible runs them, each with the position of the
 top-level task that encloses it. `unconditional_tasks(path)` returns only the
-tasks that every host is sure to run. `role_tasks(role)` returns every task and
-handler of a role, and `play_tasks(path)` the tasks as the file lists them.
-Blocks are flattened, and imported playbooks and included task files are
-followed, except where a name is a template. Nothing is evaluated, so any
-condition counts as one that could be false.
+tasks that every host is sure to run, without those whose tags Ansible or
+Molecule skips by default. `role_tasks(role)` returns every task and handler of
+a role, and `play_tasks(path)` the tasks as the file lists them. Blocks are
+flattened, and imported playbooks and included task files are followed, except
+where a name is a template. Nothing is evaluated, so any condition counts as
+one that could be false.
 
 ### `tests/molecule_playbook_order.py`
 

@@ -15,11 +15,11 @@ synthetic fixture tree without mutating repository fixtures, and so neither
 module outgrows the repository's module-size limit.
 """
 
-import re
 import typing as typ
 from pathlib import Path
 
 import yaml
+from molecule_dnf_tasks import runs_dnf
 from molecule_playbook_order import (
     playbooks_before_prepare,
     prepare_playbook,
@@ -44,18 +44,6 @@ BOOTSTRAP_TASK_NAME = "Bootstrap Rocky repos"
 BOOTSTRAP_ROLE = "df12.agent_configs.molecule_support"
 BOOTSTRAP_TASKS_FROM = "rocky10_repo_bootstrap"
 DNF_MODULE = "ansible.builtin.dnf"
-# ``yum`` and ``package`` resolve to DNF on Rocky Linux.
-_PREFIXES = ("ansible.builtin.", "ansible.legacy.", "")
-DNF_MODULES = tuple(
-    prefix + name for prefix in _PREFIXES for name in ("dnf", "dnf5", "yum", "package")
-)
-COMMAND_MODULES = tuple(
-    prefix + name for prefix in _PREFIXES for name in ("command", "shell", "raw")
-)
-# The program's own name, and not a path or a package that contains it.
-_DNF_PROGRAM = re.compile(
-    r"(?<![\w./-])(?:(?:/usr)?/bin/)?(?:dnf|yum|microdnf)(?![\w./-])"
-)
 INCLUDE_ROLE_MODULE = "ansible.builtin.include_role"
 ROLE_MODULES = (INCLUDE_ROLE_MODULE, ROLE_IMPORT, "include_role", "import_role")
 
@@ -81,53 +69,17 @@ def discover_rocky10_prepare_files(root: Path) -> list[Path]:
     )
 
 
-def _command_runs_dnf(task: dict[str, object]) -> bool:
-    """Return whether *task* is a command that names a DNF program.
+def _names_bootstrap(task: dict[str, object]) -> bool:
+    """Return whether *task* names the bootstrap, in a valid form or not.
 
     Returns
     -------
     bool
-        True wherever the name stands in the command, since a shell line may
-        hold several commands.
+        True for any role module given the role and the task file, whatever
+        else it is given.
     """
-    return any(
-        _DNF_PROGRAM.search(word)
-        for module in COMMAND_MODULES
-        if module in task
-        for source in (task[module], task.get("args"))
-        for word in _command_words(source)
-    )
-
-
-def _command_words(source: object) -> list[str]:
-    """Return the text of a command given as a string, ``cmd`` or ``argv``.
-
-    Returns
-    -------
-    list[str]
-        The strings to search; empty for anything else.
-    """
-    match source:
-        case str():
-            return [source]
-        case {"argv": [*words]}:
-            return [str(word) for word in words]
-        case {"cmd": command}:
-            return [str(command)]
-        case _:
-            return []
-
-
-def _runs_dnf(task: dict[str, object]) -> bool:
-    """Return whether *task* runs DNF on Rocky Linux.
-
-    Returns
-    -------
-    bool
-        True for any of :data:`DNF_MODULES`, and for a command that names the
-        program.
-    """
-    return any(module in task for module in DNF_MODULES) or _command_runs_dnf(task)
+    given = (str((task[m], task.get("args"))) for m in ROLE_MODULES if m in task)
+    return any(BOOTSTRAP_ROLE in s and BOOTSTRAP_TASKS_FROM in s for s in given)
 
 
 def _scenario_runs_dnf(prepare_path: Path) -> bool:
@@ -136,11 +88,11 @@ def _scenario_runs_dnf(prepare_path: Path) -> bool:
     Returns
     -------
     bool
-        True also when one includes the bootstrap, which declares DNF that
-        cannot be seen here.
+        True also when one names the bootstrap, which declares DNF that cannot
+        be seen here. How it names it is for the contract to judge.
     """
     return any(
-        _runs_dnf(task) or is_bootstrap_include(task)
+        runs_dnf(task) or _names_bootstrap(task)
         for playbook in scenario_playbooks(prepare_path.parent)
         for task, _guard in play_tasks_with_guards(playbook)
     )
@@ -155,7 +107,7 @@ def _role_runs_dnf(prepare_path: Path) -> bool:
         True even when a variable could skip the task, since the scenario's
         variables are not evaluated here.
     """
-    return any(_runs_dnf(task) for task in role_tasks(prepare_path.parents[2]))
+    return any(runs_dnf(task) for task in role_tasks(prepare_path.parents[2]))
 
 
 def discover_dnf_using_fixtures(root: Path) -> list[Path]:
@@ -192,9 +144,10 @@ def is_bootstrap_include(task: dict[str, object]) -> bool:
     -------
     bool
         True when the task includes the shared role with the shared task file
-        and no other option: ``apply`` could put a condition on its tasks.
+        and no other option: ``apply`` could put a condition on its tasks,
+        whether it stands beside them or in the task's ``args``.
     """
-    return task.get(INCLUDE_ROLE_MODULE) == {
+    return "args" not in task and task.get(INCLUDE_ROLE_MODULE) == {
         "name": BOOTSTRAP_ROLE,
         "tasks_from": BOOTSTRAP_TASKS_FROM,
     }
@@ -210,7 +163,7 @@ def _could_run_dnf(task: dict[str, object]) -> bool:
         what it runs, can depend on variables.
     """
     runs_role = any(module in task for module in ROLE_MODULES)
-    return _runs_dnf(task) or (runs_role and not is_bootstrap_include(task))
+    return runs_dnf(task) or (runs_role and not is_bootstrap_include(task))
 
 
 def bootstrap_contract_violations(path: Path) -> list[str]:
@@ -259,8 +212,8 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
     if tasks[bootstrap_index] not in unconditional_tasks(path):
         problems.append(
             "the bootstrap include must be an unconditional task of a play with "
-            "hosts: all, outside any block and without a loop, run_once or the "
-            "never tag, so that every host is sure to run it"
+            "hosts: all, outside any block and without a loop, run_once or a "
+            "tag that is skipped, so that every host is sure to run it"
         )
 
     dnf_guards = [guard for task, guard in guarded if _could_run_dnf(task)]
