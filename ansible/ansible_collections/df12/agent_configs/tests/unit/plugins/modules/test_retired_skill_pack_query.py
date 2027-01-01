@@ -75,11 +75,14 @@ def test_removal_surveys_again_under_the_lock(
     root = (tmp_path / "skills").resolve()
     pack = _skill(root / "old")
     tree = skill_pack_inventory.pack_tree_id(pack)
+    other = _skill(tmp_path / "elsewhere/other")
     real_lock = skill_pack_publish.destination_lock
 
     def lock_after_an_edit(module: _Module, locked: Path) -> object:
         """Edit the pack as a publisher might before releasing the lock."""
         (pack / "late.md").write_text("late\n", encoding="utf-8")
+        # Only a second survey can see a skill that arrived meanwhile.
+        other.rename(root / "other")
         return real_lock(module, locked)
 
     monkeypatch.setattr(skill_pack_publish, "destination_lock", lock_after_an_edit)
@@ -90,4 +93,5 @@ def test_removal_surveys_again_under_the_lock(
 
     assert result["kept"] == [{"name": "old", "reason": "modified"}], result
     assert (result["changed"], result["removed"]) == (False, []), result
+    assert result["untracked"] == ["old", "other"], result
     assert not list(root.glob(".agent-skills-stage-*")), "nothing is staged"
