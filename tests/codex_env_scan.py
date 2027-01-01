@@ -4,6 +4,10 @@ Test support for ``test_codex_env_writers``. Task files are parsed, with role
 defaults, role variables, task ``vars`` and literal loops substituted into each
 task and its module arguments;
 templates, copied files and plugin code are read as text.
+
+The scan is a guard against the usual forms of writing the table, not a proof
+that nothing writes it: a name built at run time, or a form not listed here,
+passes.
 """
 
 from __future__ import annotations
@@ -22,9 +26,10 @@ _ENV_TEXT: typ.Final = re.compile(
     r"^\s*\[\s*env\s*[\].]|^\s*env(\.[\w{} ]+)?\s*=|shell_environment_policy",
     re.MULTILINE,
 )
-# An assignment or ``setdefault`` of ``env`` on any name at all.
+# An assignment or ``setdefault`` of ``env`` on any name at all, the
+# dotted-key form ``document["env", name] = value`` included.
 _ENV_CODE: typ.Final = re.compile(
-    r"""[\w\])]\s*\[\s*["']env["']\s*\]\s*=(?!=)"""
+    r"""[\w\])]\s*\[\s*["']env["']\s*(?:,[^\]=]*)?\]\s*=(?!=)"""
     r"""|\.setdefault\(\s*["']env["']|["']\[env\]"""
 )
 # Plugins that may match, each for a stated reason. A Claude or MCP writer that

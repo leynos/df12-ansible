@@ -182,3 +182,20 @@ def test_duplicate_settings_are_refused(tmp_path: Path) -> None:
     args["settings"] = [*settings, settings[0]]
     result = fail_module(compiler_wrappers, args)
     assert "only once" in str(result["msg"]), result
+
+
+def test_a_bad_record_of_an_absent_file_still_retires(tmp_path: Path) -> None:
+    """A malformed recorded key does not stop a run that succeeded before."""
+    config = tmp_path / ".codex" / "config.toml"
+    record_path = tmp_path / "state" / "handover.json"
+    save_record(
+        str(record_path),
+        [Entry(str(config), "toml", "env..X", None, ADAPTER)],
+    )
+
+    result = run_module(
+        compiler_wrappers,
+        {"state": "present", "record": str(record_path), "settings": []},
+    )
+
+    assert result["complete"] is True, result

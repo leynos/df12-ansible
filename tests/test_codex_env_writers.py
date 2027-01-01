@@ -127,6 +127,8 @@ def test_the_guard_catches_each_class_of_writer(tmp_path: Path, planted: str) ->
         'tree["env"] = {}\n',
         'settings.root.setdefault("env", {})\n',
         'BLOCK = "[env]\\n"\n',
+        'document["env", "RUSTC_WRAPPER"] = value\n',
+        'tree.root["env",\n    name] = value\n',
     ],
 )
 def test_the_guard_catches_module_code(tmp_path: Path, source: str) -> None:
@@ -146,6 +148,31 @@ def test_the_guard_catches_module_code(tmp_path: Path, source: str) -> None:
     offenders = scan.code_offenders(tmp_path)
 
     assert offenders, source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'if document["env", "RUSTC_WRAPPER"] == value:\n    pass\n',
+        'document["environment", "RUSTC_WRAPPER"] = value\n',
+        'found = document["env", name]\n',
+    ],
+)
+def test_the_guard_leaves_near_misses_alone(tmp_path: Path, source: str) -> None:
+    """Reading the table, or writing one with a longer name, is not reported.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Stands in for an ``ansible`` tree holding one plugin.
+    source : str
+        Harmless code.
+    """
+    plugin = tmp_path / "plugins/modules/harmless.py"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_text(source, encoding="utf-8")
+
+    assert scan.code_offenders(tmp_path) == [], source
 
 
 def test_the_text_check_catches_a_planted_writer(tmp_path: Path) -> None:

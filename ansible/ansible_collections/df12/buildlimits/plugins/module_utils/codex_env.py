@@ -9,21 +9,48 @@ knows nothing of Codex, so this adapter tells it which addresses those are.
 
 from __future__ import annotations
 
+import contextlib
 import typing as typ
 from pathlib import PurePosixPath
 
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
 )
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
+    split_key,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+def _in_ignored_table(item: handover.Setting | handover.Entry) -> bool:
+    """Report whether a TOML item of Codex's configuration lies under ``env``.
+
+    The key is split as the writer splits it, so that an escaped spelling of
+    the table's name is the same name here.
+
+    Returns
+    -------
+    bool
+        Whether the item is one Codex ignores.
+
+    Raises
+    ------
+    HandoverError
+        If the key of such a file has an empty component.
+    """
+    in_codex = PurePosixPath(item.path).parts[-2:] == (".codex", "config.toml")
+    return in_codex and item.format == "toml" and split_key(item.key)[0] == "env"
 
 
 def ignored_addresses(
     items: cabc.Iterable[handover.Setting | handover.Entry],
 ) -> frozenset[tuple[str, str]]:
     """Return the addresses that lie in Codex's top-level ``env`` table.
+
+    A malformed key is not judged: a record of one, for a file that is gone,
+    must not stop a run. Reading an existing file still refuses it.
 
     Parameters
     ----------
@@ -41,12 +68,12 @@ def ignored_addresses(
     >>> ignored_addresses([entry]) == {entry.address}
     True
     """
-    return frozenset(
-        item.address
-        for item in items
-        if PurePosixPath(item.path).parts[-2:] == (".codex", "config.toml")
-        and item.key.split(".", maxsplit=1)[0] == "env"
-    )
+    found = set()
+    for item in items:
+        with contextlib.suppress(handover.HandoverError):
+            if _in_ignored_table(item):
+                found.add(item.address)
+    return frozenset(found)
 
 
 def refuse_ignored(settings: cabc.Sequence[handover.Setting]) -> None:
@@ -60,9 +87,10 @@ def refuse_ignored(settings: cabc.Sequence[handover.Setting]) -> None:
     Raises
     ------
     HandoverError
-        If any setting names a key of that table, naming each one.
+        If any setting names a key of that table, naming each one, or holds a
+        malformed key, since where it would be written cannot be told.
     """
-    ignored = ignored_addresses(settings)
+    ignored = {item.address for item in settings if _in_ignored_table(item)}
     if ignored:
         named = "; ".join(f"{key} in {path}" for path, key in sorted(ignored))
         msg = (

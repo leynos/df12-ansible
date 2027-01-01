@@ -329,3 +329,51 @@ def test_a_takeover_of_the_ignored_table_is_refused_by_name(path: str) -> None:
         refuse_ignored([setting])
 
     assert f"env.RUSTC_WRAPPER in {path}" in str(raised.value), raised.value
+
+
+_CODEX: str = "/h/.codex/config.toml"
+# The writer reads a backslash before a character as that character.
+_ESCAPED: str = r"e\nv.RUSTC_WRAPPER"
+
+
+def test_an_escaped_spelling_of_the_ignored_table_is_refused() -> None:
+    """The refusal splits a key as the writer does."""
+    assert split_key(_ESCAPED)[0] == "env", "the writer lands in the env table"
+
+    with pytest.raises(HandoverError, match=r"shell_environment_policy\.set"):
+        refuse_ignored([Setting(_CODEX, "toml", _ESCAPED, "/adapter")])
+
+
+def test_an_escaped_recorded_key_is_removed_not_restored() -> None:
+    """Retirement judges a recorded key the same way."""
+    entry = Entry(_CODEX, "toml", _ESCAPED, "/previous", "/adapter")
+
+    changes, _warnings = plan_restore(
+        [entry], {entry.address: "/adapter"}, ignored=ignored_addresses([entry])
+    )
+
+    assert [change.state for change in changes] == ["absent"], changes
+
+
+def test_an_escaped_dot_does_not_name_the_ignored_table() -> None:
+    """``env\\.x`` is one key named ``env.x``, outside the table."""
+    refuse_ignored([Setting(_CODEX, "toml", r"env\.x", "/adapter")])
+
+
+def test_a_malformed_key_in_a_setting_is_refused() -> None:
+    """It cannot be told where such a key would be written."""
+    with pytest.raises(HandoverError, match="empty component"):
+        refuse_ignored([Setting(_CODEX, "toml", "env..X", "/adapter")])
+
+
+def test_a_malformed_recorded_key_is_not_judged() -> None:
+    """A bad record of an absent file must not stop the run."""
+    entry = Entry(_CODEX, "toml", "env..X", None, "/adapter")
+
+    assert ignored_addresses([entry]) == frozenset(), "left to the reader"
+
+
+@pytest.mark.parametrize("path", [_CODEX, "/h/.claude/settings.json"])
+def test_a_json_key_is_not_split_as_a_toml_key(path: str) -> None:
+    """The TOML rules apply to TOML items only."""
+    refuse_ignored([Setting(path, "json", "env..X", "/adapter")])
