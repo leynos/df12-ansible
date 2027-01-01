@@ -44,7 +44,7 @@ class RunCommand(typ.Protocol):
     """Run a command and return its return code, stdout and stderr."""
 
     def __call__(
-        self, args: list[str], *, environ_update: dict[str, str]
+        self, args: list[str], /, *, environ_update: dict[str, str]
     ) -> tuple[int, str, str]:
         """Run *args* with *environ_update* added to the environment."""
 
@@ -266,7 +266,7 @@ def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -
     QueryError
         If systemd or the control group cannot be read. A manager that does not
         answer raises the subclass ``ManagerUnavailableError``.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the methods.
+    """
     properties = unit.properties()
     if not properties["ControlGroup"]:
         return Plan(properties, {})
@@ -365,14 +365,17 @@ def apply(
     QueryError
         If another setting overrides a request, writing would be unsafe or
         fails, or the kernel still differs afterwards.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the helpers.
+    """
     _require_in_force(unit, plan, expected, page_size)
     plan.refuse()
     if not plan.changes:
         return dict(plan.kernel)
     _write_limits(unit, plan.properties)
     kernel = read_kernel(unit.group(plan.properties["ControlGroup"]))
-    still = differing(unit.properties(), kernel, page_size)
+    after = unit.properties()
+    # A file changed meanwhile is loaded by that reload, so compare again.
+    _require_in_force(unit, Plan(after, kernel), expected, page_size)
+    still = differing(after, kernel, page_size)
     if still:
         msg = f"the kernel still does not hold {', '.join(still)} of {unit.name}"
         raise QueryError(msg)

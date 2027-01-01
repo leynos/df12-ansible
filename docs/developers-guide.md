@@ -5333,9 +5333,9 @@ The decisions behind this design are recorded in
 directory once and imports three files. `sccache_memory_values.yml` validates
 the `admission_sccache_memory_*` and `admission_sccache_oom_policy` variables;
 `tasks/main.yml` also imports it before the role changes anything.
-`sccache_memory_checks.yml` decides whether the role manages the bound at all (a
-variable is set, or its own drop-in exists) and, when activating, makes the one
-plan query. Neither writes. `sccache_memory_apply.yml` imports
+`sccache_memory_checks.yml` decides whether the role manages the bound at all
+(a variable is set, or its own drop-in exists) and, when activating, makes the
+one plan query. Neither writes. `sccache_memory_apply.yml` imports
 `sccache_memory_drop_in.yml`, which renders or removes the drop-in and reloads
 the manager, then reconciles the kernel; on a failure it imports
 `sccache_memory_rollback.yml`. The bound is not in the unit template because
@@ -5344,9 +5344,9 @@ supervisor restart.
 
 A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
 limits to the unit's control group only from systemd 258; systemd 257 reports
-them and leaves the control group alone. `user_unit_memory` is for that case and
-is reusable for any unit of the calling user. Its decisions, including the one
-rule for whether a running unit fits a new `MemoryMax`, are in
+them and leaves the control group alone. `user_unit_memory` is for that case
+and is reusable for any unit of the calling user. Its decisions, including the
+one rule for whether a running unit fits a new `MemoryMax`, are in
 `module_utils/unit_memory.py` and have no I/O. `module_utils/user_unit.py` holds
 `query`, which only reads and returns a `Plan`, and `apply`, which writes from
 one. Check mode and `plan_only` call only `query`.
@@ -5362,8 +5362,8 @@ exists already, the module refuses; when the kernel already holds the values,
 an existing one is left in force unless it overrides an `expected` value.
 Nothing locks those files: a `set-property` for the same unit made while the
 module runs can be removed with its own. A module process killed between the
-write and the removal can leave them; the next run that finds a difference names
-them.
+write and the removal can leave them; the next run that finds a difference
+names them.
 
 `tests/test_buildlimits_sccache_memory*.py` run the task files against the
 `systemctl` and control group double in `tests/sccache_memory_host.py`, which

@@ -39,16 +39,16 @@ sccache server as systemd user services. Run the role as the owner, after
    it wrote, and with no such drop-in it does nothing. systemd 258 and later
    write the memory limits to the running unit at a manager reload; systemd 257
    only reports them, so the role then writes them with
-   `df12.buildlimits.user_unit_memory`. Only an activating run writes or removes
-   the drop-in, and a failed application removes it, so no later reload applies
-   a limit that was not checked. A requested value that another setting
-   overrides fails the run. `MemoryHigh` throttles every cache-miss
-   compile the server holds; `MemoryMax` kills, and the OOM policy decides what
-   goes with the victim. In trials with admitted compiles and sccache
-   0.14.0, `stop` restarted the server in all five runs, and both compiles ran
-   again locally, outside the bound. `continue` kept the server in all ten runs,
-   but in two of them the harmless compile was killed along with the oversized
-   one. See the users' guide, "Bound the sccache server's memory".
+   `df12.buildlimits.user_unit_memory`. Only an activating run writes or
+   removes the drop-in, and a failed application removes it, so no later reload
+   applies a limit that was not checked. A requested value that another setting
+   overrides fails the run. `MemoryHigh` throttles every cache-miss compile the
+   server holds; `MemoryMax` kills, and the OOM policy decides what goes with
+   the victim. In trials with admitted compiles and sccache 0.14.0, `stop`
+   restarted the server in all five runs, and both compiles ran again locally,
+   outside the bound. `continue` kept the server in all ten runs, but in two of
+   them the harmless compile was killed along with the oversized one. See the
+   users' guide, "Bound the sccache server's memory".
 3. When activating, enables the managed sccache unit in `sccache` mode and
    starts the notifying supervisor. The supervisor accounts for any previous
    cache work before opening its pool and listener; systemd starts sccache only

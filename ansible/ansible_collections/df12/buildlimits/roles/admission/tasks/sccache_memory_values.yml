@@ -8,7 +8,8 @@
         or item | string is match('^([0-9]{1,15}[KMGT]?|infinity)$')
     fail_msg: >-
       admission_sccache_memory_high, _max and _swap_max must be unset,
-      infinity, or a whole number of bytes with an optional K, M, G or T suffix.
+      infinity, or a whole number of at most 15 digits, in bytes or with a K,
+      M, G or T suffix.
     quiet: true
   loop:
     - "{{ admission_sccache_memory_high }}"

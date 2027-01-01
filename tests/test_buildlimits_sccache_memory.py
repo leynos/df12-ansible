@@ -196,9 +196,7 @@ def test_an_override_of_the_requested_bound_fails_the_run(
     override = host.control / "50-MemoryMax.conf"
     override.write_text("[Service]\nMemoryMax=infinity\n")
 
-    result = host.harness.converge(
-        host.variables(admission_sccache_memory_max="4G")
-    )
+    result = host.harness.converge(host.variables(admission_sccache_memory_max="4G"))
 
     assert not result.is_successful(), "an overridden bound must fail"
     report = host.failures()

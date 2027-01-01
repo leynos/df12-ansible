@@ -11,87 +11,14 @@ from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.module_test
     fail_module,
     run_module,
 )
+from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.user_unit_fake import (
+    PROPERTIES,
+    UNIT,
+    FakeManager,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
-
-UNIT = "example.service"
-FILES = ("memory.high", "memory.max", "memory.swap.max")
-PROPERTIES = ("MemoryHigh", "MemoryMax", "MemorySwapMax")
-
-
-class FakeManager:
-    """A systemd 257 user manager with one running unit.
-
-    Its properties are already those of a reloaded drop-in, and only
-    `set-property` writes the control group.
-    """
-
-    def __init__(self, tmp_path: Path, limits: tuple[str, str, str]) -> None:
-        """Run the unit without kernel limits, with *limits* as properties."""
-        self.limits = dict(zip(PROPERTIES, limits, strict=True))
-        self.cgroups = tmp_path / "cgroup"
-        self.group = self.cgroups / "app.slice" / UNIT
-        self.group.mkdir(parents=True)
-        (self.group / "memory.stat").write_text("anon 4096\nshmem 0\n")
-        for name in FILES:
-            (self.group / name).write_text("max\n")
-        self.runtime = tmp_path / "run"
-        self.control = self.runtime / f"systemd/user.control/{UNIT}.d"
-        self.calls: list[list[str]] = []
-        self.control_group = f"/app.slice/{UNIT}"
-        self.failing = ""
-        self.writes_kernel = True
-        self.stale = "no"
-        self.drop_ins = ""
-
-    def __call__(
-        self, argv: list[str], *, environ_update: dict[str, str]
-    ) -> tuple[int, str, str]:
-        """Answer one `systemctl --user` call."""
-        assert environ_update == {"XDG_RUNTIME_DIR": str(self.runtime)}, (
-            "the call names the manager"
-        )
-        verb = argv[2]
-        self.calls.append(argv[2:])
-        if verb == "set-property":
-            self._set(argv[5:])
-        if verb in self.failing.split():
-            return 1, "", f"scripted {verb} failure"
-        lines = [f"ControlGroup={self.control_group}", "OOMPolicy=stop"]
-        lines += [f"NeedDaemonReload={self.stale}", f"DropInPaths={self.drop_ins}"]
-        lines += [f"{name}={value}" for name, value in self.limits.items()]
-        return 0, "\n".join(lines) + "\n", ""
-
-    def _set(self, assignments: list[str]) -> None:
-        """Write the runtime drop-ins and, unless told not to, the kernel."""
-        self.control.mkdir(parents=True, exist_ok=True)
-        for assignment, file_name in zip(assignments, FILES, strict=True):
-            name, value = assignment.split("=")
-            (self.control / f"50-{name}.conf").write_text(assignment)
-            if self.writes_kernel:
-                # The kernel prints max from its page counter's ceiling up.
-                ceiling = (2**63 - 1) // 4096
-                unlimited = value == "infinity" or int(value) // 4096 >= ceiling
-                held = "max" if unlimited else str(int(value) // 4096 * 4096)
-                (self.group / file_name).write_text(held + "\n")
-
-    def arguments(self, **extra: object) -> dict[str, object]:
-        """Return the module's arguments."""
-        return {
-            "name": UNIT,
-            "runtime_dir": str(self.runtime),
-            "cgroup_root": str(self.cgroups),
-            **extra,
-        }
-
-    def kernel(self) -> list[str]:
-        """Return the control group's limits."""
-        return [(self.group / name).read_text().strip() for name in FILES]
-
-    def verbs(self) -> list[str]:
-        """Return the `systemctl` verbs called, in order."""
-        return [call[0] for call in self.calls]
 
 
 @pytest.fixture
@@ -329,6 +256,17 @@ def test_an_overridden_request_fails(manager: FakeManager) -> None:
     assert manager.verbs() == ["show"], "nothing is written"
 
 
+def test_a_request_overridden_during_the_write_fails(manager: FakeManager) -> None:
+    """The reload after the write can load somebody else's newer setting."""
+    manager.limits["MemoryMax"] = str(4 * 1024**3)
+    manager.loaded_by_reload = {"MemoryMax": "infinity"}
+    arguments = manager.arguments(expected={"MemoryMax": "4G"})
+
+    message = str(fail_module(user_unit_memory, arguments)["msg"])
+
+    assert "overrides the request" in message, message
+
+
 def test_a_request_in_force_is_not_an_override(manager: FakeManager) -> None:
     """Sizes and page rounding are compared as the kernel holds them."""
     manager.limits["MemoryMax"] = str(4 * 1024**3)
@@ -336,7 +274,8 @@ def test_a_request_in_force_is_not_an_override(manager: FakeManager) -> None:
 
     result = run_module(user_unit_memory, manager.arguments(expected=expected))
 
-    assert result["effective"]["MemoryMax"] == str(4 * 1024**3), "stated"
+    effective = typ.cast("dict[str, str]", result["effective"])
+    assert effective["MemoryMax"] == str(4 * 1024**3), "stated"
 
 
 @pytest.mark.parametrize("expected", [{"CPUQuota": "1"}, {"MemoryMax": "4GB"}])

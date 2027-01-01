@@ -147,12 +147,12 @@ running unit without one.
 systemd 257 reports a drop-in's new values after a `daemon-reload` without
 writing them to the running unit's control group. The role reconciles this with
 `systemctl --user set-property --runtime`, removes the runtime drop-ins that
-command writes, and reloads. The kernel keeps the limits, and nothing is left to
-override later changes.
+command writes, and reloads. The kernel keeps the limits, and nothing is left
+to override later changes.
 
-`buildlimits.slice` is not bounded. It also holds the supervisor, and the kernel
-could choose the supervisor as the victim of a limit on the slice. Admitted
-compiler groups run in their own scopes with their own ranking.
+`buildlimits.slice` is not bounded. It also holds the supervisor, and the
+kernel could choose the supervisor as the victim of a limit on the slice.
+Admitted compiler groups run in their own scopes with their own ranking.
 
 Four rules govern how the role applies the settings:
 

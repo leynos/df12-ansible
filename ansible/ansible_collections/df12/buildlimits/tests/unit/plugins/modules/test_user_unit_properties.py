@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from ansible_collections.df12.buildlimits.plugins.module_utils import user_unit
-from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.test_user_unit_memory import (
+from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.user_unit_fake import (
     FILES,
     PROPERTIES,
     UNIT,
@@ -22,6 +22,7 @@ HELD = st.just("max") | st.integers(0, 2**40).map(lambda n: str(n * PAGE))
 
 
 def _run(fake: FakeManager) -> tuple[bool, dict[str, str]]:
+    """Query and apply once, reporting whether the plan had anything to write."""
     unit = user_unit.UserUnit(
         name=UNIT,
         runtime_dir=fake.runtime,

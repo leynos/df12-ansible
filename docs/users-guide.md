@@ -4983,20 +4983,21 @@ compile the server holds slows down, keeps its tokens longer and can starve
 queued builds, while the unit looks healthy. `MemoryMax` kills, and `OOMPolicy`
 decides what else goes with the victim. The following was observed with sccache
 0.14.0 and admitted compiles: rustc, through the buildlimits adapter and
-supervisor, into a server capped at 512 MiB, with one compile that could not fit
-the cap and one harmless compile in flight.
+supervisor, into a server capped at 512 MiB, with one compile that could not
+fit the cap and one harmless compile in flight.
 
 - With `OOMPolicy=stop`, systemd's usual default, the unit failed with
-  `oom-kill` and restarted. In five runs out of five, both compiles fell back to
-  compiling in the client's own control group and exited 0, printing
+  `oom-kill` and restarted. In five runs out of five, both compiles fell back
+  to compiling in the client's own control group and exited 0, printing
   `The server looks like it shut down unexpectedly, compiling locally instead`
   (the harmless one did not print it in one run). The oversized compile
   therefore ran again outside the server's bound. In two further runs with a
   larger one, it was still compiling there after more than three minutes, using
   gigabytes.
 - With `OOMPolicy=continue`, the server kept its process in ten runs out of
-  ten. In eight, only the oversized build failed (exit status 254). In the other
-  two, the kernel killed the harmless compiler too, and both builds failed.
+  ten. In eight, only the oversized build failed (exit status 254). In the
+  other two, the kernel killed the harmless compiler too, and both builds
+  failed.
 
 The kernel chooses the victims among the processes in the unit, usually the
 ones using the most memory, which need not include the one whose allocation
@@ -5021,8 +5022,8 @@ control group with the unit's properties, using
 `df12.buildlimits.user_unit_memory`. Where they differ, it writes the limits
 with `systemctl --user set-property --runtime`, removes the drop-ins that
 command creates under the runtime directory, and reloads; the kernel keeps the
-limits. This also corrects a host where an earlier reload was not enough, and it
-lifts the limits when the run removes the drop-in.
+limits. This also corrects a host where an earlier reload was not enough, and
+it lifts the limits when the run removes the drop-in.
 
 The role manages the bound only while a variable is set or a drop-in of its own
 exists. Otherwise it asks the manager nothing, reloads nothing and leaves the
@@ -5033,30 +5034,30 @@ the control group keeps them until the server restarts, and later runs do not
 change them.
 
 The requested values must be the ones in force. After the reload the role
-compares each one with what the manager reports, and fails, naming the property,
-both values and the unit's drop-ins, when another setting overrides it, for
-example a later drop-in or `set-property --runtime MemoryMax=infinity`. It does
-not remove the owner's setting, and it withdraws its own drop-in. A runtime
-limit that somebody else set for a property the role does not set stays in
-force; where the role would have to write over such a file, it fails instead and
-names the file.
+compares each one with what the manager reports, and fails, naming the
+property, both values and the unit's drop-ins, when another setting overrides
+it, for example a later drop-in or `set-property --runtime MemoryMax=infinity`.
+It does not remove the owner's setting, and it withdraws its own drop-in. A
+runtime limit that somebody else set for a property the role does not set stays
+in force; where the role would have to write over such a file, it fails instead
+and names the file.
 
 Because a new `MemoryMax` applies at once, the role refuses a limit at or below
 the anonymous and shared memory the running server holds, and stops if that
-memory cannot be read or the user manager does not answer. Kernel memory charged
-to the unit, such as page tables and stacks, is not counted, so leave room above
-what the server holds. If the bound cannot be applied, the role removes the
-drop-in, takes the limits from the running server where it can, and fails, so
-that no later reload applies them unchecked. An activating run prints the
-settings in force and what the control group holds.
+memory cannot be read or the user manager does not answer. Kernel memory
+charged to the unit, such as page tables and stacks, is not counted, so leave
+room above what the server holds. If the bound cannot be applied, the role
+removes the drop-in, takes the limits from the running server where it can, and
+fails, so that no later reload applies them unchecked. An activating run prints
+the settings in force and what the control group holds.
 
 It also refuses a size that systemd would ignore: a zero `MemoryHigh` or
 `MemoryMax`, or 8 EiB and above. A zero `MemorySwapMax` is allowed and forbids
 swap. A finite `MemoryHigh` above a finite `MemoryMax` is refused, because the
 kernel would reach the ceiling first and never throttle. With
-`admission_activate: false` the role neither writes nor removes the drop-in, and
-says so, because any later reload would apply the change to a server that may
-have grown; the next activating run does it and reloads.
+`admission_activate: false` the role neither writes nor removes the drop-in,
+and says so, because any later reload would apply the change to a server that
+may have grown; the next activating run does it and reloads.
 
 Check the applied bound with:
 

@@ -196,8 +196,7 @@ def overridden(
         name
         for name, value in expected.items()
         if (
-            kernel_value(value, page_size)
-            != kernel_value(effective[name], page_size)
+            kernel_value(value, page_size) != kernel_value(effective[name], page_size)
             if name in LIMIT_FILES
             else value != effective[name]
         )

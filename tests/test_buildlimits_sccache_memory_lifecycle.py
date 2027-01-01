@@ -18,7 +18,7 @@ from sccache_memory_host import GIB, Host
 HELD = {None: "max", "3G": "3221225472", "4G": "4294967296", "6G": "6442450944"}
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Step:
     """One converge: its two limits, activation and the manager's fault."""
 
@@ -38,6 +38,7 @@ STEPS = st.builds(
 
 
 def _drop_in(host: Host) -> str | None:
+    """Return the role drop-in's text, if there is one."""
     return host.drop_in.read_text() if host.drop_in.exists() else None
 
 
@@ -71,6 +72,7 @@ def _check(host: Host, step: Step) -> None:
     if not succeeded:
         assert step.fault != "current", "only an injected fault fails a run"
         assert _drop_in(host) is None, "no drop-in survives a failed apply"
+        assert host.kernel() == ["max", "max", "max"], "the bound leaves the kernel"
         return
     assert (host.directives() if wanted else _drop_in(host)) == (wanted or None), (
         "the drop-in states the settings"
