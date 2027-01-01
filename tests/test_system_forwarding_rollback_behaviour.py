@@ -84,6 +84,28 @@ def test_switching_off_removes_what_a_stopped_install_left(
     assert host.converge(**OFF) == [], "nothing is left to do"
 
 
+@pytest.mark.parametrize(
+    "left",
+    [[MARKER], [SCRIPT], [RULES], [MARKER, SCRIPT, RULES]],
+    ids=["marker", "script", "rules", "all"],
+)
+def test_each_left_over_file_alone_marks_the_host_as_managed(
+    host: Host, left: list[str]
+) -> None:
+    """Any one of the files is enough to have it removed."""
+    for name in left:
+        (host.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (host.root / name).write_text("left over\n", encoding="utf-8")
+
+    dry = host.harness.check(host.variables(**OFF))
+
+    assert dry.is_successful(), dry
+    assert dry.changed_count > 0, "the removal must be predicted"
+    assert _present(host) == left, "check mode removes nothing"
+    host.converge(**OFF)
+    assert _present(host) == [], "the left-over files must go"
+
+
 def test_a_loaded_guard_without_its_unit_is_not_removed(host: Host) -> None:
     """Somebody removed the unit by hand: fail before changing anything."""
     host.converge(**ON)
@@ -113,6 +135,10 @@ def test_without_apply_the_left_over_files_are_reported_and_kept(
     assert _present(host) == STOPS["rules"][1], "the files must stay"
     report = str(host.harness.read_outcomes())
     assert "system_ipv4_forwarding_apply true" in report, report
+    dry = host.harness.check(host.variables(system_ipv4_forwarding_apply=False, **OFF))
+    assert dry.is_successful(), dry
+    assert dry.changed_count == 0, "a dry run predicts no change either"
+    assert _present(host) == STOPS["rules"][1], "the files must stay"
 
 
 def test_check_mode_predicts_the_removal_and_the_refusal(host: Host) -> None:
