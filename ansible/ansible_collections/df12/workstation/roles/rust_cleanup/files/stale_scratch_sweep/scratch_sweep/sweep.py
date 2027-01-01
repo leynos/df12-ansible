@@ -86,6 +86,8 @@ class Sweeper:
         Report without changing anything.
     deadline : float
         Monotonic time after which no further batch is started.
+    scanned : bool
+        Whether the host has been scanned in this run.
 
     Examples
     --------
@@ -101,6 +103,7 @@ class Sweeper:
     dry_run: bool = False
     deadline: float = float("inf")
     report: Report = dc.field(default_factory=Report)
+    scanned: bool = False
 
     def snapshot(self, paths: cabc.Iterable[str]) -> Snapshot:
         """Scan the host, watching the directories that hold ``paths``.
@@ -112,28 +115,30 @@ class Sweeper:
         """
         parents = {os.path.dirname(path) for path in paths}  # ruff: ignore[os-path-dirname] - paths stay strings
         found = self.host.snapshot(tuple(sorted(parents)))
+        self.scanned = True
         self.report.hidden_processes = max(
             self.report.hidden_processes, found.hidden_processes
         )
         return found
 
     def run(self, candidates: cabc.Iterable[Candidate]) -> Report:
-        """Recover interrupted removals, then remove every idle candidate.
+        """Restore what was left set aside, then remove every idle candidate.
 
         Returns
         -------
         Report
             What was removed and kept.
         """
-        if records := self.journal.records():
-            activity = self.snapshot(f"{r.parent}/{r.original}" for r in records)
-            self.report.notes = recover(self.journal, activity, dry_run=self.dry_run)
+        self.report.notes = recover(self.journal, dry_run=self.dry_run)
         remaining = iter(candidates)
         while batch := list(itertools.islice(remaining, BATCH)):
             if time.monotonic() > self.deadline:
                 self.report.kept.extend((c.path, Reason.DEFERRED) for c in batch)
             else:
                 self._sweep_batch(batch)
+        if not self.scanned:
+            # The report's count of processes no scan could inspect.
+            self.snapshot(())
         return self.report
 
     def _sweep_batch(self, batch: list[Candidate]) -> None:
@@ -195,12 +200,7 @@ class Sweeper:
         """
         candidate, inventory = entry.candidate, entry.inventory
         require_unused(candidate.path, inventory, activity)
-        record = Record.new(
-            candidate.path,
-            inventory.top,
-            candidate.idle_seconds,
-            remove_git=candidate.remove_git,
-        )
+        record = Record.new(candidate.path, inventory.top)
         with directory.held(record.parent) as parent:
             self.journal.save(record)
             if not moved_aside(parent, record):
@@ -228,8 +228,6 @@ class Sweeper:
         path = entry.candidate.path
         try:
             current = unchanged(entry, activity, record.moved)
-            record.deleting = True
-            self.journal.save(record)
             delete(parent, record.moved, current)
         except (Kept, OSError) as error:
             reason = why_kept(error)

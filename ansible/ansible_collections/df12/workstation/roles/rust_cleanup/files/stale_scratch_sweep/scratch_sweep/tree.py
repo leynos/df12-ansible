@@ -39,10 +39,6 @@ class Rules:
         worktree is kept even then.
     max_depth, max_entries : int
         Bounds on the walk; a larger tree is kept.
-    resuming : bool
-        Ignore the times of directories, which an interrupted removal changed.
-        A file whose change time it moved, by unlinking another link to it,
-        still counts as recent: the tree is then restored, not finished.
     renamed : bool
         Ignore the change time of the tree itself, which the rename moved.
 
@@ -57,7 +53,6 @@ class Rules:
     remove_git: bool = False
     max_depth: int = 100
     max_entries: int = 1_000_000
-    resuming: bool = False
     renamed: bool = False
 
 
@@ -123,9 +118,7 @@ class _Walk:
         self.found = Inventory(top=(0, 0), mount=mount)
         self.names = 0
 
-    def note(
-        self, status: os.stat_result, *, recent_counts: bool, renamed: bool = False
-    ) -> None:
+    def note(self, status: os.stat_result, *, renamed: bool = False) -> None:
         """Record one entry, or raise because it protects the tree.
 
         Raises
@@ -144,7 +137,7 @@ class _Walk:
         if kind not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}:
             raise Kept(Reason.SPECIAL_FILE)
         changed = status.st_mtime if renamed else last_changed(status)
-        if recent_counts and changed > self.rules.newest_allowed:
+        if changed > self.rules.newest_allowed:
             raise Kept(Reason.RECENT)
         if self.activity.holds((status.st_dev, status.st_ino)):
             raise Kept(Reason.IN_USE)
@@ -196,7 +189,7 @@ class _Walk:
         is_directory = stat.S_ISDIR(status.st_mode)
         if name == ".git" and not self.rules.remove_git:
             raise Kept(Reason.GIT)
-        self.note(status, recent_counts=not (self.rules.resuming and is_directory))
+        self.note(status)
         if name == ".git" and stat.S_ISREG(status.st_mode):
             _keep_locked_worktree(parent, name)
         if not is_directory:
@@ -294,7 +287,7 @@ def inspect(
         raise Kept(Reason.NOT_A_DIRECTORY)
     walk = _Walk(rules, activity, mount_id(parent))
     walk.found.top = (status.st_dev, status.st_ino)
-    walk.note(status, recent_counts=not rules.resuming, renamed=rules.renamed)
+    walk.note(status, renamed=rules.renamed)
     descriptor = open_directory(name, parent)
     try:
         walk.directory(descriptor, 1)

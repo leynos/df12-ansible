@@ -1,5 +1,7 @@
 """A sweep killed at any step loses nothing and strands nothing."""
 
+import collections.abc as cabc
+import json
 import signal
 import subprocess
 import sys
@@ -7,7 +9,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from scratch_sweep_support import APP, DAY, listing, make_tree, sweep
+from scratch_sweep_support import APP, DAY, Meddler, listing, make_tree, sweep
 
 pytestmark = pytest.mark.usefixtures("aged_by_mtime")
 
@@ -15,7 +17,6 @@ pytestmark = pytest.mark.usefixtures("aged_by_mtime")
 STEPS = {
     "recorded": ("quarantine.Journal", "save", "after", 1),
     "renamed": ("judging", "rename_exclusive", "after", 1),
-    "marked-deleting": ("quarantine.Journal", "save", "after", 2),
     "part-deleted": ("os", "unlink", "after", 1),
     "deleted": ("quarantine.Journal", "forget", "before", 1),
 }
@@ -62,37 +63,69 @@ def _kill_at(step: str, base: Path, tree: Path, idle: float = DAY) -> None:
     )
 
 
-@pytest.mark.parametrize("step", ["recorded", "renamed"])
-def test_a_tree_moved_but_not_deleted_is_restored(tmp_path: Path, step: str) -> None:
-    """A tree moved but not deleted is restored."""
+def _left(tmp_path: Path, tree: Path) -> Path | None:
+    """Return where what is left of a killed sweep's tree now is."""
+    return next(tmp_path.glob(".sweeping-*"), tree if tree.exists() else None)
+
+
+@pytest.mark.parametrize("step", list(STEPS))
+def test_what_a_kill_leaves_is_given_its_name_back(tmp_path: Path, step: str) -> None:
+    """Recovery restores; it never carries on deleting."""
     tree = make_tree(tmp_path)
-    before = listing(tree)
     _kill_at(step, tmp_path, tree)
+    left = _left(tmp_path, tree)
+    survivors = None if left is None else listing(left)
     sweep(tmp_path)
-    assert listing(tree) == before, "the directory does not hold what it should"
+    assert (listing(tree) if tree.exists() else None) == survivors, listing(tmp_path)
     assert listing(tmp_path / "journal") == [], "the journal should be empty"
 
 
-@pytest.mark.parametrize("step", ["marked-deleting", "part-deleted", "deleted"])
-def test_a_removal_that_had_begun_is_finished(tmp_path: Path, step: str) -> None:
-    """A removal that had begun is finished."""
-    tree = make_tree(tmp_path)
-    _kill_at(step, tmp_path, tree)
-    sweep(tmp_path)
-    assert listing(tmp_path) == ["journal"], "the journal should be empty"
-
-
-def test_an_interrupted_removal_of_a_tree_in_use_again_is_restored(
-    tmp_path: Path,
+@pytest.mark.parametrize("make", [Path.mkdir, Path.touch], ids=["directory", "file"])
+def test_what_appears_in_a_part_deleted_tree_survives(
+    tmp_path: Path, make: cabc.Callable[[Path], None]
 ) -> None:
-    """An interrupted removal of a tree in use again is restored."""
+    """Something new in the remains is never removed by recovery."""
     tree = make_tree(tmp_path)
     _kill_at("part-deleted", tmp_path, tree)
     (moved,) = tmp_path.glob(".sweeping-*")
-    (moved / "late").write_text("x")
+    make(moved / "late")
     survivors = listing(moved)
     sweep(tmp_path)
     assert listing(tree) == survivors, "the directory does not hold what it should"
+
+
+def test_the_name_taken_after_a_partial_removal_keeps_both(tmp_path: Path) -> None:
+    """The remains stay set aside rather than replace what took their name."""
+    tree = make_tree(tmp_path)
+    _kill_at("part-deleted", tmp_path, tree)
+    (moved,) = tmp_path.glob(".sweeping-*")
+    survivors = listing(moved)
+    tree.mkdir()
+    report = sweep(tmp_path)
+    assert "both kept" in report.notes[0], "recovery did not report what it did"
+    assert (listing(moved), listing(tree)) == (survivors, []), listing(tmp_path)
+
+
+def test_a_record_with_fields_of_an_earlier_version_is_read(tmp_path: Path) -> None:
+    """Fields no longer used do not make a record unreadable."""
+    tree = make_tree(tmp_path)
+    before = listing(tree)
+    _kill_at("renamed", tmp_path, tree)
+    (record,) = (tmp_path / "journal").glob("*.json")
+    fields = json.loads(record.read_text())
+    fields.update(idle_seconds=1.0, remove_git=False, deleting=True)
+    record.write_text(json.dumps(fields))
+    sweep(tmp_path)
+    assert listing(tree) == before, "the tree was not restored"
+
+
+def test_a_run_with_nothing_to_judge_still_counts_hidden_processes(
+    tmp_path: Path,
+) -> None:
+    """The count in the report comes from a scan, even with no candidates."""
+    host = Meddler()
+    sweep(tmp_path, host=host)
+    assert host.scans == 1, "no scan was taken"
 
 
 def test_recovery_keeps_both_when_the_name_is_taken(tmp_path: Path) -> None:
@@ -118,3 +151,15 @@ def test_a_dry_run_recovers_nothing(tmp_path: Path) -> None:
     report = sweep(tmp_path, dry_run=True)
     assert "would recover" in report.notes[0], "recovery did not report what it did"
     assert listing(tmp_path) == before, "the directory does not hold what it should"
+
+
+def test_something_else_under_a_quarantine_name_is_left_alone(tmp_path: Path) -> None:
+    """Only the tree that was moved is given the old name."""
+    tree = make_tree(tmp_path)
+    _kill_at("renamed", tmp_path, tree)
+    (moved,) = tmp_path.glob(".sweeping-*")
+    moved.rename(tmp_path / "aside")
+    moved.mkdir()
+    report = sweep(tmp_path)
+    assert "not the tree that was moved" in report.notes[0], report.notes
+    assert (moved.is_dir(), tree.exists()) == (True, False), listing(tmp_path)

@@ -49,15 +49,34 @@ def test_the_rename_does_not_make_an_idle_tree_recent(tmp_path: Path) -> None:
     assert not tree.exists(), report.kept
 
 
-def test_a_part_deleted_tree_is_finished_despite_its_own_changes(
+def test_the_remains_of_a_killed_removal_wait_a_full_idle_period(
     tmp_path: Path,
 ) -> None:
-    """What the removal itself changed does not stop its completion."""
+    """What is restored is judged again from scratch."""
     tree = make_tree(tmp_path)
     time.sleep(2 * SHORT)
     _kill_at("part-deleted", tmp_path, tree, idle=SHORT)
-    report = sweep(tmp_path)
-    assert listing(tmp_path) == ["journal"], report.notes
+    sweeper = Sweeper(Journal(tmp_path / "journal"))
+    report = sweeper.run([Candidate(str(tree), SHORT)])
+    assert tree.is_dir(), report.notes
+    sweep(tmp_path)
+    (why,) = [
+        why
+        for _, why in Sweeper(Journal(tmp_path / "journal"))
+        .run([Candidate(str(tree), SHORT)])
+        .kept
+    ]
+    assert why == "recent", why
+    time.sleep(2 * SHORT)
+    Sweeper(Journal(tmp_path / "journal")).run([Candidate(str(tree), SHORT)])
+    assert not tree.exists(), "the remains were never removed"
+
+
+def test_old_modification_times_do_not_make_a_new_tree_idle(tmp_path: Path) -> None:
+    """The real change time counts: an unpacked tree has old dates only."""
+    tree = make_tree(tmp_path)
+    assert (tree / "top").stat().st_mtime < time.time() - DAY, "the fixture is wrong"
+    assert reason(sweep(tmp_path, tree)) == "recent", "only mtime was looked at"
 
 
 @pytest.mark.usefixtures("aged_by_mtime")
@@ -192,7 +211,7 @@ def test_an_error_recovering_one_tree_does_not_stop_the_others(
     for tree in (first, second):
         # As a run killed after renaming both would leave them.
         status = tree.stat()
-        record = Record.new(str(tree), (status.st_dev, status.st_ino), DAY)
+        record = Record.new(str(tree), (status.st_dev, status.st_ino))
         journal.save(record)
         tree.rename(tree.with_name(record.moved))
     real = recovery.restore

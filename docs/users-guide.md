@@ -470,7 +470,8 @@ A tree is also kept when:
   directory with `HEAD`, `objects` and `refs`, as a bare repository has. Setting
   `rust_cleanup_scratch_sweep_remove_git` releases both; a worktree locked with
   `git worktree lock` is kept even then. Each report counts the directories
-  kept for this and the bytes they hold;
+  kept for this and the bytes they hold. A named glob is no exception: naming a
+  directory does not make a repository in it disposable;
 - a process has a file open or mapped in it, works in it, or names a path in it
   on its command line or in its environment (these are compared in memory and
   never logged);
@@ -522,11 +523,12 @@ given its name back. If the name has been taken meanwhile, both are kept and
 the report says where the older one is. The sweep never renames over anything.
 
 A run that is killed leaves a record under
-`${XDG_STATE_HOME:-~/.local/state}/stale-scratch-sweep/`. The next run restores
-a tree that had only been renamed. It finishes a removal that had begun only if
-the tree is still idle, and otherwise restores what is left. A dry run reports
-such trees and leaves them where they are. Do not delete the state directory
-while a `.sweeping-*` directory exists.
+`${XDG_STATE_HOME:-~/.local/state}/stale-scratch-sweep/`. The next run gives
+the tree, or what is left of it, its name back; it never carries on an
+interrupted deletion. The directories that the deletion touched are then
+recent, so the remains stay for one more idle period and are judged again from
+scratch. A dry run reports such trees and leaves them where they are. Do not
+delete the state directory while a `.sweeping-*` directory exists.
 
 Switching either variable off and running the role stops and removes what the
 role installed: the timer, the service and, for the sweep, the command, its

@@ -120,13 +120,14 @@ def main(argv: list[str]) -> int:
 
     Examples
     --------
-    >>> import tempfile
-    >>> with tempfile.TemporaryDirectory() as root:
+    >>> import contextlib, io, tempfile
+    >>> out = io.StringIO()
+    >>> with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(out):
     ...     conf = Path(root, "conf")
     ...     _ = conf.write_text("")
-    ...     main(["--config", str(conf), "--state-directory", root])
-    removed 0 directories, about 0 bytes; kept 0
-    0
+    ...     status = main(["--config", str(conf), "--state-directory", root])
+    >>> status, out.getvalue().splitlines()[0]
+    (0, 'removed 0 directories, about 0 bytes; kept 0')
     """
     options = _parser().parse_args(argv)
     if os.getuid() == 0:

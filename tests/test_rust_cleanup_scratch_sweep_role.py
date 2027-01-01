@@ -7,6 +7,7 @@ from pathlib import Path
 
 import jinja2
 import pytest
+import yaml
 from ansible_runner import interface
 from role_harness import RoleHarness, RoleHarnessConfig
 from scratch_sweep import config
@@ -266,3 +267,22 @@ def test_the_role_stops_at_the_preflight_for_root(
         "rust_cleanup_uv": "/bin/false",
     })
     assert result.is_successful() is accepted, result
+
+
+def test_every_molecule_play_applying_the_role_loads_the_shared_variables() -> None:
+    """A play without them would undo what converge installed."""
+    scenario = ROLE / "molecule" / "rocky10"
+    plays = [
+        (path.name, play)
+        for path in sorted(scenario.glob("*.yml"))
+        if isinstance(document := yaml.safe_load(path.read_text()), list)
+        for play in document
+        if "roles" in play
+    ]
+    assert len(plays) >= 7, [name for name, _ in plays]
+    missing = [
+        name for name, play in plays if play.get("vars_files") != ["managed-vars.yml"]
+    ]
+    assert not missing, missing
+    shared = yaml.safe_load((scenario / "managed-vars.yml").read_text())
+    assert shared == {"rust_cleanup_uv_cache_prune_enabled": True}, shared

@@ -1,9 +1,8 @@
-"""Move a tree aside, delete it, and recover from being stopped half way.
+"""Move a tree aside, delete it, and remember where it was.
 
 A tree is renamed within its parent before it is deleted. A journal record,
-written before the rename, holds the original name and whether deletion has
-begun, so the next run can restore a tree that was only moved and finish one
-that was part deleted.
+written before the rename, holds the original name, so that a run after an
+interrupted one can give the tree, or what is left of it, its name back.
 """
 
 import ctypes
@@ -60,17 +59,11 @@ class Record:
         The directory, the name the tree had, and the name it has now.
     device, inode : int
         The tree's identity.
-    idle_seconds : float
-        The idle age the tree was judged by.
-    remove_git : bool
-        Whether ``.git`` did not protect it.
-    deleting : bool
-        Whether any entry may have been removed.
 
     Examples
     --------
-    >>> Record.new("/tmp/a", (1, 2), 60).deleting
-    False
+    >>> Record.new("/tmp/a", (1, 2)).original
+    'a'
     """
 
     parent: str
@@ -78,34 +71,24 @@ class Record:
     moved: str
     device: int
     inode: int
-    idle_seconds: float
-    remove_git: bool = False
-    deleting: bool = False
 
     @classmethod
-    def new(
-        cls,
-        path: str,
-        identity: tuple[int, int],
-        idle_seconds: float,
-        *,
-        remove_git: bool = False,
-    ) -> "Record":
+    def new(cls, path: str, identity: tuple[int, int]) -> "Record":
         """Choose a quarantine name for a tree.
 
         Returns
         -------
         Record
-            A record not yet deleting.
+            The record.
 
         Examples
         --------
-        >>> Record.new("/tmp/a", (1, 2), 60).moved.startswith(".sweeping-")
+        >>> Record.new("/tmp/a", (1, 2)).moved.startswith(".sweeping-")
         True
         """
         parent, original = os.path.split(path)
         moved = f".sweeping-{uuid.uuid4().hex}"
-        return cls(parent, original, moved, *identity, idle_seconds, remove_git)
+        return cls(parent, original, moved, *identity)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -117,7 +100,7 @@ class Journal:
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as state:
     ...     journal = Journal(Path(state))
-    ...     journal.save(Record.new("/tmp/a", (1, 2), 60))
+    ...     journal.save(Record.new("/tmp/a", (1, 2)))
     ...     [record.original for record in journal.records()]
     ['a']
     """
@@ -151,10 +134,13 @@ class Journal:
         list of Record
             The records.
         """
-        return [
-            Record(**json.loads(path.read_text(encoding="utf-8")))
-            for path in sorted(self.directory.glob("*.json"))
-        ]
+        names = [field.name for field in dc.fields(Record)]
+        found = []
+        for path in sorted(self.directory.glob("*.json")):
+            # An earlier version wrote more fields than are read now.
+            written = json.loads(path.read_text(encoding="utf-8"))
+            found.append(Record(**{name: written[name] for name in names}))
+        return found
 
 
 def identity_of(parent: int, name: str) -> tuple[int, int] | None:
@@ -198,7 +184,7 @@ def restore(parent: int, record: Record, journal: Journal) -> bool:
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as root:
     ...     fd = os.open(root, os.O_RDONLY)
-    ...     record = Record.new(f"{root}/a", (1, 2), 60)
+    ...     record = Record.new(f"{root}/a", (1, 2))
     ...     os.mkdir(record.moved, dir_fd=fd)
     ...     restore(fd, record, Journal(Path(root, "journal")))
     ...     os.close(fd)

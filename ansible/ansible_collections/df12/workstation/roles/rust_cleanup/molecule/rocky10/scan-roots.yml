@@ -7,6 +7,9 @@
   gather_subset:
     - env
 
+  vars_files:
+    - managed-vars.yml
+
   roles:
     - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
       vars:
