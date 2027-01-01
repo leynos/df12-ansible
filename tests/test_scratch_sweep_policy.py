@@ -10,6 +10,8 @@ import stat
 from pathlib import Path
 
 import pytest
+from scratch_sweep import cli
+from scratch_sweep.sweep import Report
 from scratch_sweep.tree import Facts, Rules, facts_of, protects
 from scratch_sweep.verdicts import Reason
 
@@ -67,3 +69,13 @@ def test_the_change_time_of_a_renamed_top_is_left_out(tmp_path: Path) -> None:
         (status.st_dev, status.st_ino),
     ), found
     assert (found.links, found.blocks) == (status.st_nlink, status.st_blocks), found
+
+
+@pytest.mark.parametrize("hidden", [0, 3])
+def test_the_report_always_gives_the_count_of_hidden_processes(hidden: int) -> None:
+    """Zero must be told apart from not reported."""
+    lines = cli.render(
+        Report(hidden_processes=hidden), dry_run=False, verbose=False
+    ).splitlines()
+    assert lines[0] == "removed 0 directories, about 0 bytes; kept 0", lines
+    assert lines[-1].startswith(f"processes not inspectable: {hidden} ("), lines

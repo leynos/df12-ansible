@@ -154,4 +154,3 @@ def test_a_process_list_that_cannot_be_read_fails_the_scan(
     monkeypatch.setattr(Path, "iterdir", failing)
     with pytest.raises(ProbeError):
         Host(proc).snapshot(())
-

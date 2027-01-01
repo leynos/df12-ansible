@@ -92,6 +92,7 @@ def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
     --------
     >>> print(render(Report(), dry_run=True, verbose=False))
     would remove 0 directories, about 0 bytes; kept 0
+    processes not inspectable: 0 (what they use is not protected by that)
     """
     verb = "would remove" if dry_run else "removed"
     lines = [f"{verb}: {path} ({size} bytes)" for path, size in report.removed]
@@ -115,11 +116,11 @@ def render(report: Report, *, dry_run: bool, verbose: bool) -> str:
         held = sum(size for _, size in report.git)
         how = "at least" if report.unmeasured else "about"
         lines.append(f"kept as git: {len(report.git)} directories, {how} {held} bytes")
-    if report.hidden_processes:
-        lines.append(
-            f"processes not inspectable: {report.hidden_processes} "
-            "(what they use is not protected by that)"
-        )
+    # Always given, so that none can be told from not reported.
+    lines.append(
+        f"processes not inspectable: {report.hidden_processes} "
+        "(what they use is not protected by that)"
+    )
     return "\n".join(line.encode(errors="backslashreplace").decode() for line in lines)
 
 
