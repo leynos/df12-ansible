@@ -29,6 +29,11 @@ process can prove that nothing is using a tree.
   the rename is journalled first. After that scan, a process can reach the tree
   only through a handle it already had, which the scan reads, or through the
   new name. The old name opens nothing.
+- The change time of a candidate's own directory is kept from the first
+  inspection and compared just before the rename, which the second inspection
+  cannot do for it.
+- Only a process that has gone is left out of a scan. Any other failure to read
+  one counts it as not inspected, and failing to list processes stops the run.
 - Deletion walks an inventory taken after the rename. A directory is checked
   whole before anything in it is removed, and each file again just before its
   removal.
@@ -47,5 +52,8 @@ The following are accepted. Holding a lock in a tree is the way to keep it.
   started after that, by one that exits before it is read, is not seen.
 - A process that looks for the quarantine name in the parent directory can open
   the tree after the last scan.
+- A change to the metadata of a candidate's own directory between its last
+  check and its rename is not seen, nor is one made within the same tick of the
+  file system's clock as the first reading.
 - A write between a file's last check and its removal, a few microseconds, is
   lost. So is a write through another hard link in that window.

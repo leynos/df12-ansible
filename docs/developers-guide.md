@@ -4347,12 +4347,21 @@ home directory from a test.
 An entry is idle only if its modification and change times are both old. No
 test can set a change time in the past, so the `aged_by_mtime` fixture replaces
 `tree.last_changed` for tests of anything else; the tests of the age rule
-itself run without it and wait.
+itself run without it, and move `Policy.clock` or wait.
 
 - `tree.py` judges one tree through directory descriptors. Any doubt raises
-  `Kept`.
+  `Kept`. The walk reads each entry into a `Facts` value, and `protects`
+  decides from that value, the `Rules` and whether the entry is in use; a new
+  reason about an entry belongs in `protects`, with a test on values in
+  `tests/test_scratch_sweep_policy.py`. The walk keeps the reading, the
+  counting and the bounds.
+- `judging.py` judges a candidate and renames it. The second walk cannot see a
+  change to the top directory's own metadata, because the rename moves its
+  change time, so `moved_aside` compares that time once more before renaming.
 - `activity.py` reads processes, locks and mounts from `/proc` in one pass.
-  Text from command lines and environments must never leave it.
+  Only `ENOENT` and `ESRCH` mean that a process has gone; any other failure to
+  read a part of it counts it as not inspected. Failing to list the processes
+  fails the scan. Text from command lines and environments must never leave it.
 - `sweep.py` handles candidates in batches of 64, so that `/proc` is scanned
   three times per batch rather than per tree. The renames come before the last
   scan, which is why no scan per tree is needed; see
@@ -4368,8 +4377,10 @@ so that a test can set the time.
 
 Besides the example tests, `tests/test_scratch_sweep_properties.py` states with
 Hypothesis that a tree with a changed entry is never wholly removed and that
-recovery after any interruption deletes nothing, and
-`tests/features/stale_scratch_sweep.feature` states what an operator sees.
+recovery after any interruption deletes nothing,
+`tests/test_scratch_sweep_age_properties.py` states the rules of the glob list
+and of the age, and `tests/features/stale_scratch_sweep.feature` states what an
+operator sees.
 
 The package is in the `Makefile`'s `STALE_SCRATCH_SWEEP_PY`, which adds it to
 the lint, type-check and test lanes. Tests import it from the role's `files`

@@ -3,6 +3,7 @@
 The change-time tests use the real rule and a later clock.
 """
 
+import dataclasses as dc
 import errno
 import os
 import stat
@@ -10,9 +11,10 @@ import time
 from pathlib import Path
 
 import pytest
+from scratch_sweep import directory
 from scratch_sweep.activity import Host, ProbeError
-from scratch_sweep.judging import Policy
-from scratch_sweep.quarantine import Journal
+from scratch_sweep.judging import Policy, moved_aside
+from scratch_sweep.quarantine import Journal, Record
 from scratch_sweep.sweep import Candidate, Report, Sweeper
 from scratch_sweep_support import DAY, Meddler, fake_proc, listing, make_tree, reason
 
@@ -154,3 +156,18 @@ def test_a_process_list_that_cannot_be_read_fails_the_scan(
     monkeypatch.setattr(Path, "iterdir", failing)
     with pytest.raises(ProbeError):
         Host(proc).snapshot(())
+
+
+@pytest.mark.parametrize("other", ["device", "inode"])
+def test_only_the_directory_that_was_inspected_is_renamed(
+    tmp_path: Path, other: str
+) -> None:
+    """The identity counts even where the change time agrees."""
+    tree = make_tree(tmp_path)
+    status = tree.stat()
+    record = Record.new(str(tree), (status.st_dev, status.st_ino))
+    record = dc.replace(record, **{other: getattr(record, other) + 1})
+    with directory.held(str(tmp_path)) as parent:
+        moved = moved_aside(parent, record, status.st_ctime_ns)
+    assert not moved, "something else was renamed"
+    assert tree.is_dir(), "the tree lost its name"

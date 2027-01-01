@@ -500,9 +500,13 @@ whoever owns them. **On an ordinary host it is never zero**: it counts every
 other account's processes, and a few of the owner's. It says how much of the
 host the sweep cannot see, not that anything went wrong.
 
-A write that arrives between a file's last check and its removal, a matter of
-microseconds, is lost. A process that needs a tree to survive longer than the
-idle age should hold a lock in it, or modify it.
+No check covers the moment after it. A write that arrives between a file's last
+check and its removal, a matter of microseconds, is lost; so is a change to the
+top directory's metadata between its last check and its rename; and a process
+that looks for the quarantine name beside a tree can open it after the last
+scan. **To keep a tree for certain, hold a lock on a file in it** (`flock`, as
+a Cargo build does) for as long as it is needed. A process that only needs a
+tree to outlast the idle age can instead go on modifying it.
 [ADR 0033](adrs/adr-0033-remove-idle-scratch-directories.md) records the design.
 
 On a new host, set `rust_cleanup_scratch_sweep_dry_run: true` first: the timer
