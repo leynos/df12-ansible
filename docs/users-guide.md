@@ -498,6 +498,14 @@ reported as a task failure rather than as a successful change. The changed
 result reports configuration changes, not creation of the lock file. Check mode
 does not create a directory or lock file.
 
+`json_file` and `toml_file` compare the type of a value as well as the value,
+so a file holding `1` is corrected to `true`. `json_file` creates missing
+objects on the way to a key, but does not replace an existing value that is not
+an object, `null` included: a `state: present` task fails and leaves the file
+untouched, and a removal below a `null` changes nothing. A JSON file holding
+`NaN`, an infinity or a number too large for a float is refused untouched. See
+the [0.2.0 structured-file migration note](migration-0.2.0-json-file-values.md).
+
 Lock transactions also emit bounded `file_lock` log events: a start event, a
 `wait-started` marker when an acquisition begins blocking, a span recording the
 outcome and durations, and a finish event that increments one `lock_<outcome>`
@@ -626,7 +634,8 @@ servers. Answer both once before leaving a session unattended.
 
 The setting needs Claude Code 2.1.319 or later, and the run fails without
 writing when the command is older or missing; a check-mode run on a host that
-does not have Claude Code yet skips that test. The write merges one key and
+does not have Claude Code yet skips that test, while one that is installed and
+cannot report its version fails the preview too. The write merges one key and
 keeps the rest of the file and its permissions. A file that is not valid JSON,
 or whose `permissions` is not an object, fails the run and is left untouched.
 The role also needs `agent_tools_run_runtime_config`.

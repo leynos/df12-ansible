@@ -240,6 +240,54 @@ def test_check_mode_previews_without_writing(
     assert not (home / ".claude/settings.json").exists(), result
 
 
+@pytest.mark.parametrize("check", [False, True], ids=("run", "check"))
+def test_an_installed_claude_that_cannot_report_its_version_fails(
+    tmp_path: Path, home: Path, *, check: bool
+) -> None:
+    """A preview skips the check only when there is no Claude Code at all.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home the role reads.
+    check : bool
+        Whether the run is a preview.
+    """
+    (home / ".bun/bin/claude").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    harness = _harness(tmp_path)
+    run = harness.check if check else harness.converge
+
+    result = run(_enabled(home))
+
+    assert isinstance(result, FailedRoleResult), result
+    assert not (home / ".claude/settings.json").exists(), result
+
+
+def test_an_integer_in_place_of_the_boolean_is_corrected(
+    tmp_path: Path, home: Path
+) -> None:
+    """A hand-edited ``1`` is not the setting being on.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the runner's files.
+    home : Path
+        The temporary home the role writes to.
+    """
+    settings = home / ".claude/settings.json"
+    settings.write_text(
+        '{"permissions": {"denyInsteadOfPrompting": 1}}', encoding="utf-8"
+    )
+
+    _harness(tmp_path).idempotence(_enabled(home))
+
+    document = json.loads(settings.read_text("utf-8"))
+    assert document["permissions"]["denyInsteadOfPrompting"] is True, document
+
+
 def test_a_configuration_directory_override_receives_the_setting(
     tmp_path: Path, home: Path
 ) -> None:

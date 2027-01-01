@@ -52,6 +52,9 @@ class Outcome:
     asked: bool
     denials: list[str]
     answered: bool = False
+    # Why each call was denied, as the CLI reports it: ``rule`` for a deny
+    # rule, ``asyncAgent`` for a call that had nobody to ask.
+    reasons: list[str] = dataclasses.field(default_factory=list)
 
 
 def _claude() -> str:
@@ -81,16 +84,19 @@ def _watch(process: subprocess.Popen[str]) -> Outcome:
     """Read events until the session asks for permission or reports a result."""
     lines = _lines(process)
     deadline = time.monotonic() + SESSION_SECONDS
+    reasons: list[str] = []
     while (line := lines.get(timeout=max(deadline - time.monotonic(), 0))) is not None:
         event = json.loads(line)
         if event.get("type") == "control_request":
             return Outcome(asked=True, denials=[])
+        if event.get("subtype") == "permission_denied":
+            reasons.append(str(event["decision_reason_type"]))
         if event.get("type") == "result":
             denials = [
                 str(entry["tool_input"]["command"])
                 for entry in event["permission_denials"]
             ]
-            return Outcome(asked=False, denials=denials)
+            return Outcome(asked=False, denials=denials, reasons=reasons)
     return pytest.fail("the session ended without a result")
 
 
@@ -199,7 +205,9 @@ def test_with_the_role_setting_the_call_is_denied(tmp_path: Path, home: Path) ->
 
     outcome = _session(home, UNLISTED)
 
-    assert outcome == Outcome(asked=False, denials=[UNLISTED], answered=True), outcome
+    assert outcome == Outcome(
+        asked=False, denials=[UNLISTED], answered=True, reasons=["asyncAgent"]
+    ), outcome
     assert not (home / "workspace/unlisted-marker").exists(), "nothing ran"
 
 
@@ -209,11 +217,11 @@ def test_with_the_role_setting_the_call_is_denied(tmp_path: Path, home: Path) ->
 def test_an_explicit_deny_rule_still_denies(
     tmp_path: Path, home: Path, *, with_setting: bool
 ) -> None:
-    """The rule denies by itself, and adding the setting does not relax it.
+    """The rule denies by itself, and stays the reason with the setting on.
 
-    The permission host never answers, so a call that only reached a prompt
-    would be reported as asked. Without the setting, a call that is neither
-    asked nor run was therefore denied by the rule.
+    The CLI reports why it denied a call. The reason is ``rule`` here and
+    ``asyncAgent`` for a call the setting denies, so the two cannot be
+    mistaken for each other.
 
     Parameters
     ----------
@@ -230,6 +238,7 @@ def test_an_explicit_deny_rule_still_denies(
 
     outcome = _session(home, DENIED)
 
-    assert not outcome.asked, outcome
-    assert outcome.answered, outcome
+    assert outcome == Outcome(
+        asked=False, denials=[DENIED], answered=True, reasons=["rule"]
+    ), outcome
     assert not (home / "workspace/denied-marker").exists(), "nothing ran"
