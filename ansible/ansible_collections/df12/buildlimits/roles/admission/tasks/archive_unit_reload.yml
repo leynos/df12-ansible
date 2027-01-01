@@ -10,6 +10,10 @@
 # Only a manager shown to be absent, with no private socket and no process, is
 # left unasked: it reads the files when it starts. Any other query must answer,
 # because a timeout or a bus error can hide a live timer holding the old unit.
+#
+# Input:
+#   admission_archive_reload_uid  the owner's numeric user id, which names the
+#                                 runtime directory of their user manager
 - name: Reload archive units that the owner's user manager holds in an older form
   when: not ansible_check_mode
   block:
@@ -17,12 +21,12 @@
       ansible.builtin.stat:
         path: >-
           {{ admission_manager_socket | default(
-             '/run/user/' ~ admission_archive_timer_uid.stdout ~ '/systemd/private') }}
+             '/run/user/' ~ admission_archive_reload_uid ~ '/systemd/private') }}
       register: admission_archive_reload_socket
 
     - name: Check for the user-manager process before reading the archive units
       ansible.builtin.command:
-        argv: [pgrep, -u, "{{ admission_archive_timer_uid.stdout }}", -x, systemd]
+        argv: [pgrep, -u, "{{ admission_archive_reload_uid }}", -x, systemd]
       register: admission_archive_reload_process
       changed_when: false
       failed_when: admission_archive_reload_process.rc not in [0, 1]
@@ -40,7 +44,7 @@
           - buildlimits-outcome-archive.service
           - buildlimits-outcome-archive.timer
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_reload_uid }}"
       register: admission_archive_units_need_reload
       changed_when: false
       # Judged by the next task, which names the units and what came back.
@@ -73,6 +77,6 @@
       ansible.builtin.command:
         argv: [systemctl, --user, daemon-reload]
       environment:
-        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_timer_uid.stdout }}"
-      changed_when: false
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_reload_uid }}"
+      changed_when: true
       when: "'yes' in admission_archive_units_need_reload.stdout_lines | default([])"

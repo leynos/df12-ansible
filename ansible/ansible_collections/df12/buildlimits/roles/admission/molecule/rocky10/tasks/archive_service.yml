@@ -1,4 +1,6 @@
 ---
+# Input: admission_archive_service_uid, the owner's numeric user id.
+#
 # Runs the managed buildlimits-outcome-archive.service through the owner's
 # user manager, under the properties the role rendered. Calling the archive
 # command directly (as retention.yml does) never exercises those properties,
@@ -24,7 +26,7 @@
   ansible.builtin.command:
     argv: [systemctl, --user, start, --wait, buildlimits-outcome-archive.service]
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_service_uid }}"
   register: admission_verify_archive_service
   changed_when: true
   failed_when: false
@@ -38,7 +40,7 @@
       - buildlimits-outcome-archive.service
       - --property=Result,ExecMainStatus
   environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_service_uid }}"
   register: admission_verify_archive_result
   changed_when: false
 
@@ -58,7 +60,7 @@
       - --output=cat
       - "--after-cursor={{ admission_verify_archive_position.stdout
          | regex_search('(?m)^-- cursor: (\\S+)$', '\\1') | first }}"
-      - "_UID={{ admission_verify_uid.stdout }}"
+      - "_UID={{ admission_archive_service_uid }}"
       - "_SYSTEMD_USER_UNIT=buildlimits-outcome-archive.service"
   register: admission_verify_archive_journal
   changed_when: false

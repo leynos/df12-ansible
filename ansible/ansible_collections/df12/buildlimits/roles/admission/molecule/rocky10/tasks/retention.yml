@@ -307,6 +307,8 @@
 # now archive it under its rendered properties.
 - name: Run the managed archive service under its rendered properties
   ansible.builtin.include_tasks: archive_service.yml
+  vars:
+    admission_archive_service_uid: "{{ admission_verify_uid.stdout }}"
 
 - name: Read the supervisor main process before reapplying the policy
   ansible.builtin.command:

@@ -139,7 +139,7 @@ def _run(
         ),
     )
     result = harness.converge({
-        "admission_verify_uid": {"stdout": "1000"},
+        "admission_archive_service_uid": "1000",
         # The journal read escalates on a real host; the double needs no root.
         "ansible_become": False,
     })

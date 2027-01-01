@@ -7,18 +7,21 @@ loaded last, not the one on disk, until something reloads it.
 
 from __future__ import annotations
 
+import json
+import os
 import typing as typ
 
 import pytest
-import yaml
 from admission_archive_timer_fixtures import (
-    MAIN_TASKS,
     SERVICE,
     TIMER,
     _calls,
     _harness,
 )
-from admission_package_install import ADMISSION_ROLE, role_defaults
+from admission_package_install import ADMISSION_ROLE, role_defaults, write_uv_stub
+from admission_systemctl_stub import write_delegating_systemctl
+from conftest import REPO_ROOT
+from role_harness import RoleHarness, RoleHarnessConfig
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -48,7 +51,7 @@ def _run(
 
     result = harness.converge({
         **role_defaults(),
-        "admission_archive_timer_uid": {"stdout": "1000"},
+        "admission_archive_reload_uid": "1000",
         "admission_manager_socket": str(path),
     })
 
@@ -111,25 +114,69 @@ def test_check_mode_leaves_the_manager_alone(tmp_path: Path) -> None:
 
     result = harness.check({
         **role_defaults(),
-        "admission_archive_timer_uid": {"stdout": "1000"},
+        "admission_archive_reload_uid": "1000",
     })
 
     assert result.is_successful(), result
     assert _calls(calls) == [], "check mode must not query or reload"
 
 
-def test_the_role_reloads_when_activation_is_deferred() -> None:
-    """The check follows the written units, and only activation replaces it."""
-    tasks = yaml.safe_load(MAIN_TASKS.read_text(encoding="utf-8"))
-    included = [task.get("ansible.builtin.include_tasks") for task in tasks]
-    position = included.index(RELOAD_TASKS.name)
+_RECORDER = """#!/usr/bin/env python3
+import json
+import os
+import pathlib
+import sys
 
-    assert tasks[position]["when"] == "not (admission_activate | bool)", (
-        "activation reloads the manager itself"
+arguments = sys.argv[1:]
+unit = pathlib.Path({unit!r})
+with pathlib.Path({log!r}).open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps([arguments, unit.exists()]) + "\\n")
+if "--property=NeedDaemonReload" in arguments:
+    print("no\\n\\nyes")
+    raise SystemExit(0)
+os.execv({delegate!r}, [{delegate!r}, *arguments])
+"""
+
+
+def test_the_role_reloads_when_activation_is_deferred(tmp_path: Path) -> None:
+    """The whole role asks, then reloads, before the supervisor's unit exists."""
+    home = tmp_path / "home"
+    log = tmp_path / "calls.jsonl"
+    socket = tmp_path / "private"
+    socket.touch()
+    recorder = tmp_path / "recorder"
+    recorder.mkdir()
+    stub = recorder / "systemctl"
+    stub.write_text(
+        _RECORDER.format(
+            unit=str(home / ".config/systemd/user/buildlimits-supervisor.service"),
+            log=str(log),
+            delegate=str(write_delegating_systemctl(tmp_path) / "systemctl"),
+        ),
+        encoding="utf-8",
     )
-    assert included.index("archive_timer.yml") < position, (
-        "the retirement reads the owner's user id and may reload already"
+    stub.chmod(0o755)
+    harness = RoleHarness(
+        tmp_path / "runner",
+        "df12.buildlimits.admission",
+        config=RoleHarnessConfig(
+            collections_path=REPO_ROOT / "ansible/ansible_collections",
+            extra_envvars={"PATH": f"{recorder}{os.pathsep}{os.environ['PATH']}"},
+        ),
     )
-    assert position < included.index("units.yml"), (
-        "the reload must come before the supervisor's units are written"
+
+    result = harness.converge({
+        "admission_home": str(home),
+        "admission_uv": str(write_uv_stub(home)),
+        "admission_activate": False,
+        "admission_manager_socket": str(socket),
+        "ansible_env": {"HOME": str(home), "PATH": "/usr/bin:/bin"},
+    })
+
+    assert result.is_successful(), result
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    arguments = [call for call, _ in calls]
+    asked = arguments.index(_QUERY)
+    assert calls[asked + 1] == [_RELOAD, False], (
+        "the reload follows the answer and precedes the supervisor's unit"
     )
