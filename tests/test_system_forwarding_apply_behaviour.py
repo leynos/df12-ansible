@@ -308,3 +308,18 @@ def test_a_guard_declined_without_apply_is_removed_by_the_next_run(
     assert stopped < started, calls
     assert (host.forwarding, (host.root / "table").exists()) == ("1", False), calls
     assert not (host.root / "guard.nft").exists(), "the rules must be removed"
+
+
+def test_switching_off_without_apply_leaves_the_live_guard_alone(
+    host: Host,
+) -> None:
+    """A running guard is neither stopped nor changed by such a run."""
+    host.converge(system_ipv4_forwarding=True)
+
+    calls = host.converge(
+        system_ipv4_forwarding=False, system_ipv4_forwarding_apply=False
+    )
+
+    assert calls == [], "no unit, package or nft call may be made"
+    assert (host.forwarding, (host.root / "table").exists()) == ("1", True), calls
+    assert (host.root / "guard.nft").exists(), "the rules must stay"

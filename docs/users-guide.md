@@ -2119,14 +2119,14 @@ fails, and so does the role. The same unit runs at boot, after
 `sysctl.d` file: `systemd-sysctl` would apply it whether or not the guard had
 loaded.
 
-A `sysctl.d` file of yours that enables forwarding is applied before the unit
-starts. It has no effect on packets on links that the network manager brings
-up, because NetworkManager and systemd-networkd start after
-`network-pre.target`, and the unit first sets forwarding to `0`. The ordering
-does not cover two cases: a link configured earlier, as the initramfs does for
-a network root file system, and a unit that cannot run at all, for instance
-without its script or a working Python. In both, the value that file set stays
-until the unit succeeds.
+A `sysctl.d` file that the operator manages and that enables forwarding is
+applied before the unit starts. It has no effect on packets on links that the
+network manager brings up, because NetworkManager and systemd-networkd start
+after `network-pre.target`, and the unit first sets forwarding to `0`. The
+ordering does not cover two cases: a link configured earlier, as the initramfs
+does for a network root file system, and a unit that cannot run at all, for
+instance without its script or a working Python. In both, the value that file
+set stays until the unit succeeds.
 
 Two consequences need saying plainly:
 
@@ -2175,11 +2175,11 @@ sysctl -w net.ipv4.ip_forward=0
 A host where the role never installed its unit keeps its forwarding value.
 
 `system_ipv4_forwarding_apply: false` writes the files without starting the
-unit or changing forwarding. With it, switching forwarding off, or declining
-the guard later, removes nothing that a loaded table may depend on: the run
-keeps the guard's rules, and reports that a run with
-`system_ipv4_forwarding_apply: true` is needed to turn forwarding off and
-remove the files.
+unit or changing forwarding. With it, switching forwarding off removes nothing:
+the run leaves the guard and its files, and reports that a run with
+`system_ipv4_forwarding_apply: true` is needed. Declining the guard later keeps
+its rules file, but still writes the unit without the guard, so the next boot
+turns forwarding on with no table, whatever the running host holds now.
 
 The [0.2.0 migration note](migration-0.2.0-rootless-kind-prerequisites.md)
 summarizes what an upgrade changes, and

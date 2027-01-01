@@ -11,7 +11,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from forward_guard_fakes import ALTERED, EMPTY, FAKE_NFT, GOOD
+from forward_guard_fakes import ALTERED, BESIDE_OTHERS, EMPTY, FAKE_NFT, GOOD
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -291,6 +291,19 @@ def test_the_query_reports_the_kernel_even_when_declined(guest: Guest) -> None:
     assert guest.guard(guarded=False).restore() is False, "nothing to repair"
     guest.run("on")
     assert guest.guard().is_loaded() is True, "the loaded table is reported"
+    declined = guest.guard(guarded=False).is_loaded()
+    assert declined is True, "a loaded table is reported to a declined guard too"
+
+
+def test_other_tables_on_the_host_do_not_count_against_the_guard(
+    guest: Guest,
+) -> None:
+    """Only the guard's own table is compared."""
+    (guest.root / "loads").write_text(BESIDE_OTHERS, encoding="utf-8")
+
+    assert guest.run("on") == 0, "enabling must succeed"
+    assert guest.run("check") == 0, "and the guard is verified"
+    assert guest.forwarding == "1", "forwarding must be on"
 
 
 @pytest.mark.parametrize("listed", ["good", *ALTERED])

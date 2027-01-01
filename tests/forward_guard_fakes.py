@@ -74,6 +74,12 @@ def _altered(entry: _Entry, **changes: object) -> _Entry:
 
 
 GOOD = _listing(_TABLE, _CHAIN, _COUNTER)
+# A host's other tables are listed too, and are none of the guard's business.
+_OTHER: _Entry = {"table": {"family": "inet", "name": "filter", "handle": 1}}
+_OTHER_RULE: _Entry = {
+    "rule": {"family": "inet", "table": "filter", "chain": "forward", "expr": []}
+}
+BESIDE_OTHERS = _listing(_OTHER, _TABLE, _OTHER_RULE, _CHAIN, _COUNTER)
 EMPTY = _listing()
 # Tables that carry the guard's name and do not guard as it does.
 ALTERED = {
