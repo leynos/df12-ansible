@@ -4223,6 +4223,25 @@ Run `css-view` from the managed shell PATH:
 css-view https://example.org --browser chromium --pretty
 ```
 
+## TypeScript compiler
+
+The `node_packages` role installs `@typescript/native-preview` through Bun and
+links `~/.local/bin/tsc` to the `tsgo` executable in `~/.bun/bin`. Earlier
+releases linked `tsc` to `~/.local/bin/tsgo`, which nothing creates, so the
+command did not run; the next run repoints the link.
+
+When the role installs a package, Bun publishes its commands in `~/.bun/bin`,
+because later tasks run and link them there. A `BUN_INSTALL_BIN` in the
+environment of the Ansible run does not change that. The role does not
+reinstall a package that is already at the wanted version, so it does not move
+commands that an earlier installation published elsewhere. On such a host,
+publish them once as the owner, before the next run:
+
+```bash
+BUN_INSTALL_BIN="$HOME/.bun/bin" ~/.bun/bin/bun install -g \
+  agent-browser @typescript/native-preview firecrawl-mcp
+```
+
 ## agent-browser
 
 The `node_packages` role installs `agent-browser` `0.34.0` globally through
