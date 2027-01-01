@@ -21,6 +21,13 @@ held in its script, and only then sets `1`. It repeats the comparison one
 second after the last one ended, and on any difference turns forwarding off
 before it repairs. The role writes no `sysctl.d` file.
 
+A changed script, rules file or unit takes effect only at a restart, which the
+writing run may not make: apply can be off, or the run can fail part way. The
+role therefore writes a marker, `restart-pending` beside the script, before it
+replaces any of them, and removes it only after a restart and a verification
+have succeeded. What this run changed is not enough to decide on a restart, and
+the kernel listing cannot show that an old script is still running.
+
 The comparison covers the whole table because the hook and drop policy can both
 be listed while packets pass: an added `accept` rule, or a `dormant` flag on
 the table.

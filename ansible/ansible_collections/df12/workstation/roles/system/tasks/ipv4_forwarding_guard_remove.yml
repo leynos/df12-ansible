@@ -28,6 +28,7 @@
     path: "{{ item }}"
     state: absent
   loop:
+    - "{{ system_ipv4_forwarding_restart_marker }}"
     - "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
     - "{{ system_ipv4_forwarding_guard_rules }}"
     - "{{ system_ipv4_forwarding_guard_script }}"

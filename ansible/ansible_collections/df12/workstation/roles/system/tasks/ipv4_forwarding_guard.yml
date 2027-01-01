@@ -15,33 +15,43 @@
     group: "{{ system_ipv4_forwarding_group }}"
     mode: "0755"
 
-- name: Install the forwarding guard script
+# A changed file is applied only by a restart, and this run may not make it:
+# apply can be off, or the run can stop part way. The need is therefore recorded
+# in a marker before any file is replaced, and the marker is removed only once
+# the restarted unit has been verified.
+- name: Look for a restart the guard unit is still owed
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_restart_marker }}"
+  register: system_ipv4_forwarding_owed
+
+- name: Predict whether a guard file will be replaced
+  ansible.builtin.include_tasks:
+    file: ipv4_forwarding_guard_files.yml
+    apply:
+      check_mode: true
+
+- name: Decide whether the guard unit must be restarted
+  ansible.builtin.set_fact:
+    system_ipv4_forwarding_restart_due: >-
+      {{ system_ipv4_forwarding_owed.stat.exists
+         or system_ipv4_forwarding_guard_script_result is changed
+         or system_ipv4_forwarding_guard_rules_result is changed
+         or system_ipv4_forwarding_guard_unit_result is changed }}
+
+- name: Record the restart the guard unit is owed
   ansible.builtin.copy:
-    src: forward_guard.py
-    dest: "{{ system_ipv4_forwarding_guard_script }}"
+    content: "restart pending\n"
+    dest: "{{ system_ipv4_forwarding_restart_marker }}"
     owner: "{{ system_ipv4_forwarding_owner }}"
     group: "{{ system_ipv4_forwarding_group }}"
-    mode: "0755"
-  register: system_ipv4_forwarding_guard_script_result
+    mode: "0600"
+  changed_when: false
+  when:
+    - system_ipv4_forwarding_restart_due | bool
+    - not ansible_check_mode
 
-- name: Write the forwarding guard rules
-  ansible.builtin.template:
-    src: df12-forward-guard.nft.j2
-    dest: "{{ system_ipv4_forwarding_guard_rules }}"
-    owner: "{{ system_ipv4_forwarding_owner }}"
-    group: "{{ system_ipv4_forwarding_group }}"
-    mode: "0644"
-  register: system_ipv4_forwarding_guard_rules_result
-  when: system_ipv4_forwarding_guard | bool
-
-- name: Write the forwarding guard unit
-  ansible.builtin.template:
-    src: df12-forward-guard.service.j2
-    dest: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
-    owner: "{{ system_ipv4_forwarding_owner }}"
-    group: "{{ system_ipv4_forwarding_group }}"
-    mode: "0644"
-  register: system_ipv4_forwarding_guard_unit_result
+- name: Write the guard files
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_files.yml
 
 - name: Remove a guard the operator has since declined
   ansible.builtin.include_tasks: ipv4_forwarding_guard_declined.yml
@@ -65,9 +75,7 @@
         name: "{{ system_ipv4_forwarding_guard_unit }}"
         enabled: true
         state: >-
-          {{ 'restarted' if (system_ipv4_forwarding_guard_script_result is changed
-                             or system_ipv4_forwarding_guard_rules_result is changed
-                             or system_ipv4_forwarding_guard_unit_result is changed
+          {{ 'restarted' if (system_ipv4_forwarding_restart_due | bool
                              or (system_ipv4_forwarding_live.content | b64decode | trim) != '1')
              else 'started' }}
         daemon_reload: true
@@ -87,3 +95,10 @@
       when:
         - system_ipv4_forwarding_guard | bool
         - not ansible_check_mode
+
+    - name: Forget the restart now that the guard is applied
+      ansible.builtin.file:
+        path: "{{ system_ipv4_forwarding_restart_marker }}"
+        state: absent
+      changed_when: false
+      when: not ansible_check_mode

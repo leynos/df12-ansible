@@ -2183,11 +2183,17 @@ sysctl -w net.ipv4.ip_forward=0
 A host where the role never installed its unit keeps its forwarding value.
 
 `system_ipv4_forwarding_apply: false` writes the files without starting the
-unit or changing forwarding. With it, switching forwarding off removes nothing:
-the run leaves the guard and its files, and reports that a run with
-`system_ipv4_forwarding_apply: true` is needed. Declining the guard later keeps
-its rules file, but still writes the unit without the guard, so the next boot
-turns forwarding on with no table, whatever the running host holds now.
+unit or changing forwarding. A unit that is already running keeps its old
+configuration until a run applies the change: the role records that a restart
+is owed in `restart-pending`, beside the guard script, before it replaces any
+guard file. The next run with apply true restarts the unit, verifies the guard
+and removes the record, also when an earlier run stopped part way. Check mode
+reports the restart and leaves the record as it is. With apply false, switching
+forwarding off removes nothing: the run leaves the guard and its files, and
+reports that a run with `system_ipv4_forwarding_apply: true` is needed.
+Declining the guard later keeps its rules file, but still writes the unit
+without the guard, so the next boot turns forwarding on with no table, whatever
+the running host holds now.
 
 The [0.2.0 migration note](migration-0.2.0-rootless-kind-prerequisites.md)
 summarizes what an upgrade changes, and

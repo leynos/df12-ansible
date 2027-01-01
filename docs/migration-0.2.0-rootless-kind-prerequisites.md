@@ -31,6 +31,10 @@ that:
 
 ## Operator actions
 
+A run with `system_ipv4_forwarding_apply: false` writes the guard files without
+applying them; the next run that applies restarts the unit, even though it
+finds the files unchanged.
+
 Set the switch wanted and run the role. To roll back, set it to `false` and run
 the role again. The users' guide describes
 [the kind modules](users-guide.md#rootless-kind-prerequisites) and

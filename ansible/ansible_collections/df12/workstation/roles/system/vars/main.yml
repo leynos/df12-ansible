@@ -84,6 +84,9 @@ system_ipv4_forwarding_guard_unit_directory: /etc/systemd/system
 system_ipv4_forwarding_guard_unit: df12-forward-guard.service
 system_ipv4_forwarding_guard_script: /usr/local/libexec/df12-forward-guard/forward_guard.py
 system_ipv4_forwarding_python: /usr/bin/python3
+# Present while the guard unit is owed a restart; kept on disk across runs.
+system_ipv4_forwarding_restart_marker: >-
+  {{ system_ipv4_forwarding_guard_script | dirname }}/restart-pending
 system_ipv4_forwarding_control: /proc/sys/net/ipv4/ip_forward
 system_ipv4_forwarding_redirect_command:
   - grep

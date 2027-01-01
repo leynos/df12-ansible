@@ -243,7 +243,8 @@ argument_specs:
         default: true
         description:
           - >-
-            Enable and start the guard unit on the running host. When false only
-            the files are written and forwarding is not changed; switching
+            Enable and start the guard unit on the running host. A changed guard
+            file restarts it on the next run that applies. When false only the
+            files are written and forwarding is not changed; switching
             forwarding off then removes nothing and asks for a run with this
             set to true.

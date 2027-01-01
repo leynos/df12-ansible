@@ -198,7 +198,7 @@ def test_the_declined_guard_is_removed_in_its_own_tasks_and_in_order() -> None:
 
     names = [task["name"] for task in guard]
     include = names.index("Remove a guard the operator has since declined")
-    assert names.index("Write the forwarding guard unit") < include, names
+    assert names.index("Write the guard files") < include, names
     assert include < names.index("Apply forwarding to the running host"), names
     assert guard[include]["ansible.builtin.include_tasks"] == (
         "ipv4_forwarding_guard_declined.yml"

@@ -101,6 +101,40 @@
         ! /usr/local/bin/packets.sh send 4 || exit 1
       changed_when: true
 
+    - name: Run the unit without the guard
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: true
+        system_ipv4_forwarding_guard: false
+
+    - name: Stage the guard without applying it
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: true
+        system_ipv4_forwarding_apply: false
+
+    - name: Expect the staged guard not yet in force
+      ansible.builtin.command: /usr/local/bin/packets.sh send 4
+      changed_when: false
+
+    - name: Apply the staged guard
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: true
+
+    - name: Expect the guard in force and no restart still owed
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ! /usr/local/bin/packets.sh send 4 || exit 1
+        ! test -e /usr/local/libexec/df12-forward-guard/restart-pending || exit 1
+      changed_when: false
+
     - name: Run the role with a guard that cannot be loaded
       block:
         - name: Apply the forwarding tasks with a failing nft

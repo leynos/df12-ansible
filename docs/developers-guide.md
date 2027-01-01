@@ -10003,8 +10003,10 @@ missing.
 
 `tasks/ipv4_forwarding.yml` selects among `ipv4_forwarding_discover.yml` (reads
 and reports), `ipv4_forwarding_guard.yml` (writes and applies, and includes
-`ipv4_forwarding_guard_declined.yml`), `ipv4_forwarding_redirects.yml` (reports
-what changed) and `ipv4_forwarding_guard_remove.yml`.
+`ipv4_forwarding_guard_declined.yml`, and `ipv4_forwarding_guard_files.yml`
+twice, first in check mode to learn whether a file will be replaced),
+`ipv4_forwarding_redirects.yml` (reports what changed) and
+`ipv4_forwarding_guard_remove.yml`.
 
 `files/forward_guard.py` is the only writer of `net.ipv4.ip_forward`, and never
 writes an IPv6 setting. The unit `templates/df12-forward-guard.service.j2` runs
