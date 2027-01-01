@@ -2150,7 +2150,8 @@ of a file that declares anything else fails, with forwarding off.
 
 The guard stops rootful containers and virtual machines from routing. A host
 that needs them must set `system_ipv4_forwarding_guard: false` and supply its
-own forward-hook policy.
+own forward-hook policy. Install that policy, and verify it, before applying
+the opt-out: the role does not check for it, and turns forwarding on at once.
 
 The kernel applies the ICMP redirect settings differently once forwarding is
 on. The role changes none of them; it prints the `accept_redirects` and

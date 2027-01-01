@@ -31,8 +31,9 @@
 - name: Report forwarding left for a run that may apply it
   ansible.builtin.debug:
     msg: >-
-      Forwarding is switched off, but system_ipv4_forwarding_apply is false, so
-      the guard and its files are left in place. Run the role again with
+      system_ipv4_forwarding is false, but so is system_ipv4_forwarding_apply:
+      forwarding has not been changed, and the guard and its files are left in
+      place. Run the role again with
       system_ipv4_forwarding_apply true to turn forwarding off and remove them.
   register: system_ipv4_forwarding_left_in_place
   when:

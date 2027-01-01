@@ -81,6 +81,8 @@ case "$1" in
     [ -e "{root}/bad-rules" ] && exit 1
     cp "{root}/loads" "{root}/table" ;;
   list)
+    if [ "$2" = tables ]; then
+      [ -e "{root}/table" ] && echo "table inet df12_forward_guard"; exit 0; fi
     if [ -e "{root}/table" ]; then cat "{root}/table"; else cat "{root}/empty"; fi ;;
   *) rm -f "{root}/table" ;;
 esac
@@ -324,3 +326,17 @@ def test_switching_off_without_apply_leaves_the_live_guard_alone(
     assert calls == [], "no unit, package or nft call may be made"
     assert (host.forwarding, (host.root / "table").exists()) == ("1", True), calls
     assert (host.root / "guard.nft").exists(), "the rules must stay"
+
+
+def test_a_declined_table_goes_even_when_its_rules_file_is_gone(
+    host: Host,
+) -> None:
+    """The loaded table, not only the file, says there is a guard to remove."""
+    host.converge(system_ipv4_forwarding=True)
+    (host.root / "guard.nft").unlink()
+
+    host.converge(system_ipv4_forwarding=True, system_ipv4_forwarding_guard=False)
+
+    assert (host.forwarding, (host.root / "table").exists()) == ("1", False), (
+        "forwarding stays on without the table"
+    )
