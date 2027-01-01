@@ -257,6 +257,9 @@ def _read_all(
     current: dict[tuple[str, str], str | None] = {}
     converted = set()
     for target in targets:
+        # The first read of an address wins: a supplied format beats a recorded one.
+        if target.address in current:
+            continue
         value, is_converted = files.read_current(
             target.path, target.format, target.key, written.get(target.address)
         )
@@ -281,7 +284,8 @@ def _take_over(
     entries, changes, warnings, complete = handover.plan_takeover(
         settings, current, record, converted
     )
-    changes += handover.plan_rewrites(record, converted, changes)
+    # The new record, not the old one: it names each setting's format as supplied.
+    changes += handover.plan_rewrites(entries, converted, changes)
     for warning in warnings:
         module.warn(warning)
     record_changed = entries != record

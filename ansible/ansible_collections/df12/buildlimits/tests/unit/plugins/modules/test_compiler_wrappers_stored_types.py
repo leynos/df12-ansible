@@ -230,3 +230,20 @@ def test_what_conversion_makes_of_recorded_text_is_repaired(
     apply_planned(run_module(compiler_wrappers, args))
 
     assert stored_env(path, "json")["FLAG"] == written, "rewritten as text"
+
+
+def test_the_supplied_format_wins_over_the_recorded_one(tmp_path: Path) -> None:
+    """A file that changed format is read as the setting now describes it.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    """
+    path, args = recorded_arguments(tmp_path, "json", "True")
+    save_record(str(args["record"]), [Entry(str(path), "toml", FLAG_KEY, None, "True")])
+    store_value(path, "json", value=True)
+
+    result = run_module(compiler_wrappers, args)
+
+    assert [c["format"] for c in planned_changes(result)] == ["json"], result
