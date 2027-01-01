@@ -1,6 +1,6 @@
 """Switch the rootless kind and forwarding features off, and read faults.
 
-Uses the disposable role of ``test_system_container_host_behaviour``: nothing
+Uses the disposable role of ``system_container_host_fixtures``: nothing
 here loads a module, changes a sysctl or touches nftables.
 """
 
@@ -12,10 +12,13 @@ import typing as typ
 
 import pytest
 import yaml
-from test_system_container_host_behaviour import MODULES, ROLE_DIR, _make_host
+from system_container_host_fixtures import MODULES, ROLE_DIR
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
+
+    from system_container_host_fixtures import Host
 
 
 def test_the_modules_are_checked_before_the_role_writes_anything() -> None:
@@ -31,9 +34,10 @@ def test_the_modules_are_checked_before_the_role_writes_anything() -> None:
 
 def test_switching_the_kind_modules_off_removes_only_the_list(
     tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
 ) -> None:
     """The load list goes; loaded modules stay until the next boot."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
     host.harness.converge(host.variables(system_rootless_kind_prerequisites=True))
     loaded = host.loaded
 
@@ -46,9 +50,12 @@ def test_switching_the_kind_modules_off_removes_only_the_list(
     assert kept == loaded, "loaded modules must stay"
 
 
-def test_a_shared_kernel_gets_the_list_and_no_load(tmp_path: Path) -> None:
+def test_a_shared_kernel_gets_the_list_and_no_load(
+    tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
+) -> None:
     """With apply off, the modules are listed for boot and not loaded."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
 
     result = host.harness.converge(
         host.variables(
@@ -65,9 +72,10 @@ def test_a_shared_kernel_gets_the_list_and_no_load(tmp_path: Path) -> None:
 
 def test_switching_forwarding_off_without_apply_keeps_the_guard(
     tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
 ) -> None:
     """Forwarding may still be on, so its guard must not be taken away."""
-    host = _make_host(tmp_path, "system_ipv4_forwarding_left_in_place")
+    host = make_container_host("system_ipv4_forwarding_left_in_place")
     host.harness.converge(host.variables(system_ipv4_forwarding=True))
 
     result = host.harness.converge(host.variables())
@@ -79,9 +87,12 @@ def test_switching_forwarding_off_without_apply_keeps_the_guard(
     assert "system_ipv4_forwarding_apply" in report, "the run must say what is needed"
 
 
-def test_declining_the_guard_without_apply_keeps_its_rules(tmp_path: Path) -> None:
+def test_declining_the_guard_without_apply_keeps_its_rules(
+    tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
+) -> None:
     """The table may be loaded, so the file that names it must survive."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
     host.harness.converge(host.variables(system_ipv4_forwarding=True))
 
     result = host.harness.converge(
@@ -98,10 +109,13 @@ def test_declining_the_guard_without_apply_keeps_its_rules(tmp_path: Path) -> No
     ids=["no match", "fault"],
 )
 def test_a_redirect_read_that_faults_fails_the_run(
-    tmp_path: Path, command: list[str], *, succeeds: bool
+    command: list[str],
+    make_container_host: cabc.Callable[..., Host],
+    *,
+    succeeds: bool,
 ) -> None:
     """Status 1 means nothing matched; 2 means the read itself failed."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
 
     result = host.harness.converge(
         host.variables(
@@ -113,9 +127,12 @@ def test_a_redirect_read_that_faults_fails_the_run(
     assert result.is_successful() is succeeds, result
 
 
-def test_missing_and_dangling_sysctl_sources_are_not_faults(tmp_path: Path) -> None:
+def test_missing_and_dangling_sysctl_sources_are_not_faults(
+    tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
+) -> None:
     """Hosts lack some of these places, and may hold a link to nothing."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
     (tmp_path / "sysctl.d/99-sysctl.conf").symlink_to(tmp_path / "gone.conf")
 
     result = host.harness.converge(
@@ -133,9 +150,12 @@ def test_missing_and_dangling_sysctl_sources_are_not_faults(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
-def test_a_sysctl_file_that_cannot_be_read_fails_the_run(tmp_path: Path) -> None:
+def test_a_sysctl_file_that_cannot_be_read_fails_the_run(
+    tmp_path: Path,
+    make_container_host: cabc.Callable[..., Host],
+) -> None:
     """Discovery does not report a clean host when it could not look."""
-    host = _make_host(tmp_path)
+    host = make_container_host()
     (tmp_path / "sysctl.d/10-foreign.conf").chmod(0)
 
     result = host.harness.converge(host.variables(system_ipv4_forwarding=True))
