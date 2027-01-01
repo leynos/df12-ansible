@@ -235,3 +235,39 @@ def test_check_mode_leaves_the_whole_tree_untouched(tmp_path: Path) -> None:
 
     assert result["removed"] == ["old"], result
     assert filesystem_snapshot(tmp_path / "skills") == before, "nothing may change"
+
+
+def _hide_os_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make ``Path.is_file`` answer False on any error, as Python 3.14 does."""
+    real = Path.is_file
+
+    def is_file(path: Path) -> bool:
+        """Answer False where older releases raise."""
+        try:
+            return real(path)
+        except OSError:
+            return False
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+
+
+@_NOT_ROOT
+@pytest.mark.parametrize("hides_errors", [False, True], ids=["native", "python-3.14"])
+def test_a_skill_that_cannot_be_searched_is_still_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, hides_errors: bool
+) -> None:
+    """An untracked directory that may hold a skill is named, not left out."""
+    root = tmp_path / "skills"
+    hidden = root / "hidden"
+    hidden.mkdir(parents=True)
+    (root / "empty").mkdir()
+    (hidden / "SKILL.md").write_text("x\n", encoding="utf-8")
+    hidden.chmod(0o600)
+    if hides_errors:
+        _hide_os_errors(monkeypatch)
+    try:
+        result = run_module(retired_skill_packs, {"path": str(root), "retired": []})
+    finally:
+        hidden.chmod(0o755)
+
+    assert result["untracked"] == ["hidden"], result

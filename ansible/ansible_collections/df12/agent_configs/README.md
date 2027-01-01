@@ -4,7 +4,7 @@ An Ansible collection for managing filesystem-backed configuration used by
 Claude Code, Codex CLI, CodeRabbit CLI, Cursor CLI, DeepSeek-TUI, Factory Droid
 and goose.
 
-The collection has 41 module entry points:
+The collection has these module entry points:
 
 | Module                        | Purpose                                                  |
 | ----------------------------- | -------------------------------------------------------- |
@@ -53,6 +53,7 @@ The collection has 41 module entry points:
 | `skill_layout_info`           | Observe skill directories and markers without changes.   |
 | `toml_file`                   | Manage nested values in TOML configuration files.        |
 | `uv_tool`                     | Manage Python command-line tools installed with uv.      |
+| `weave_attributes_cleanup`    | Remove obsolete Weave lines from global Git attributes.  |
 
 The `coderabbit_cli` module installs the CodeRabbit CLI from its release
 archive. It resolves `home_dir` and `install_dir` shorthand, supports an exact

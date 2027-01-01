@@ -121,10 +121,15 @@ def _may_be_skill(path: Path) -> bool:
     bool
         Whether the directory holds, or may hold, a skill.
     """
+    marker = path / "SKILL.md"
     try:
-        return (path / "SKILL.md").is_file()
+        # From Python 3.14 on, is_file() alone hides an unsearchable directory.
+        marker.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
     except OSError:
         return True
+    return marker.is_file()
 
 
 def _survey(root: Path, selections: dict[str, frozenset[str]]) -> _Survey:
