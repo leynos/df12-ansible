@@ -17,7 +17,9 @@
   ansible.builtin.assert:
     that:
       - not agent_tools_verify_retired.stat.exists
-      - "'own note' in (agent_tools_verify_kept.results[0].content | b64decode)"
+      - >-
+        (agent_tools_verify_kept.results[0].content | b64decode)
+        == '---\nname: edited-fixture\n---\nAn operator\'s own note.\n'
       - >-
         (agent_tools_verify_kept.results[1].content | b64decode)
         == '---\nname: operator-fixture\n---\n'
