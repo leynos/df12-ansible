@@ -2195,6 +2195,13 @@ Declining the guard later keeps its rules file, but still writes the unit
 without the guard, so the next boot turns forwarding on with no table, whatever
 the running host holds now.
 
+If a first enabling run stopped part way, set `system_ipv4_forwarding: false`
+and run the role again. With no unit installed, it removes the files left
+behind and does not change the forwarding value. If the guard table is loaded
+although the unit file is missing, the run fails without changing anything: run
+once with `system_ipv4_forwarding: true` to install the unit again, then turn
+it off.
+
 The [0.2.0 migration note](migration-0.2.0-rootless-kind-prerequisites.md)
 summarizes what an upgrade changes, and
 [ADR 0032](adrs/adr-0032-guard-first-ipv4-forwarding.md) records why a unit,

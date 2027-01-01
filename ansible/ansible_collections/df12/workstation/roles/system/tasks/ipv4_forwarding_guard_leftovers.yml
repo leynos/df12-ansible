@@ -1,0 +1,37 @@
+---
+# A first install that stopped before the unit was written: nothing of ours has
+# run, so only its files go, and the forwarding value is left as it is. A loaded
+# table says otherwise, that somebody removed the unit by hand, and then the
+# run changes nothing.
+- name: Look for nft before removing left-over guard files
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_nft }}"
+  register: system_ipv4_forwarding_leftover_nft
+
+- name: List the tables the kernel holds before removing left-over files
+  ansible.builtin.command:
+    argv: ["{{ system_ipv4_forwarding_nft }}", list, tables]
+  register: system_ipv4_forwarding_leftover_tables
+  changed_when: false
+  check_mode: false
+  when: system_ipv4_forwarding_leftover_nft.stat.exists
+
+- name: Refuse to remove the files of a guard that is still loaded
+  ansible.builtin.assert:
+    that: >-
+      'table inet df12_forward_guard'
+      not in system_ipv4_forwarding_leftover_tables.stdout_lines | default([])
+    fail_msg: >-
+      The nftables table inet df12_forward_guard is loaded, but the unit
+      {{ system_ipv4_forwarding_guard_unit }} is missing from
+      {{ system_ipv4_forwarding_guard_unit_directory }}. These files remain:
+      {{ system_ipv4_forwarding_leftovers | join(', ') }}. Nothing has been
+      changed. Run the role with system_ipv4_forwarding true to install the
+      unit again, then with it false to turn forwarding off.
+    quiet: true
+
+- name: Remove the files of an install that never started
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ system_ipv4_forwarding_leftovers }}"

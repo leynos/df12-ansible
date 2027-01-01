@@ -10005,8 +10005,24 @@ missing.
 and reports), `ipv4_forwarding_guard.yml` (writes and applies, and includes
 `ipv4_forwarding_guard_declined.yml`, and `ipv4_forwarding_guard_files.yml`
 twice, first in check mode to learn whether a file will be replaced),
-`ipv4_forwarding_redirects.yml` (reports what changed) and
-`ipv4_forwarding_guard_remove.yml`.
+`ipv4_forwarding_redirects.yml` (reports what changed),
+`ipv4_forwarding_guard_remove.yml` and `ipv4_forwarding_guard_leftovers.yml`.
+
+`ipv4_forwarding_guard.yml` may write a file that a running unit has not yet
+read. The restart marker, `restart-pending` beside the guard script, records
+that. It is written before the first guard file is replaced, when a file will
+be replaced or the marker is already there. It is removed only after the
+restarted unit has been verified, or when the guard is removed. A run with
+apply false, or one that stops part way, therefore leaves it for the next
+applying run.
+
+The marker, the script and the rules are written before the unit, so the unit
+file alone does not say whether the role wrote anything. With forwarding off
+and apply true, a present unit selects `ipv4_forwarding_guard_remove.yml`.
+Without a unit, any of the other three files selects
+`ipv4_forwarding_guard_leftovers.yml`, which removes them and leaves the
+forwarding value alone. It fails before changing anything when the guard table
+is loaded.
 
 `files/forward_guard.py` is the only writer of `net.ipv4.ip_forward`, and never
 writes an IPv6 setting. The unit `templates/df12-forward-guard.service.j2` runs
@@ -10031,9 +10047,20 @@ The tests are:
   actions, outside changes and `nft` faults.
 - `tests/test_system_forwarding_apply_behaviour.py`: the role's live path, with
   package and systemd modules replaced by recorders.
+- `tests/test_system_forwarding_restart_behaviour.py`: the staged,
+  interrupted, failed and check-mode restart cases.
+- `tests/test_system_forwarding_rollback_behaviour.py`: switching off after a
+  first install that stopped part way, and a loaded table without its unit.
 - `tests/test_system_container_host_behaviour.py` and
   `tests/test_system_forwarding_switches_behaviour.py`: the switches, check
   mode, discovery faults and the module preflight.
+
+Two shared fixture modules, registered by `tests/conftest.py`, each build a
+disposable copy of the role. `tests/system_container_host_fixtures.py` provides
+`Host`, `make_host` and the `make_container_host` fixture;
+`tests/system_forwarding_host_fixtures.py` provides `Host`, `make_host` and the
+`make_forwarding_host` and `host` fixtures. They are public fixture APIs, so
+they carry NumPy-style docstrings.
 
 The `rocky10-forwarding` Molecule scenario sends real packets through the
 guard. Run it with `make molecule-scenario-system-rocky10-forwarding` and
