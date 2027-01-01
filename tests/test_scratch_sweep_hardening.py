@@ -234,8 +234,13 @@ def test_a_rewrite_that_keeps_the_old_date_stops_the_deletion(
 def test_hard_links_within_a_tree_do_not_stop_its_removal(tmp_path: Path) -> None:
     """Unlinking one name moves the change time of the others."""
     tree = make_tree(tmp_path)
-    for number in range(3):
-        (tree / "a" / f"link-{number}").hardlink_to(tree / "top")
+    # In two sibling directories: whichever is emptied first changes the other
+    # name before it is looked at.
+    for name in ("left", "right"):
+        (tree / name).mkdir()
+    (tree / "left" / "name").hardlink_to(tree / "top")
+    (tree / "right" / "name").hardlink_to(tree / "top")
+    (tree / "top").unlink()
     age(tree)
     time.sleep(0.05)
     report = sweep(tmp_path, tree)
