@@ -6131,9 +6131,9 @@ passes. Contract tests call it on this repository and on synthetic scenarios.
 ### `tests/molecule_dnf_tasks.py`
 
 Recognizes the tasks that run DNF. `runs_dnf(task)` is true for a module that
-resolves to DNF, for a shell line that names the program anywhere, and for a
-command that runs it, directly or through a launcher such as `sudo`. To any
-other command the name is only data, as in `rpm -q dnf`.
+resolves to DNF, and for a shell line or a command that names the program
+anywhere, since many commands run what their arguments name. Only a few, such as
+`rpm` and `pgrep`, are listed as taking the name as data.
 
 ### `tests/molecule_playbook_tasks.py`
 
@@ -6145,15 +6145,24 @@ Molecule skips by default. `role_tasks(role)` returns every task and handler of
 a role, and `play_tasks(path)` the tasks as the file lists them. Blocks are
 flattened, and imported playbooks and included task files are followed, except
 where a name is a template. Nothing is evaluated, so any condition counts as
-one that could be false.
+one that could be false. A file whose structure Ansible would refuse raises
+`TypeError`, so that no task in it goes unseen.
 
 ### `tests/molecule_playbook_order.py`
 
 Reads from `molecule.yml` which playbooks a scenario has and when they run.
-`scenario_playbooks(scenario)` returns them all, `playbooks_before_prepare`
-those that come before the prepare step, and `prepare_playbook` the one used
-for that step. Each follows `test_sequence` and `provisioner.playbooks` where
-they are set, and Molecule's defaults otherwise.
+`scenario_playbooks(scenario)` returns them all, leaving out files that hold
+settings, such as `collections.yml`. `playbooks_before_prepare` returns those
+that come before the prepare step, and `prepare_playbook` the one used for that
+step. Each follows `test_sequence` and `provisioner.playbooks` where they are
+set, and Molecule's defaults otherwise.
+
+### `tests/molecule_rocky10_bootstrap_tasks.py`
+
+Reads the bootstrap's own task file. `load_shared_tasks()` returns its tasks,
+`rewrite_task()` the one that rewrites the repository files, and
+`bootstrap_replacements()` the substitutions it makes. The contract module does
+not use them: it judges who includes that file, not what is in it.
 
 ### `tests/molecule_scenario_builder.py`
 

@@ -21,19 +21,10 @@ SHELL_MODULES = tuple(
 _DNF_PROGRAM = re.compile(
     r"(?<![\w./-])(?:(?:/usr)?/bin/)?(?:dnf|yum|microdnf)(?![\w./-])"
 )
-# Programs that run another one, which their arguments name.
-_LAUNCHERS = frozenset({
-    "bash",
-    "env",
-    "ionice",
-    "nice",
-    "nohup",
-    "setsid",
-    "sh",
-    "stdbuf",
-    "sudo",
-    "timeout",
-})
+# Programs to which the name can only be data. Any other may run what its
+# arguments name, as ``sudo`` and ``runuser`` do, so there is no list of those.
+# Counting one too many asks for a bootstrap that was not needed.
+_TAKE_NAMES = frozenset({"grep", "pgrep", "rpm", "which"})
 
 
 def _command_words(source: object) -> list[str]:
@@ -61,15 +52,12 @@ def _command_runs_dnf(words: list[str]) -> bool:
     Returns
     -------
     bool
-        True when the program is one, or when a launcher or a templated
-        program has an argument that names one. To any other program the name
-        is only data, as in ``rpm -q dnf``.
+        True when the program or one of its arguments names one, unless the
+        program is in :data:`_TAKE_NAMES`, as in ``rpm -q dnf``.
     """
-    if not words:
+    if not words or PurePath(words[0]).name in _TAKE_NAMES:
         return False
-    runs_another = PurePath(words[0]).name in _LAUNCHERS or "{{" in words[0]
-    program = words if runs_another else words[:1]
-    return any(_DNF_PROGRAM.search(word) for word in program)
+    return any(map(_DNF_PROGRAM.search, words))
 
 
 def _sources(task: dict[str, object], modules: tuple[str, ...]) -> list[list[str]]:

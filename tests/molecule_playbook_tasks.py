@@ -3,6 +3,9 @@
 Contract tests use this to ask what a scenario does without running it. Nested
 ``block`` sections are flattened; imported playbooks and included task files are
 followed. A file whose name is known only at run time cannot be.
+
+The readers only read, and a file that Ansible would refuse for its structure
+raises ``TypeError`` here: an answer of "no tasks" must mean that there are none.
 """
 
 import collections.abc as cabc
@@ -33,30 +36,41 @@ ACTION_KEYS = ("action", "local_action")
 ROLE_TASK_DIRECTORIES = ("tasks", "handlers")
 
 
-def _task_mappings(tasks: object) -> cabc.Iterator[dict[str, object]]:
-    """Yield the mapping entries of a YAML task list.
+def _task_mappings(tasks: object, source: Path) -> cabc.Iterator[dict[str, object]]:
+    """Yield the entries of a YAML list of tasks or plays.
 
     Parameters
     ----------
     tasks
-        A task list loaded from a playbook, or any non-list placeholder.
+        The list, or ``None`` for a section that is absent or empty.
+    source
+        File that holds it, for the error.
 
     Yields
     ------
     dict[str, object]
-        Each mapping entry, in document order. A non-list value yields
-        nothing and non-mapping entries are skipped, so a malformed fixture
-        degrades to "no tasks" rather than raising.
+        Each entry, in document order.
+
+    Raises
+    ------
+    TypeError
+        If *tasks* is anything else, or an entry is not a mapping. Ansible
+        refuses both, and to skip one could hide the task that matters.
     """
-    if not isinstance(tasks, list):
+    if tasks is None:
         return
+    if not isinstance(tasks, list):
+        message = f"{source}: expected a list of tasks or plays, got {tasks!r}"
+        raise TypeError(message)
     for entry in typ.cast("list[object]", tasks):
-        if isinstance(entry, dict):
-            yield typ.cast("dict[str, object]", entry)
+        if not isinstance(entry, dict):
+            message = f"{source}: expected a task or a play, got {entry!r}"
+            raise TypeError(message)
+        yield typ.cast("dict[str, object]", entry)
 
 
-def _nested_task_sections(task: dict[str, object]) -> tuple[list[object], ...]:
-    """Return a task's list-valued ``block``, ``rescue`` and ``always`` sections.
+def _nested_task_sections(task: dict[str, object]) -> tuple[object, ...]:
+    """Return a task's ``block``, ``rescue`` and ``always`` sections.
 
     Parameters
     ----------
@@ -65,14 +79,14 @@ def _nested_task_sections(task: dict[str, object]) -> tuple[list[object], ...]:
 
     Returns
     -------
-    tuple[list[object], ...]
-        Each list-valued nested section, in the order the keys are declared
+    tuple[object, ...]
+        Each nested section that is not empty, in the order the keys are declared
         in :data:`NESTED_TASK_KEYS`. Empty for an ordinary leaf task.
     """
     return tuple(
-        typ.cast("list[object]", section)
+        section
         for section in (task.get(key) for key in NESTED_TASK_KEYS)
-        if isinstance(section, list)
+        if section is not None
     )
 
 
@@ -132,7 +146,7 @@ def _flatten_tasks(
         names it under ``action``. An include is yielded too, ahead of what
         its file holds.
     """
-    for task in _task_mappings(tasks):
+    for task in _task_mappings(tasks, source):
         nested_sections = _nested_task_sections(task)
         for section in nested_sections:
             yield from _flatten_tasks(section, source, above)
@@ -143,7 +157,7 @@ def _flatten_tasks(
         included = _included_file(leaf, source)
         if included is not None and included.resolve() not in above:
             below = (*above, included.resolve())
-            yield from _flatten_tasks(_yaml_list(included), included, below)
+            yield from _flatten_tasks(_document(included), included, below)
 
 
 def play_tasks(path: Path) -> list[dict[str, object]]:
@@ -170,19 +184,15 @@ def play_tasks(path: Path) -> list[dict[str, object]]:
     ]
 
 
-def _yaml_list(path: Path) -> list[object]:
-    """Return a YAML document's top-level list, or an empty list.
+def _document(path: Path) -> object:
+    """Return a file's YAML document; parser errors propagate.
 
     Returns
     -------
-    list[object]
-        The parsed sequence, or an empty list when the document is not a
-        sequence. Parser errors propagate.
+    object
+        ``None`` for an empty file, which holds no task.
     """
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(document, list):
-        return []
-    return typ.cast("list[object]", document)
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _is_skippable(entry: dict[str, object]) -> bool:
@@ -215,7 +225,7 @@ def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
         whether a condition or tag, on the play or on an import, could skip
         it. An import that names no file raises, as it would in Ansible.
     """
-    for play in _task_mappings(_yaml_list(path)):
+    for play in _task_mappings(_document(path), path):
         imported = [play[key] for key in IMPORT_PLAYBOOK_KEYS if key in play]
         if not imported:
             yield play, path, _is_skippable(play)
@@ -243,25 +253,33 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     """
     return [
         task
-        for play, _source, skippable in _plays(path)
+        for play, source, skippable in _plays(path)
         if not skippable and play.get("hosts") == EVERY_HOST
         for section in PLAY_SECTIONS
-        for task in _task_mappings(play.get(section))
+        for task in _task_mappings(play.get(section), source)
         if not _is_skippable(task) and not _nested_task_sections(task)
     ]
 
 
-def _listed_roles(play: dict[str, object]) -> list[dict[str, object]]:
+def _listed_roles(play: dict[str, object], source: Path) -> list[dict[str, object]]:
     """Return a play's ``roles`` as the role imports that they amount to.
 
     Returns
     -------
     list[dict[str, object]]
         One ``import_role`` task for each entry, in order.
+
+    Raises
+    ------
+    TypeError
+        If the play, from *source*, lists its roles as anything but a list.
     """
     roles = play.get("roles")
-    if not isinstance(roles, list):
+    if roles is None:
         return []
+    if not isinstance(roles, list):
+        message = f"{source}: expected a list of roles, got {roles!r}"
+        raise TypeError(message)
     return [{ROLE_IMPORT: entry} for entry in typ.cast("list[object]", roles)]
 
 
@@ -290,9 +308,9 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
     collected: list[tuple[dict[str, object], int]] = []
     for play, source, _skippable in _plays(path):
         before, *after = (play.get(section) for section in PLAY_SECTIONS)
-        sections = (before, _listed_roles(play), *after)
-        ordered = [task for tasks in sections for task in _task_mappings(tasks)]
-        handlers = _task_mappings(play.get("handlers"))
+        sections = (before, _listed_roles(play, source), *after)
+        ordered = [task for tasks in sections for task in _task_mappings(tasks, source)]
+        handlers = _task_mappings(play.get("handlers"), source)
         for top_level in (*ordered[:1], *(handlers if ordered else ()), *ordered[1:]):
             guard = len(collected)
             leaves = _flatten_tasks([top_level], source)
@@ -319,5 +337,5 @@ def role_tasks(role: Path) -> list[dict[str, object]]:
         for directory in ROLE_TASK_DIRECTORIES
         for path in sorted((role / directory).rglob("*"))
         if path.suffix in TASK_FILE_SUFFIXES
-        for task in _flatten_tasks(_yaml_list(path), path)
+        for task in _flatten_tasks(_document(path), path)
     ]

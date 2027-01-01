@@ -13,6 +13,14 @@ import yaml
 PREPARE_STEP = "prepare"
 # Molecule's own order, as far as ``prepare``.
 DEFAULT_FIRST_STEPS = ("cleanup", "destroy", "create")
+# The files that Molecule takes for playbooks unless it is told otherwise.
+DEFAULT_PLAYBOOKS = frozenset({
+    *DEFAULT_FIRST_STEPS,
+    PREPARE_STEP,
+    "converge",
+    "side_effect",
+    "verify",
+})
 
 
 def _setting(scenario: Path, section: str, key: str) -> object:
@@ -48,6 +56,20 @@ def _configured(scenario: Path) -> dict[str, Path]:
     return {step: scenario / str(name) for step, name in named.items()}
 
 
+def _holds_settings(path: Path) -> bool:
+    """Return whether a file holds settings, such as ``collections.yml``.
+
+    Returns
+    -------
+    bool
+        True for a mapping, which no playbook is, unless the file has the name
+        of a playbook. That one is left for its reader to refuse.
+    """
+    if path.stem in DEFAULT_PLAYBOOKS:
+        return False
+    return isinstance(yaml.safe_load(path.read_text("utf-8")), dict)
+
+
 def scenario_playbooks(scenario: Path) -> list[Path]:
     """Return every playbook that a scenario may run.
 
@@ -59,11 +81,12 @@ def scenario_playbooks(scenario: Path) -> list[Path]:
     Returns
     -------
     list[pathlib.Path]
-        The ``.yml`` files of the directory and the files that ``molecule.yml``
-        names, sorted. ``molecule.yml`` is among them, and holds no play.
+        The ``.yml`` files of the directory, without those that hold settings,
+        and the files that ``molecule.yml`` names, sorted.
     """
     named = {path for path in _configured(scenario).values() if path.is_file()}
-    return sorted({path.resolve() for path in (*scenario.glob("*.yml"), *named)})
+    beside = {path for path in scenario.glob("*.yml") if not _holds_settings(path)}
+    return sorted({path.resolve() for path in beside | named})
 
 
 def prepare_playbook(scenario: Path) -> Path:

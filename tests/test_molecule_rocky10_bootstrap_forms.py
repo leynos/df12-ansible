@@ -98,6 +98,8 @@ _FORMS = {
     "shell-in-args": "ansible.builtin.shell: {}\n  args: {cmd: dnf makecache}",
     "full-path": "ansible.builtin.command: /usr/bin/dnf makecache",
     "launched": "ansible.builtin.command: timeout 60 dnf makecache",
+    "launched-as-a-user": "ansible.builtin.command: runuser -u root -- dnf makecache",
+    "launched-by-anything": "command: {argv: [systemd-run, --pipe, dnf, makecache]}",
     "launched-shell": "command: {argv: [/bin/bash, -c, dnf makecache]}",
     "templated-program": "command: '{{ launcher }} dnf makecache'",
 }
@@ -123,6 +125,8 @@ def test_every_spelling_of_a_dnf_task_is_found(tmp_path: Path, form: str) -> Non
         "ansible.builtin.command: {argv: [rpm, -q, dnf]}",
         "ansible.builtin.command: rpm -q dnf",
         "ansible.builtin.command: {cmd: rpm -q dnf}",
+        "ansible.builtin.command: pgrep -x dnf",
+        "ansible.builtin.command: /usr/bin/which dnf",
         "ansible.builtin.command: {}",
         "ansible.builtin.command: /opt/dnf/status",
     ],
@@ -130,7 +134,7 @@ def test_every_spelling_of_a_dnf_task_is_found(tmp_path: Path, form: str) -> Non
 def test_a_command_given_the_name_as_data_is_left_alone(
     tmp_path: Path, form: str
 ) -> None:
-    """Only the program decides, unless that program runs another."""
+    """These programs look a name up, and run nothing by it."""
     write_role_file(tmp_path, _PREPARE, play_of(f"- name: Query\n  {form}\n"))
 
     assert not discover_dnf_using_fixtures(tmp_path), "nothing here runs DNF"

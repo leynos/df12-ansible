@@ -24,13 +24,15 @@ import pytest
 import yaml
 from molecule_rocky10_bootstrap_contract import (
     REPO_ROOT,
-    REWRITE_MODULE,
     SCENARIO_GLOB,
-    SHARED_TASKS_FILE,
     bootstrap_contract_violations,
-    bootstrap_replacements,
     discover_dnf_using_fixtures,
     expected_collections_root,
+)
+from molecule_rocky10_bootstrap_tasks import (
+    REWRITE_MODULE,
+    SHARED_TASKS_FILE,
+    bootstrap_replacements,
     load_shared_tasks,
     module_args,
     rewrite_task,
