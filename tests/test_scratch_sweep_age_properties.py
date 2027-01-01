@@ -34,7 +34,7 @@ _COMMENTS = st.text(st.characters(exclude_categories=("Cc", "Cs", "Zl", "Zp")))
 _BROAD = st.one_of(
     st.sampled_from(["/", "/a", "/home", _HOME, "~", "~/", "/home/*/../owner"]),
     _NAMES,
-    st.builds("/a/b/{}".format, st.sampled_from(["..", ".", "**"])),
+    st.sampled_from(["/a/b/..", "/a/b/.", "/a/b/**"]),
 )
 
 

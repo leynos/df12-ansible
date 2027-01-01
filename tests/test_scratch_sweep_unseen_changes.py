@@ -120,15 +120,15 @@ def _injected(
 
 
 @pytest.mark.parametrize("number", _EXITED + _UNREADABLE, ids=errno.errorcode.get)
-@pytest.mark.parametrize(("operation", "part"), _PARTS)
+@pytest.mark.parametrize("fails", _PARTS, ids="-".join)
 def test_only_a_vanished_process_is_not_counted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    operation: str,
-    part: str,
+    fails: tuple[str, str],
     number: int,
 ) -> None:
     """Any other failure counts the process as hidden and reads the rest."""
+    operation, part = fails
     proc, held = _process(tmp_path)
     _injected(monkeypatch, operation, part, number)
 
