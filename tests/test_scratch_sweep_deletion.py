@@ -135,10 +135,13 @@ def _process(proc: Path, pid: str = "4242") -> None:
     (entry / "fd").mkdir(parents=True)
     for name in ("cwd", "root", "exe", "fd/0"):
         (entry / name).symlink_to("/")
-    (entry / "maps").write_text("")
+    for name in ("maps", "cmdline", "environ"):
+        (entry / name).write_text("")
 
 
-@pytest.mark.parametrize("part", ["cwd", "root", "exe", "0", "maps"])
+@pytest.mark.parametrize(
+    "part", ["cwd", "root", "exe", "0", "maps", "cmdline", "environ"]
+)
 @pytest.mark.parametrize(
     "error", [PermissionError, FileNotFoundError, ProcessLookupError]
 )
@@ -170,7 +173,7 @@ def test_a_process_partly_refused_is_counted_and_one_that_left_is_not(
 
     monkeypatch.setattr(Path, "readlink", link)
     monkeypatch.setattr(Path, "read_bytes", text)
-    found = Host(proc).snapshot(()).hidden_processes
+    found = Host(proc).snapshot(("/nonexistent",)).hidden_processes
     assert found == (error is PermissionError), f"{part}: {error.__name__}"
 
 
@@ -191,6 +194,46 @@ def test_a_process_refused_in_several_parts_counts_once(
     monkeypatch.setattr(Path, "readlink", link)
     found = Host(proc).snapshot(()).hidden_processes
     assert found == 1, "one process was counted more than once"
+
+
+@pytest.mark.parametrize("denied", ["fd", "root", "exe", "maps", "environ"])
+def test_what_of_a_process_can_be_read_still_protects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, denied: str
+) -> None:
+    """One refused part does not stop the rest of the process being read."""
+    tree = make_tree(tmp_path)
+    proc = fake_proc(tmp_path)
+    _process(proc)
+    (proc / "4242" / "cwd").unlink()
+    (proc / "4242" / "cwd").symlink_to(tree / "a")
+    readlink, read_bytes, iterdir = Path.readlink, Path.read_bytes, Path.iterdir
+
+    def refuse(path: Path) -> None:
+        """Fail for the chosen part of the fake process."""
+        if path.name == denied and "4242" in path.parts:
+            raise PermissionError
+
+    def link(path: Path) -> Path:
+        """Read a link unless refused."""
+        refuse(path)
+        return readlink(path)
+
+    def text(path: Path) -> bytes:
+        """Read a file unless refused."""
+        refuse(path)
+        return read_bytes(path)
+
+    def listed(path: Path) -> object:
+        """List a directory unless refused."""
+        refuse(path)
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "readlink", link)
+    monkeypatch.setattr(Path, "read_bytes", text)
+    monkeypatch.setattr(Path, "iterdir", listed)
+    found = Host(proc).snapshot(("/nonexistent",))
+    assert found.hidden_processes == 1, "the refusal was not counted"
+    assert found.names(str(tree)), "a readable handle was missed"
 
 
 @pytest.mark.parametrize(("past", "removed"), [(-1.0, False), (1.0, True)])

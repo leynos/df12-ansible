@@ -200,19 +200,22 @@ class Host:
 def _read_process(
     entry: Path, mention: re.Pattern[str] | None, found: Snapshot
 ) -> None:
-    """Add what one process holds and names."""
-    for name in ("cmdline", "environ"):
-        _read_mentions(entry / name, mention, found)
+    """Add what one process holds and names.
+
+    Every part is read whatever became of the others, and a process of which
+    any part was refused is counted once as not inspected.
+    """
+    refused = [
+        _read_mentions(entry / name, mention, found) for name in ("cmdline", "environ")
+    ]
+    links = [entry / "cwd", entry / "root", entry / "exe"]
     try:
-        links = [entry / "cwd", entry / "root", entry / "exe"]
         links += list((entry / "fd").iterdir())
     except PermissionError:
-        found.hidden_processes += 1
-        return
+        refused.append(True)
     except OSError:
         return  # The process has exited.
-    # Each part is read whatever became of the others.
-    refused = [_read_link(link, found) for link in links]
+    refused += [_read_link(link, found) for link in links]
     refused.append(_read_maps(entry / "maps", found))
     found.hidden_processes += any(refused)
 
@@ -235,18 +238,27 @@ def _mention_pattern(watched: tuple[str, ...]) -> re.Pattern[str] | None:
 
 def _read_mentions(
     source: Path, mention: re.Pattern[str] | None, found: Snapshot
-) -> None:
-    """Add the candidates that a process's text names."""
+) -> bool:
+    """Add the candidates that a process's text names.
+
+    Returns
+    -------
+    bool
+        Whether reading the text was refused.
+    """
     if mention is None:
-        return
+        return False
     try:
         text = os.fsdecode(source.read_bytes())
+    except PermissionError:
+        return True
     except OSError:
-        return
+        return False
     for match in mention.finditer(text):
         parent, child = match[1].rstrip("/"), match[2]
         found.paths.add(f"{parent}/{child}")
         found.paths.add(f"{parent}/{_PATH_ENDS.split(child)[0]}")
+    return False
 
 
 def _read_link(link: Path, found: Snapshot) -> bool:
