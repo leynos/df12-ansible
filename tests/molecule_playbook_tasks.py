@@ -27,6 +27,8 @@ TASK_FILE_SUFFIXES = (".yml", ".yaml")
 SKIPPING_TAG = "never"
 # A loop may have no items, and ``with_*`` is its older spelling.
 LOOP_KEYS = ("loop", "with_")
+# The only pattern that is sure to name every host, without an inventory.
+EVERY_HOST = "all"
 ACTION_KEYS = ("action", "local_action")
 ROLE_TASK_DIRECTORIES = ("tasks", "handlers")
 
@@ -233,7 +235,8 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     Returns
     -------
     list[dict[str, object]]
-        The tasks that stand directly in a play, where neither they, the play
+        The tasks that stand directly in a play for every host (``hosts:
+        all``), where neither they, the play
         nor an import that leads to it has a ``when``, a loop, ``run_once`` or
         the ``never`` tag. A task inside a ``block`` is left out, because an
         earlier failure there can skip it.
@@ -241,7 +244,7 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     return [
         task
         for play, _source, skippable in _plays(path)
-        if not skippable
+        if not skippable and play.get("hosts") == EVERY_HOST
         for section in PLAY_SECTIONS
         for task in _task_mappings(play.get(section))
         if not _is_skippable(task) and not _nested_task_sections(task)

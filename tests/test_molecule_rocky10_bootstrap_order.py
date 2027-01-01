@@ -83,6 +83,32 @@ def test_a_playbook_configured_elsewhere_is_read(tmp_path: Path) -> None:
     assert any("start.yml" in text for text in violations), violations
 
 
+@pytest.mark.parametrize(
+    ("name", "is_refused"), [("prepare.yml", False), ("other.yml", True)]
+)
+def test_the_scenario_must_prepare_with_its_own_playbook(
+    tmp_path: Path, name: str, *, is_refused: bool
+) -> None:
+    """A right ``prepare.yml`` proves nothing when Molecule runs another file."""
+    path = _prepared(tmp_path, f"provisioner:\n  playbooks:\n    prepare: {name}\n")
+    write_role_file(tmp_path, f"{_SCENARIO}/other.yml", play_of(INSTALL))
+
+    violations = bootstrap_contract_violations(path)
+
+    assert any("other.yml" in text for text in violations) is is_refused, violations
+
+
+def test_a_bootstrap_play_for_some_hosts_is_refused(tmp_path: Path) -> None:
+    """A later play could run DNF on a host that the bootstrap left out."""
+    path = _prepared(tmp_path)
+    some = play_of(BOOTSTRAP).replace("hosts: all", "hosts: first")
+    path.write_text(f"{some}{play_of(INSTALL)}", encoding="utf-8")
+
+    violations = bootstrap_contract_violations(path)
+
+    assert any("every host" in text for text in violations), violations
+
+
 def test_a_bootstrap_for_one_host_is_refused(tmp_path: Path) -> None:
     """``run_once`` would leave every other host without the bootstrap."""
     write_role_file(tmp_path, "tasks/main.yml", INSTALL)

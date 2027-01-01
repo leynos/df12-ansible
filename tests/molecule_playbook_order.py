@@ -66,6 +66,22 @@ def scenario_playbooks(scenario: Path) -> list[Path]:
     return sorted({path.resolve() for path in (*scenario.glob("*.yml"), *named)})
 
 
+def prepare_playbook(scenario: Path) -> Path:
+    """Return the playbook that Molecule prepares a scenario with.
+
+    Parameters
+    ----------
+    scenario
+        Scenario directory.
+
+    Returns
+    -------
+    pathlib.Path
+        The configured file, or ``prepare.yml``. It may be absent.
+    """
+    return _configured(scenario).get(PREPARE_STEP, scenario / "prepare.yml")
+
+
 def playbooks_before_prepare(scenario: Path) -> list[Path]:
     """Return the playbooks that run before a scenario is prepared.
 

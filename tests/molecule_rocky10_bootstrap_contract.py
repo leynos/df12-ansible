@@ -20,7 +20,11 @@ import typing as typ
 from pathlib import Path
 
 import yaml
-from molecule_playbook_order import playbooks_before_prepare, scenario_playbooks
+from molecule_playbook_order import (
+    playbooks_before_prepare,
+    prepare_playbook,
+    scenario_playbooks,
+)
 from molecule_playbook_tasks import (
     ROLE_IMPORT,
     play_tasks_with_guards,
@@ -231,6 +235,10 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
         if any(_could_run_dnf(task) for task, _ in play_tasks_with_guards(playbook))
     ]
 
+    prepared_with = prepare_playbook(path.parent)
+    if prepared_with.resolve() != path.resolve():
+        problems.append(f"must prepare with {path.name}, not {prepared_with.name}")
+
     include_indexes = [
         index for index, task in enumerate(tasks) if is_bootstrap_include(task)
     ]
@@ -250,9 +258,9 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
 
     if tasks[bootstrap_index] not in unconditional_tasks(path):
         problems.append(
-            "the bootstrap include must be an unconditional task of a play, "
-            "outside any block and without a loop, run_once or the never "
-            "tag, so that nothing can skip it on any host"
+            "the bootstrap include must be an unconditional task of a play with "
+            "hosts: all, outside any block and without a loop, run_once or the "
+            "never tag, so that every host is sure to run it"
         )
 
     dnf_guards = [guard for task, guard in guarded if _could_run_dnf(task)]
