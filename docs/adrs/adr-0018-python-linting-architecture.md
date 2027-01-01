@@ -6,6 +6,8 @@ Renumbered from 0008 on 2026-11-23 (duplicate number).
 
 Accepted
 
+Amended by ADR-0030 (2026-12-31): see [Amendments](#amendments).
+
 ## Context
 
 The repository already combines fast style checks, focused semantic analysis,
@@ -121,3 +123,13 @@ The lint gate now removes confirmed dead code before it accumulates. Runtime
 framework boundaries are explicit and reviewable in `pyproject.toml`, while new
 exceptions require a conscious contract-test update. Contributors need the
 pinned Makeutil bootstrap before running the full pytest suite.
+
+## Amendments
+
+### 2026-12-31: CI route
+
+Amended by [ADR-0030](adr-0030-run-the-gates-in-ci-through-make-lint.md).
+
+CI no longer calls the shared-actions `df12-skylos` action. The job already runs
+`make lint`, which runs the gate, so the separate step only repeated it. This
+replaces the CI route named earlier in this record; the rest stands.

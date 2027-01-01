@@ -16,7 +16,8 @@ bash_completion_rpm_file: >-
   bash-completion-{{ bash_completion_version }}-{{ bash_completion_rpm_release }}.noarch.rpm
 
 bash_completion_download_url: >-
-  https://github.com/leynos/bash-completions-rpm/releases/download/{{ bash_completion_release_tag }}/{{ bash_completion_rpm_file }}
+  https://github.com/leynos/bash-completions-rpm/releases/download/{{ bash_completion_release_tag }}/{{
+  bash_completion_rpm_file }}
 
 # SHA256 checksum of the release asset. Update together with
 # bash_completion_release_tag.

@@ -1,0 +1,15 @@
+---
+extends: .yamllint-estate.yml
+# Skipped only while open pull requests edit these files, so that wrapping their
+# long lines causes no conflicts. Remove each entry once its requests merge:
+#   admission/molecule/rocky10/verify.yml: #93
+#   agent_tools/defaults/main.yml: #98, 140 and 142
+#   agent_tools/tasks/codegraph_engine.yml: #98
+#   sccache_user/molecule/rocky10/verify.yml: #135
+# A local `ignore` replaces the base one, so the Helm template glob is restated.
+ignore: |
+  **/charts/**/templates/
+  ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/verify.yml
+  ansible/ansible_collections/df12/workstation/roles/agent_tools/defaults/main.yml
+  ansible/ansible_collections/df12/workstation/roles/agent_tools/tasks/codegraph_engine.yml
+  ansible/ansible_collections/df12/workstation/roles/sccache_user/molecule/rocky10/verify.yml

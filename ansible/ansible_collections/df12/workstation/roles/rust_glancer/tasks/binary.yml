@@ -69,7 +69,8 @@
     # retries are bounded by the role's download policy variables.
     - name: Download the release tarball and verify its SHA-256
       ansible.builtin.get_url:
-        url: "{{ rust_glancer_download_base_url }}/v{{ rust_glancer_version }}/rust-glancer-{{ rust_glancer_target }}.tar.gz"
+        url: >-
+          {{ rust_glancer_download_base_url }}/v{{ rust_glancer_version }}/rust-glancer-{{ rust_glancer_target }}.tar.gz
         dest: "{{ rust_glancer_archive }}"
         checksum: "sha256:{{ rust_glancer_expected_sha256 }}"
         mode: '0600'

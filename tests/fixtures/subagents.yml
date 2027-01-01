@@ -96,6 +96,8 @@ agent_tools_subagents:
       goose:
         enabled: true
 
+  # Literal content below: wrapping it would change what it means.
+  # yamllint disable rule:line-length
   - name: scribe
     description: >-
       Documentation-focused sub-agent for targeted changes to READMEs, ADRs,
@@ -143,6 +145,7 @@ agent_tools_subagents:
             - codegraph
       goose:
         enabled: true
+  # yamllint enable rule:line-length
 
   - name: alchemist
     state: present

@@ -86,7 +86,9 @@
   ansible.builtin.assert:
     that:
       - system_flush_script.rc == 0
-      - system_flush_lines | select('search', 'discarded .* of the oldest archived runtime journal') | list | length == 1
+      - >-
+          system_flush_lines | select('search', 'discarded .* of the oldest archived runtime journal') | list | length
+          == 1
       - system_flush_lines | select('search', 'discarded .* within the limit') | list | length == 1
       - system_flush_info | select('search', 'flushed ') | list | length == 1
       - system_flush_state.flushed

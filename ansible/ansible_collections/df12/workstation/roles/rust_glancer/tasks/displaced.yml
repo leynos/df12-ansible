@@ -67,7 +67,8 @@
       Rust Glancer must be the only Rust language server, but the role cannot
       tell whether these enabled plugins serve Rust, because it could not see a
       complete declaration of their language servers:
-      {% for plugin_id in rust_glancer_rust_plugins.unidentified %}{{ plugin_id }} ({{ rust_glancer_rust_plugins.problems[plugin_id] }}){{ ', ' if not loop.last else '' }}{% endfor %}.
+      {% for plugin_id in rust_glancer_rust_plugins.unidentified %}{{ plugin_id }} ({{
+      rust_glancer_rust_plugins.problems[plugin_id] }}){{ ', ' if not loop.last else '' }}{% endfor %}.
       Install or fetch them so Claude Code has their files on disk; add the ones
       that do serve Rust to rust_glancer_rust_analyzer_plugins; or add the ones
       that do not to rust_glancer_unrelated_plugins.
@@ -81,7 +82,8 @@
       {%- set ids = (rust_glancer_rust_analyzer_plugins + rust_glancer_rust_plugins.serving_rust) | unique | list -%}
       {%- set found = [] -%}
       {%- for plugin_id in ids if plugin_id != rust_glancer_plugin_id -%}
-      {%- set _ = found.append({'id': plugin_id, 'state': rust_glancer_plugin_states.get(plugin_id, 'absent'), 'value': rust_glancer_plugin_values.get(plugin_id)}) -%}
+      {%- set _ = found.append({'id': plugin_id, 'state': rust_glancer_plugin_states.get(plugin_id, 'absent'), 'value':
+      rust_glancer_plugin_values.get(plugin_id)}) -%}
       {%- endfor -%}
       {{ found }}
 
@@ -108,10 +110,12 @@
       {{ (rust_glancer_record_slurp.content | b64decode | from_json)
          if rust_glancer_record_stat.stat.exists else {} }}
     rust_glancer_record_after: >-
-      {%- set kept = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set kept = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists
+      else {} -%}
       {%- set merged = {} -%}
       {%- for key, value in kept.items() -%}{%- set _ = merged.update({key: value}) -%}{%- endfor -%}
       {%- for item in rust_glancer_displaced if item.id not in merged -%}
-      {%- set _ = merged.update({item.id: ({'value': item.value} if item.state == 'enabled' and item.value is not sameas true else item.state)}) -%}
+      {%- set _ = merged.update({item.id: ({'value': item.value} if item.state == 'enabled' and item.value is not sameas
+      true else item.state)}) -%}
       {%- endfor -%}
       {{ merged }}

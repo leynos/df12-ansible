@@ -21,6 +21,8 @@
 # An explicit checksum wins so that a consumer can audit a release this
 # collection has not pinned, or install from a mirror that repackages the
 # tarball. With neither, the role refuses: there is no unpinned download.
+# Literal content below: wrapping it would change what it means.
+# yamllint disable rule:line-length
 - name: Resolve the release target and its checksum
   ansible.builtin.set_fact:
     rust_glancer_target: "{{ rust_glancer_targets[ansible_system ~ '-' ~ ansible_architecture] }}"
@@ -28,6 +30,7 @@
       {{ (rust_glancer_sha256 | trim | lower)
          if (rust_glancer_sha256 | trim | length) > 0
          else (rust_glancer_pinned_sha256.get(rust_glancer_version, {}).get(ansible_system ~ '-' ~ ansible_architecture, '')) }}
+# yamllint enable rule:line-length
 
 - name: Require an audited SHA-256 for the release
   ansible.builtin.assert:

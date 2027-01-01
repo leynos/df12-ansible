@@ -33,6 +33,8 @@ provisioner:
   name: ansible
   env:
     ANSIBLE_COLLECTIONS_PATH: ${MOLECULE_PROJECT_DIRECTORY}/../../../..:~/.ansible/collections:/usr/share/ansible/collections
+    # Wrapping this line would change or obscure its value.
+    # yamllint disable-line rule:line-length
     ANSIBLE_LIBRARY: ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/packaging/plugins/modules:${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/modules # noqa: yaml[line-length]
     ANSIBLE_MODULE_UTILS: ${MOLECULE_PROJECT_DIRECTORY}/../../../../df12/agent_configs/plugins/module_utils
   config_options:

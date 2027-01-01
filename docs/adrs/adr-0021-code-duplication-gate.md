@@ -17,6 +17,8 @@ only detector pin, and the implementation notes below describe the earlier
 vendored form. The scan now runs with `top = 0`: every reported family is
 adjudicated, either refactored away or recorded with a specific reason.
 
+Amended by ADR-0030 (2026-12-31): see [Amendments](#amendments).
+
 ## Context
 
 Repeated logic in this repository has been found by review rather than by
@@ -289,3 +291,14 @@ the policy refinements.
 - Site issues 171 and
   site issue 129 for the deferred cross-collection duplication, and site issue
   174 for the key-path scanner extraction
+
+## Amendments
+
+### 2026-12-31: CI route
+
+Amended by [ADR-0030](adr-0030-run-the-gates-in-ci-through-make-lint.md).
+
+CI no longer calls the shared-actions `df12-duplication` action. The job
+already runs `make lint`, which runs the gate, so the separate step only
+repeated it. This replaces the CI route named earlier in this record; the rest
+stands.

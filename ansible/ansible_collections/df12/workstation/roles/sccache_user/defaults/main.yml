@@ -19,4 +19,6 @@ sccache_user_manages_rustc_wrapper: true
 
 sccache_user_claude_extra_env_vars:
   - key: PATH
+    # A role test reads this line's text, so it is not wrapped.
+    # yamllint disable-line rule:line-length
     value: "{{ ansible_env.HOME }}/.cargo/bin:{{ ansible_env.HOME }}/.local/bin:{{ ansible_env.HOME }}/.bun/bin:/usr/local/bin:/usr/bin:/usr/sbin"

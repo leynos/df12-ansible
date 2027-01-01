@@ -14,7 +14,8 @@ infra_tools_tflint_checksums:
   arm64: "sha256:6d858ca7f11858c3fe3c5e29cc746823abccb55e2d2e2da130fa7ad7ea4eecb8"
 infra_tools_tflint_checksum: "{{ infra_tools_tflint_checksums[infra_tools_tflint_arch] | default('') }}"
 infra_tools_tflint_download_url: >-
-  https://github.com/terraform-linters/tflint/releases/download/v{{ infra_tools_tflint_version }}/tflint_linux_{{ infra_tools_tflint_arch }}.zip
+  https://github.com/terraform-linters/tflint/releases/download/v{{ infra_tools_tflint_version }}/tflint_linux_{{
+  infra_tools_tflint_arch }}.zip
 
 # Pinned Conftest release. Bump deliberately and update the per-architecture
 # checksums below from the release's published checksums.txt.
@@ -30,7 +31,8 @@ infra_tools_conftest_checksums:
   arm64: "sha256:4005441089655ded475384cb87d57762ae08ebef78305bada49c70530d2f4184"
 infra_tools_conftest_checksum: "{{ infra_tools_conftest_checksums[infra_tools_conftest_arch] | default('') }}"
 infra_tools_conftest_download_url: >-
-  https://github.com/open-policy-agent/conftest/releases/download/v{{ infra_tools_conftest_version }}/{{ infra_tools_conftest_archive }}
+  https://github.com/open-policy-agent/conftest/releases/download/v{{ infra_tools_conftest_version }}/{{
+  infra_tools_conftest_archive }}
 
 # Bound both upstream downloads: a stalled connection is cut off by the request
 # timeout, and transient failures are retried before the deployment fails.

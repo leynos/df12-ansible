@@ -87,6 +87,9 @@ jobs:
               "${MODE}" "${COUNT}" "${REASON}"
             if [ "${MODE}" = subset ]; then
               printf '\n'
+              # The backticks are Markdown, and SCENARIOS is split on purpose:
+              # printf writes one bullet for each scenario.
+              # shellcheck disable=SC2016,SC2086
               printf -- '- `%s`\n' ${SCENARIOS}
             fi
           } >> "${GITHUB_STEP_SUMMARY}"
