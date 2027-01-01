@@ -1,12 +1,11 @@
 ---
-# The drop-in's life: render it or remove it, then reload when the manager's
-# view is out of date.
+# Render the drop-in, which holds no setting when the bound is being withdrawn,
+# then reload when the manager's view is out of date.
 - name: Create the sccache server drop-in directory
   ansible.builtin.file:
     path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
     state: directory
     mode: '0755'
-  when: admission_sccache_memory_directives | length > 0
 
 - name: Install the sccache server memory drop-in
   ansible.builtin.template:
@@ -14,16 +13,6 @@
     dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
     mode: '0644'
   register: admission_sccache_memory_drop_in
-  when: admission_sccache_memory_directives | length > 0
-
-- name: Remove the sccache server memory drop-in that is no longer wanted
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: "{{ admission_sccache_memory_written.files | default([]) }}"
-  loop_control:
-    label: "{{ item.path }}"
-  register: admission_sccache_memory_removed
 
 # An interrupted run can have changed the file without reloading, which the
 # plan saw.
@@ -35,5 +24,4 @@
     XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
   when: >-
     admission_sccache_memory_drop_in.changed | default(false)
-    or admission_sccache_memory_removed.changed | default(false)
     or admission_sccache_memory_plan.reload_needed | default(false)

@@ -9,11 +9,13 @@ and leaves one drop-in per property under the runtime directory.
 
 from __future__ import annotations
 
+import configparser
 import json
 import os
 import sys
 import typing as typ
 
+import yaml
 from buildlimits_manager_refresh_events import record_event
 from role_harness import RoleHarness, RoleHarnessConfig
 from test_buildlimits_unit_contract import ADMISSION
@@ -131,6 +133,64 @@ elif "show" in ARGS:
 """
 
 
+# Kills the whole `ansible-playbook` run that started it, as a lost controller
+# or an operator's `kill -9` would: no later task, rescue or handler runs.
+_KILL_RUN = """\
+import os
+import signal
+from pathlib import Path
+
+pid, found = os.getpid(), None
+while pid > 1:
+    words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\\0")[:2]
+    if any(word.endswith(b"ansible-playbook") for word in words):
+        found = pid
+    pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+if found is not None:
+    group = os.getpgid(found)
+    (os.killpg if group == found else os.kill)(found, signal.SIGKILL)
+"""
+
+
+def task_names() -> list[str]:
+    """Name every task of the memory task files, where a run can stop.
+
+    Returns
+    -------
+    list[str]
+        The names, sorted.
+    """
+    found: list[str] = []
+    for source in (ADMISSION / "tasks").glob("sccache_memory*.yml"):
+        pending = list(yaml.safe_load(source.read_text(encoding="utf-8")))
+        while pending:
+            task = pending.pop()
+            found.append(task["name"])
+            pending += [*task.get("block", []), *task.get("rescue", [])]
+    return sorted(found)
+
+
+def _with_stops(tasks: list[dict[str, object]], kill: str) -> list[dict[str, object]]:
+    """Follow each task with a point at which the run can be killed."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
+    stopped: list[dict[str, object]] = []
+    for task in tasks:
+        for key in ("block", "rescue"):
+            if key in task:
+                nested = typ.cast("list[dict[str, object]]", task[key])
+                task[key] = _with_stops(nested, kill)
+        stopped += [
+            task,
+            {
+                "name": f"Stop point after: {task['name']}",
+                "ansible.builtin.command": {"argv": [sys.executable, kill]},
+                "changed_when": False,
+                "check_mode": False,
+                "when": f"memory_test_kill_after | default('') == {task['name']!r}",
+            },
+        ]
+    return stopped
+
+
 class Host:
     """A controlled owner home, control group tree and user manager."""
 
@@ -149,7 +209,9 @@ class Host:
         `systemctl` verb that does its work and reports failure once. `systemd`
         is the manager's version.
         """
-        collections = _lay_out_collections(tmp_path)
+        kill = tmp_path / "kill_run.py"
+        kill.write_text(_KILL_RUN, encoding="utf-8")
+        collections = _lay_out_collections(tmp_path, str(kill))
         self.home = tmp_path / "home"
         units = self.home / ".config/systemd/user"
         units.mkdir(parents=True)
@@ -282,16 +344,53 @@ class Host:
         """
         return self.harness.converge(self.variables(**settings)).is_successful()
 
+    def sections(self) -> dict[str, dict[str, str]]:
+        """Parse the drop-in as systemd reads it.
+
+        Returns
+        -------
+        dict[str, dict[str, str]]
+            Each section's directives.
+        """
+        parser = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+        parser.optionxform = str  # ty: ignore[invalid-assignment] - keys keep case.
+        parser.read_string(self.drop_in.read_text())
+        return {name: dict(parser[name]) for name in parser.sections()}
+
     def directives(self) -> dict[str, str]:
-        """Parse the drop-in's service section.
+        """Return the drop-in's settings, all of which are service settings.
 
         Returns
         -------
         dict[str, str]
-            Each directive and its value.
+            Each directive and its value; empty without a drop-in.
+
+        Raises
+        ------
+        AssertionError
+            If the drop-in has any section but `Service`.
         """
-        lines = self.drop_in.read_text().splitlines()
-        return dict(line.split("=", 1) for line in lines if "=" in line)
+        if not self.drop_in.exists():
+            return {}
+        sections = self.sections()
+        if set(sections) - {"Service"}:
+            msg = f"systemd would ignore settings outside [Service]: {sections}"
+            raise AssertionError(msg)
+        return sections.get("Service", {})
+
+    def manager_limits(self) -> list[str]:
+        """Return the limits the manager reports, as the kernel prints them.
+
+        Returns
+        -------
+        list[str]
+            High, max and swap.
+        """
+        state = json.loads(self.state.read_text())
+        return [
+            "max" if state[name] == "infinity" else state[name]
+            for name in tuple(SETTINGS.values())[:3]
+        ]
 
     def kernel(self) -> list[str]:
         """Return the kernel's high, max and swap limits for the server.
@@ -324,7 +423,7 @@ class Host:
         return self.trace.read_text() if self.trace.exists() else ""
 
 
-def _lay_out_collections(tmp_path: Path) -> Path:
+def _lay_out_collections(tmp_path: Path, kill: str) -> Path:
     """Copy the task files into a fixture role beside the shipped plugins."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
     collections = tmp_path / "ansible_collections"
     role = collections / "fixture/admission/roles/memory"
@@ -332,7 +431,11 @@ def _lay_out_collections(tmp_path: Path) -> Path:
         (role / name).mkdir(parents=True)
     for source in (ADMISSION / "tasks").glob("sccache_memory*.yml"):
         target = "main.yml" if source.stem == "sccache_memory" else source.name
-        (role / "tasks" / target).write_bytes(source.read_bytes())
+        tasks = yaml.safe_load(source.read_text(encoding="utf-8"))
+        (role / "tasks" / target).write_text(
+            yaml.safe_dump(_with_stops(tasks, kill), sort_keys=False),
+            encoding="utf-8",
+        )
     (role / "templates" / DROP_IN).write_bytes(
         (ADMISSION / "templates" / DROP_IN).read_bytes()
     )

@@ -40,8 +40,11 @@ sccache server as systemd user services. Run the role as the owner, after
    write the memory limits to the running unit at a manager reload; systemd 257
    only reports them, so the role then writes them with
    `df12.buildlimits.user_unit_memory`. Only an activating run writes or
-   removes the drop-in, and a failed application removes it, so no later reload
-   applies a limit that was not checked. A requested value that another setting
+   removes the drop-in, and a failed application withdraws it, so no later reload
+   applies a limit that was not checked. A withdrawal empties the drop-in, makes
+   the kernel follow and removes the file last, and the next activating run
+   finishes an interrupted one. Before its first reload of the user manager, the
+   role checks that the server fits a limit still waiting to be loaded. A requested value that another setting
    overrides fails the run. `MemoryHigh` throttles every cache-miss compile the
    server holds; `MemoryMax` kills, and the OOM policy decides what goes with
    the victim. In trials with admitted compiles and sccache 0.14.0, `stop`

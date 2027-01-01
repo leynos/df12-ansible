@@ -1,0 +1,13 @@
+---
+# The last step of a withdrawal, once the running server has let the bound go.
+- name: Delete the emptied sccache server memory drop-in
+  ansible.builtin.file:
+    path: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
+    state: absent
+
+- name: Reload the owner's user manager without the memory drop-in
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"

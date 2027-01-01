@@ -64,7 +64,7 @@ def test_only_the_configured_directive_is_written(
 
     assert host.converge(**{name: value}), "the bound must be applied"
 
-    assert host.directives() == {directive: value}, "only the configured directive"
+    assert host.sections() == {"Service": {directive: value}}, "in [Service] only"
     assert "daemon-reload" in host.calls(), "a reload applies the bound"
     assert "restart" not in host.calls(), "nothing may restart"
 
@@ -143,7 +143,7 @@ def test_a_bound_that_cannot_be_applied_is_withdrawn(tmp_path: Path) -> None:
     )
 
     assert "daemon-reload" in host.calls(), "the reload was attempted"
-    assert not host.drop_in.exists(), "the unapplied limit is withdrawn"
+    assert host.directives() == {}, "the unapplied limit is withdrawn"
 
 
 def test_shared_memory_counts_against_a_new_limit(tmp_path: Path) -> None:
@@ -165,8 +165,8 @@ def test_a_deferred_run_leaves_the_removal_for_activation(tmp_path: Path) -> Non
 
     assert host.converge(admission_activate=False), "a deferred run succeeds"
 
-    assert host.drop_in.exists(), "the drop-in stays"
-    assert not host.calls(), "a deferred run asks the manager nothing"
+    assert host.directives() == {"MemoryMax": "4G"}, "the drop-in stays"
+    assert "daemon-reload" not in host.calls(), "a deferred run does not reload"
 
     assert host.converge(), "activation succeeds"
 
@@ -351,3 +351,48 @@ def test_a_drop_in_the_role_did_not_write_is_kept(tmp_path: Path, manager: str) 
     host.converge()
 
     assert host.drop_in.read_text() == "[Service]\nMemoryMax=8G\n", "kept"
+
+
+def test_every_directive_is_written_in_the_service_section(tmp_path: Path) -> None:
+    """Outside `[Service]` systemd ignores them."""
+    host = Host(tmp_path, anonymous=GIB)
+    wanted = {"MemoryHigh": "3G", "MemoryMax": "4G", "MemorySwapMax": "0"}
+    wanted["OOMPolicy"] = "continue"
+
+    assert host.converge(
+        **{name: wanted[directive] for name, directive in SETTINGS.items()}
+    ), "the bound must be applied"
+
+    assert host.sections() == {"Service": wanted}, "one section holds them all"
+
+
+@pytest.mark.parametrize("activate", [True, False])
+def test_a_waiting_limit_the_server_outgrew_stops_the_run(
+    tmp_path: Path, activate: bool
+) -> None:
+    """Whatever this run asks for, a reload would first load the waiting file."""
+    host = Host(tmp_path, anonymous=GIB)
+    assert not host.converge(
+        admission_sccache_memory_max="4G",
+        memory_test_kill_after="Install the sccache server memory drop-in",
+    ), "the run is killed before it reloads"
+    host.hold(8 * GIB)
+    host.trace.unlink(missing_ok=True)
+
+    result = host.converge(
+        admission_activate=activate, admission_sccache_memory_max="16G"
+    )
+
+    assert not result, "the waiting limit must stop the run"
+    assert "20-memory.conf waits for a manager reload" in host.failures(), "named"
+    assert "daemon-reload" not in host.calls(), "nothing loads it"
+
+
+def test_the_check_precedes_the_roles_first_reload() -> None:
+    """The archive timer's retirement reloads the manager before the bound."""
+    checked, task = _position("sccache_memory_preflight.yml")
+
+    assert "when" not in task, "no condition may skip the check"
+    assert checked < _position("archive_units.yml")[0], "checked first"
+    assert checked < _position("archive_timer.yml")[0], "checked before a reload"
+    assert checked < _position("activate.yml")[0], "checked before activation"

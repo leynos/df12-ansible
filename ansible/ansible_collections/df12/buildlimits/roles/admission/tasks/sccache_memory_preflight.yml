@@ -1,0 +1,16 @@
+---
+# Nothing here writes. main.yml runs it before anything reloads the owner's user
+# manager, because a reload applies whatever drop-in an interrupted run left.
+- name: Read the owner's user id for the sccache server
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: admission_sccache_owner_uid
+  changed_when: false
+  check_mode: false
+
+- name: Set the runtime directory of the owner's user manager
+  ansible.builtin.set_fact:
+    admission_sccache_runtime_dir: "{{ admission_runtime_root }}/{{ admission_sccache_owner_uid.stdout }}"
+
+- name: Check the sccache server against its memory settings
+  ansible.builtin.import_tasks: sccache_memory_checks.yml

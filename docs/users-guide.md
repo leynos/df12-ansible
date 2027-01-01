@@ -5025,15 +5025,23 @@ control group with the unit's properties, using
 with `systemctl --user set-property --runtime`, removes the drop-ins that
 command creates under the runtime directory, and reloads; the kernel keeps the
 limits. This also corrects a host where an earlier reload was not enough, and
-it lifts the limits when the run removes the drop-in.
+it lifts the limits when the run withdraws them.
 
 The role manages the bound only while a variable is set or a drop-in of its own
 exists. Otherwise it asks the manager nothing, reloads nothing and leaves the
 unit's limits as they are, including an owner's limit that the kernel does not
-hold yet. A run that is interrupted after removing the drop-in and before the
-kernel is reconciled therefore leaves the old limits in force: on systemd 257
-the control group keeps them until the server restarts, and later runs do not
-change them.
+hold yet.
+
+A run that stops part way, whether it fails or is killed, is finished by the
+next activating run. To withdraw the bound, the role first empties its drop-in,
+leaving only its heading, then reloads, makes the kernel follow and only then
+removes the file, so the file records the work until it is done. A run that
+stops between writing a limit and reloading leaves the limit waiting for the
+next reload, by whoever makes it. Before its own first reload of the owner's
+user manager, the role checks that the running server fits a waiting
+`MemoryMax`, and stops if it does not, naming the file. A reload made by someone
+else before then cannot be prevented: systemd applies the waiting limit, and on
+systemd 258 the kernel kills inside a server that does not fit it.
 
 The requested values must be the ones in force. After the reload the role
 compares each one with what the manager reports, and fails, naming the
@@ -5049,8 +5057,8 @@ the anonymous and shared memory the running server holds, and stops if that
 memory cannot be read or the user manager does not answer. Kernel memory
 charged to the unit, such as page tables and stacks, is not counted, so leave
 room above what the server holds. If the bound cannot be applied, the role
-removes the drop-in, takes the limits from the running server where it can, and
-fails, so that no later reload applies them unchecked. An activating run prints
+withdraws it in the order above, takes the limits from the running server where
+it can, and fails, so that no later reload applies them unchecked. An activating run prints
 the settings in force and what the control group holds.
 
 It also refuses a size that systemd would ignore: a zero `MemoryHigh` or

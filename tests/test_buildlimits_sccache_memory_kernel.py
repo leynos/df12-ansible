@@ -98,7 +98,7 @@ def test_a_withdrawn_bound_leaves_the_kernel_too(
 
     assert not host.converge(**BOUND), "the reported failure must fail the run"
 
-    assert not host.drop_in.exists(), "the role's drop-in is withdrawn"
+    assert host.directives() == {}, "the role's settings are withdrawn"
     assert host.kernel() == UNBOUNDED, "no part of the bound is kept"
     assert host.runtime_files() == [], "no runtime drop-in may stay behind"
 
@@ -112,7 +112,7 @@ def test_a_runtime_limit_of_somebody_elses_is_not_replaced(tmp_path: Path) -> No
 
     assert not host.converge(**BOUND), "the foreign limit must fail the run"
 
-    assert not host.drop_in.exists(), "the role's drop-in is withdrawn"
+    assert host.directives() == {}, "the role's settings are withdrawn"
     assert foreign.read_text() == "[Service]\nMemoryHigh=1G\n", "left alone"
     assert "set-property" not in host.calls(), "nothing is written over it"
 
@@ -129,3 +129,27 @@ def test_check_mode_writes_nothing(tmp_path: Path) -> None:
     assert result.is_successful(), result
     assert host.kernel()[1] == "max", "nothing is written"
     assert "set-property" not in host.calls(), "nothing is written"
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        "Install the sccache server memory drop-in",
+        "Reload the owner's user manager for the memory bound",
+        "Make the kernel hold the sccache server's memory limits",
+        "Delete the emptied sccache server memory drop-in",
+    ],
+)
+def test_a_withdrawal_that_is_killed_is_finished_by_the_next_run(
+    tmp_path: Path, task: str
+) -> None:
+    """The emptied drop-in records the work until the kernel has let go."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    assert host.converge(**BOUND), "the bound must be applied"
+
+    assert not host.converge(memory_test_kill_after=task), "the run is killed"
+    assert host.converge(), "the next run succeeds"
+
+    assert host.kernel() == UNBOUNDED, "the kernel lets the bound go"
+    assert host.manager_limits() == UNBOUNDED, "so does the manager"
+    assert not host.drop_in.exists(), "the drop-in is gone"

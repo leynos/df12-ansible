@@ -166,6 +166,8 @@ Four rules govern how the role applies the settings:
    in the module. A unit whose memory cannot be read does not fit.
 4. Reading is separate from writing: check mode only reads.
 
-The trade-off of the first rule is that a run interrupted between removing the
-drop-in and reconciling the kernel leaves the old limits in force until the
-server restarts on systemd 257, and no later run notices.
+Because the first rule leaves the drop-in as the only record of what the role
+manages, a withdrawal empties the file, reconciles the kernel and removes the
+file last. A drop-in that an interrupted run left unloaded is checked against
+the running server before the role's first reload of the manager; a reload by
+anyone else in that gap cannot be prevented.
