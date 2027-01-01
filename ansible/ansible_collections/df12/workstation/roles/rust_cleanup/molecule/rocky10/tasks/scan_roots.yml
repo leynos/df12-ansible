@@ -15,7 +15,8 @@
       roots = ["/old/only"]
     rust_cleanup_fx_managed: >-
       {{ rust_cleanup_fx_seed
-         | replace('["/old/only"]', '["~/.lody/repos", "~/Projects"]') }}
+         | replace('["/old/only"]',
+                   '["~/.lody/repos", "~/Projects", "~/scratch", "~/worktrees", "~/work"]') }}
     # What the writing task itself reported in the last run. The recap counts
     # the whole play, where the service unit changes too. A run without that
     # task, or one the pattern cannot read, matches no expected value.

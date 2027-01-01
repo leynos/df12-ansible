@@ -27,6 +27,16 @@ from test_yaml_task_utils import (
 
 CONFIG_TASKS = ROLE / "tasks/config.yml"
 
+# The roots rust-cleanup sweeps when nothing configures them; a managed list
+# must not diverge from that fallback without saying so.
+FIVE_ROOTS = [
+    "~/.lody/repos",
+    "~/Projects",
+    "~/scratch",
+    "~/worktrees",
+    "~/work",
+]
+
 
 def _declared_options() -> dict[str, dict[str, object]]:
     """Return the ``main`` entry point's options from the argument spec."""
@@ -79,7 +89,7 @@ def test_defaults_opt_out_of_managing_scan_roots() -> None:
     assert variables["rust_cleanup_manage_scan_roots"] is False, (
         "managing scan roots must be opt-in"
     )
-    assert variables["rust_cleanup_scan_roots"] == ["~/.lody/repos", "~/Projects"], (
+    assert variables["rust_cleanup_scan_roots"] == FIVE_ROOTS, (
         "the shipped root list must name both built-in defaults"
     )
     assert str(variables["rust_cleanup_config_path"]) == CONFIG_PATH, (
@@ -195,7 +205,7 @@ def test_managing_roots_replaces_the_array_and_keeps_retention(
     arguments: dict[str, object] = {
         "path": str(path),
         "key": "scan.roots",
-        "value": ["~/.lody/repos", "~/Projects"],
+        "value": FIVE_ROOTS,
         "state": "present",
         "mode": "0644",
     }
@@ -204,7 +214,7 @@ def test_managing_roots_replaces_the_array_and_keeps_retention(
     assert first["changed"] is True, "the differing root list was not written"
 
     document = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert document["scan"]["roots"] == ["~/.lody/repos", "~/Projects"], (
+    assert document["scan"]["roots"] == FIVE_ROOTS, (
         f"the root array was not replaced: {document['scan']!r}"
     )
     assert document["cleanup"]["normal"] == {"stale_after": "7d"}, (

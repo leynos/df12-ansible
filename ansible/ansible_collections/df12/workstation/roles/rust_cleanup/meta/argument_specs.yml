@@ -70,6 +70,9 @@ argument_specs:
         default:
           - "~/.lody/repos"
           - "~/Projects"
+          - "~/scratch"
+          - "~/worktrees"
+          - "~/work"
         description:
           - Root expressions written when management is enabled. A written
             list replaces the built-in defaults rather than extending them.

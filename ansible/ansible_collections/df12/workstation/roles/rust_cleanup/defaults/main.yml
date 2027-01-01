@@ -34,6 +34,9 @@ rust_cleanup_manage_scan_roots: false
 rust_cleanup_scan_roots:
   - "~/.lody/repos"
   - "~/Projects"
+  - "~/scratch"
+  - "~/worktrees"
+  - "~/work"
 
 # Running Cargo under rust-cleanup-lease is opt-in, because the lease guide asks
 # for one rehearsed workload before coverage widens. When true the role

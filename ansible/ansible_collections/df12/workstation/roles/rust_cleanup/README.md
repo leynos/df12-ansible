@@ -7,9 +7,10 @@ installs it from that repository at one pinned commit. Its default
 `rust_cleanup_timer_interval` is `5min`. Each activation invokes the cleaner
 once with no positional root, so the sweep resolves the roots from its
 configuration file or, when none exists, from its built-in defaults
-(`~/.lody/repos` and `~/Projects`). A single process then groups every
-discovered target by backing filesystem and reclaims cache in oldest-first
-order. The timer sets both `OnActiveSec={{ rust_cleanup_timer_interval }}` and
+(`~/.lody/repos`, `~/Projects`, `~/scratch`, `~/worktrees` and `~/work`). A
+single process then groups every discovered target by backing filesystem and
+reclaims cache in oldest-first order. The timer sets both
+`OnActiveSec={{ rust_cleanup_timer_interval }}` and
 `OnUnitActiveSec={{ rust_cleanup_timer_interval }}`, using the same
 configurable interval for its first deadline after activation and for later
 runs. It no longer uses `OnBootSec` or `Persistent=true`: persistent catch-up
@@ -121,12 +122,17 @@ rustup's settings; the role stops before laying the shim where it is older.
 
 Root management is opt-in:
 
-| Variable                         | Default                           | Meaning                                         |
-| -------------------------------- | --------------------------------- | ----------------------------------------------- |
-| `rust_cleanup_manage_scan_roots` | `false`                           | Write a `scan.roots` list the service reads.    |
-| `rust_cleanup_scan_roots`        | `["~/.lody/repos", "~/Projects"]` | Root expressions written when management is on. |
-| `rust_cleanup_config_path`       | XDG config path                   | File the role writes and the service reads.     |
-| `rust_cleanup_config_mode`       | `0644`                            | Mode of the managed file.                       |
+| Variable                         | Default                     | Meaning                                         |
+| -------------------------------- | --------------------------- | ----------------------------------------------- |
+| `rust_cleanup_manage_scan_roots` | `false`                     | Write a `scan.roots` list the service reads.    |
+| `rust_cleanup_scan_roots`        | the five roots listed below | Root expressions written when management is on. |
+| `rust_cleanup_config_path`       | XDG config path             | File the role writes and the service reads.     |
+| `rust_cleanup_config_mode`       | `0644`                      | Mode of the managed file.                       |
+
+The default list is `~/.lody/repos`, `~/Projects`, `~/scratch`, `~/worktrees`
+and `~/work`, the package's own built-in defaults. A host upgrading from the
+two-root list should read the
+[scan-root migration note](../../../../../../docs/migration-0.2.0-rust-cleanup-scan-roots.md).
 
 When `rust_cleanup_manage_scan_roots` is true the role writes only
 `scan.roots`, leaving any `[cleanup.*]` retention tables in the same file
