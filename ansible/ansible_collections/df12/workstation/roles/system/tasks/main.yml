@@ -1,4 +1,8 @@
 ---
+- name: Require the rootless kind modules before anything is written
+  ansible.builtin.include_tasks: rootless_kind_preflight.yml
+  when: system_rootless_kind_prerequisites | bool
+
 # Journal retention is validated and persisted first: a crash whose evidence
 # has already rotated out cannot be reported afterwards, and the rest of the
 # role's repairs are cheap to repeat.

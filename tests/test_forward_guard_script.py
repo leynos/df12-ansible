@@ -4,41 +4,27 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import json
 import sys
 import time
 import typing as typ
 from pathlib import Path
 
 import pytest
+from forward_guard_fakes import ALTERED, EMPTY, FAKE_NFT, GOOD
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import types
 
+# A time limit short enough to cut off a hung nft soon.
+SHORT = ("--timeout", "2")
+NAME_LINE = "inet df12_forward_guard {\n"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (
     REPO_ROOT
     / "ansible/ansible_collections/df12/workstation/roles/system/files/forward_guard.py"
 )
-# Records each call with the forwarding value the kernel would have had then.
-FAKE_NFT = """#!/bin/sh
-echo "$1 forwarding=$(cat {root}/ip_forward)" >> {root}/calls
-# A hung nft replaces the shell, so that killing it closes the pipes.
-[ -e "{root}/hang-$1" ] && exec sleep 30
-[ -e {root}/hang-all ] && exec sleep 30
-case "$1" in
-  -f)
-    [ -e {root}/bad-rules ] && {{ echo "syntax error" >&2; exit 1; }}
-    touch {root}/table ;;
-  list)
-    [ -e {root}/table ] || exit 1
-    [ -e {root}/accepting ] && {{ echo "hook forward policy accept;"; exit 0; }}
-    [ -e {root}/drops-elsewhere ] && {{
-      echo "type filter hook forward priority filter; policy accept;"
-      echo "type filter hook input priority filter; policy drop;"; exit 0; }}
-    echo "type filter hook forward priority filter; policy drop;" ;;
-  *) rm -f {root}/table ;;
-esac
-"""
 
 
 def _load_script() -> types.ModuleType:
@@ -61,10 +47,16 @@ class Guest:
 
     root: Path
 
-    def run(self, action: str, *extra: str, guarded: bool = True) -> int:
+    def run(
+        self,
+        action: str,
+        *extra: str,
+        guarded: bool = True,
+        sleep: cabc.Callable[[float], None] = time.sleep,
+    ) -> int:
         """Run the script and return its exit status."""
         rules = ["--rules", str(self.root / "guard.nft")] if guarded else []
-        return forward_guard.main([
+        arguments = [
             action,
             "--nft",
             str(self.root / "nft"),
@@ -72,11 +64,20 @@ class Guest:
             str(self.root / "ip_forward"),
             "--interval",
             "0",
+            # Generous: only the hung-call tests shorten it.
             "--timeout",
-            "0.5",
+            "10",
             *rules,
             *extra,
-        ])
+        ]
+        return forward_guard.main(arguments, sleep=sleep)
+
+    def guard(self, *, guarded: bool = True) -> typ.Any:  # ruff: ignore[any-type] - file-loaded class
+        """Return the guard object behind the script."""
+        rules = self.root / "guard.nft" if guarded else None
+        return forward_guard.Guard(
+            str(self.root / "nft"), rules, self.root / "ip_forward", 2
+        )
 
     @property
     def forwarding(self) -> str:
@@ -94,6 +95,8 @@ def guest(tmp_path: Path) -> Guest:
     """Start with forwarding off and no guard."""
     (tmp_path / "ip_forward").write_text("0\n", encoding="ascii")
     (tmp_path / "calls").touch()
+    (tmp_path / "loads").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "empty").write_text(EMPTY, encoding="utf-8")
     nft = tmp_path / "nft"
     nft.write_text(FAKE_NFT.format(root=tmp_path), encoding="utf-8")
     nft.chmod(0o755)
@@ -104,21 +107,20 @@ def test_the_guard_is_verified_before_forwarding_comes_on(guest: Guest) -> None:
     """Load, read back, and only then write the value."""
     assert guest.run("on") == 0, "enabling must succeed"
 
-    assert guest.calls == [
-        "list forwarding=0",
-        "-f forwarding=0",
-        "list forwarding=0",
-    ], guest.calls
+    assert guest.calls == ["-f forwarding=0", "list forwarding=0"], guest.calls
     assert guest.forwarding == "1", "forwarding must be on"
 
 
-@pytest.mark.parametrize("fault", ["bad-rules", "accepting", "drops-elsewhere"])
+@pytest.mark.parametrize("fault", ["bad-rules", "fail-list", *ALTERED])
 @pytest.mark.parametrize("before", ["0", "1"])
 def test_an_unverified_guard_leaves_forwarding_off(
     guest: Guest, fault: str, before: str
 ) -> None:
     """A guard that does not load, or does not drop, never permits forwarding."""
-    (guest.root / fault).touch()
+    if fault in ALTERED:
+        (guest.root / "loads").write_text(ALTERED[fault], encoding="utf-8")
+    else:
+        (guest.root / fault).touch()
     (guest.root / "ip_forward").write_text(before, encoding="ascii")
 
     assert guest.run("on") == 1, "the action must fail"
@@ -151,7 +153,6 @@ def test_a_flushed_guard_is_reloaded_with_forwarding_off(guest: Guest) -> None:
 
     assert guest.calls == [
         "list forwarding=1",
-        "list forwarding=0",
         "-f forwarding=0",
         "list forwarding=0",
     ], guest.calls
@@ -176,7 +177,7 @@ def test_a_hung_nft_turns_forwarding_off(guest: Guest, hung: str) -> None:
     (guest.root / f"hang-{hung}").touch()
     started = time.monotonic()
 
-    assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
+    assert guest.run("watch", "--checks", "1", *SHORT) == 1, "the watcher must fail"
     # The fake hangs for 30 seconds, so only the time limit ends it sooner.
     assert time.monotonic() - started < 15, "the hung call must be cut off"
     assert guest.forwarding == "0", "forwarding must be off"
@@ -191,7 +192,7 @@ def test_a_hung_nft_fails_an_action_with_forwarding_off(
     (guest.root / "hang-all").touch()
     started = time.monotonic()
 
-    assert guest.run(action) == 1, "the action must fail"
+    assert guest.run(action, *SHORT) == 1, "the action must fail"
     assert time.monotonic() - started < 15, "the hung call must be cut off"
     assert guest.forwarding == "0", "forwarding must be off"
 
@@ -216,3 +217,112 @@ def test_a_declined_guard_touches_no_ruleset(guest: Guest) -> None:
     assert guest.forwarding == "1", "forwarding must be on"
     assert guest.run("off", guarded=False) == 0, "disabling must succeed"
     assert (guest.forwarding, guest.calls) == ("0", []), guest.calls
+
+
+def test_enabling_turns_forwarding_off_before_it_loads(guest: Guest) -> None:
+    """Even a guard already in place is reloaded with forwarding off."""
+    guest.run("on")
+    (guest.root / "calls").write_text("", encoding="utf-8")
+
+    assert guest.run("on") == 0, "enabling again must succeed"
+
+    assert guest.calls[0] == "-f forwarding=0", guest.calls
+    assert guest.forwarding == "1", "forwarding must be on"
+
+
+@pytest.mark.parametrize("fault", ALTERED)
+def test_an_altered_guard_is_reloaded_with_forwarding_off(
+    guest: Guest, fault: str
+) -> None:
+    """Anything listed beyond, or short of, the rules file is not the guard."""
+    guest.run("on")
+    (guest.root / "table").write_text(ALTERED[fault], encoding="utf-8")
+    (guest.root / "calls").write_text("", encoding="utf-8")
+    # Output that is not JSON is a failed query: off, and nothing reloaded.
+    failed = fault == "not-json"
+
+    assert guest.run("watch", "--checks", "1") == int(failed), guest.calls
+
+    loads = [call for call in guest.calls if call.startswith("-f")]
+    assert loads == ([] if failed else ["-f forwarding=0"]), guest.calls
+    assert guest.forwarding == ("0" if failed else "1"), "the end state is wrong"
+
+
+def test_the_watch_keeps_checking_and_repairing(guest: Guest) -> None:
+    """Each pass sleeps for the interval and then repairs a lost guard."""
+    guest.run("on")
+    (guest.root / "calls").write_text("", encoding="utf-8")
+    slept: list[float] = []
+
+    def flush(seconds: float) -> None:
+        """Lose the guard while the watcher sleeps."""
+        slept.append(seconds)
+        (guest.root / "table").unlink(missing_ok=True)
+
+    assert guest.run("watch", "--checks", "3", sleep=flush) == 0, guest.calls
+
+    assert slept == [0.0, 0.0, 0.0], slept
+    assert len([c for c in guest.calls if c.startswith("-f")]) == 3, guest.calls
+    assert guest.forwarding == "1", "forwarding must be restored"
+
+
+@pytest.mark.parametrize("fault", ["fail-list", "hang-list", "missing-nft"])
+def test_a_failed_query_is_an_error_and_writes_nothing(
+    guest: Guest, fault: str
+) -> None:
+    """A ruleset that cannot be read is not reported as an absent guard."""
+    guest.run("on")
+    if fault == "missing-nft":
+        (guest.root / "nft").unlink()
+    else:
+        (guest.root / fault).touch()
+
+    with pytest.raises(forward_guard.GuardError):
+        guest.guard().is_loaded()
+
+    assert guest.forwarding == "1", "a query writes nothing"
+    assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
+    assert guest.forwarding == "0", "and leave forwarding off"
+
+
+def test_the_query_reports_the_kernel_even_when_declined(guest: Guest) -> None:
+    """Declining the guard is the commands' business, not the query's."""
+    assert guest.guard(guarded=False).is_loaded() is False, "no table is listed"
+    assert guest.guard(guarded=False).restore() is False, "nothing to repair"
+    guest.run("on")
+    assert guest.guard().is_loaded() is True, "the loaded table is reported"
+
+
+@pytest.mark.parametrize("listed", ["good", *ALTERED])
+def test_the_check_action_judges_the_whole_table_and_writes_nothing(
+    guest: Guest, listed: str
+) -> None:
+    """The role's verification uses the same comparison as the watcher."""
+    (guest.root / "table").write_text(ALTERED.get(listed, GOOD), encoding="utf-8")
+    (guest.root / "ip_forward").write_text("1\n", encoding="ascii")
+
+    assert guest.run("check") == int(listed != "good"), "the verdict is wrong"
+
+    assert guest.forwarding == "1", "a check writes nothing"
+    assert guest.calls == ["list forwarding=1"], guest.calls
+
+
+def test_the_rules_file_declares_what_the_script_expects() -> None:
+    """A change to the template must change the expected listing with it."""
+    template = SCRIPT.parents[1] / "templates/df12-forward-guard.nft.j2"
+    body = template.read_text(encoding="utf-8").split("table " + NAME_LINE)[-1]
+    statements = [
+        line.strip()
+        for line in body.splitlines()
+        if line.strip() not in {"", "}"} and not line.strip().startswith("#")
+    ]
+
+    assert statements == [
+        "chain forward {",
+        "type filter hook forward priority filter; policy drop;",
+        "counter",
+    ], statements
+    assert json.loads(GOOD)["nftables"][1:], "the listing holds the table"
+    assert forward_guard._table_objects(GOOD) == forward_guard.EXPECTED, (
+        "the captured listing is the expected one"
+    )

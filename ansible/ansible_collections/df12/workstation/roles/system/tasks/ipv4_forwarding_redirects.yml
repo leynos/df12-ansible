@@ -1,0 +1,18 @@
+---
+- name: Record the redirect settings after enabling forwarding
+  ansible.builtin.command:
+    argv: "{{ system_ipv4_forwarding_redirect_command }}"
+  register: system_ipv4_forwarding_redirects_after
+  changed_when: false
+  failed_when: system_ipv4_forwarding_redirects_after.rc not in [0, 1]
+  check_mode: false
+
+- name: Report changed redirect settings
+  ansible.builtin.debug:
+    msg:
+      before: "{{ system_ipv4_forwarding_redirects_before.stdout_lines | sort }}"
+      after: "{{ system_ipv4_forwarding_redirects_after.stdout_lines | sort }}"
+  register: system_ipv4_forwarding_report
+  when: >-
+    system_ipv4_forwarding_redirects_before.stdout_lines | sort
+    != system_ipv4_forwarding_redirects_after.stdout_lines | sort

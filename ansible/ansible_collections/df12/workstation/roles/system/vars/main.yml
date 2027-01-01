@@ -64,6 +64,8 @@ system_rootless_kind_modules:
   - iptable_nat
   - ip6table_nat
 system_rootless_kind_modules_file: /etc/modules-load.d/90-df12-rootless-kind.conf
+system_rootless_kind_owner: root
+system_rootless_kind_group: root
 system_rootless_kind_sys_module_directory: /sys/module
 system_rootless_kind_modinfo: modinfo
 system_rootless_kind_modprobe: modprobe

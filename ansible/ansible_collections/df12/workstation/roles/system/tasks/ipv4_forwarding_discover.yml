@@ -1,0 +1,54 @@
+---
+# Reads and reports only; the writes are in ipv4_forwarding_guard.yml.
+- name: Look for each place sysctl files may live
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: true
+  loop: "{{ system_ipv4_forwarding_sysctl_sources }}"
+  register: system_ipv4_forwarding_source_stats
+
+# -L follows links, such as 99-sysctl.conf; a link to nothing is not a file.
+- name: List the sysctl files in those places
+  ansible.builtin.command:
+    argv: >-
+      {{ ['find', '-L']
+         + (system_ipv4_forwarding_source_stats.results
+            | selectattr('stat.exists') | map(attribute='item') | list)
+         + ['-maxdepth', '1', '-name', '*.conf', '-type', 'f'] }}
+  register: system_ipv4_forwarding_sysctl_files
+  changed_when: false
+  check_mode: false
+  when: >-
+    system_ipv4_forwarding_source_stats.results
+    | selectattr('stat.exists') | list | length > 0
+
+# grep's status 1 means no file matched; anything else above 0 is a fault.
+- name: Find sysctl files that assign IPv4 forwarding
+  ansible.builtin.command:
+    argv: >-
+      {{ ['grep', '-lE',
+          '^\s*-?net[./]ipv4[./](ip_forward|conf[./]all[./]forwarding)\s*=']
+         + system_ipv4_forwarding_sysctl_files.stdout_lines }}
+  register: system_ipv4_forwarding_others
+  changed_when: false
+  failed_when: system_ipv4_forwarding_others.rc not in [0, 1]
+  check_mode: false
+  when: system_ipv4_forwarding_sysctl_files.stdout_lines | default([]) | length > 0
+
+- name: Report sysctl files that assign IPv4 forwarding
+  ansible.builtin.debug:
+    msg: >-
+      These sysctl files also assign IPv4 forwarding. The guard unit runs after
+      them at boot, but applying them again later can change the value:
+      {{ system_ipv4_forwarding_others.stdout_lines | sort | join(', ') }}
+  when: system_ipv4_forwarding_others.stdout_lines | default([]) | length > 0
+
+# The kernel changes how redirect settings apply when forwarding is turned on.
+# The role changes none of them; it reports what they were and became.
+- name: Record the redirect settings before enabling forwarding
+  ansible.builtin.command:
+    argv: "{{ system_ipv4_forwarding_redirect_command }}"
+  register: system_ipv4_forwarding_redirects_before
+  changed_when: false
+  failed_when: system_ipv4_forwarding_redirects_before.rc not in [0, 1]
+  check_mode: false

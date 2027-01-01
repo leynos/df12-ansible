@@ -9,7 +9,6 @@
     name: "{{ system_ipv4_forwarding_guard_unit }}"
     enabled: false
     state: stopped
-  when: system_ipv4_forwarding_apply | bool
 
 # A unit that already failed runs nothing when stopped, so turn forwarding off
 # here too. The script writes the value before it removes the table, and fails
@@ -23,7 +22,6 @@
          + (['--rules', system_ipv4_forwarding_guard_rules]
             if system_ipv4_forwarding_guard_rules_file.stat.exists else []) }}
   changed_when: true
-  when: system_ipv4_forwarding_apply | bool
 
 - name: Remove the forwarding guard files
   ansible.builtin.file:

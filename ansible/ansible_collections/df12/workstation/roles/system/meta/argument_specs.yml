@@ -236,7 +236,7 @@ argument_specs:
           - >-
             While forwarding is on, keep an nftables table that drops every
             forwarded IPv4 and IPv6 packet, and turn forwarding off if the table
-            goes. This stops rootful container and virtual machine routing;
+            goes or changes. This stops rootful container and virtual machine routing;
             disable it only where the host has its own forward-hook policy.
       system_ipv4_forwarding_apply:
         type: bool
@@ -244,4 +244,6 @@ argument_specs:
         description:
           - >-
             Enable and start the guard unit on the running host. When false only
-            the files are written and forwarding is not changed.
+            the files are written and forwarding is not changed; switching
+            forwarding off then removes nothing and asks for a run with this
+            set to true.

@@ -15,17 +15,21 @@ import grp
 import os
 import shutil
 import sys
+import typing as typ
 from pathlib import Path
 
 import pytest
+from forward_guard_fakes import EMPTY, GOOD
 from role_harness import RoleHarness, RoleHarnessConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/system"
 FIXTURE_FILES = (
     "tasks/ipv4_forwarding.yml",
+    "tasks/ipv4_forwarding_discover.yml",
     "tasks/ipv4_forwarding_guard.yml",
     "tasks/ipv4_forwarding_guard_remove.yml",
+    "tasks/ipv4_forwarding_redirects.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
     "files/forward_guard.py",
@@ -69,14 +73,14 @@ def main():
 main()
 """
 FAKE_NFT = """#!/bin/sh
+[ "$1" = -j ] && shift
 echo "nft $1 forwarding=$(cat {root}/ip_forward)" >> "{log}"
 case "$1" in
   -f)
     [ -e "{root}/bad-rules" ] && exit 1
-    touch "{root}/table" ;;
+    cp "{root}/loads" "{root}/table" ;;
   list)
-    [ -e "{root}/table" ] || exit 1
-    echo "type filter hook forward priority filter; policy drop;" ;;
+    if [ -e "{root}/table" ]; then cat "{root}/table"; else cat "{root}/empty"; fi ;;
   *) rm -f "{root}/table" ;;
 esac
 """
@@ -150,8 +154,7 @@ def _write_fixture(role: Path, log: Path) -> None:
     shutil.copy(role / "tasks/ipv4_forwarding.yml", role / "tasks/main.yml")
 
 
-@pytest.fixture
-def host(tmp_path: Path) -> Host:
+def _make_host(tmp_path: Path, *registers: str) -> Host:
     """Create the recording role and fake commands."""
     collections = tmp_path / "ansible_collections"
     log = tmp_path / "calls.log"
@@ -161,6 +164,8 @@ def host(tmp_path: Path) -> Host:
     for directory in ("bin", "sysctl.d", "units"):
         (tmp_path / directory).mkdir()
     (tmp_path / "ip_forward").write_text("0\n", encoding="ascii")
+    (tmp_path / "loads").write_text(GOOD, encoding="utf-8")
+    (tmp_path / "empty").write_text(EMPTY, encoding="utf-8")
     (tmp_path / "bin/nft").write_text(
         FAKE_NFT.format(log=log, root=tmp_path), encoding="utf-8"
     )
@@ -171,9 +176,17 @@ def host(tmp_path: Path) -> Host:
         config=RoleHarnessConfig(
             collections_path=collections,
             repo_root=tmp_path,
+            # A register named here must be set by every run of the host.
+            result_registers=registers,
         ),
     )
     return Host(harness=harness, root=tmp_path)
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> Host:
+    """Stand in for one managed host."""
+    return _make_host(tmp_path)
 
 
 def _position(calls: list[str], *fragments: str) -> int:
@@ -254,3 +267,44 @@ def test_forwarding_stays_off_and_the_run_fails_without_a_guard(host: Host) -> N
 
     assert host.forwarding == "0", "forwarding must be off"
     assert not (host.root / "table").exists(), "no table was loaded"
+
+
+@pytest.mark.parametrize("changes", [True, False], ids=["changed", "unchanged"])
+def test_redirect_settings_are_reported_only_when_they_change(
+    tmp_path: Path, *, changes: bool
+) -> None:
+    """The role reports what forwarding did to the redirect settings."""
+    host = _make_host(tmp_path, "system_ipv4_forwarding_report")
+    # The control stands in for a setting that moves with forwarding.
+    read = ["cat", str(host.root / "ip_forward")] if changes else ["echo", "same"]
+
+    host.converge(
+        system_ipv4_forwarding=True, system_ipv4_forwarding_redirect_command=read
+    )
+
+    outcomes = host.harness.read_outcomes()
+    assert outcomes is not None, "the report must be recorded"
+    report = typ.cast("dict[str, object]", outcomes["system_ipv4_forwarding_report"])
+    if changes:
+        assert report["msg"] == {"before": ["0"], "after": ["1"]}, report
+    else:
+        assert report.get("skipped"), report
+
+
+def test_a_guard_declined_without_apply_is_removed_by_the_next_run(
+    host: Host,
+) -> None:
+    """The stopped unit cannot put back the table the run removes."""
+    host.converge(system_ipv4_forwarding=True)
+    declined = {"system_ipv4_forwarding_guard": False}
+    host.converge(
+        system_ipv4_forwarding=True, system_ipv4_forwarding_apply=False, **declined
+    )
+
+    calls = host.converge(system_ipv4_forwarding=True, **declined)
+
+    stopped = _position(calls, "fake_systemd", "('state', 'stopped')")
+    started = _position(calls, "fake_systemd", "('state', 'restarted')")
+    assert stopped < started, calls
+    assert (host.forwarding, (host.root / "table").exists()) == ("1", False), calls
+    assert not (host.root / "guard.nft").exists(), "the rules must be removed"

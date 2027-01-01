@@ -31,9 +31,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ROLE_DIR = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/system"
 FIXTURE_FILES = (
     "tasks/rootless_kind.yml",
+    "tasks/rootless_kind_preflight.yml",
     "tasks/ipv4_forwarding.yml",
+    "tasks/ipv4_forwarding_discover.yml",
     "tasks/ipv4_forwarding_guard.yml",
     "tasks/ipv4_forwarding_guard_remove.yml",
+    "tasks/ipv4_forwarding_redirects.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
     "files/forward_guard.py",
@@ -71,6 +74,8 @@ class Host:
             "system_rootless_kind_sys_module_directory": str(root / "sys-module"),
             "system_rootless_kind_modinfo": str(root / "bin/modinfo"),
             "system_rootless_kind_modprobe": str(root / "bin/modprobe"),
+            "system_rootless_kind_owner": getpass.getuser(),
+            "system_rootless_kind_group": grp.getgrgid(os.getgid()).gr_name,
             "system_ipv4_forwarding_owner": getpass.getuser(),
             "system_ipv4_forwarding_group": grp.getgrgid(os.getgid()).gr_name,
             "system_ipv4_forwarding_guard_script": str(root / "libexec/guard.py"),
@@ -98,6 +103,10 @@ def _make_host(tmp_path: Path, *registers: str) -> Host:
         shutil.copy(ROLE_DIR / name, role / name)
     (role / "tasks/main.yml").write_text(
         yaml.safe_dump([
+            {
+                "ansible.builtin.include_tasks": "rootless_kind_preflight.yml",
+                "when": "system_rootless_kind_prerequisites | bool",
+            },
             {"ansible.builtin.include_tasks": "rootless_kind.yml"},
             {"ansible.builtin.include_tasks": "ipv4_forwarding.yml"},
         ]),
@@ -239,9 +248,10 @@ def test_forwarding_arrives_with_its_guard_and_leaves_cleanly(
     assert "table inet df12_forward_guard {" in rules, "IPv6 is covered too"
     assert "hook forward priority filter; policy drop;" in rules, rules
 
+    # Removal needs apply; the recording harness of the apply tests covers it.
     host.harness.idempotence(host.variables())
 
-    assert _managed(host) == [], "disabling must remove the managed files"
+    assert _managed(host), "without apply the guard's files stay"
     assert (tmp_path / "sysctl.d/10-foreign.conf").read_text() == (
         "net.ipv4.ip_forward = 0\n"
     ), "foreign sysctl settings must survive"

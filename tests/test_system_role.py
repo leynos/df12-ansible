@@ -111,9 +111,12 @@ def test_system_role_validates_swappiness_before_its_own_writes(
         entry.get("name")
         for entry in system_tasks_cache[: system_tasks_cache.index(task)]
     ]
-    assert earlier == ["Configure journald retention"], (
-        "the journald include is the only task allowed before the swappiness "
-        f"validation; got {earlier}"
+    assert earlier == [
+        "Require the rootless kind modules before anything is written",
+        "Configure journald retention",
+    ], (
+        "only the read-only preflight and the journald include may precede the "
+        f"swappiness validation; got {earlier}"
     )
     writes = (
         find_yaml_task(system_tasks_cache, "Create the sysctl drop-in directory"),

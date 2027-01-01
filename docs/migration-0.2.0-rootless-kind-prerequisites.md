@@ -1,0 +1,34 @@
+# Migrating to 0.2.0: Rootless kind prerequisites and IPv4 forwarding
+
+## What changed
+
+The `df12.workstation.system` role gains two opt-in switches, both off by
+default, so an upgrade changes no host by itself:
+
+- `system_rootless_kind_prerequisites` loads the packet-filter modules that
+  rootless kind needs, now and at every boot.
+- `system_ipv4_forwarding` turns on `net.ipv4.ip_forward`, behind a
+  `df12-forward-guard.service` that drops every forwarded packet. IPv6
+  forwarding is never changed.
+
+## Who is affected
+
+Only operators who set one of the switches. Before enabling forwarding, note
+that:
+
+- a forwarding host routes packets on any interface, and the guard is what stops
+  them;
+- the guard's table is in the `inet` family, so it also stops a host that
+  already routes IPv6;
+- a flushed or altered table is repaired within about a second, and packets can
+  pass during that window;
+- a host that must route sets `system_ipv4_forwarding_guard: false` and supplies
+  its own forward-hook policy.
+
+## Operator actions
+
+Set the switch wanted and run the role. To roll back, set it to `false` and run
+the role again. The users' guide describes
+[the kind modules](users-guide.md#rootless-kind-prerequisites) and
+[forwarding and its guard](users-guide.md#ipv4-forwarding), including the
+checks to run on the host.

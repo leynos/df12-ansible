@@ -1,0 +1,52 @@
+# ADR 0032: Turn on IPv4 forwarding only behind a verified drop guard
+
+## Status
+
+Accepted on 2027-01-01.
+
+## Context
+
+Some software insists on `net.ipv4.ip_forward=1` on the host. A forwarding host
+routes packets that arrive for addresses it does not own, on any interface, and
+the role cannot rely on another firewall to stop them. Whatever enables
+forwarding must therefore never do so without something that drops the
+forwarded packets, at boot as much as during a run.
+
+## Decision
+
+A unit the role owns, `df12-forward-guard.service`, is the only thing that sets
+the value. It sets forwarding to `0`, loads an nftables table of the role's own
+whose forward chain drops everything, compares the whole table with what its
+rules file declares, and only then sets `1`. It repeats the comparison every
+second, and on any difference turns forwarding off before it repairs. The role
+writes no `sysctl.d` file.
+
+The comparison covers the whole table because the hook and drop policy can both
+be listed while packets pass: an added `accept` rule, or a `dormant` flag on
+the table.
+
+## Alternatives considered
+
+- A `sysctl.d` drop-in, with the guard loaded by a separate unit.
+  `systemd-sysctl` applies the drop-in whether or not the guard loads, so a
+  failed or masked guard leaves a forwarding host unprotected.
+- A persistent ruleset in the distribution's `nftables.service`. It couples the
+  guard to a file other software and operators rewrite, and nothing ties the
+  sysctl to its presence.
+- Setting the value from the role with `ansible.posix.sysctl`. It holds only at
+  the time of the run: a flush or a reboot afterwards is not noticed.
+
+## Consequences
+
+- Accepted: after a flush or an outside change, packets can pass for up to one
+  watch interval, and about six seconds if `nft` stalls.
+- Accepted: a `sysctl.d` file that enables forwarding takes effect before the
+  unit starts. The unit is ordered before `network-pre.target`, so links that
+  NetworkManager or systemd-networkd bring up do not exist yet, and it sets `0`
+  first. The ordering does not cover a link the initramfs configured, or a unit
+  that cannot run at all.
+- The guard drops forwarded IPv6 packets too, because its table is in the `inet`
+  family.
+- The expected listing in `forward_guard.py` and the rules template must change
+  together. A mismatch leaves forwarding off.
+- A host that routes must decline the guard and supply its own policy.
