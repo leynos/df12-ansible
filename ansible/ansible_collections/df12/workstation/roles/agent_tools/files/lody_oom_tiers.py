@@ -265,6 +265,7 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
             tier == "agent"
             and current == options.scores["work"]
             and current > target
+            and start is not None
             and result.raised.get(pid) == start
         )
         if not (adopting or raising or correcting):

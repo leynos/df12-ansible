@@ -112,3 +112,15 @@ def test_an_exited_process_is_forgotten(tree: _Tree) -> None:
     tiers.run_pass(options, raised)
 
     assert raised == {}, "dropped once it has exited"
+
+
+def test_an_unreadable_start_time_leaves_the_score(tree: _Tree) -> None:
+    """A process that cannot be identified is not one the service raised."""
+    (tree.proc / "13/oom_score_adj").write_text("800\n")
+    # The status line goes between the listing of the unit and the decision.
+    (tree.proc / "13/stat").unlink()
+    options = tiers.parse([f"--proc-root={tree.proc}"])
+
+    tiers.set_score(options, 13, "agent", tiers.Pass())
+
+    assert tree.scores()[13] == 800, "left alone"
