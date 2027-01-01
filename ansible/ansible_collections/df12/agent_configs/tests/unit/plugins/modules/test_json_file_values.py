@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import string
 import tempfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -107,6 +108,36 @@ def test_toml_file_corrects_an_integer_that_should_be_a_boolean(
 
     assert (first["changed"], second["changed"]) == (True, False), (first, second)
     assert path.read_text(encoding="utf-8") == "a = true\n", "the type must change"
+
+
+@pytest.mark.parametrize(
+    "seed",
+    ["a = [[1]]\n", "a = [{ b = 1 }]\n"],
+    ids=("array-in-array", "table-in-array"),
+)
+def test_toml_file_corrects_a_value_nested_in_containers(
+    tmp_path: Path, seed: str
+) -> None:
+    """``tomlkit`` wraps what it holds; the comparison looks inside.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    seed : str
+        A document with an integer where a boolean is asked for.
+    """
+    path = tmp_path / "config.toml"
+    path.write_text(seed, encoding="utf-8")
+    wanted = [[True]] if "[[" in seed else [{"b": True}]
+    arguments = {"path": str(path), "key": "a", "value": wanted}
+
+    first = run_module(toml_file, arguments)
+    second = run_module(toml_file, arguments)
+
+    assert (first["changed"], second["changed"]) == (True, False), (first, second)
+    written = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert repr(written["a"]) == repr(wanted), written
 
 
 _KEYS = st.text(string.ascii_letters + ".", min_size=1, max_size=6)

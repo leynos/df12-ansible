@@ -48,7 +48,7 @@ description:
   - Dot-separated keys address nested objects. Escape literal dots as C(\.).
   - A missing intermediate object is created. An intermediate key holding any
     other value, C(null) included, fails a C(state=present) task and leaves the
-    file untouched.
+    file untouched. A C(state=absent) task removes nothing below a C(null).
 options:
   path:
     description:
