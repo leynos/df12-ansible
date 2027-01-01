@@ -10,8 +10,8 @@ path.
 from __future__ import annotations
 
 import copy
+import decimal
 import json
-import math
 import os
 import shutil
 import tempfile
@@ -217,8 +217,8 @@ def remove_path(module: ConfigModule, path: str, *, recursive: bool = False) -> 
     return True
 
 
-class _NonStandardNumberError(ValueError):
-    """A number that Python reads but a JSON file cannot hold."""
+class _InexactNumberError(ValueError):
+    """A number that could not be written back as it was read."""
 
 
 def _refuse_constant(token: str) -> typ.NoReturn:
@@ -226,26 +226,40 @@ def _refuse_constant(token: str) -> typ.NoReturn:
 
     Raises
     ------
-    _NonStandardNumberError
+    _InexactNumberError
         Always, carrying the token.
     """
-    raise _NonStandardNumberError(token)
+    raise _InexactNumberError(token)
 
 
-def _finite(token: str) -> float:
-    """Read one number, refusing one too large to write back.
+def _exact(token: str) -> float:
+    """Read one number, refusing one that a float would change.
+
+    Writing the document again would otherwise alter a setting that no task
+    named: ``1e-400`` would become ``0.0``.
 
     Returns
     -------
     float
         The number.
+
+    Raises
+    ------
+    _InexactNumberError
+        If the float's shortest text does not have the same value.
     """
     number = float(token)
-    return number if math.isfinite(number) else _refuse_constant(token)
+    try:
+        kept = decimal.Decimal(repr(number)) == decimal.Decimal(token)
+    except decimal.InvalidOperation:  # The exponent is beyond any decimal.
+        kept = False
+    if not kept:
+        raise _InexactNumberError(token)
+    return number
 
 
 def _strict_loads(text: str) -> object:
-    """Parse *text*, refusing numbers that are not JSON.
+    """Parse *text*, refusing numbers that would change when written back.
 
     Returns
     -------
@@ -259,9 +273,9 @@ def _strict_loads(text: str) -> object:
         its first appearance.
     """
     try:
-        return json.loads(text, parse_constant=_refuse_constant, parse_float=_finite)
-    except _NonStandardNumberError as exc:
-        message = f"{exc} is not a JSON value"
+        return json.loads(text, parse_constant=_refuse_constant, parse_float=_exact)
+    except _InexactNumberError as exc:
+        message = f"{exc} is not a number this module can write back unchanged"
         raise json.JSONDecodeError(message, text, text.find(str(exc))) from exc
 
 
@@ -274,9 +288,9 @@ def load_json_file(
     -------
     ConfigurationValue
         The parsed JSON value, or a deep copy of default when the file is absent.
-        ``NaN``, the infinities and numbers too large for a float raise
-        :class:`json.JSONDecodeError`, since writing them back would not give
-        a JSON document.
+        ``NaN``, the infinities and numbers that a float cannot hold exactly as
+        written raise :class:`json.JSONDecodeError`, since writing the document
+        back would change them.
     """
     path = expand_path(path)
     if default is None:

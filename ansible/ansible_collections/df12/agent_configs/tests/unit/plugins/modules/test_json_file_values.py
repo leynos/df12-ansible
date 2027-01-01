@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import decimal
 import json
 import string
 import tempfile
@@ -20,7 +21,10 @@ from ansible_collections.df12.agent_configs.tests.unit.plugins.modules.module_te
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-_NON_STANDARD = ("NaN", "Infinity", "-Infinity", "1e999")
+_NON_STANDARD = ("NaN", "Infinity", "-Infinity")
+# JSON numbers that a float changes: too large, too small, too precise, and an
+# exponent beyond what ``decimal`` itself accepts.
+_INEXACT = ("1e999", "1e-400", "0.12345678901234567890", "1e-9999999999999999999")
 # Each pair compares equal in Python and is two different values in a file.
 _LOOKALIKES = (
     (1, True),
@@ -33,19 +37,19 @@ _LOOKALIKES = (
 )
 
 
-@pytest.mark.parametrize("constant", _NON_STANDARD)
+@pytest.mark.parametrize("constant", _NON_STANDARD + _INEXACT)
 @pytest.mark.parametrize("state", ["present", "absent"])
-def test_a_document_that_is_not_json_is_refused_untouched(
+def test_a_number_that_would_change_is_refused_untouched(
     tmp_path: Path, constant: str, state: str
 ) -> None:
-    """Python's extra number constants are not quietly written back.
+    """A number that cannot be written back as it was stops the task.
 
     Parameters
     ----------
     tmp_path : Path
         Pytest's per-test directory.
     constant : str
-        Number text that JSON does not allow or cannot hold.
+        Number text that JSON does not allow or a float cannot hold.
     state : str
         The requested state.
     """
@@ -56,10 +60,48 @@ def test_a_document_that_is_not_json_is_refused_untouched(
     assert_module_fails(
         json_file,
         {"path": str(path), "key": "a", "value": 2, "state": state},
-        "is not a JSON value",
+        "is not a number this module can write back unchanged",
     )
 
     assert path.read_text(encoding="utf-8") == seed, "the file must not change"
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    sign=st.sampled_from(["", "-"]),
+    whole=st.integers(0, 10**20),
+    fraction=st.text(string.digits, min_size=1, max_size=20),
+    exponent=st.none() | st.integers(-400, 400),
+)
+def test_a_decimal_is_kept_exactly_or_refused(
+    sign: str, whole: int, fraction: str, exponent: int | None
+) -> None:
+    """A write elsewhere in the file never alters a number.
+
+    Parameters
+    ----------
+    sign : str
+        An optional minus sign.
+    whole : int
+        Digits before the point.
+    fraction : str
+        Digits after the point.
+    exponent : int | None
+        Power of ten, if the number has one.
+    """
+    power = "" if exponent is None else f"e{exponent}"
+    number = f"{sign}{whole}.{fraction}{power}"
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "settings.json"
+        path.write_text(f'{{"limit": {number}, "a": 1}}', encoding="utf-8")
+        arguments: dict[str, object] = {"path": str(path), "key": "a", "value": 2}
+        if decimal.Decimal(number) == decimal.Decimal(repr(float(number))):
+            run_module(json_file, arguments)
+        else:
+            assert_module_fails(json_file, arguments, "write back unchanged")
+
+        kept = json.loads(path.read_text(encoding="utf-8"), parse_float=decimal.Decimal)
+        assert kept["limit"] == decimal.Decimal(number), number
 
 
 @pytest.mark.parametrize(("stored", "wanted"), _LOOKALIKES)
@@ -79,7 +121,7 @@ def test_a_value_of_another_type_is_corrected(
     """
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"a": stored}), encoding="utf-8")
-    arguments = {"path": str(path), "key": "a", "value": wanted}
+    arguments: dict[str, object] = {"path": str(path), "key": "a", "value": wanted}
 
     first = run_module(json_file, arguments)
     second = run_module(json_file, arguments)
@@ -101,7 +143,7 @@ def test_toml_file_corrects_an_integer_that_should_be_a_boolean(
     """
     path = tmp_path / "config.toml"
     path.write_text("a = 1\n", encoding="utf-8")
-    arguments = {"path": str(path), "key": "a", "value": True}
+    arguments: dict[str, object] = {"path": str(path), "key": "a", "value": True}
 
     first = run_module(toml_file, arguments)
     second = run_module(toml_file, arguments)
@@ -130,7 +172,7 @@ def test_toml_file_corrects_a_value_nested_in_containers(
     path = tmp_path / "config.toml"
     path.write_text(seed, encoding="utf-8")
     wanted = [[True]] if "[[" in seed else [{"b": True}]
-    arguments = {"path": str(path), "key": "a", "value": wanted}
+    arguments: dict[str, object] = {"path": str(path), "key": "a", "value": wanted}
 
     first = run_module(toml_file, arguments)
     second = run_module(toml_file, arguments)

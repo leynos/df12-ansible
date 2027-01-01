@@ -503,8 +503,9 @@ so a file holding `1` is corrected to `true`. `json_file` creates missing
 objects on the way to a key, but does not replace an existing value that is not
 an object, `null` included: a `state: present` task fails and leaves the file
 untouched, and a removal below a `null` changes nothing. A JSON file holding
-`NaN`, an infinity or a number too large for a float is refused untouched. See
-the [0.2.0 structured-file migration note](migration-0.2.0-json-file-values.md).
+`NaN`, an infinity or a number that a float would change is refused untouched.
+See the
+[0.2.0 structured-file migration note](migration-0.2.0-json-file-values.md).
 
 Lock transactions also emit bounded `file_lock` log events: a start event, a
 `wait-started` marker when an acquisition begins blocking, a span recording the

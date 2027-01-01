@@ -708,8 +708,8 @@ untouched, and an `absent` task removes nothing, as the module's
 Both modules decide whether a value has changed with
 `module_utils/value_equality.same_value`, which compares types as well as
 values at every depth. Use it, not `==`, in a new writer. `load_json_file`
-raises `json.JSONDecodeError` for `NaN`, the infinities and numbers too large
-for a float, so every caller refuses such a file instead of rewriting it.
+raises `json.JSONDecodeError` for `NaN`, the infinities and numbers that a
+float would change, so every caller refuses such a file instead of rewriting it.
 
 `config_mode.py` owns the shared optional-octal mode parser, check-mode-aware
 enforcement, and existing-mode preservation before a replacement write. Its
