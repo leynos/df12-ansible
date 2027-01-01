@@ -3,7 +3,8 @@
 # usage: packets.sh topology | send 4|6
 set -eu
 
-# `ip netns exec` also mounts a new /sys, which a rootless container may not do.
+# `ip -n` and `ip netns exec` also mount a new /sys, which a rootless container
+# may not do, so every command on the far side enters the namespace this way.
 inside() {
   namespace=$1
   shift
@@ -20,12 +21,12 @@ case "$1" in
       ip address add "10.77.$side.1/24" dev "to$side"
       ip address add "fd00:77:$side::1/64" dev "to$side" nodad
       ip link set "to$side" up
-      ip -n "side$side" link set lo up
-      ip -n "side$side" address add "10.77.$side.2/24" dev uplink
-      ip -n "side$side" address add "fd00:77:$side::2/64" dev uplink nodad
-      ip -n "side$side" link set uplink up
-      ip -n "side$side" route add default via "10.77.$side.1"
-      ip -n "side$side" -6 route add default via "fd00:77:$side::1"
+      inside "side$side" ip link set lo up
+      inside "side$side" ip address add "10.77.$side.2/24" dev uplink
+      inside "side$side" ip address add "fd00:77:$side::2/64" dev uplink nodad
+      inside "side$side" ip link set uplink up
+      inside "side$side" ip route add default via "10.77.$side.1"
+      inside "side$side" ip -6 route add default via "fd00:77:$side::1"
     done
     # The first packet must not be lost to neighbour discovery.
     for side in 1 2; do
