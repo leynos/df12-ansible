@@ -37,7 +37,7 @@ if typ.TYPE_CHECKING:
 _KEY: typ.Final = "env.FLAG"
 _FORMATS: typ.Final = ("json", "toml")
 # Texts that Ansible's conversion turns into something else.
-_CONVERTIBLE: typ.Final = ("True", "False", "45", "0x1F", "1.0", "1e3", "[1]")
+_CONVERTIBLE: typ.Final = ("True", "False", "45", "0x1F", "1.0", "1e3", "[1]", "(1,)")
 
 
 def _stored(path: Path, form: str, value: object) -> None:
@@ -94,7 +94,7 @@ def test_a_converted_value_is_rewritten_as_text(
         The text the record says was written.
     """
     path, args = _arguments(tmp_path, form, written)
-    _stored(path, form, _converted(written))
+    _stored(path, form, _converted(written))  # a tuple is stored as a list
 
     first = run_module(compiler_wrappers, args)
     _apply(first)
@@ -127,6 +127,56 @@ def test_a_converted_value_can_be_given_back(tmp_path: Path, form: str) -> None:
     assert [c["state"] for c in planned_changes(first)] == ["absent"], first
     assert finished["complete"] is True, finished
     assert _env(path, form) == {"MINE": 7}, "only ours is removed"
+
+
+@pytest.mark.parametrize("form", _FORMATS)
+def test_a_converted_value_gives_way_to_the_users_earlier_one(
+    tmp_path: Path, form: str
+) -> None:
+    """Disabling restores what the takeover displaced, then drops the record.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    form : str
+        The file's format.
+    """
+    path, args = _arguments(tmp_path, form, "True", "absent")
+    record = str(args["record"])
+    save_record(record, [Entry(str(path), form, _KEY, "mine", "True")])
+    _stored(path, form, value=True)
+
+    first = run_module(compiler_wrappers, args)
+    _apply(first)
+    finished = run_module(compiler_wrappers, args)
+
+    assert first["complete"] is False, first
+    assert _env(path, form)["FLAG"] == "mine", "the earlier value is back"
+    assert finished["complete"] is True, finished
+    assert not (tmp_path / "handover.json").exists(), "the record is removed"
+
+
+def test_a_converted_value_is_recognized_when_the_setting_changes(
+    tmp_path: Path,
+) -> None:
+    """The file is judged by what the record says was written, not by the new text.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    """
+    path, args = _arguments(tmp_path, "json", "45")
+    save_record(str(args["record"]), [Entry(str(path), "json", _KEY, "mine", "True")])
+    _stored(path, "json", value=True)
+
+    result = run_module(compiler_wrappers, args)
+    _apply(result)
+
+    assert _env(path, "json")["FLAG"] == "45", "the new text is installed"
+    record = typ.cast("list[dict[str, object]]", result["record"])
+    assert [(e["prior"], e["managed"]) for e in record] == [("mine", "45")], record
 
 
 @pytest.mark.parametrize("state", ["present", "absent"])

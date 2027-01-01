@@ -140,7 +140,8 @@ def _is_converted(value: object, written: str) -> bool:
         Whether *written* is a literal of exactly this value and type.
     """
     try:
-        converted = ast.literal_eval(written)
+        # As a file holds it: a tuple, for one, is written as an array.
+        converted = json.loads(json.dumps(ast.literal_eval(written)))
     except (SyntaxError, TypeError, ValueError):
         return False
     # ``repr`` tells ``True`` from ``1`` and ``45.0`` from ``45``.
