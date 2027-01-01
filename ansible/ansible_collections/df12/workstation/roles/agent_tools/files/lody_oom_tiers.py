@@ -15,10 +15,12 @@ process, so an agent cannot pose as Lody.
 
 The service loop raises scores and never signals anything, with one exception:
 a launcher's child can be seen before it execs the agent CLI and be raised as
-work, so a process now classed as an agent whose score is exactly the work
-score is brought back to the agent score. `--once --adopt-lody` is the role's
-one-off step that moves an already running Lody to the unit's new score, up or
-down, so that no restart is needed.
+work. The loop remembers what it raised as work, by PID and start time, and
+brings such a process back to the agent score once it is classed as an agent.
+After a restart that memory is gone and the score is left.
+
+`--once --adopt-lody` is the role's one-off step that moves an already running
+Lody to the unit's new score, up or down, so that no restart is needed.
 
 Examples
 --------
@@ -63,10 +65,15 @@ class Options:
 
 @dataclasses.dataclass(slots=True)
 class Pass:
-    """The scores one pass changed, per tier, and the writes refused."""
+    """The scores one pass changed, per tier, and the writes refused.
+
+    ``raised`` outlives the pass: it maps each running process that was raised
+    as work to its start time.
+    """
 
     changed: dict[str, int] = dataclasses.field(default_factory=dict)
     refused: int = 0
+    raised: dict[int, str] = dataclasses.field(default_factory=dict)
 
 
 def classify(
@@ -121,13 +128,13 @@ def classify(
     return {pid: tier(pid) for pid in parents}
 
 
-def parent_of(proc_root: Path, pid: int) -> int | None:
-    """Read a process's parent.
+def stat_fields(proc_root: Path, pid: int) -> list[str] | None:
+    """Read the fields of a process's status line after its command name.
 
     Returns
     -------
-    int | None
-        The parent, or None once the process has exited.
+    list[str] | None
+        The fields from the state on, or None once the process has exited.
     """
     try:
         text = (proc_root / str(pid) / "stat").read_text(
@@ -136,7 +143,31 @@ def parent_of(proc_root: Path, pid: int) -> int | None:
     except OSError:
         return None
     # The command name is parenthesised and may itself hold spaces or brackets.
-    return int(text.rpartition(")")[2].split()[1])
+    return text.rpartition(")")[2].split()
+
+
+def parent_of(proc_root: Path, pid: int) -> int | None:
+    """Read a process's parent.
+
+    Returns
+    -------
+    int | None
+        The parent, or None once the process has exited.
+    """
+    fields = stat_fields(proc_root, pid)
+    return None if fields is None else int(fields[1])
+
+
+def start_of(proc_root: Path, pid: int) -> str | None:
+    """Read when a process started, which tells a reused PID apart.
+
+    Returns
+    -------
+    str | None
+        The start time in clock ticks, or None once the process has exited.
+    """
+    fields = stat_fields(proc_root, pid)
+    return None if fields is None else fields[19]
 
 
 def group_parents(proc_root: Path, group: Path) -> dict[int, int]:
@@ -227,10 +258,14 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
         current = int(path.read_text(encoding="ascii"))
         adopting = tier == "lody" and options.adopt_lody and current != target
         raising = tier != "lody" and current < target
-        # The one score the service takes back: an agent raised as work before
-        # it had exec'd.
+        # The one score the service takes back: its own, on an agent that it
+        # raised as work before the agent had exec'd.
+        start = start_of(options.proc_root, pid)
         correcting = (
-            tier == "agent" and current == options.scores["work"] and current > target
+            tier == "agent"
+            and current == options.scores["work"]
+            and current > target
+            and result.raised.get(pid) == start
         )
         if not (adopting or raising or correcting):
             return
@@ -240,18 +275,23 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
     except OSError:
         result.refused += 1
         return
+    if tier == "work" and start is not None:
+        result.raised[pid] = start
     result.changed[tier] = result.changed.get(tier, 0) + 1
 
 
-def run_pass(options: Options) -> Pass:
-    """Tier the unit's processes once.
+def run_pass(options: Options, raised: dict[int, str]) -> Pass:
+    """Tier the unit's processes once, updating what was raised as work.
 
     Returns
     -------
     Pass
         What the pass changed and what was refused.
     """
-    result = Pass()
+    for pid, start in list(raised.items()):
+        if start_of(options.proc_root, pid) != start:
+            del raised[pid]
+    result = Pass(raised=raised)
     main_pid, parents = unit_processes(options)
     if main_pid not in parents:
         return result
@@ -330,12 +370,13 @@ def main(argv: list[str]) -> int:
     """
     options = parse(argv)
     if options.once:
-        result = run_pass(options)
+        result = run_pass(options, {})
         report(result)
         return 1 if result.refused else 0
+    raised: dict[int, str] = {}
     while True:
         try:
-            report(run_pass(options))
+            report(run_pass(options, raised))
         except (OSError, subprocess.SubprocessError) as error:
             # The manager may be busy or reloading; the next pass retries.
             print(f"pass failed: {type(error).__name__}", file=sys.stderr, flush=True)

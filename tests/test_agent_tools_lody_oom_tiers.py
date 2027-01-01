@@ -81,7 +81,9 @@ class _Tree:
         directory = self.proc / str(pid)
         directory.mkdir(parents=True)
         # A command name with spaces and brackets must not move the fields.
-        (directory / "stat").write_text(f"{pid} (a) b) c) S {parent} 0 0\n")
+        (directory / "stat").write_text(
+            f"{pid} (a) b) c) S {parent}{' 0' * 17} 500 0\n"
+        )
         (directory / "cmdline").write_bytes(b"x\0")
         (directory / "oom_score_adj").write_text(f"{score}\n")
         if exe is not None:
@@ -141,32 +143,11 @@ def test_an_unsupervised_worker_starts_the_launchers_itself(tree: _Tree) -> None
     assert tree.scores() == UNSUPERVISED, "one level fewer"
 
 
-def test_an_agent_seen_before_it_execs_is_brought_back(
-    tree: _Tree, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A launcher's child looks like work until it becomes the agent CLI."""
-    tree.add(10, 1)
-    tree.set_command(10, "daemon-runner")
-    tree.add(11, 10)
-    tree.add(12, 11, 300)
-    tree.add(13, 12, 300)
-    tree.run()
-    assert tree.scores()[13] == 800, "before the exec it is work"
-    (tree.proc / "13/exe").unlink()
-    (tree.proc / "13/exe").symlink_to(tree.agent_binary())
-    capsys.readouterr()
-
-    assert tree.run() == 0, "the pass must succeed"
-
-    assert tree.scores()[13] == 300, "the agent CLI ranks with the agents"
-    assert capsys.readouterr().out == "rescored 1 agent\n", "one correction"
-
-
-@pytest.mark.parametrize("score", [301, 799, 801, 900])
-def test_only_the_work_score_is_taken_back_from_an_agent(
+@pytest.mark.parametrize("score", [301, 799, 800, 801, 900])
+def test_a_score_the_helper_did_not_set_is_left_on_an_agent(
     tree: _Tree, score: int
 ) -> None:
-    """Any other higher score was somebody's choice."""
+    """Any higher score the helper did not set was somebody's choice."""
     tree.add(10, 1)
     tree.set_command(10, "daemon-runner")
     tree.add(11, 10)

@@ -106,8 +106,9 @@
             enabled: true
             state: started
 
-        # The helper is stateless and signals nothing, so restarting it to pick
-        # up a changed script or setting disturbs no other unit.
+        # The helper signals nothing, so restarting it to pick up a changed
+        # script or setting disturbs no other unit. It forgets what it raised as
+        # work, and so leaves those scores as they are.
         - name: Restart a changed Lody OOM tier service
           ansible.builtin.systemd:
             name: lody-oom-tiers.service

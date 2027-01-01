@@ -1581,7 +1581,9 @@ walks the group, and places each process by parentage, plus one look at
 `/proc/<pid>/exe` to tell an agent CLI from anything else a launcher starts;
 only the main process's arguments are read, to tell the supervisor
 (`daemon-runner`) from a bare worker. The service loop raises scores, and takes
-back only the work score of an agent that was seen before it exec'd.
+back only a work score it set itself, on an agent that was seen before it
+exec'd. It holds those processes in memory by PID and start time and drops them
+when they exit; after a restart it remembers none and leaves the scores.
 `--once --adopt-lody` is the role's one step that moves Lody itself, up or
 down, which spares a restart. Unit and role behaviour are pinned in
 `tests/test_agent_tools_lody_oom_tiers.py` and

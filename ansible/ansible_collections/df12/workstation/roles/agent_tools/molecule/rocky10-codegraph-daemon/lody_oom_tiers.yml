@@ -1,30 +1,71 @@
 ---
 # The tiers on the running daemon, then their effect at a real memory ceiling:
 # the build dies and the larger worker survives.
-- name: Read the Lody unit's OOM score and the tier service
+- name: Read each unit's main process and effective OOM score
   ansible.builtin.command:
     argv: >-
       {{ agent_tools_fixture_owner_exec
-         + ['systemctl', '--user', 'show', 'lody-daemon.service',
-            'lody-oom-tiers.service',
+         + ['systemctl', '--user', 'show', item,
             '--property=MainPID,ActiveState,OOMScoreAdjust'] }}
+  loop:
+    - lody-daemon.service
+    - lody-oom-tiers.service
   register: agent_tools_fixture_tiers
   changed_when: false
 
-- name: Read the daemon's running score
+- name: Read each unit's running score
   ansible.builtin.slurp:
     src: >-
-      /proc/{{ agent_tools_fixture_tiers.stdout
-      | regex_search('(?m)^MainPID=([0-9]+)$', '\1') | first }}/oom_score_adj
-  register: agent_tools_fixture_daemon_score
+      /proc/{{ item.stdout | regex_search('(?m)^MainPID=([0-9]+)$', '\1')
+      | first }}/oom_score_adj
+  loop: "{{ agent_tools_fixture_tiers.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: agent_tools_fixture_unit_scores
 
-- name: Require the daemon at the Lody score with the tier service running
+- name: Require each unit active at the configured Lody score
   ansible.builtin.assert:
     that:
-      - agent_tools_fixture_tiers.stdout_lines | select('equalto', 'ActiveState=active') | list | length == 2
-      - "'OOMScoreAdjust=100' in agent_tools_fixture_tiers.stdout_lines"
-      - agent_tools_fixture_daemon_score.content | b64decode | trim == '100'
-    fail_msg: "{{ agent_tools_fixture_tiers.stdout }}"
+      - "'ActiveState=active' in item.0.stdout_lines"
+      - "'OOMScoreAdjust=150' in item.0.stdout_lines"
+      - item.1.content | b64decode | trim == '150'
+    fail_msg: "{{ item.0.item }}: {{ item.0.stdout }}"
+  loop: >-
+    {{ agent_tools_fixture_tiers.results
+       | zip(agent_tools_fixture_unit_scores.results) | list }}
+  loop_control:
+    label: "{{ item.0.item }}"
+
+- name: Read the configured drop-in and tier service
+  ansible.builtin.slurp:
+    src: "{{ agent_tools_fixture_owner_home }}/.config/systemd/user/{{ item }}"
+  loop:
+    - lody-daemon.service.d/zz-agent-tools-oom.conf
+    - lody-oom-tiers.service
+  register: agent_tools_fixture_tier_files
+
+- name: Read the running tier service's arguments
+  ansible.builtin.slurp:
+    src: >-
+      /proc/{{ agent_tools_fixture_tiers.results[1].stdout
+      | regex_search('(?m)^MainPID=([0-9]+)$', '\1') | first }}/cmdline
+  register: agent_tools_fixture_tier_cmdline
+
+- name: Require the settings in the drop-in, the unit and the running helper
+  vars:
+    drop_in: >-
+      {{ agent_tools_fixture_tier_files.results[0].content | b64decode }}
+    unit: "{{ agent_tools_fixture_tier_files.results[1].content | b64decode }}"
+    arguments: >-
+      {{ (agent_tools_fixture_tier_cmdline.content | b64decode).split('\u0000') }}
+  ansible.builtin.assert:
+    that:
+      - "'OOMScoreAdjust=150' in drop_in"
+      - "'--lody-score 150' in unit"
+      - "'--interval 3' in unit"
+      - arguments[arguments.index('--lody-score') + 1] == '150'
+      - arguments[arguments.index('--interval') + 1] == '3'
+    fail_msg: "{{ drop_in }} {{ unit }} {{ arguments }}"
 
 - name: Stage the stand-in process tree
   ansible.builtin.copy:
@@ -43,6 +84,32 @@
       - /tmp/lody-agent-binaries/agent
   changed_when: true
 
+# Without the tiers every process inherits one score, so the kernel takes the
+# largest: the worker. The tiered run below differs only in the helper.
+- name: Run the stand-in tree untiered at a 512 MiB ceiling
+  ansible.builtin.command:
+    argv: >-
+      {{ agent_tools_fixture_owner_exec
+         + ['systemd-run', '--user', '--unit=oom-tier-control', '--collect',
+            '--wait', '--pipe', '--quiet',
+            '--property=MemoryMax=512M', '--property=MemorySwapMax=0',
+            '--property=OOMPolicy=continue', '--property=OOMScoreAdjust=200',
+            '/usr/bin/python3', '/tmp/lody_oom_tree.py', 'daemon-runner',
+            '/tmp/lody-agent-binaries/agent'] }}
+  register: agent_tools_fixture_tier_control
+  changed_when: true
+  failed_when: false
+
+- name: Require the untiered worker to be the victim
+  ansible.builtin.assert:
+    that:
+      - "'build growing adj=200' in agent_tools_fixture_tier_control.stdout"
+      - "'worker rc=-9' in agent_tools_fixture_tier_control.stdout"
+      - "'worker survived' not in agent_tools_fixture_tier_control.stdout"
+    fail_msg: >-
+      {{ agent_tools_fixture_tier_control.stdout }}
+      {{ agent_tools_fixture_tier_control.stderr }}
+
 - name: Start the helper against the probe unit
   ansible.builtin.command:
     argv: >-
@@ -51,6 +118,7 @@
             '/usr/bin/python3',
             agent_tools_fixture_owner_home ~ '/.local/libexec/lody-oom-tiers',
             '--unit', 'oom-tier-probe.service', '--interval', '0.5',
+            '--lody-score', '150',
             '--agent-binaries', '/tmp/lody-agent-binaries'] }}
   changed_when: true
 
@@ -61,7 +129,7 @@
          + ['systemd-run', '--user', '--unit=oom-tier-probe', '--collect',
             '--wait', '--pipe', '--quiet',
             '--property=MemoryMax=512M', '--property=MemorySwapMax=0',
-            '--property=OOMPolicy=continue', '--property=OOMScoreAdjust=100',
+            '--property=OOMPolicy=continue', '--property=OOMScoreAdjust=150',
             '/usr/bin/python3', '/tmp/lody_oom_tree.py', 'daemon-runner',
             '/tmp/lody-agent-binaries/agent'] }}
   register: agent_tools_fixture_tier_probe
@@ -82,6 +150,6 @@
       - "'build rc=-9' in agent_tools_fixture_tier_probe.stdout"
       - "'agent survived adj=300' in agent_tools_fixture_tier_probe.stdout"
       - "'launcher survived adj=300' in agent_tools_fixture_tier_probe.stdout"
-      - "'worker survived adj=100' in agent_tools_fixture_tier_probe.stdout"
+      - "'worker survived adj=150' in agent_tools_fixture_tier_probe.stdout"
       - "'SURVIVED' not in agent_tools_fixture_tier_probe.stdout"
     fail_msg: "{{ agent_tools_fixture_tier_probe.stdout }} {{ agent_tools_fixture_tier_probe.stderr }}"

@@ -1767,9 +1767,13 @@ process whose program cannot be read stays work.
 
 The service never signals anything, and it only raises scores, with one
 exception. A launcher's child can be seen before it execs the agent CLI, and is
-then raised as work; once it is classed as an agent, a score equal to the work
-score is brought back to the agent score. A new process inherits its parent's
-score, so it stays at that score for at most one interval.
+then raised as work. The service remembers which processes it raised as work,
+by PID and start time, and once one of them is classed as an agent brings it
+back to the agent score. It then stays at the work score for at most one
+interval plus the time a pass takes, and longer while the user manager does not
+answer. An agent that somebody else set to the work score stays there. The
+memory does not outlive the service: after a restart, an agent that the earlier
+instance raised is left at that score, so in doubt the service leaves it.
 
 Scores below the user manager's own, commonly 100, cannot be granted.
 `OOMScoreAdjust` only chooses the victim: set `OOMPolicy=continue` on the unit,

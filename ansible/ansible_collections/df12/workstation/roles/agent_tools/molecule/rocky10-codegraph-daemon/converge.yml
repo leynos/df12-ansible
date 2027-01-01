@@ -113,6 +113,9 @@
         tasks_from: lody_oom_tiers.yml
       vars:
         agent_tools_lody_oom_tiers_enabled: true
+        # Not the defaults, so that the verifier shows the settings are used.
+        agent_tools_lody_oom_score_lody: 150
+        agent_tools_lody_oom_tier_interval: 3
         agent_tools_systemd_user_environment:
           XDG_RUNTIME_DIR: "/run/user/{{ agent_tools_fixture_owner_uid }}"
           DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
