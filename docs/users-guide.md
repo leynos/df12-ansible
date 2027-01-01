@@ -4964,6 +4964,9 @@ lower. Both settings are unset by default:
 | `admission_supervisor_oom_score_adjust` | `buildlimits-supervisor.service` |
 | `admission_sccache_oom_score_adjust`    | `buildlimits-sccache.service`    |
 
+Existing hosts need no action; see the
+[migration note](migration-issue-89-buildlimits-oom-ranking.md).
+
 Each takes a whole number from 0 to 799. An unprivileged owner's user manager
 cannot grant a score below its own, commonly 100; such a request fails the run
 rather than report a ranking that did not happen.

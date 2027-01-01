@@ -45,14 +45,25 @@ VARIABLES = (
     "admission_sccache_oom_score_adjust",
 )
 _SYSTEMCTL = """\
+import json
 import os
 import sys
 from pathlib import Path
 
+units = Path(os.environ["OOM_TEST_UNITS"])
+loaded = Path(os.environ["OOM_TEST_TRACE"] + ".loaded")
+on_disk = {p.parent.name: p.read_text() for p in units.glob("*.d/10-oom.conf")}
 with Path(os.environ["OOM_TEST_TRACE"]).open("a") as trace:
     trace.write(" ".join(sys.argv[1:]) + "\\n")
-if "--property=NeedDaemonReload" in sys.argv:
-    print(os.environ.get("OOM_TEST_STALE", "no"))
+if "daemon-reload" in sys.argv:
+    loaded.write_text(json.dumps(on_disk))
+elif "--property=NeedDaemonReload" in sys.argv:
+    stale = os.environ["OOM_TEST_STALE"]
+    if stale == "tracked":
+        seen = json.loads(loaded.read_text()) if loaded.exists() else {}
+        name = sys.argv[-1] + ".d"
+        stale = "no" if seen.get(name) == on_disk.get(name) else "yes"
+    print(stale)
 elif "show" in sys.argv:
     pid = {"buildlimits-supervisor.service": "101"}.get(sys.argv[-1], "102")
     print(os.environ.get("OOM_TEST_MAIN_PID", pid))
@@ -102,6 +113,7 @@ class _Host:
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "OOM_TEST_TRACE": str(self.trace),
                     "OOM_TEST_STALE": stale,
+                    "OOM_TEST_UNITS": str(self.units),
                     **({"OOM_TEST_MAIN_PID": main_pid} if main_pid else {}),
                 },
             ),
@@ -222,11 +234,12 @@ def test_an_unchanged_score_is_not_reloaded_again(host: _Host) -> None:
 
 
 @pytest.mark.parametrize("name", VARIABLES)
-def test_the_highest_score_below_the_compiles_is_accepted(
-    host: _Host, name: str
+@pytest.mark.parametrize("score", [0, " 100 ", 799])
+def test_a_score_below_the_compiles_is_accepted(
+    host: _Host, name: str, score: object
 ) -> None:
-    """799 still ranks below a compile."""
-    assert host.converge(**{name: 799}), "799 must be accepted"
+    """Both ends of the range, and a padded string, rank below a compile."""
+    assert host.converge(**{name: score}), f"{score!r} must be accepted"
 
 
 @pytest.mark.parametrize("name", VARIABLES)
