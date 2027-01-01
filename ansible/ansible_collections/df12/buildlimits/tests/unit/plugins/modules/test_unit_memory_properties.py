@@ -68,3 +68,27 @@ def test_exactly_the_stale_limits_differ(
     assert changes == tuple(name for name in PROPERTIES if name in stale), (
         "each stale limit, and no other"
     )
+
+
+@given(
+    anonymous=st.integers(0, 2**40),
+    shared=st.none() | st.integers(0, 2**40),
+    over=st.integers(-70000, 70000) | st.integers(-(2**40), 2**40),
+    page_size=PAGE_SIZES,
+)
+@example(anonymous=4096, shared=4096, over=0, page_size=4096)
+@example(anonymous=4096, shared=None, over=-1, page_size=4096)
+def test_a_limit_is_refused_exactly_when_the_unit_does_not_fit(
+    anonymous: int, shared: int | None, over: int, page_size: int
+) -> None:
+    """Refused when anonymous plus shared memory reaches the limit in pages."""
+    stat = f"anon {anonymous}\nfile {2**50}\n"
+    if shared is not None:
+        stat += f"shmem {shared}\n"
+    held = anonymous + (shared or 0)
+    limit = max(held - over, 1)
+
+    refusal = unit_memory.fit_refusal(stat, str(limit), page_size)
+
+    assert (refusal is None) is (held < limit - limit % page_size), (held, limit)
+    assert unit_memory.fit_refusal(stat, "infinity", page_size) is None, "unlimited"

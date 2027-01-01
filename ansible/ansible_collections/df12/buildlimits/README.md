@@ -65,7 +65,8 @@ module writes them with `set-property --runtime`, removes the drop-ins that the
 command creates and reloads, so nothing restarts and no runtime drop-in
 overrides a later change. It fails rather than replace a runtime limit that
 somebody else set, or write a `MemoryMax` that the unit's anonymous and shared
-memory does not fit.
+memory does not fit. Given the `expected` settings, it also fails when the
+manager reports other ones. With `plan_only` it only reads.
 
 ```yaml
 - name: Make the kernel hold the server's limits

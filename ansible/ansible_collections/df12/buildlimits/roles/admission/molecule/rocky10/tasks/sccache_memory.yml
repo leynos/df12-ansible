@@ -183,3 +183,56 @@
     that:
       - admission_verify_runtime_drop_ins.matched == 0
     fail_msg: "{{ admission_verify_runtime_drop_ins.files | map(attribute='path') | list }}"
+
+# With no setting and no drop-in of its own, the role manages nothing: an
+# owner's limit that the kernel does not hold yet must stay as it is.
+- name: Give the sccache server a limit of its owner's
+  ansible.builtin.copy:
+    dest: &admission_verify_owner_drop_in >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/50-owner.conf
+    content: |
+      [Service]
+      MemoryMax=8G
+    mode: '0644'
+
+- name: Load the owner's limit
+  ansible.builtin.systemd_service: &admission_verify_reload
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Read the kernel's ceiling before the role runs with nothing set
+  ansible.builtin.slurp: &admission_verify_ceiling
+    src: >-
+      /sys/fs/cgroup{{ admission_verify_unbounded.stdout_lines
+      | select('match', 'ControlGroup=') | first
+      | regex_replace('^ControlGroup=', '') }}/memory.max
+  register: admission_verify_owner_before
+
+- name: Run the role with nothing set
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+
+- name: Read the kernel's ceiling after the role ran with nothing set
+  ansible.builtin.slurp: *admission_verify_ceiling
+  register: admission_verify_owner_after
+
+- name: Require the owner's limit to be left as it was
+  ansible.builtin.assert:
+    that:
+      - admission_verify_owner_after.content == admission_verify_owner_before.content
+    fail_msg: >-
+      memory.max held {{ admission_verify_owner_before.content | b64decode | trim }}
+      and holds {{ admission_verify_owner_after.content | b64decode | trim }}
+
+- name: Remove the owner's limit
+  ansible.builtin.file:
+    path: *admission_verify_owner_drop_in
+    state: absent
+
+- name: Forget the owner's limit
+  ansible.builtin.systemd_service: *admission_verify_reload
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"

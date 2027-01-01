@@ -32,13 +32,26 @@ def test_the_server_is_unbounded_by_default(name: str) -> None:
 
 
 def test_the_default_changes_nothing(tmp_path: Path) -> None:
-    """With nothing set, no drop-in is written and the manager is left alone."""
+    """With nothing set, no drop-in is written and the manager is not asked."""
     host = Host(tmp_path, anonymous=GIB)
 
     assert host.converge(), "the unbounded converge must succeed"
 
     assert not host.drop_in.exists(), "no drop-in by default"
-    assert "daemon-reload" not in host.calls(), "no reload without a change"
+    assert not host.calls(), "no query, reload or write"
+
+
+def test_an_owners_limit_is_left_alone_when_nothing_is_set(tmp_path: Path) -> None:
+    """The role manages nothing, so it must not write what it finds."""
+    host = Host(tmp_path, anonymous=GIB, systemd=257)
+    host.drop_in.parent.mkdir()
+    host.drop_in.with_name("50-owner.conf").write_text("[Service]\nMemoryMax=8G\n")
+    host.loads(MemoryMax=str(8 * GIB))
+
+    assert host.converge(), "the unbounded converge must succeed"
+
+    assert host.kernel() == ["max", "max", "max"], "the kernel is not written"
+    assert not host.calls(), "no query, reload or write"
 
 
 @pytest.mark.parametrize(("name", "directive"), SETTINGS.items())
@@ -144,20 +157,56 @@ def test_shared_memory_counts_against_a_new_limit(tmp_path: Path) -> None:
     assert not host.drop_in.exists(), "a refused limit writes nothing"
 
 
-def test_a_deferred_removal_is_reloaded_on_activation(tmp_path: Path) -> None:
-    """The later run changes no file, but the manager is still out of date."""
+def test_a_deferred_run_leaves_the_removal_for_activation(tmp_path: Path) -> None:
+    """A removal would take effect at an unchecked reload, so it waits."""
     host = Host(tmp_path, anonymous=GIB)
     assert host.converge(admission_sccache_memory_max="4G"), "the bound is applied"
     host.trace.unlink()
 
-    assert host.converge(admission_activate=False), "withdrawing must succeed"
+    assert host.converge(admission_activate=False), "a deferred run succeeds"
 
-    assert not host.drop_in.exists(), "a deferred run may lift a bound"
-    assert "daemon-reload" not in host.calls(), "a deferred run does not reload"
+    assert host.drop_in.exists(), "the drop-in stays"
+    assert not host.calls(), "a deferred run asks the manager nothing"
 
     assert host.converge(), "activation succeeds"
 
-    assert "daemon-reload" in host.calls(), "the pending removal is loaded"
+    assert not host.drop_in.exists(), "activation removes it"
+    assert "daemon-reload" in host.calls(), "the removal is loaded"
+
+
+def test_a_drop_in_changed_without_a_reload_is_reloaded(tmp_path: Path) -> None:
+    """An interrupted run leaves a file that the manager has not read."""
+    host = Host(tmp_path, anonymous=GIB)
+    assert host.converge(admission_sccache_memory_max="4G"), "the bound is applied"
+    host.loads(MemoryMax="infinity")
+    host.trace.unlink()
+
+    assert host.converge(admission_sccache_memory_max="4G"), "the run repeats"
+
+    assert "daemon-reload" in host.calls(), "the stale manager is reloaded"
+
+
+@pytest.mark.parametrize("systemd", [257, 258])
+def test_an_override_of_the_requested_bound_fails_the_run(
+    tmp_path: Path, systemd: int
+) -> None:
+    """The owner's runtime limit wins, so the run must not report the bound."""
+    host = Host(tmp_path, anonymous=GIB, systemd=systemd)
+    host.control.mkdir(parents=True)
+    override = host.control / "50-MemoryMax.conf"
+    override.write_text("[Service]\nMemoryMax=infinity\n")
+
+    result = host.harness.converge(
+        host.variables(admission_sccache_memory_max="4G")
+    )
+
+    assert not result.is_successful(), "an overridden bound must fail"
+    report = host.failures()
+    for named in ("MemoryMax", "4294967296", "infinity", str(override)):
+        assert named in report, f"{named} is missing from {report}"
+    assert not host.drop_in.exists(), "the role's drop-in is withdrawn"
+    assert override.exists(), "the owner's override stays"
+    assert host.kernel()[1] == "max", "the kernel is left as the owner has it"
 
 
 def test_an_unchanged_bound_is_not_reloaded_again(tmp_path: Path) -> None:

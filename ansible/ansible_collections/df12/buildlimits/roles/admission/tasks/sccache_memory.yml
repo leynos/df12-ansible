@@ -5,7 +5,8 @@
 # applies OOMPolicy to the running unit. It also reports new MemoryHigh,
 # MemoryMax and MemorySwapMax values, but only systemd 258 and later write them
 # to the running unit's control group; on systemd 257 the role writes them
-# afterwards. Nothing is restarted. Unset, the role removes the drop-in it wrote.
+# afterwards. Nothing is restarted. Unset, the role removes the drop-in it wrote,
+# and with no setting and no such drop-in it does nothing at all.
 - name: Read the owner's user id for the sccache server
   ansible.builtin.command:
     argv: [id, -u]

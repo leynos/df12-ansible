@@ -1,35 +1,26 @@
 # Copyright: (c) 2026, Leynos
 # ISC License (see LICENSE in the collection root)
-"""Make a running user unit's kernel memory limits match its properties.
+"""Decide what a unit's memory limits need, without any I/O.
 
-systemd 257 reports the values of a changed drop-in after a `daemon-reload` but
-leaves a running unit's control group as it was. ``set-property`` does write the
-control group, at the price of drop-ins under the runtime directory that would
-override every later change. So the limits are written with ``set-property``,
-those drop-ins are removed again and the manager is reloaded: the kernel keeps
-the limits through that.
-
-The functions at the top decide and have no I/O; :class:`UserUnit` asks systemd
-and the control group.
+:mod:`user_unit` asks systemd and the control group, and writes what these
+functions decide. The rule for whether a running unit fits a new limit lives
+here alone.
 """
 
 from __future__ import annotations
 
-import dataclasses as dc
+import re
 import typing as typ
 
 from ansible_collections.df12.buildlimits.plugins.module_utils.query_error import (
-    ManagerUnavailableError,
     QueryError,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.systemd_show import (
     optional_int,
-    parse_show,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 # Each property and the control group file that holds it.
 LIMIT_FILES = {
@@ -41,13 +32,8 @@ LIMIT_FILES = {
 _COUNTER_CEILING = 2**63 - 1
 
 
-class RunCommand(typ.Protocol):
-    """Run a command and return its return code, stdout and stderr."""
-
-    def __call__(
-        self, args: list[str], *, environ_update: dict[str, str]
-    ) -> tuple[int, str, str]:
-        """Run *args* with *environ_update* added to the environment."""
+_SIZE = re.compile(r"([0-9]+)([KMGT]?)")
+_SUFFIXES = ("", "K", "M", "G", "T")
 
 
 def kernel_value(property_value: str, page_size: int) -> str:
@@ -144,235 +130,112 @@ def unreclaimable(memory_stat: str) -> int:
     return int(counts.get("anon", 0)) + int(counts.get("shmem", 0))
 
 
-@dc.dataclass(frozen=True, slots=True)
-class UserUnit:
-    """One unit of the calling user's manager.
+def property_value(name: str, setting: str) -> str:
+    """Return a requested setting in the form ``systemctl show`` prints it.
 
-    Attributes
+    Parameters
     ----------
     name : str
-        The unit.
-    runtime_dir : Path
-        The user's runtime directory, which selects the manager and holds the
-        drop-ins that ``set-property --runtime`` writes.
-    cgroup_root : Path
-        The control group filesystem.
-    run_command : RunCommand
-        Runs ``systemctl``.
-    """
-
-    name: str
-    runtime_dir: Path
-    cgroup_root: Path
-    run_command: RunCommand
-
-    def systemctl(self, *args: str) -> str:
-        """Run one ``systemctl --user`` command and return its output.
-
-        Returns
-        -------
-        str
-            The command's standard output.
-
-        Raises
-        ------
-        QueryError
-            If the command fails.
-        """
-        rc, out, err = self.run_command(
-            ["systemctl", "--user", *args],
-            environ_update={"XDG_RUNTIME_DIR": str(self.runtime_dir)},
-        )
-        if rc != 0:
-            msg = f"systemctl --user {args[0]} failed (rc={rc}): {err.strip()}"
-            raise QueryError(msg)
-        return out
-
-    def properties(self) -> dict[str, str]:
-        """Return the unit's control group and effective memory limits.
-
-        Returns
-        -------
-        dict[str, str]
-            ``ControlGroup`` and each name in :data:`LIMIT_FILES`.
-
-        Raises
-        ------
-        ManagerUnavailableError
-            If the manager does not answer.
-        QueryError
-            If it leaves a property out.
-        """
-        wanted = ("ControlGroup", *LIMIT_FILES)
-        try:
-            out = self.systemctl("show", self.name, "--property=" + ",".join(wanted))
-        except QueryError as error:
-            raise ManagerUnavailableError(str(error)) from error
-        properties = parse_show(out)
-        missing = [name for name in wanted if name not in properties]
-        if missing:
-            msg = f"systemctl show {self.name} did not report {', '.join(missing)}"
-            raise QueryError(msg)
-        return properties
-
-    def group(self, control_group: str) -> Path:
-        """Return the directory of the unit's control group.
-
-        Returns
-        -------
-        Path
-            The directory below :attr:`cgroup_root`.
-
-        Raises
-        ------
-        QueryError
-            If it does not exist.
-        """
-        path = self.cgroup_root / control_group.lstrip("/")
-        if not path.is_dir():
-            msg = f"the control group of {self.name} is missing: {path}"
-            raise QueryError(msg)
-        return path
-
-    def runtime_drop_ins(self) -> tuple[Path, ...]:
-        """Return the paths ``set-property --runtime`` writes the limits to.
-
-        Returns
-        -------
-        tuple[Path, ...]
-            One path for each name in :data:`LIMIT_FILES`, present or not.
-        """
-        directory = self.runtime_dir / "systemd/user.control" / f"{self.name}.d"
-        return tuple(directory / f"50-{name}.conf" for name in LIMIT_FILES)
-
-
-def read_kernel(group: Path) -> dict[str, str]:
-    """Read a control group's limits, by property name.
-
-    A file is absent when the memory controller, or swap accounting, is not
-    enabled for the group, and then the kernel holds no limit.
-
-    Parameters
-    ----------
-    group : Path
-        The control group's directory.
+        The property the setting is for.
+    setting : str
+        ``infinity``, a number of bytes with an optional K, M, G or T suffix,
+        or an OOM policy.
 
     Returns
     -------
-    dict[str, str]
-        ``max`` or a number of bytes for each property.
+    str
+        ``infinity``, a number of bytes, or the policy.
 
     Raises
     ------
     QueryError
-        If a file exists and cannot be read.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the helper.
-    limits = dict.fromkeys(LIMIT_FILES, "max")
-    for name, file_name in LIMIT_FILES.items():
-        text = _read_optional(group / file_name)
-        if text is not None:
-            limits[name] = text.strip()
-    return limits
+        If a limit is neither ``infinity`` nor a size.
 
-
-def _read_optional(path: Path) -> str | None:
-    """Return a file's text, or ``None`` when there is no such file."""  # ruff: ignore[docstring-missing-returns, docstring-missing-exception] - Internal helper has a concise local contract.
-    try:
-        return path.read_text()
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        msg = f"cannot read {path}: {error}"
-        raise QueryError(msg) from error
-
-
-def _require_fit(group: Path, new_max: str, page_size: int) -> None:
-    """Refuse a new MemoryMax that would have the kernel kill inside the unit."""  # ruff: ignore[docstring-missing-exception] - Internal helper has a concise local contract.
-    limit = kernel_value(new_max, page_size)
-    if limit == "max":
-        return
-    stat = _read_optional(group / "memory.stat")
-    if stat is None:
-        return
-    held = unreclaimable(stat)
-    if held >= int(limit):
-        msg = (
-            f"the unit holds {held} bytes that it cannot give back, so writing "
-            f"MemoryMax={new_max} to the kernel would kill inside it"
-        )
+    Examples
+    --------
+    >>> property_value("MemoryMax", "4K"), property_value("OOMPolicy", "stop")
+    ('4096', 'stop')
+    """
+    if name not in LIMIT_FILES or setting == "infinity":
+        return setting
+    size = _SIZE.fullmatch(setting)
+    if size is None:
+        msg = f"{name} was requested as {setting!r}, which is not a size"
         raise QueryError(msg)
+    number, suffix = size.groups()
+    return str(int(number) * 1024 ** _SUFFIXES.index(suffix))
 
 
-def _require_no_runtime_drop_ins(unit: UserUnit) -> None:
-    """Refuse to overwrite a runtime limit that somebody else set."""  # ruff: ignore[docstring-missing-exception] - Internal helper has a concise local contract.
-    present = [str(path) for path in unit.runtime_drop_ins() if path.exists()]
-    if present:
-        msg = (
-            f"{unit.name} already has runtime limits, which this module did not "
-            f"set and will not replace: {', '.join(present)}. Remove them and "
-            "run systemctl --user daemon-reload, then run this again."
-        )
-        raise QueryError(msg)
-
-
-def _write_limits(unit: UserUnit, effective: cabc.Mapping[str, str]) -> None:
-    """Write the limits to the kernel and leave no runtime drop-in behind."""
-    try:
-        unit.systemctl(
-            "set-property",
-            "--runtime",
-            unit.name,
-            *(f"{name}={effective[name]}" for name in LIMIT_FILES),
-        )
-    finally:
-        # Absent before the call, so whatever is there now was written by it.
-        for path in unit.runtime_drop_ins():
-            path.unlink(missing_ok=True)
-        unit.systemctl("daemon-reload")
-
-
-def reconcile(unit: UserUnit, *, page_size: int, check_mode: bool) -> dict[str, object]:
-    """Make the running unit's kernel limits match its effective properties.
+def overridden(
+    expected: cabc.Mapping[str, str],
+    effective: cabc.Mapping[str, str],
+    page_size: int,
+) -> tuple[str, ...]:
+    """Name the requested properties that the manager reports differently.
 
     Parameters
     ----------
-    unit : UserUnit
-        The unit.
+    expected : Mapping[str, str]
+        The requested properties, as :func:`property_value` returns them.
+    effective : Mapping[str, str]
+        The unit's properties, by name.
+    page_size : int
+        The kernel's page size in bytes, for comparing limits.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The names whose requested value is not in force.
+
+    Examples
+    --------
+    >>> overridden({"MemoryMax": "8192"}, {"MemoryMax": "infinity"}, 4096)
+    ('MemoryMax',)
+    """
+    return tuple(
+        name
+        for name, value in expected.items()
+        if (
+            kernel_value(value, page_size)
+            != kernel_value(effective[name], page_size)
+            if name in LIMIT_FILES
+            else value != effective[name]
+        )
+    )
+
+
+def fit_refusal(memory_stat: str, new_max: str, page_size: int) -> str | None:
+    r"""Say why a unit does not fit a new MemoryMax.
+
+    Writing a limit at or below what the unit cannot give back has the kernel
+    kill inside it. This is the collection's only statement of that rule.
+
+    Parameters
+    ----------
+    memory_stat : str
+        The text of the unit's ``memory.stat``.
+    new_max : str
+        ``infinity`` or a number of bytes.
     page_size : int
         The kernel's page size in bytes.
-    check_mode : bool
-        Report the change, or what would stop it, without making it.
 
     Returns
     -------
-    dict[str, object]
-        ``changed``; ``running``; and ``limits``, what the kernel holds now.
+    str or None
+        The reason, or ``None`` when the unit fits.
 
-    Raises
-    ------
-    QueryError
-        If systemd or the control group cannot be read, somebody else set a
-        runtime limit, the new MemoryMax does not fit, or the kernel still
-        differs after the limits were written. A manager that does not answer
-        raises the subclass ``ManagerUnavailableError``.
+    Examples
+    --------
+    >>> fit_refusal("anon 4096\n", "8192", 4096) is None
+    True
     """
-    effective = unit.properties()
-    if not effective["ControlGroup"]:
-        return {"changed": False, "running": False, "limits": {}}
-    group = unit.group(effective["ControlGroup"])
-    kernel = read_kernel(group)
-    changes = differing(effective, kernel, page_size)
-    if not changes:
-        return {"changed": False, "running": True, "limits": kernel}
-    _require_no_runtime_drop_ins(unit)
-    if "MemoryMax" in changes:
-        _require_fit(group, effective["MemoryMax"], page_size)
-    if check_mode:
-        return {"changed": True, "running": True, "limits": kernel}
-    _write_limits(unit, effective)
-    kernel = read_kernel(group)
-    still = differing(unit.properties(), kernel, page_size)
-    if still:
-        msg = f"the kernel still does not hold {', '.join(still)} of {unit.name}"
-        raise QueryError(msg)
-    return {"changed": True, "running": True, "limits": kernel}
+    limit = kernel_value(new_max, page_size)
+    if limit == "max":
+        return None
+    held = unreclaimable(memory_stat)
+    if held < int(limit):
+        return None
+    return (
+        f"the unit holds {held} bytes that it cannot give back, so writing "
+        f"MemoryMax={new_max} to the kernel would kill inside it"
+    )

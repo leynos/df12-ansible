@@ -74,11 +74,12 @@ def test_a_bound_left_by_a_reload_is_written_to_the_kernel(tmp_path: Path) -> No
 
 
 def test_a_deferred_removal_reaches_the_kernel_on_activation(tmp_path: Path) -> None:
-    """A deferred run touches no running server."""
+    """A deferred run touches neither the drop-in nor the running server."""
     host = Host(tmp_path, anonymous=GIB, systemd=257)
     assert host.converge(**BOUND), "the bound must be applied"
 
-    assert host.converge(admission_activate=False), "withdrawing must succeed"
+    assert host.converge(admission_activate=False), "a deferred run succeeds"
+    assert host.drop_in.exists(), "the drop-in stays"
     assert host.kernel() == BOUND_IN_KERNEL, "a deferred run writes no limit"
 
     assert host.converge(), "activation succeeds"

@@ -5326,33 +5326,44 @@ it.
 
 #### Memory bound of the sccache server
 
+The decisions behind this design are recorded in
+[ADR 012's addendum on the memory bound](adrs/adr-0012-compile-admission-collection.md#addendum-bounding-the-sccache-servers-memory-2027-01-01).
+
 `tasks/sccache_memory.yml` reads the owner's user id, names the runtime
 directory once and imports three files. `sccache_memory_values.yml` validates
 the `admission_sccache_memory_*` and `admission_sccache_oom_policy` variables;
 `tasks/main.yml` also imports it before the role changes anything.
-`sccache_memory_checks.yml` refuses a `MemoryMax` that the running server does
-not fit. Neither writes. `sccache_memory_apply.yml` renders
-`buildlimits-sccache-memory.conf.j2` into a drop-in, reloads the manager and
-reconciles the kernel. The bound is not in the unit template because
+`sccache_memory_checks.yml` decides whether the role manages the bound at all (a
+variable is set, or its own drop-in exists) and, when activating, makes the one
+plan query. Neither writes. `sccache_memory_apply.yml` imports
+`sccache_memory_drop_in.yml`, which renders or removes the drop-in and reloads
+the manager, then reconciles the kernel; on a failure it imports
+`sccache_memory_rollback.yml`. The bound is not in the unit template because
 `units.yml` dry-runs the template, and a change there queues the graceful
 supervisor restart.
 
 A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
 limits to the unit's control group only from systemd 258; systemd 257 reports
-them and leaves the control group alone. `user_unit_memory`, with its logic in
-`module_utils/unit_memory.py`, is for that case and is reusable for any unit of
-the calling user. It compares `memory.high`, `memory.max` and `memory.swap.max`
-with the effective properties (the kernel rounds down to a page and prints
-`infinity` as `max`), and only on a difference runs
+them and leaves the control group alone. `user_unit_memory` is for that case and
+is reusable for any unit of the calling user. Its decisions, including the one
+rule for whether a running unit fits a new `MemoryMax`, are in
+`module_utils/unit_memory.py` and have no I/O. `module_utils/user_unit.py` holds
+`query`, which only reads and returns a `Plan`, and `apply`, which writes from
+one. Check mode and `plan_only` call only `query`.
+
+`apply` compares `memory.high`, `memory.max` and `memory.swap.max` with the
+effective properties (the kernel rounds down to a page and prints `infinity` as
+`max`), and only on a difference runs
 `systemctl --user set-property --runtime`. It then removes the three
 `user.control` drop-ins that call wrote, reloads and reads the control group
 again. Those drop-ins sort after `20-memory.conf`, so one left behind would
 hide every later change. When there is something to write and one of them
 exists already, the module refuses; when the kernel already holds the values,
-an existing one is left in force. Nothing locks those files: a `set-property`
-for the same unit made while the module runs can be removed with its own. A
-module process killed between the write and the removal can leave them; the
-next run that finds a difference names them.
+an existing one is left in force unless it overrides an `expected` value.
+Nothing locks those files: a `set-property` for the same unit made while the
+module runs can be removed with its own. A module process killed between the
+write and the removal can leave them; the next run that finds a difference names
+them.
 
 `tests/test_buildlimits_sccache_memory*.py` run the task files against the
 `systemctl` and control group double in `tests/sccache_memory_host.py`, which
@@ -8284,8 +8295,10 @@ scenario introduced a third image.
 
 No tool is built from source in CI. The install and smoke-step assertions live
 in `tests/makeutil_contract.py`, called from
-`tests/test_makeutil_ci_contract.py`; bump the pinned action reference there
-and in the workflows together. Makeutil was the one exception until it
+`tests/test_makeutil_ci_contract.py`. The contract requires `install-makeutil`
+to be pinned to a full 40-hex commit SHA, with no `run` or `with` key, and
+accepts any such pin, so an update changes only the reference in
+`.github/workflows/lint-test.yml`. Makeutil was the one exception until it
 published prebuilt release binaries; the workflow now installs it with the
 shared `install-makeutil` action, pinned by commit, and follows it with a
 `Verify makeutil` step that requires the binary's version to equal the version

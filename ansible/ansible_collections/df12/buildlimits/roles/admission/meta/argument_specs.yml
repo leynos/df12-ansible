@@ -73,8 +73,9 @@ argument_specs:
         type: str
         description:
           - MemoryMax of the managed sccache server, not below
-            C(admission_sccache_memory_high). The role refuses a limit
-            below the memory the running server cannot give back.
+            C(admission_sccache_memory_high). The role refuses a limit at or
+            below the memory the running server cannot give back, and fails
+            when another setting of the unit overrides a requested value.
       admission_sccache_memory_swap_max:
         type: str
         description:

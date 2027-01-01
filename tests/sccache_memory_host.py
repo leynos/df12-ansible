@@ -14,6 +14,7 @@ import os
 import sys
 import typing as typ
 
+from buildlimits_manager_refresh_events import record_event
 from role_harness import RoleHarness, RoleHarnessConfig
 from test_buildlimits_unit_contract import ADMISSION
 
@@ -61,14 +62,20 @@ def as_bytes(value):
     return str(int(value.rstrip("KMGT")) * scale)
 
 
+def drop_ins():
+    found = [*Path(FAKE["drop_ins"]).glob("*.conf"), *control().glob("*.conf")]
+    return sorted(found, key=lambda path: path.name)
+
+
 def on_disk():
-    properties = dict.fromkeys(FILES, "infinity")
-    drop_ins = [*Path(FAKE["drop_ins"]).glob("*.conf"), *control().glob("*.conf")]
-    for drop_in in sorted(drop_ins, key=lambda path: path.name):
+    properties = dict.fromkeys(FILES, "infinity") | {"OOMPolicy": "stop"}
+    for drop_in in drop_ins():
         for line in drop_in.read_text().splitlines():
             name, separator, value = line.partition("=")
             if separator and name in FILES:
                 properties[name] = as_bytes(value)
+            elif separator and name == "OOMPolicy":
+                properties[name] = value
     return properties
 
 
@@ -97,15 +104,13 @@ with Path(FAKE["trace"]).open("a") as trace:
 
 if FAKE["manager"] == "silent":
     sys.exit("Failed to connect to bus: Connection refused")
-if "--property=NeedDaemonReload" in ARGS:
-    print("no" if on_disk() == loaded() else "yes")
-elif "daemon-reload" in ARGS:
+if "daemon-reload" in ARGS:
     if FAKE["manager"] == "stuck":
         sys.exit("Failed to reload daemon: Connection timed out")
     STATE.write_text(json.dumps(on_disk()))
     if FAKE["systemd"] >= 258:
-        for name, value in loaded().items():
-            write_kernel(name, value)
+        for name in FILES:
+            write_kernel(name, loaded()[name])
     fail_once("daemon-reload")
 elif "set-property" in ARGS:
     control().mkdir(parents=True, exist_ok=True)
@@ -118,13 +123,11 @@ elif "set-property" in ARGS:
     STATE.write_text(json.dumps(state))
     fail_once("set-property")
 elif "show" in ARGS:
-    group = FAKE["cgroup"] if FAKE["active"] == "yes" else ""
-    if "--value" in ARGS:
-        print(group)
-    else:
-        print("ControlGroup=" + group)
-        for name, value in loaded().items():
-            print(f"{name}={value}")
+    print("ControlGroup=" + (FAKE["cgroup"] if FAKE["active"] == "yes" else ""))
+    print("NeedDaemonReload=" + ("no" if on_disk() == loaded() else "yes"))
+    print("DropInPaths=" + " ".join(map(str, drop_ins())))
+    for name, value in loaded().items():
+        print(f"{name}={value}")
 """
 
 
@@ -160,15 +163,18 @@ class Host:
         self.runtime_dir = self.runtime_root / str(os.getuid())
         self.control = self.runtime_dir / f"systemd/user.control/{UNIT}.d"
         self.trace = tmp_path / "trace"
-        state = tmp_path / "manager.json"
-        state.write_text(
-            json.dumps(dict.fromkeys(tuple(SETTINGS.values())[:3], "infinity"))
+        self.state = tmp_path / "manager.json"
+        self.state.write_text(
+            json.dumps(
+                dict.fromkeys(tuple(SETTINGS.values())[:3], "infinity")
+                | {"OOMPolicy": "stop"}
+            )
         )
-        fake = tmp_path / "fake.json"
-        fake.write_text(
+        self.fake = tmp_path / "fake.json"
+        self.fake.write_text(
             json.dumps({
                 "unit": UNIT,
-                "state": str(state),
+                "state": str(self.state),
                 "group": str(self.group),
                 "cgroup": CGROUP,
                 "drop_ins": str(self.drop_in.parent),
@@ -186,18 +192,55 @@ class Host:
         script.chmod(0o755)
         runner = tmp_path / "runner"
         runner.mkdir()
+        self.events: list[dict[str, object]] = []
         self.harness = RoleHarness(
             runner,
             "fixture.admission.memory",
             config=RoleHarnessConfig(
                 collections_path=collections,
                 repo_root=tmp_path,
+                runner_run=typ.cast("typ.Any", self._run_recording),
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
-                    "MEMORY_TEST_FAKE": str(fake),
+                    "MEMORY_TEST_FAKE": str(self.fake),
                 },
             ),
         )
+
+    def _run_recording(self, **arguments: object) -> object:
+        """Run Ansible, keeping its events for :meth:`failures`."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
+        from ansible_runner import interface
+
+        arguments["event_handler"] = record_event(self.events)
+        return interface.run(**arguments)
+
+    def failures(self) -> str:
+        """Return the messages of the tasks that failed, in order.
+
+        Returns
+        -------
+        str
+            One ``msg`` per failed task of every run so far.
+        """
+        data = (
+            typ.cast("dict[str, typ.Any]", event.get("event_data", {}))
+            for event in self.events
+            if event.get("event") == "runner_on_failed"
+        )
+        return "\n".join(str(item.get("res", {}).get("msg", "")) for item in data)
+
+    def behave(self, manager: str) -> None:
+        """Change how the manager behaves from the next call on."""
+        fake = json.loads(self.fake.read_text())
+        self.fake.write_text(
+            json.dumps(fake | {"manager": manager, "fails_once": manager})
+        )
+        self.state.with_name("failed-once").unlink(missing_ok=True)
+
+    def loads(self, **properties: str) -> None:
+        """Have the manager already report *properties*, the kernel untouched."""
+        state = json.loads(self.state.read_text())
+        self.state.write_text(json.dumps(state | properties))
 
     def hold(self, anonymous: int, shared: int = 0) -> None:
         """Set the anonymous and shared memory the running server holds."""

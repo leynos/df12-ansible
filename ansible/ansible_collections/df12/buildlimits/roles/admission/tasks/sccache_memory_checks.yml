@@ -1,61 +1,59 @@
 ---
-# Nothing here writes: whether a running server fits the new limit.
+# Nothing here writes: what this run manages, and whether it may go ahead.
+- name: Gather the sccache server memory directives
+  ansible.builtin.set_fact:
+    admission_sccache_memory_directives: >-
+      {{ {'MemoryHigh': admission_sccache_memory_high,
+          'MemoryMax': admission_sccache_memory_max,
+          'MemorySwapMax': admission_sccache_memory_swap_max,
+          'OOMPolicy': admission_sccache_oom_policy}
+         | dict2items | rejectattr('value', 'none') | list }}
+
+# A 20-memory.conf without the template's heading is the owner's, and stays.
+- name: Find the sccache server memory drop-in that the role wrote
+  ansible.builtin.find:
+    paths: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
+    patterns: 20-memory.conf
+    contains: '^# Bounds the managed sccache server'
+  register: admission_sccache_memory_written
+  when: admission_sccache_memory_directives | length == 0
+
+# With no setting and no drop-in of its own, the role has nothing to do here:
+# it neither asks the manager anything nor touches the unit or its limits.
+- name: Decide whether the role manages the sccache server's memory
+  ansible.builtin.set_fact:
+    admission_sccache_memory_managed: >-
+      {{ admission_sccache_memory_directives | length > 0
+         or admission_sccache_memory_written.files | default([]) | length > 0 }}
+
+# A drop-in written or removed now would take effect at whichever reload came
+# next, without the check below and on a server that may have grown. So only an
+# activating run does either, and it reloads at once.
+- name: Say that the sccache server memory settings wait for activation
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'The sccache server memory settings are not written while
+          admission_activate is false; the next activating run writes them.'
+         if admission_sccache_memory_directives | length > 0
+         else 'The sccache server memory drop-in stays while admission_activate
+               is false; the next activating run removes it.' }}
+  when:
+    - not admission_activate | bool
+    - admission_sccache_memory_managed | bool
+
 # A reload applies a new MemoryMax at once, and the kernel kills inside a group
-# that cannot reclaim down to it. Page cache can be reclaimed; anonymous and
-# shared memory cannot be relied on to be, so those must fit. Activation needs
-# the user manager in any case, so one that does not answer stops the role
-# rather than let it write a limit it could not check. Check mode writes
+# that cannot reclaim down to it. The module holds the rule for what fits. A
+# manager that does not answer stops an activating run; check mode writes
 # nothing, and may run before the manager exists.
-- name: Protect a running sccache server from a limit it does not fit
+- name: Plan the sccache server memory change
+  df12.buildlimits.user_unit_memory:
+    name: buildlimits-sccache.service
+    runtime_dir: "{{ admission_sccache_runtime_dir }}"
+    cgroup_root: "{{ admission_cgroup_root }}"
+    expected: "{{ admission_sccache_memory_directives | items2dict }}"
+    plan_only: true
+  register: admission_sccache_memory_plan
+  changed_when: false
   when:
     - admission_activate | bool
-    - admission_sccache_memory_max is not none
-    - admission_sccache_memory_max | string != 'infinity'
-  block:
-    - name: Read the running sccache server's control group
-      ansible.builtin.command:
-        argv: [systemctl, --user, show, --property=ControlGroup, --value, buildlimits-sccache.service]
-      environment:
-        XDG_RUNTIME_DIR: "{{ admission_sccache_runtime_dir }}"
-      register: admission_sccache_cgroup
-      changed_when: false
-      failed_when: admission_sccache_cgroup.rc != 0 and not ansible_check_mode
-      check_mode: false
-
-    - name: Read the running sccache server's memory
-      ansible.builtin.slurp:
-        src: >-
-          {{ admission_cgroup_root }}{{ admission_sccache_cgroup.stdout | trim }}/memory.stat
-      register: admission_sccache_memory_stat
-      when: admission_sccache_cgroup.stdout | default('') | trim | length > 0
-
-    - name: Read the kernel's page size
-      ansible.builtin.command:
-        argv: [getconf, PAGESIZE]
-      register: admission_sccache_page_size
-      changed_when: false
-      check_mode: false
-
-    # The kernel holds whole pages, so it enforces the limit rounded down.
-    - name: Require the running sccache server to fit the new limit
-      vars:
-        admission_sccache_memory_counts: >-
-          {{ dict((admission_sccache_memory_stat.content | b64decode).splitlines()
-                  | map('split')) }}
-        admission_sccache_memory_held: >-
-          {{ admission_sccache_memory_counts.anon | int
-             + admission_sccache_memory_counts.shmem | default(0) | int }}
-      ansible.builtin.assert:
-        that:
-          - >-
-            admission_sccache_memory_held | int
-            < (admission_sccache_memory_max | string | human_to_bytes
-               // admission_sccache_page_size.stdout | int)
-            * (admission_sccache_page_size.stdout | int)
-        fail_msg: >-
-          buildlimits-sccache.service holds {{ admission_sccache_memory_held }}
-          bytes that it cannot give back, so applying
-          MemoryMax={{ admission_sccache_memory_max }} now would kill inside it.
-          Raise the limit, or apply it while the server holds less.
-        quiet: true
-      when: admission_sccache_memory_stat.content is defined
+    - admission_sccache_memory_managed | bool

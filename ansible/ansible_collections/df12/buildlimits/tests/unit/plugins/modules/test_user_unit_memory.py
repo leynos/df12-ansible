@@ -42,6 +42,8 @@ class FakeManager:
         self.control_group = f"/app.slice/{UNIT}"
         self.failing = ""
         self.writes_kernel = True
+        self.stale = "no"
+        self.drop_ins = ""
 
     def __call__(
         self, argv: list[str], *, environ_update: dict[str, str]
@@ -54,9 +56,10 @@ class FakeManager:
         self.calls.append(argv[2:])
         if verb == "set-property":
             self._set(argv[5:])
-        if verb == self.failing:
-            return 1, "", "scripted failure"
-        lines = [f"ControlGroup={self.control_group}"]
+        if verb in self.failing.split():
+            return 1, "", f"scripted {verb} failure"
+        lines = [f"ControlGroup={self.control_group}", "OOMPolicy=stop"]
+        lines += [f"NeedDaemonReload={self.stale}", f"DropInPaths={self.drop_ins}"]
         lines += [f"{name}={value}" for name, value in self.limits.items()]
         return 0, "\n".join(lines) + "\n", ""
 
@@ -67,7 +70,10 @@ class FakeManager:
             name, value = assignment.split("=")
             (self.control / f"50-{name}.conf").write_text(assignment)
             if self.writes_kernel:
-                held = "max" if value == "infinity" else str(int(value) // 4096 * 4096)
+                # The kernel prints max from its page counter's ceiling up.
+                ceiling = (2**63 - 1) // 4096
+                unlimited = value == "infinity" or int(value) // 4096 >= ceiling
+                held = "max" if unlimited else str(int(value) // 4096 * 4096)
                 (self.group / file_name).write_text(held + "\n")
 
     def arguments(self, **extra: object) -> dict[str, object]:
@@ -170,7 +176,7 @@ def test_a_manager_that_does_not_answer(manager: FakeManager, check_mode: bool) 
             "check mode passes"
         )
     else:
-        assert "scripted failure" in str(
+        assert "scripted show failure" in str(
             fail_module(user_unit_memory, arguments)["msg"]
         ), "the failure is reported"
 
@@ -288,6 +294,91 @@ def test_check_mode_reports_what_would_stop_the_change(
 
     assert expected in str(result["msg"]), "the reason is reported"
     assert manager.verbs() == ["show"], "nothing is written"
+
+
+def test_a_missing_memory_stat_fails(manager: FakeManager) -> None:
+    """A fit that cannot be verified is not assumed."""
+    (manager.group / "memory.stat").unlink()
+
+    result = fail_module(user_unit_memory, manager.arguments())
+
+    assert "memory.stat is absent" in str(result["msg"]), "the file is named"
+    assert manager.verbs() == ["show"], "nothing is written"
+
+
+def test_both_causes_survive_a_failed_reload(manager: FakeManager) -> None:
+    """The reload's failure must not hide why the write failed."""
+    manager.failing = "set-property daemon-reload"
+
+    message = str(fail_module(user_unit_memory, manager.arguments())["msg"])
+
+    assert "set-property failed" in message, message
+    assert "daemon-reload failed" in message, message
+
+
+def test_an_overridden_request_fails(manager: FakeManager) -> None:
+    """The property, both values and the drop-ins are named."""
+    manager.limits["MemoryMax"] = "infinity"
+    manager.drop_ins = "/a/20-memory.conf /b/50-MemoryMax.conf"
+    arguments = manager.arguments(expected={"MemoryMax": "4G"})
+
+    message = str(fail_module(user_unit_memory, arguments)["msg"])
+
+    for named in ("MemoryMax", "4294967296", "infinity", manager.drop_ins):
+        assert named in message, message
+    assert manager.verbs() == ["show"], "nothing is written"
+
+
+def test_a_request_in_force_is_not_an_override(manager: FakeManager) -> None:
+    """Sizes and page rounding are compared as the kernel holds them."""
+    manager.limits["MemoryMax"] = str(4 * 1024**3)
+    expected = {"MemoryMax": "4G", "MemorySwapMax": 0, "OOMPolicy": "stop"}
+
+    result = run_module(user_unit_memory, manager.arguments(expected=expected))
+
+    assert result["effective"]["MemoryMax"] == str(4 * 1024**3), "stated"
+
+
+@pytest.mark.parametrize("expected", [{"CPUQuota": "1"}, {"MemoryMax": "4GB"}])
+def test_a_request_that_cannot_be_compared_fails(
+    manager: FakeManager, expected: dict[str, str]
+) -> None:
+    """An unknown property or size is reported, not ignored."""
+    result = fail_module(user_unit_memory, manager.arguments(expected=expected))
+
+    assert next(iter(expected)) in str(result["msg"]), "the property is named"
+
+
+def test_a_plan_writes_nothing_and_reports_a_stale_manager(
+    manager: FakeManager,
+) -> None:
+    """The role decides its reload from the plan."""
+    manager.stale = "yes"
+
+    result = run_module(user_unit_memory, manager.arguments(plan_only=True))
+
+    assert (result["changed"], result["reload_needed"]) == (True, True), "reported"
+    assert manager.verbs() == ["show"], "only read"
+
+
+def test_a_plan_checks_the_requested_limit(manager: FakeManager) -> None:
+    """The fit is checked before anything loads the new limit."""
+    manager.limits["MemoryMax"] = "infinity"
+    (manager.group / "memory.stat").write_text("anon 3000000000\nshmem 0\n")
+    arguments = manager.arguments(expected={"MemoryMax": "2G"}, plan_only=True)
+
+    message = str(fail_module(user_unit_memory, arguments)["msg"])
+
+    assert "would kill inside it" in message, message
+
+
+def test_a_plan_needs_the_manager(manager: FakeManager) -> None:
+    """Only check mode may pass without an answer."""
+    manager.failing = "show"
+
+    result = fail_module(user_unit_memory, manager.arguments(plan_only=True))
+
+    assert "scripted show failure" in str(result["msg"]), "reported"
 
 
 @pytest.mark.parametrize("name", ["memory.max", "memory.stat"])

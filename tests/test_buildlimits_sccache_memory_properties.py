@@ -1,4 +1,4 @@
-"""Properties of the sccache memory bound's two decisions.
+"""Properties of the values the sccache memory bound accepts.
 
 Each property evaluates the expressions the role's task files declare, and
 compares the answer with the rule stated here.
@@ -6,7 +6,6 @@ compares the answer with the rule stated here.
 
 from __future__ import annotations
 
-import base64
 import functools
 import re
 import string
@@ -20,7 +19,6 @@ from hypothesis import strategies as st
 from test_buildlimits_unit_contract import ADMISSION
 from test_yaml_task_utils import find_yaml_task, load_yaml_tasks, task_module
 
-CHECKS = ADMISSION / "tasks/sccache_memory_checks.yml"
 VALUES = ADMISSION / "tasks/sccache_memory_values.yml"
 SIZES = {
     "admission_sccache_memory_high": 1,
@@ -34,8 +32,6 @@ def _environment() -> jinja2.Environment:
     """Return a Jinja environment with the Ansible names the checks use."""
     environment = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)
     environment.filters["human_to_bytes"] = human_to_bytes
-    environment.filters["b64decode"] = lambda text: base64.b64decode(text).decode()
-    environment.filters["split"] = str.split
     environment.tests["match"] = match
     return environment
 
@@ -49,8 +45,8 @@ def _evaluate(expression: str, variables: dict[str, object]) -> object:
 
 @functools.cache
 def _task(name: str) -> dict[str, object]:
-    """Return one declared task of the values or checks file."""
-    tasks = load_yaml_tasks(VALUES) + load_yaml_tasks(CHECKS)
+    """Return one declared task of the values file."""
+    tasks = load_yaml_tasks(VALUES)
     return find_yaml_task(tasks, name)
 
 
@@ -76,24 +72,6 @@ def _accepted(name: str, value: str | None) -> bool:
         _evaluate(line, variables)
         for line in _that("Require sccache server memory sizes that systemd applies")
     )
-
-
-def _fits(anonymous: int, shared: int | None, limit: str, page_size: int) -> bool:
-    """Report whether the declared guard lets *limit* reach a running server."""
-    name = "Require the running sccache server to fit the new limit"
-    stat = f"anon {anonymous}\nfile 1\n"
-    if shared is not None:
-        stat += f"shmem {shared}\n"
-    variables: dict[str, object] = {
-        "admission_sccache_memory_stat": {
-            "content": base64.b64encode(stat.encode()).decode()
-        },
-        "admission_sccache_memory_max": limit,
-        "admission_sccache_page_size": {"stdout": str(page_size)},
-    }
-    for key, expression in typ.cast("dict[str, str]", _task(name)["vars"]).items():
-        variables[key] = _evaluate(expression, variables)
-    return all(_evaluate(line, variables) for line in _that(name))
 
 
 def _size_in_bytes(value: str) -> int:
@@ -130,28 +108,6 @@ def test_a_size_is_accepted_exactly_when_systemd_applies_it(
         )
 
     assert _accepted(name, value) is expected, (name, value)
-
-
-@given(
-    anonymous=st.integers(0, 2**40),
-    shared=st.none() | st.integers(0, 2**40),
-    over=st.integers(-70000, 70000) | st.integers(-(2**40), 2**40),
-    page_size=st.sampled_from((4096, 16384, 65536)),
-)
-@example(anonymous=4096, shared=4096, over=0, page_size=4096)
-@example(anonymous=4096, shared=None, over=-1, page_size=4096)
-def test_a_limit_is_refused_exactly_when_the_server_does_not_fit(
-    anonymous: int, shared: int | None, over: int, page_size: int
-) -> None:
-    """Refused when anonymous plus shared memory reaches the limit in pages."""
-    held = anonymous + (shared or 0)
-    limit = max(held - over, 1)
-    applied = limit - limit % page_size
-
-    assert _fits(anonymous, shared, str(limit), page_size) is (held < applied), (
-        held,
-        limit,
-    )
 
 
 def _ordered(high: str | None, limit: str | None) -> bool:

@@ -129,3 +129,43 @@ therefore run a package pin that includes leynos/buildlimits#121 before it
 turns the policy on. The collection boundary is unchanged: the package owns the
 queue and the classification of compiles, and the role only carries the host's
 choice.
+
+## Addendum: bounding the sccache server's memory (2027-01-01)
+
+Cache-miss compiles run inside the managed sccache server's unit, so a host can
+opt in to `MemoryHigh`, `MemoryMax`, `MemorySwapMax` and `OOMPolicy` for it.
+Every setting is unset by default, because the right figures depend on the slot
+count and the crates built, and a wrong ceiling fails builds. The role does not
+choose an `OOMPolicy`: systemd's default, `stop`, takes the server and every
+compile it holds down, while `continue` leaves the choice of what dies to the
+kernel. An operator who sets a ceiling chooses between them.
+
+The settings live in a drop-in, not in the unit template. A template change
+queues the graceful supervisor restart, and a memory limit can be applied to a
+running unit without one.
+
+systemd 257 reports a drop-in's new values after a `daemon-reload` without
+writing them to the running unit's control group. The role reconciles this with
+`systemctl --user set-property --runtime`, removes the runtime drop-ins that
+command writes, and reloads. The kernel keeps the limits, and nothing is left to
+override later changes.
+
+`buildlimits.slice` is not bounded. It also holds the supervisor, and the kernel
+could choose the supervisor as the victim of a limit on the slice. Admitted
+compiler groups run in their own scopes with their own ranking.
+
+Four rules govern how the role applies the settings:
+
+1. With every setting unset and no drop-in of the role's own, it does nothing:
+   no query, reload or kernel write. A run with `admission_activate: false`
+   therefore neither writes nor removes the drop-in.
+2. An override wins. When the manager reports something other than a requested
+   value, the run fails and names it; the role does not remove another party's
+   setting, and withdraws its own.
+3. The rule for whether a running server fits a new `MemoryMax` is stated once,
+   in the module. A unit whose memory cannot be read does not fit.
+4. Reading is separate from writing: check mode only reads.
+
+The trade-off of the first rule is that a run interrupted between removing the
+drop-in and reconciling the kernel leaves the old limits in force until the
+server restarts on systemd 257, and no later run notices.
