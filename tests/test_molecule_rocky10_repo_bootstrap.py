@@ -1,7 +1,7 @@
 """Contract tests for the shared Rocky 10 repository bootstrap.
 
-Every DNF-using Rocky 10 ``prepare.yml`` must include the shared
-``df12.agent_configs.molecule_support`` bootstrap before its first DNF
+The ``prepare.yml`` of every Rocky 10 scenario that runs DNF must include the
+shared ``df12.agent_configs.molecule_support`` bootstrap before the first DNF
 transaction. Fixtures are discovered by
 :mod:`molecule_rocky10_bootstrap_contract`, so adding a scenario cannot quietly
 escape the contract, and synthetic fixture trees under ``tmp_path`` prove the
@@ -23,55 +23,52 @@ from pathlib import Path
 import pytest
 import yaml
 from molecule_rocky10_bootstrap_contract import (
-    PREPARE_GLOB,
     REPO_ROOT,
+    SCENARIO_GLOB,
+    bootstrap_contract_violations,
+    discover_dnf_using_scenarios,
+    expected_collections_root,
+)
+from molecule_rocky10_bootstrap_tasks import (
     REWRITE_MODULE,
     SHARED_TASKS_FILE,
-    bootstrap_contract_violations,
     bootstrap_replacements,
-    discover_dnf_using_fixtures,
-    discover_rocky10_prepare_files,
-    expected_collections_root,
-    is_bootstrap_include,
     load_shared_tasks,
     module_args,
-    play_tasks,
     rewrite_task,
 )
 
-DNF_FIXTURES = discover_dnf_using_fixtures(REPO_ROOT)
+DNF_SCENARIOS = discover_dnf_using_scenarios(REPO_ROOT)
 
 
-def _fixture_id(path: Path) -> str:
-    """Return a readable parametrisation id for a discovered fixture."""
+def _scenario_id(path: Path) -> str:
+    """Return a readable parametrisation id for a discovered scenario."""
     return str(path.relative_to(REPO_ROOT))
 
 
 def test_dnf_using_fixtures_are_discovered() -> None:
-    """Discovery must find the DNF-using Rocky 10 fixtures to validate."""
-    assert DNF_FIXTURES, (
-        f"no DNF-using Rocky 10 prepare fixtures matched {PREPARE_GLOB!r}; "
+    """Discovery must find the Rocky 10 fixtures that run DNF."""
+    assert DNF_SCENARIOS, (
+        f"no DNF-using Rocky 10 scenarios matched {SCENARIO_GLOB!r}; "
         "the bootstrap contract would silently validate nothing"
     )
 
 
-@pytest.mark.parametrize("prepare_path", DNF_FIXTURES, ids=_fixture_id)
-def test_dnf_fixture_includes_shared_bootstrap_before_dnf(prepare_path: Path) -> None:
+@pytest.mark.parametrize("scenario", DNF_SCENARIOS, ids=_scenario_id)
+def test_dnf_fixture_includes_shared_bootstrap_before_dnf(scenario: Path) -> None:
     """Each discovered DNF-using fixture satisfies the shared bootstrap contract."""
-    violations = bootstrap_contract_violations(prepare_path)
+    violations = bootstrap_contract_violations(scenario)
 
     assert not violations, "\n".join(
-        f"{_fixture_id(prepare_path)} {problem}" for problem in violations
+        f"{_scenario_id(scenario)} {problem}" for problem in violations
     )
 
 
-@pytest.mark.parametrize("prepare_path", DNF_FIXTURES, ids=_fixture_id)
-def test_dnf_fixture_prioritizes_workspace_collection(prepare_path: Path) -> None:
+@pytest.mark.parametrize("scenario", DNF_SCENARIOS, ids=_scenario_id)
+def test_dnf_fixture_prioritizes_workspace_collection(scenario: Path) -> None:
     """Each fixture resolves the support role from this worktree first."""
-    config = yaml.safe_load(
-        (prepare_path.parent / "molecule.yml").read_text(encoding="utf-8")
-    )
-    assert isinstance(config, dict), f"{_fixture_id(prepare_path)} needs molecule.yml"
+    config = yaml.safe_load((scenario / "molecule.yml").read_text(encoding="utf-8"))
+    assert isinstance(config, dict), f"{_scenario_id(scenario)} needs molecule.yml"
     provisioner = typ.cast("dict[str, object]", config).get("provisioner")
     assert isinstance(provisioner, dict), "molecule.yml must configure a provisioner"
     env = typ.cast("dict[str, object]", provisioner).get("env")
@@ -79,26 +76,9 @@ def test_dnf_fixture_prioritizes_workspace_collection(prepare_path: Path) -> Non
     collection_path = typ.cast("dict[str, object]", env).get("ANSIBLE_COLLECTIONS_PATH")
     assert isinstance(collection_path, str), "must set ANSIBLE_COLLECTIONS_PATH"
 
-    expected = expected_collections_root(prepare_path)
+    expected = expected_collections_root(REPO_ROOT, scenario)
     assert collection_path.split(":", maxsplit=1)[0] == expected, (
-        f"{_fixture_id(prepare_path)} must prioritize {expected}, got "
-        f"{collection_path!r}"
-    )
-
-
-def test_non_dnf_fixtures_omit_the_bootstrap_include() -> None:
-    """Fixtures that never run DNF must not carry the repository bootstrap."""
-    dnf_using = set(DNF_FIXTURES)
-    offenders = [
-        _fixture_id(path)
-        for path in discover_rocky10_prepare_files(REPO_ROOT)
-        if path not in dnf_using
-        and any(is_bootstrap_include(task) for task in play_tasks(path))
-    ]
-
-    assert not offenders, (
-        "fixtures without a DNF transaction must not include the Rocky "
-        f"repository bootstrap: {offenders}"
+        f"{_scenario_id(scenario)} must prioritize {expected}, got {collection_path!r}"
     )
 
 

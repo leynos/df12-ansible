@@ -651,6 +651,29 @@ no additional debug output. The module edits system repository sources, so it
 fails outside a container, and a scenario calls it only through the
 `molecule_support` role.
 
+Every `rocky10` and `rocky10-*` scenario that runs DNF must include that
+bootstrap in `prepare.yml` before its first transaction, because Rocky's mirror
+list is sometimes empty. The include must be a task of the play itself, outside
+any `block`, and the play must say `hosts: all`. Neither it, its play nor an
+import that leads to it may have a `when`, a loop, `run_once` or the `never`
+tag, and it may pass no option but the role and its task file, so that every
+host is sure to run it. The scenario must keep the name `prepare.yml` for the
+playbook that prepares it. No other role may run before it, whether a task
+includes the role or the play lists it under `roles`. In a play whose handlers
+run DNF, it must be the first task, or stand in an earlier play. The
+transaction may be a module or a command, in any playbook of the scenario, in a
+file that one of them imports or includes, or in any task or handler file of
+the role under test. A command counts when it names `dnf`, `dnf-3`, `dnf4`,
+`dnf5`, `yum` or `microdnf`, alone or in `/bin` or `/usr/bin`.
+`tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
+when one lacks the bootstrap. It does not evaluate variables, so a role whose
+DNF task a scenario switches off still needs it. A scenario is not found when
+its only DNF run is in a script, in another role, or in an included file whose
+name is a template. Include the bootstrap there too: a scenario that does is
+held to the same rules. Playbooks that Molecule runs before `prepare.yml`, such
+as `create.yml`, must not run DNF or a role; the test reads `test_sequence` and
+`provisioner.playbooks` in `molecule.yml` to find them.
+
 ## External Artefact Downloads
 
 Roles install tools that have no DNF package from pinned upstream releases.
@@ -6094,6 +6117,66 @@ assert what the scenario does *not* contain without matching raw file text.
 and `test_coderabbit_cli_role_molecule_edges.py` keeps the partial-state and
 expected-failure contracts; both import their shared facts from here so a
 scenario change is described in one place.
+
+### `tests/molecule_rocky10_bootstrap_contract.py`
+
+Owns the rule that a Rocky 10 scenario bootstraps its repositories before DNF.
+`discover_dnf_using_scenarios(root)` returns the directories of the scenarios
+that the rule covers, and `bootstrap_contract_violations(scenario)` one message
+for each part of the rule that a scenario breaks. Each part has its own
+function, which returns its messages; add a part as another. `prepare_file`
+returns `None` for a scenario without a `prepare.yml`. The module decides what
+counts as the bootstrap, and leaves recognizing DNF, reading playbooks and
+judging what can be skipped to the four modules below. A scenario that names
+the bootstrap in any form is examined; only the exact form passes. Contract
+tests call it on this repository and on synthetic scenarios.
+
+### `tests/molecule_dnf_tasks.py`
+
+Recognizes the tasks that run DNF. `runs_dnf(task)` is true for a module that
+resolves to DNF, and for a shell line or a command that names the program
+anywhere, since many commands run what their arguments name. Only a few, such as
+`rpm` and `pgrep`, are listed as taking the name as data.
+
+### `tests/molecule_playbook_tasks.py`
+
+Reads the tasks of a playbook or role. `play_tasks_with_guards(path)` returns
+every task in the order Ansible runs them, each with the position of the
+top-level task that encloses it. `plays(path)` yields each play with the
+imports that lead to it. `role_tasks(role)` returns every task and handler of a
+role, and `play_tasks(path)` the tasks as the file lists them. Blocks are
+flattened, and imported playbooks and included task files are followed, except
+where a name is a template. A file whose structure Ansible would refuse raises
+`TypeError`, so that no task in it goes unseen.
+
+### `tests/molecule_unconditional_tasks.py`
+
+Holds the policy on what can be skipped. `unconditional_tasks(path)` returns
+only the tasks that every host is sure to run, without those whose tags Ansible
+or Molecule skips by default. Nothing is evaluated, so any condition counts as
+one that could be false.
+
+### `tests/molecule_playbook_order.py`
+
+Reads from `molecule.yml` which playbooks a scenario has and when they run.
+`scenario_playbooks(scenario)` returns them all, leaving out files that hold
+settings, such as `collections.yml`. `playbooks_before_prepare` returns those
+that come before the prepare step, and `prepare_playbook` the one used for that
+step. Each follows `test_sequence` and `provisioner.playbooks` where they are
+set, and Molecule's defaults otherwise.
+
+### `tests/molecule_rocky10_bootstrap_tasks.py`
+
+Reads the bootstrap's own task file. `load_shared_tasks()` returns its tasks,
+`rewrite_task()` the one that rewrites the repository files, and
+`bootstrap_replacements()` the substitutions it makes. The contract module does
+not use them: it judges who includes that file, not what is in it.
+
+### `tests/molecule_scenario_builder.py`
+
+Writes a role named `sample`, with the playbooks a test gives it, below a
+temporary directory. The bootstrap contract's own tests use it so that no case
+depends on a real scenario.
 
 ### `tests/weave_driver_command.py`
 

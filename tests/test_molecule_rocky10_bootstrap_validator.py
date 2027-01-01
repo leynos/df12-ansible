@@ -10,14 +10,13 @@ contract applied to the real fixtures lives in
 from pathlib import Path
 
 import pytest
+from molecule_playbook_tasks import play_tasks_with_guards
 from molecule_rocky10_bootstrap_contract import (
     BOOTSTRAP_ROLE,
     BOOTSTRAP_TASK_NAME,
     BOOTSTRAP_TASKS_FROM,
-    _play_tasks_with_guards,
     bootstrap_contract_violations,
-    discover_dnf_using_fixtures,
-    play_tasks,
+    discover_dnf_using_scenarios,
 )
 
 
@@ -59,9 +58,9 @@ def test_discovery_rejects_a_new_dnf_fixture_without_the_bootstrap(
         _prepare_playbook(_DNF_TASK),
     )
 
-    discovered = discover_dnf_using_fixtures(tmp_path)
+    discovered = discover_dnf_using_scenarios(tmp_path)
 
-    assert [path.name for path in discovered] == ["prepare.yml"], (
+    assert [scenario.name for scenario in discovered] == ["rocky10"], (
         "the new DNF-using fixture must be discovered automatically"
     )
     assert bootstrap_contract_violations(discovered[0]), (
@@ -77,7 +76,7 @@ def test_discovery_rejects_a_bootstrap_ordered_after_dnf(tmp_path: Path) -> None
         _prepare_playbook(_DNF_TASK, _BOOTSTRAP_INCLUDE),
     )
 
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         "the bootstrap include must precede the first DNF transaction"
     )
 
@@ -90,7 +89,7 @@ def test_discovery_accepts_a_correctly_ordered_fixture(tmp_path: Path) -> None:
         _prepare_playbook(_BOOTSTRAP_INCLUDE, _DNF_TASK),
     )
 
-    assert not bootstrap_contract_violations(path), (
+    assert not bootstrap_contract_violations(path.parent), (
         "a correctly ordered fixture must satisfy the contract"
     )
 
@@ -147,10 +146,10 @@ def _assert_nested_dnf_is_caught(section: str, tmp_path: Path) -> None:
         _guarded_playbook(section),
     )
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], (
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
         f"a DNF task in a {section} section must still select the fixture"
     )
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         f"{section} nesting must not evade the bootstrap requirement"
     )
 
@@ -166,54 +165,6 @@ def test_discovery_detects_dnf_nested_in_rescue_and_always(
 ) -> None:
     """DNF hidden in a block's rescue or always section is still discovered."""
     _assert_nested_dnf_is_caught(section, tmp_path)
-
-
-_PLAY_HEADER = "---\n- name: Prepare\n  hosts: all\n\n  tasks:"
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        pytest.param(f"{_PLAY_HEADER} not-a-list\n", id="tasks-not-a-list"),
-        pytest.param(
-            f"{_PLAY_HEADER}\n    - a bare string\n    - 42\n    - null\n",
-            id="non-mapping-entries",
-        ),
-        pytest.param("just-a-scalar-document\n", id="document-not-a-list"),
-    ],
-)
-def test_play_tasks_ignores_malformed_task_input(body: str, tmp_path: Path) -> None:
-    """Malformed task input degrades to no tasks rather than raising."""
-    path = _write_fixture(
-        tmp_path, "ansible/roles/malformed/molecule/rocky10/prepare.yml", body
-    )
-
-    tasks = play_tasks(path)
-    discovered = discover_dnf_using_fixtures(tmp_path)
-
-    assert not tasks, f"malformed task input must yield no tasks, got {tasks!r}"
-    assert not discovered, (
-        "malformed task input must not select the fixture as DNF-using, got "
-        f"{discovered!r}"
-    )
-
-
-def test_play_tasks_keeps_valid_siblings_of_non_mapping_entries(
-    tmp_path: Path,
-) -> None:
-    """Skipping a non-mapping entry must not drop its valid siblings."""
-    path = _write_fixture(
-        tmp_path,
-        "ansible/roles/mixed/molecule/rocky10/prepare.yml",
-        f"{_PLAY_HEADER}\n    - a bare string\n" + _DNF_TASK,
-    )
-
-    assert [task.get("name") for task in play_tasks(path)] == ["Install a package"], (
-        "the valid sibling task must survive a skipped non-mapping entry"
-    )
-    assert discover_dnf_using_fixtures(tmp_path) == [path], (
-        "a fixture mixing malformed and DNF tasks must still be selected"
-    )
 
 
 _INDENTED_BOOTSTRAP = f"""\
@@ -245,7 +196,7 @@ def test_bootstrap_inside_a_block_does_not_guard_a_nested_dnf(
         ),
     )
 
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         f"a bootstrap inside the block cannot guard a DNF task in {section}"
     )
 
@@ -267,7 +218,7 @@ def test_bootstrap_before_the_block_guards_a_nested_dnf(
         _prepare_playbook(_BOOTSTRAP_INCLUDE + body),
     )
 
-    assert not bootstrap_contract_violations(path), (
+    assert not bootstrap_contract_violations(path.parent), (
         f"a bootstrap before the block must guard a DNF task in {section}"
     )
 
@@ -295,7 +246,7 @@ def test_block_leaves_share_their_enclosing_guard_index(tmp_path: Path) -> None:
         _prepare_playbook(_TWO_LEAF_BLOCK),
     )
 
-    guarded = _play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path)
 
     names = [task.get("name") for task, _guard in guarded]
     guards = [guard for _task, guard in guarded]
@@ -315,43 +266,9 @@ def test_a_later_top_level_task_starts_a_new_guard_index(tmp_path: Path) -> None
         _prepare_playbook(_TWO_LEAF_BLOCK, _SINGLE_TOP_LEVEL),
     )
 
-    guards = [guard for _task, guard in _play_tasks_with_guards(path)]
+    guards = [guard for _task, guard in play_tasks_with_guards(path)]
 
     assert guards == [0, 0, 2], (
         "the later top-level task must take the next index after the block's "
         f"leaves, got {guards!r}"
-    )
-
-
-def test_guards_are_empty_for_a_non_list_document(tmp_path: Path) -> None:
-    """A scalar document yields no guarded tasks rather than raising."""
-    path = _write_fixture(
-        tmp_path,
-        "ansible/roles/scalar/molecule/rocky10/prepare.yml",
-        "just-a-scalar-document\n",
-    )
-
-    guarded = _play_tasks_with_guards(path)
-
-    assert not guarded, (
-        f"a non-list document must yield no guarded tasks, got {guarded!r}"
-    )
-
-
-def test_guards_skip_non_mapping_plays_and_tasks(tmp_path: Path) -> None:
-    """Non-mapping plays and tasks are discarded, keeping valid siblings."""
-    path = _write_fixture(
-        tmp_path,
-        "ansible/roles/mixed/molecule/rocky10/prepare.yml",
-        "---\n- a bare play\n- name: Prepare\n  hosts: all\n\n  tasks:\n"
-        "    - a bare task\n" + _SINGLE_TOP_LEVEL,
-    )
-
-    guarded = _play_tasks_with_guards(path)
-
-    assert [task.get("name") for task, _guard in guarded] == ["Later task"], (
-        "only the valid task survives a bare play and a bare task entry"
-    )
-    assert [guard for _task, guard in guarded] == [0], (
-        "the surviving task takes the first guard index"
     )
