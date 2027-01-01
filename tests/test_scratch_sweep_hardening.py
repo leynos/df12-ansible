@@ -23,7 +23,8 @@ from scratch_sweep_support import (
 )
 from test_scratch_sweep_recovery import _kill_at
 
-SHORT = 0.2
+# Longer than a scan of the process table takes.
+SHORT = 1.5
 
 
 def _roots(base: Path) -> tuple[Path, Path]:
@@ -234,7 +235,7 @@ def test_hard_links_within_a_tree_do_not_stop_its_removal(tmp_path: Path) -> Non
     """Unlinking one name moves the change time of the others."""
     tree = make_tree(tmp_path)
     for number in range(3):
-        (tree / f"link-{number}").hardlink_to(tree / "top")
+        (tree / "a" / f"link-{number}").hardlink_to(tree / "top")
     age(tree)
     time.sleep(0.05)
     report = sweep(tmp_path, tree)
@@ -253,3 +254,32 @@ def test_a_process_naming_a_tree_below_two_watched_directories_keeps_it(
         report = sweep(tmp_path, outer, inner)
     assert inner.exists(), "a tree named on a command line was taken"
     assert [path for path, _ in report.removed] == [str(outer)], report.kept
+
+
+def test_reading_does_not_make_an_entry_recent(tmp_path: Path) -> None:
+    """A fresh access time alone is no change."""
+    file = tmp_path / "file"
+    file.write_text("x")
+    later = time.time() + DAY
+    os.utime(file, (later, 0))
+    assert tree_module.last_changed(file.stat()) < later, "the access time counted"
+
+
+@pytest.mark.usefixtures("aged_by_mtime")
+def test_a_linked_file_written_after_the_last_walk_stops_the_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file with two names is still compared by its modification time."""
+    tree = make_tree(tmp_path)
+    (tree / "a" / "link").hardlink_to(tree / "top")
+    age(tree)
+    real = sweep_module.delete
+
+    def write_first(parent: int, name: str, inventory: object) -> None:
+        """Write the file after the last walk."""
+        (tmp_path / name / "top").write_text("new!")
+        real(parent, name, inventory)
+
+    monkeypatch.setattr(sweep_module, "delete", write_first)
+    assert reason(sweep(tmp_path, tree)) == "changed-during-removal", "not noticed"
+    assert (tree / "top").read_text() == "new!", "the new contents were lost"
