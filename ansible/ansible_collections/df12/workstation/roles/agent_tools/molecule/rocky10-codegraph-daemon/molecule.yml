@@ -103,6 +103,8 @@ provisioner:
 verifier:
   name: ansible
 
+# Literal content below: wrapping it would change what it means.
+# yamllint disable rule:line-length
 lint: |
   set -e
   export ANSIBLE_COLLECTIONS_PATH=../../../..
@@ -111,3 +113,4 @@ lint: |
   ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/prepare.yml
   ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/converge.yml
   ansible-playbook --syntax-check molecule/rocky10-codegraph-daemon/verify.yml
+# yamllint enable rule:line-length

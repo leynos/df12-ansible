@@ -9,4 +9,5 @@
 - name: Use the fixture mirror and the checksum of the requested version
   ansible.builtin.set_fact:
     rust_glancer_download_base_url: file:///srv/glancer-mirror
-    rust_glancer_sha256: "{{ (rust_glancer_fx_checksums.content | b64decode | from_json).get(rust_glancer_version | default('0.5.3'), '') }}"
+    rust_glancer_sha256: >-
+      {{ (rust_glancer_fx_checksums.content | b64decode | from_json).get(rust_glancer_version | default('0.5.3'), '') }}

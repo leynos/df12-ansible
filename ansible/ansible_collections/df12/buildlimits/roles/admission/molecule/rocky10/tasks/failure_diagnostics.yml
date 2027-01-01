@@ -40,9 +40,11 @@
         - systemd-logind.service
         - "user@{{ admission_fixture_diagnostic_uid }}.service"
     - owner: root
-      argv: [stat, /run/dbus/system_bus_socket, /run/systemd/private, "/run/user/{{ admission_fixture_diagnostic_uid }}/bus"]
+      argv: [stat, /run/dbus/system_bus_socket, /run/systemd/private,
+             "/run/user/{{ admission_fixture_diagnostic_uid }}/bus"]
     - owner: root
-      argv: [journalctl, --no-pager, -n, "80", -u, dbus-broker.service, -u, systemd-logind.service, -u, "user@{{ admission_fixture_diagnostic_uid }}.service"]
+      argv: [journalctl, --no-pager, -n, "80", -u, dbus-broker.service, -u, systemd-logind.service, -u,
+             "user@{{ admission_fixture_diagnostic_uid }}.service"]
     - owner: root
       argv: [cat, /proc/1/cgroup, /proc/self/cgroup, /sys/fs/cgroup/cgroup.controllers]
     - owner: root
@@ -50,11 +52,13 @@
     - owner: root
       argv: [rpm, -q, systemd, dbus-broker, python3]
     - owner: builder
-      argv: [systemctl, --user, --no-pager, --lines=20, status, buildlimits-supervisor.service, buildlimits-sccache.service, buildlimits-compilers.slice]
+      argv: [systemctl, --user, --no-pager, --lines=20, status, buildlimits-supervisor.service,
+             buildlimits-sccache.service, buildlimits-compilers.slice]
     - owner: builder
       argv: ["{{ admission_fixture_diagnostic_home }}/.local/bin/build-limits-status", --json]
     - owner: builder
-      argv: [journalctl, --user, --no-pager, -n, "80", -u, buildlimits-supervisor.service, -u, buildlimits-sccache.service]
+      argv: [journalctl, --user, --no-pager, -n, "80", -u, buildlimits-supervisor.service, -u,
+             buildlimits-sccache.service]
     - owner: builder
       argv: [systemctl, --user, --no-pager, --all, list-units, "buildlimits-*.scope"]
   loop_control:
@@ -67,7 +71,8 @@
 - name: Assemble admission fixture failure evidence
   ansible.builtin.set_fact:
     admission_fixture_diagnostic_path: >-
-      {{ admission_fixture_diagnostic_root }}/{{ admission_fixture_diagnostic_instance }}-{{ admission_fixture_diagnostic_stage }}.json
+      {{ admission_fixture_diagnostic_root }}/{{ admission_fixture_diagnostic_instance }}-{{
+      admission_fixture_diagnostic_stage }}.json
     admission_fixture_diagnostic_record:
       stage: "{{ admission_fixture_diagnostic_stage }}"
       instance_suffix: "{{ admission_fixture_diagnostic_instance }}"

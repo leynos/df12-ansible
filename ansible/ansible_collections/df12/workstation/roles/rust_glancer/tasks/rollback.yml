@@ -28,7 +28,8 @@
 - name: Work out which entries to restore
   ansible.builtin.set_fact:
     rust_glancer_restore: >-
-      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if
+      rust_glancer_record_stat.stat.exists else {} -%}
       {%- set found = [] -%}
       {%- for plugin_id, before in record.items() if rust_glancer_plugin_states.get(plugin_id) == 'disabled' -%}
       {%- if before is mapping -%}
@@ -48,7 +49,8 @@
 - name: Work out which Rust plugins stay enabled
   ansible.builtin.set_fact:
     rust_glancer_rust_enabled_after: >-
-      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if rust_glancer_record_stat.stat.exists else {} -%}
+      {%- set record = (rust_glancer_record_slurp.content | b64decode | from_json) if
+      rust_glancer_record_stat.stat.exists else {} -%}
       {%- set restored = rust_glancer_restore | selectattr('before', 'eq', 'enabled') | map(attribute='id') | list -%}
       {%- set enabled = [] -%}
       {%- for plugin_id in (rust_glancer_rust_analyzer_plugins + (record.keys() | list)) | unique

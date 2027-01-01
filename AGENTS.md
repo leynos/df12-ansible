@@ -232,10 +232,10 @@
     scenario whose behaviour affects managed hosts. The target runs the
     repository's Rocky 10 Molecule scenarios through uv-managed Ansible and
     Molecule dependencies.
-  - **Repository-owned gates:** `yamllint` is installed by the development
-    environment but is not a standalone repository gate, and `ansible-test` is
-    not wired into this repository's Makefile or CI. Do not substitute either
-    for the Makefile-backed pytest, Ansible-lint, syntax, or Molecule gates.
+  - **Repository-owned gates:** `make lint` runs `make yamllint` and
+    `make actionlint` first. `ansible-test` is not wired into this repository's
+    Makefile or CI. Do not substitute it for the Makefile-backed pytest,
+    Ansible-lint, syntax, or Molecule gates.
 - **For Markdown files (`.md` only):**
   - **Linting:** Pass `make markdownlint`.
   - **Mermaid diagrams:** Pass `make nixie`.

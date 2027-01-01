@@ -58,8 +58,8 @@
   ansible.builtin.file:
     path: "{{ agent_tools_fixture_scratch }}"
     mode: 'g-rx'
-  # The root-run chmod rewrites the ACL mask too, so `stat` reports no group
-  # access, which is what the launcher reads.
+    # The root-run chmod rewrites the ACL mask too, so `stat` reports no group
+    # access, which is what the launcher reads.
 
 - name: Launch from the refused locations
   block:

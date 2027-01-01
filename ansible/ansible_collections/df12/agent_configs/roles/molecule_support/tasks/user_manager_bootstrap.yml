@@ -143,7 +143,8 @@
         - argv: [rpm, -q, systemd, systemd-pam, dbus-broker, pam]
         - argv: [systemctl, --no-pager, --lines=30, status, "{{ molecule_support_user_unit }}"]
         - argv: [systemctl, --no-pager, --lines=30, status, "{{ molecule_support_runtime_dir_unit }}"]
-        - argv: [systemctl, show, "{{ molecule_support_user_unit }}", "--property=ActiveState,SubState,Result,ExecMainStatus,StatusErrno"]
+        - argv: [systemctl, show, "{{ molecule_support_user_unit }}",
+                 "--property=ActiveState,SubState,Result,ExecMainStatus,StatusErrno"]
         - argv: [systemctl, is-enabled, systemd-logind.service, dbus-broker.service, dbus.socket]
         - argv: [systemctl, is-system-running]
         - argv:
@@ -184,6 +185,8 @@
 
     # A list message prints one line per entry, which a folded scalar's
     # `join('\n')` would leave as a literal backslash-n.
+    # Literal content below: wrapping it would change what it means.
+    # yamllint disable rule:line-length
     - name: Report bounded user manager diagnostics
       ansible.builtin.debug:
         msg: >-
@@ -194,6 +197,7 @@
       loop: "{{ molecule_support_user_manager_diagnostics.results }}"
       loop_control:
         label: "{{ item.item.argv | join(' ') }}"
+    # yamllint enable rule:line-length
 
     - name: Fail with the original user manager error
       ansible.builtin.fail:

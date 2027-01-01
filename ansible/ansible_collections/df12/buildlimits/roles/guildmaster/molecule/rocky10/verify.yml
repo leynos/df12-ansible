@@ -179,12 +179,15 @@
             - systemctl
             - journalctl
 
+        # Literal content below: wrapping it would change what it means.
+        # yamllint disable rule:line-length
         - name: Write the retained matching-capacity scenario
           ansible.builtin.copy:
             dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
             mode: '0600'
             content: |
               {"journal": "token pool capacity 3\n", "journal_rc": 0, "main_pid": {{ guildmaster_simulated_pids.tokens3 }} }
+        # yamllint enable rule:line-length
 
         - name: Verify a retained matching capacity
           ansible.builtin.include_role:
@@ -201,12 +204,15 @@
             guildmaster_tokens: 3
             guildmaster_start_timeout: 0
 
+        # Literal content below: wrapping it would change what it means.
+        # yamllint disable rule:line-length
         - name: Write the disagreeing-journal scenario
           ansible.builtin.copy:
             dest: "{{ guildmaster_simulated_evidence.path }}/scenarios.json"
             mode: '0600'
             content: |
               {"journal": "token pool capacity 2\n", "journal_rc": 0, "main_pid": {{ guildmaster_simulated_pids.tokens3 }} }
+        # yamllint enable rule:line-length
 
         - name: Try to verify a journal that disagrees with the command line
           block:

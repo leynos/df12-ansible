@@ -20,20 +20,27 @@
       - rust_glancer_fx_doc.marketplace.plugins[0].source == './plugins/rust-glancer-lsp'
       - rust_glancer_fx_doc.plugin.name == 'rust-glancer-lsp'
       - rust_glancer_fx_doc.plugin.version == '0.5.3'
-      - "rust_glancer_fx_doc.lsp == {'rust-glancer': {'command': '/root/.local/bin/rust-glancer', 'args': ['lsp'], 'extensionToLanguage': {'.rs': 'rust'}}}"
+      - >-
+          rust_glancer_fx_doc.lsp == {'rust-glancer': {'command': '/root/.local/bin/rust-glancer', 'args': ['lsp'],
+          'extensionToLanguage': {'.rs': 'rust'}}}
     quiet: true
 
 - name: Assert the settings register and enable Rust Glancer and keep everything else
   ansible.builtin.assert:
     that:
-      - "rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] == {'source': {'source': 'directory', 'path': rust_glancer_fx_marketplace_dir}}"
+      - >-
+          rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] == {'source': {'source': 'directory',
+          'path': rust_glancer_fx_marketplace_dir}}
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-glancer-lsp@df12-local-lsp'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@claude-plugins-official'] is sameas false
       - rust_glancer_fx_doc.settings.enabledPlugins['rust-analyzer-lsp@anthropic-plugin-directory'] is sameas false
       - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins | length == 4
+      # Wrapping this line would change or obscure its value.
+      # yamllint disable-line rule:line-length
       - rust_glancer_fx_doc.settings | dict2items | rejectattr('key', 'in', ['enabledPlugins', 'extraKnownMarketplaces']) | list | items2dict
-        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list | items2dict
+        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list |
+        items2dict
       - rust_glancer_fx_stat.settings.mode == '0600'
     quiet: true
 

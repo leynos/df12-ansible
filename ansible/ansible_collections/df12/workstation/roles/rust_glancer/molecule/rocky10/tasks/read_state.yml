@@ -11,6 +11,8 @@
     - {key: exe, path: /root/.local/bin/rust-glancer}
     - {key: settings, path: /root/.claude/settings.json}
     - {key: marketplace, path: /root/.local/share/rust-glancer/claude-marketplace/.claude-plugin/marketplace.json}
+    # Wrapping this line would change or obscure its value.
+    # yamllint disable-line rule:line-length
     - {key: plugin, path: /root/.local/share/rust-glancer/claude-marketplace/plugins/rust-glancer-lsp/.claude-plugin/plugin.json}
     - {key: lsp, path: /root/.local/share/rust-glancer/claude-marketplace/plugins/rust-glancer-lsp/.lsp.json}
   loop_control:
@@ -19,7 +21,8 @@
 - name: Index the stats by name
   ansible.builtin.set_fact:
     rust_glancer_fx_stat: >-
-      {{ dict(rust_glancer_fx_stats.results | map(attribute='item.key') | zip(rust_glancer_fx_stats.results | map(attribute='stat'))) }}
+      {{ dict(rust_glancer_fx_stats.results | map(attribute='item.key') | zip(rust_glancer_fx_stats.results |
+      map(attribute='stat'))) }}
 
 - name: Read the installed executable's version
   ansible.builtin.command:
@@ -36,6 +39,8 @@
   loop:
     - {key: settings, path: /root/.claude/settings.json}
     - {key: marketplace, path: /root/.local/share/rust-glancer/claude-marketplace/.claude-plugin/marketplace.json}
+    # Wrapping this line would change or obscure its value.
+    # yamllint disable-line rule:line-length
     - {key: plugin, path: /root/.local/share/rust-glancer/claude-marketplace/plugins/rust-glancer-lsp/.claude-plugin/plugin.json}
     - {key: lsp, path: /root/.local/share/rust-glancer/claude-marketplace/plugins/rust-glancer-lsp/.lsp.json}
   loop_control:

@@ -76,7 +76,9 @@
 - name: Assert that no refusal asked rustup to add anything
   ansible.builtin.assert:
     that:
-      - (rust_glancer_fx_rustup_calls.content | b64decode).splitlines() | select('search', 'component add') | list | length == 1
+      - >-
+          (rust_glancer_fx_rustup_calls.content | b64decode).splitlines() | select('search', 'component add') | list |
+          length == 1
     quiet: true
 
 - name: Run the role with no provider chosen

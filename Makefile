@@ -574,7 +574,7 @@ TYPOS_CONFIG_BUILDER = $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
 
-.PHONY: help lint ansible-lint fmt fmt-python fmt-markdown \
+.PHONY: help lint ansible-lint fmt fmt-python fmt-markdown yamllint actionlint \
         check-fmt lint-uv markdownlint spelling interrogate molecule \
         molecule-toolchain molecule-dependencies nixie test \
         test-podman test-molecule-profiling test-admission-transitions test-rust-glancer-qualification \
@@ -698,7 +698,7 @@ check-fmt: uv ## Verify Python and Markdown formatting and import order
 lint-uv: ## Verify resolved uv executable for lint
 	$(call ensure_uv)
 
-lint: uv lint-uv skylos duplication ## Run Python linters
+lint: uv lint-uv skylos duplication yamllint actionlint ## Run Python linters
 	$(RUFF) check $(PYTHON_PATHS)
 	$(PYLINT) -j 0 --rcfile=pylintrc.toml $(PYLINT_TARGETS)
 	$(DF12_PYLINT) -j 0 --rcfile=pylintrc-df12.toml $(PYLINT_TARGETS)
@@ -1429,3 +1429,15 @@ MOLECULE_EPHEMERAL_DIRECTORY_GUARD := $(if \
   MOLECULE_EPHEMERAL_DIRECTORY is owned by the Molecule scheduler and must not \
   be assigned on the command line or inherited through MAKEFLAGS. Remove the \
   assignment; use MOLECULE_INSTANCE_SUFFIX to name the run)))
+
+YAMLLINT ?= yamllint
+ACTIONLINT ?= actionlint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
+
+actionlint: ## Lint the GitHub Actions workflows, including their shell scripts
+	$(ACTIONLINT)

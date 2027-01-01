@@ -46,7 +46,9 @@
     # no longer names the copied directory.
     - name: Require the upgrade from the copied-source install
       vars:
-        rust_cleanup_fx_pin: "{{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{ rust_cleanup_fx_defaults.rust_cleanup_package_rev }}"
+        rust_cleanup_fx_pin: >-
+          {{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{
+          rust_cleanup_fx_defaults.rust_cleanup_package_rev }}
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_observed.receipt is search('git = "' ~ (rust_cleanup_fx_pin | regex_escape) ~ '"')
@@ -75,7 +77,9 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_observed.entrypoint.stat.islnk
-          - rust_cleanup_fx_observed.entrypoint.stat.lnk_source == rust_cleanup_fx_tool_dir.stdout ~ '/rust-cleanup/bin/rust-cleanup'
+          - >-
+              rust_cleanup_fx_observed.entrypoint.stat.lnk_source == rust_cleanup_fx_tool_dir.stdout ~
+              '/rust-cleanup/bin/rust-cleanup'
           - rust_cleanup_fx_help.rc == 0
           - "'legacy copied-source' not in rust_cleanup_fx_help.stdout"
           - "'--dry-run' in rust_cleanup_fx_help.stdout"
@@ -157,8 +161,12 @@
     - name: Require the dry run to list the eligible tree
       ansible.builtin.assert:
         that:
-          - "rust_cleanup_fx_preview.stdout is search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~ '/eligible/target')"
-          - "rust_cleanup_fx_preview.stdout is not search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~ '/active/target')"
+          - >-
+              rust_cleanup_fx_preview.stdout is search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~
+              '/eligible/target')
+          - >-
+              rust_cleanup_fx_preview.stdout is not search('Would delete [(]mode=[a-z]+[)]: ' ~ rust_cleanup_fx_roots ~
+              '/active/target')
         fail_msg: "{{ rust_cleanup_fx_preview.stdout }}"
         quiet: true
 
@@ -191,7 +199,9 @@
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_after_sweep.results[1].stat.exists
-          - "rust_cleanup_fx_sweep.stdout is search('Keeping [(]protected[)]: ' ~ rust_cleanup_fx_roots ~ '/active/target')"
+          - >-
+              rust_cleanup_fx_sweep.stdout is search('Keeping [(]protected[)]: ' ~ rust_cleanup_fx_roots ~
+              '/active/target')
         fail_msg: "{{ rust_cleanup_fx_sweep.stdout }} {{ rust_cleanup_fx_sweep.stderr }}"
         quiet: true
 
@@ -301,7 +311,9 @@
 
     - name: Require the fresh install to be pinned
       vars:
-        rust_cleanup_fx_pin: "{{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{ rust_cleanup_fx_defaults.rust_cleanup_package_rev }}"
+        rust_cleanup_fx_pin: >-
+          {{ rust_cleanup_fx_defaults.rust_cleanup_package_repository }}?rev={{
+          rust_cleanup_fx_defaults.rust_cleanup_package_rev }}
       ansible.builtin.assert:
         that:
           - rust_cleanup_fx_play.rc == 0
@@ -431,7 +443,8 @@
         that:
           - rust_cleanup_fx_unleased_version.stdout is search('fds=none')
           - rust_cleanup_fx_unleased_version.stderr == ''
-        fail_msg: "stdout={{ rust_cleanup_fx_unleased_version.stdout }} stderr={{ rust_cleanup_fx_unleased_version.stderr }}"
+        fail_msg: >-
+          stdout={{ rust_cleanup_fx_unleased_version.stdout }} stderr={{ rust_cleanup_fx_unleased_version.stderr }}
         quiet: true
 
     - name: Install into a named target directory through the shim

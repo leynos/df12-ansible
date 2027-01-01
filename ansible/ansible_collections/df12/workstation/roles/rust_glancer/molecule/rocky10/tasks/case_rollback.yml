@@ -28,8 +28,11 @@
       - rust_glancer_fx_doc.settings.enabledPlugins['example-plugin@example-marketplace'] is sameas true
       - rust_glancer_fx_doc.settings.enabledPlugins | length == 3
       - rust_glancer_fx_doc.settings.extraKnownMarketplaces['df12-local-lsp'] is defined
+      # Wrapping this line would change or obscure its value.
+      # yamllint disable-line rule:line-length
       - rust_glancer_fx_doc.settings | dict2items | rejectattr('key', 'in', ['enabledPlugins', 'extraKnownMarketplaces']) | list | items2dict
-        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list | items2dict
+        == rust_glancer_fx_default_settings | dict2items | rejectattr('key', 'equalto', 'enabledPlugins') | list |
+        items2dict
       - rust_glancer_fx_stat.exe.checksum == rust_glancer_fx_before.exe.checksum
       - rust_glancer_fx_stat.plugin.checksum == rust_glancer_fx_before.plugin.checksum
     fail_msg: "{{ rust_glancer_fx_play.stdout }}"

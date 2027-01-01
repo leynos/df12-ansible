@@ -42,8 +42,11 @@
 
 - name: Assert the unit runs the supervisor with a supervised worker below it
   vars:
+    # Wrapping this line would change or obscure its value.
+    # yamllint disable-line rule:line-length
     agent_tools_fixture_supervisor_pid: "{{ agent_tools_fixture_supervised_unit.stdout | regex_search('(?m)^MainPID=([0-9]+)$', '\\1') | first }}"
-    agent_tools_fixture_worker_lines: "{{ agent_tools_fixture_supervised_children.stdout_lines | select('search', ' start$') | list }}"
+    agent_tools_fixture_worker_lines: >-
+      {{ agent_tools_fixture_supervised_children.stdout_lines | select('search', ' start$') | list }}
   ansible.builtin.assert:
     that:
       - agent_tools_fixture_supervised_unit.stdout is search('argv\[\]=[^ ]*/\.bun/bin/lody daemon-runner ;')
@@ -70,7 +73,9 @@
 
 - name: Read the stopped daemon's state
   ansible.builtin.command:
-    argv: "{{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service', '--property=ActiveState,Result'] }}"
+    argv: >-
+      {{ agent_tools_fixture_owner_exec + ['systemctl', '--user', 'show', 'lody-daemon.service',
+      '--property=ActiveState,Result'] }}
   register: agent_tools_fixture_stopped_daemon
   changed_when: false
 

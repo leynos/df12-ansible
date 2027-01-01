@@ -164,7 +164,8 @@
           {{ packages_gh_repository_id }} repository
           ({{ packages_gh_repository_baseurl }}); EPEL is deliberately not
           used as a fallback. dnf reported:
-          {{ ansible_failed_result.failures | default([ansible_failed_result.msg | default('no message')]) | join('; ') }}
+          {{ ansible_failed_result.failures | default([ansible_failed_result.msg | default('no message')]) | join('; ')
+          }}
 
 # An installed gh can already meet the minimum and so be left alone by the
 # install above while coming from another repository. Its signature names the

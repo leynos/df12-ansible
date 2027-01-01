@@ -20,7 +20,8 @@ shellcheck_checksums:
 shellcheck_checksum: "{{ shellcheck_checksums[shellcheck_arch] | default('') }}"
 
 shellcheck_download_url: >-
-  https://github.com/koalaman/shellcheck/releases/download/v{{ shellcheck_version }}/shellcheck-v{{ shellcheck_version }}.linux.{{ shellcheck_arch }}.tar.xz
+  https://github.com/koalaman/shellcheck/releases/download/v{{ shellcheck_version }}/shellcheck-v{{ shellcheck_version
+  }}.linux.{{ shellcheck_arch }}.tar.xz
 
 # Bound the upstream download: a stalled connection is cut off by the request
 # timeout, and transient failures are retried before the deployment fails.

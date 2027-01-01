@@ -12,6 +12,8 @@
     - /root/.local/bin/rust-glancer
     - /root/.claude
 
+# Literal content below: wrapping it would change what it means.
+# yamllint disable rule:line-length
 - name: Lay down the hand-made layout
   ansible.builtin.shell:
     cmd: |
@@ -39,6 +41,7 @@
         '"path": "/root/.local/share/rust-glancer/claude-marketplace"}}}}' > /root/.claude/settings.json
     executable: /bin/bash
   changed_when: true
+# yamllint enable rule:line-length
 
 - name: Record the plugins as Claude Code would have installed them
   ansible.builtin.include_tasks: plant_claude_state.yml

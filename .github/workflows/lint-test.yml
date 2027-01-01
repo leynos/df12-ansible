@@ -200,6 +200,9 @@ jobs:
         with:
           globs: '**/*.md'
 
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
+
       - name: Lint Python
         run: make lint
 

@@ -1170,13 +1170,17 @@
           initial_manager: >-
             {{ (admission_mgr_initial_manager.content | default('') | b64decode | trim) | default('unrecorded', true) }}
           replacement_manager: >-
-            {{ (admission_mgr_recorded_manager.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+            {{ (admission_mgr_recorded_manager.content | default('') | b64decode | trim) | default('unrecorded', true)
+            }}
           initial_bystander: >-
-            {{ (admission_mgr_initial_bystander.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+            {{ (admission_mgr_initial_bystander.content | default('') | b64decode | trim) | default('unrecorded', true)
+            }}
           bystander: >-
-            {{ (admission_mgr_recorded_bystander.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+            {{ (admission_mgr_recorded_bystander.content | default('') | b64decode | trim) | default('unrecorded', true)
+            }}
           supervisor: >-
-            {{ (admission_mgr_recorded_supervisor.content | default('') | b64decode | trim) | default('unrecorded', true) }}
+            {{ (admission_mgr_recorded_supervisor.content | default('') | b64decode | trim) | default('unrecorded',
+            true) }}
           first_converge_starts: >-
             {{ (admission_mgr_recorded_starts.content | default('') | b64decode | trim) | default('unrecorded', true) }}
           drained_manager: >-

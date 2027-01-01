@@ -29,7 +29,9 @@
     path: "{{ item }}"
   loop:
     - "{{ admission_home }}/.config/systemd/user/timers.target.wants/buildlimits-outcome-archive.timer"
-    - "/run/user/{{ admission_archive_timer_uid.stdout }}/systemd/user/timers.target.wants/buildlimits-outcome-archive.timer"
+    - >-
+        /run/user/{{ admission_archive_timer_uid.stdout
+        }}/systemd/user/timers.target.wants/buildlimits-outcome-archive.timer
   register: admission_archive_timer_links
   changed_when: false
 

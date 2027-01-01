@@ -27,7 +27,8 @@ node_packages_bun_checksums:
   aarch64: "sha256:54328bbc2d9c8e0c9f892c544d66c57a83b84139e34909e5ee81758f1ac8fda7"
 node_packages_bun_checksum: "{{ node_packages_bun_checksums[node_packages_bun_arch] | default('') }}"
 node_packages_bun_download_url: >-
-  https://github.com/oven-sh/bun/releases/download/bun-v{{ node_packages_bun_version }}/bun-linux-{{ node_packages_bun_arch }}.zip
+  https://github.com/oven-sh/bun/releases/download/bun-v{{ node_packages_bun_version }}/bun-linux-{{
+  node_packages_bun_arch }}.zip
 
 # Bound the upstream download: a stalled connection is cut off by the request
 # timeout, and transient failures are retried before the deployment fails.

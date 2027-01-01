@@ -95,8 +95,12 @@
         | unique | list == [agent_tools_fixture_liveness_invocation.stdout]
       - agent_tools_fixture_evidence_start_records | length == 1
       - agent_tools_fixture_evidence_outcome._STREAM_ID | length == 32
-      - agent_tools_fixture_evidence_outcome.__MONOTONIC_TIMESTAMP | int >= agent_tools_fixture_evidence_properties.ExecMainStartTimestampMonotonic | int
-      - "'RunFacts(main_pid=' ~ agent_tools_fixture_evidence_properties.ExecMainPID in agent_tools_fixture_evidence_facts.stdout"
+      - >-
+          agent_tools_fixture_evidence_outcome.__MONOTONIC_TIMESTAMP | int >=
+          agent_tools_fixture_evidence_properties.ExecMainStartTimestampMonotonic | int
+      - >-
+          'RunFacts(main_pid=' ~ agent_tools_fixture_evidence_properties.ExecMainPID in
+          agent_tools_fixture_evidence_facts.stdout
     fail_msg: >-
       The finished run's identity is not readable as the fallback assumes:
       systemd {{ agent_tools_fixture_evidence_properties }}, journal record

@@ -45,4 +45,5 @@
     quiet: true
   vars:
     rust_glancer_fx_pinned: >-
-      {{ rust_glancer_fx_role_vars.rust_glancer_pinned_sha256['0.5.3']['Linux-' ~ rust_glancer_fx_uname.stdout | trim] }}
+      {{ rust_glancer_fx_role_vars.rust_glancer_pinned_sha256['0.5.3']['Linux-' ~ rust_glancer_fx_uname.stdout | trim]
+      }}

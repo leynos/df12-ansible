@@ -7334,6 +7334,13 @@ target the `lint-test` workflow invokes. Because `make fmt-python` and
 `make check-fmt` share the same `PYTHON_PATHS` and pinned `RUFF_VERSION`, a
 local `make fmt-python` run reproduces the CI result exactly.
 
+## YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. The `lint-test` job installs both tools with the shared
+`install-yaml-lint` action.
+
 ## Python linting
 
 Python linting is configured at the repository root so the top-level `Makefile`

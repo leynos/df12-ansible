@@ -81,7 +81,9 @@
       ansible.builtin.assert:
         that:
           - lody_diagnostics_fx_modules.results | map(attribute='stat.exists') | select | list | length == 0
-        fail_msg: "{{ lody_diagnostics_fx_modules.results | selectattr('stat.exists') | map(attribute='item') | list }} survived the upgrade."
+        fail_msg: >-
+          {{ lody_diagnostics_fx_modules.results | selectattr('stat.exists') | map(attribute='item') | list }} survived
+          the upgrade.
         quiet: true
 
     # The planted launchers exit 99, so a command that is still a copy fails
@@ -246,7 +248,9 @@
           - lody_diagnostics_fx_play.rc == 0
           - lody_diagnostics_fx_play.stdout is search('Would install sysdoctor from')
           - lody_diagnostics_fx_play.stdout is not search('changed=0\s')
-          - lody_diagnostics_fx_after_check.results | map(attribute='stat.islnk', default=false) | select | list | length == 0
+          - >-
+              lody_diagnostics_fx_after_check.results | map(attribute='stat.islnk', default=false) | select | list |
+              length == 0
         fail_msg: "{{ lody_diagnostics_fx_play.stdout }}"
         quiet: true
 
@@ -275,7 +279,9 @@
       ansible.builtin.assert:
         that:
           - lody_diagnostics_fx_play.rc == 0
-          - lody_diagnostics_fx_after_fresh.receipt is search('git = "' ~ (lody_diagnostics_fx_pin | regex_escape) ~ '"')
+          - >-
+              lody_diagnostics_fx_after_fresh.receipt is search('git = "' ~ (lody_diagnostics_fx_pin | regex_escape) ~
+              '"')
           - lody_diagnostics_fx_fresh_help.rc == 0
           - "'legacy copied' not in lody_diagnostics_fx_fresh_help.stdout"
           - lody_diagnostics_fx_after_fresh.listing | select('match', 'sysdoctor_.*[.]py ') | list | length == 0
