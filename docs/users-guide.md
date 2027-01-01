@@ -4516,16 +4516,23 @@ cannot reach the manager fails closed, since it cannot rule out a live unit;
 check mode reports the plan instead. Activation restarts the supervisor,
 verifies the policy, then enables the timer.
 
-If a run of the archive service exits `1` and reports `reason: unreadable` with
-`history: 0 records`, the archiver refused the state directory's path-trust
-check: an ancestor was owned by neither the user nor root. The managed unit
-must not set a sandboxing option such as `PrivateTmp=yes`, because a user
-manager then runs it in a private user namespace in which root-owned `/` and
-`/home` appear as uid 65534. Check
-`systemctl --user cat buildlimits-outcome-archive.service` for such an option
-or a drop-in that sets one. Remove any such drop-in, run
-`systemctl --user daemon-reload`, and confirm that the next timer firing reports
-`status: ok`.
+If a run of the archive service exits `1` and reports `reason: unreadable`, a
+file or directory it needs could not be used. The report uses that reason for
+every filesystem error except a full disk, and a run that stops early shows
+`history: 0 records` whatever is stored, so check these causes in turn:
+
+- A sandboxing option in the unit. The managed unit must not set one such as
+  `PrivateTmp=yes`: a user manager then runs it in a private user namespace in
+  which root-owned `/` and `/home` appear as uid 65534, and the archiver
+  refuses a state directory below an owner other than the user or root. Look
+  for one, or a drop-in that sets one, in
+  `systemctl --user cat buildlimits-outcome-archive.service`. Remove any such
+  drop-in and run `systemctl --user daemon-reload`.
+- The owner and permissions of `~/.local/state/buildlimits`, its files and the
+  directories above it.
+- Input or output errors in the system journal.
+
+Confirm that the next timer firing reports `status: ok`.
 
 Report the effective policy and retained history with:
 
