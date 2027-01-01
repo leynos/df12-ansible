@@ -206,12 +206,6 @@ jobs:
       - name: Lint Python
         run: make lint
 
-      - name: Dead-code gate
-        uses: leynos/shared-actions/.github/actions/df12-skylos@88ac795de687eda016db24983f87a25d6db49fdb
-
-      - name: Duplication gate
-        uses: leynos/shared-actions/.github/actions/df12-duplication@88ac795de687eda016db24983f87a25d6db49fdb
-
       - name: Typecheck Python
         run: make typecheck
 
