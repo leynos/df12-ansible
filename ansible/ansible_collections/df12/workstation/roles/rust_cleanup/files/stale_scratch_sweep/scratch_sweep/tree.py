@@ -421,33 +421,35 @@ def measure(parent: int, name: str, max_entries: int = 1_000_000) -> int:
     except OSError:
         return sum(sizes.values())
     try:
-        _measure_below(top, status.st_dev, sizes, max_entries, _MEASURE_DEPTH)
+        _Measure(status.st_dev, sizes, max_entries).below(top, _MEASURE_DEPTH)
     finally:
         os.close(top)
     return sum(sizes.values())
 
 
-def _measure_below(
-    descriptor: int,
-    device: int,
-    sizes: dict[int, int],
-    max_entries: int,
-    depth: int,
-) -> None:
-    """Add what an open directory holds."""
-    with contextlib.suppress(OSError), os.scandir(descriptor) as entries:
-        for found in entries:
-            if len(sizes) >= max_entries:
-                return
-            status = found.stat(follow_symlinks=False)
-            if status.st_dev != device:
-                continue
-            sizes[status.st_ino] = status.st_blocks * 512
-            # Depth bounds both the recursion and the open descriptors.
-            if stat.S_ISDIR(status.st_mode) and depth:
-                with contextlib.suppress(OSError):
-                    child = os.open(found.name, _DIRECTORY, dir_fd=descriptor)
-                    try:
-                        _measure_below(child, device, sizes, max_entries, depth - 1)
-                    finally:
-                        os.close(child)
+@dc.dataclass(slots=True)
+class _Measure:
+    """What :func:`measure` carries down a tree."""
+
+    device: int
+    sizes: dict[int, int]
+    max_entries: int
+
+    def below(self, descriptor: int, depth: int) -> None:
+        """Add what an open directory holds."""
+        with contextlib.suppress(OSError), os.scandir(descriptor) as entries:
+            for found in entries:
+                if len(self.sizes) >= self.max_entries:
+                    return
+                status = found.stat(follow_symlinks=False)
+                if status.st_dev != self.device:
+                    continue
+                self.sizes[status.st_ino] = status.st_blocks * 512
+                # Depth bounds both the recursion and the open descriptors.
+                if stat.S_ISDIR(status.st_mode) and depth:
+                    with contextlib.suppress(OSError):
+                        child = os.open(found.name, _DIRECTORY, dir_fd=descriptor)
+                        try:
+                            self.below(child, depth - 1)
+                        finally:
+                            os.close(child)
