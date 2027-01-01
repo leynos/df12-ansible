@@ -5,16 +5,14 @@ is reached through a path that someone else could redirect. Any doubt about
 any entry keeps the whole tree.
 """
 
-import contextlib
 import dataclasses as dc
-import enum
 import os
 import re
 import stat
 
 from .activity import Snapshot
+from .verdicts import Kept, Reason, mount_id, open_directory
 
-_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # Directories that belong to the system or to a running session, whatever
 # their age.
 _RESERVED = re.compile(
@@ -24,46 +22,6 @@ _RESERVED = re.compile(
 
 
 _BARE = {"HEAD": False, "objects": True, "refs": True}
-_MEASURE_DEPTH = 100
-
-
-class Reason(enum.StrEnum):
-    """Why a tree was kept.
-
-    Examples
-    --------
-    >>> str(Reason.GIT)
-    'git'
-    """
-
-    CHANGED = "changed"
-    CHANGED_DURING_REMOVAL = "changed-during-removal"
-    FOREIGN_OWNER = "foreign-owner"
-    GIT = "git"
-    GIT_LOCKED = "git-locked"
-    IN_USE = "in-use"
-    LINKED_PARENT = "linked-parent"
-    MOUNT = "mount"
-    NOT_A_DIRECTORY = "not-a-directory"
-    RECENT = "recent"
-    REFERENCED = "referenced"
-    RESERVED = "reserved"
-    SPECIAL_FILE = "special-file"
-    TOO_DEEP = "too-deep"
-    TOO_LARGE = "too-large"
-    UNKNOWN_MOUNT = "unknown-mount"
-    UNREADABLE = "unreadable"
-    DEFERRED = "deferred"
-    ERROR = "error"
-
-
-class Kept(Exception):  # ruff: ignore[error-suffix-on-exception-name] - a verdict, not an error
-    """The tree must stay."""
-
-    def __init__(self, reason: Reason) -> None:
-        """Record why the tree stays."""
-        super().__init__(reason)
-        self.reason = reason
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -149,62 +107,6 @@ class Inventory:
     entries: dict[int, int | None] = dc.field(default_factory=dict)
     size: int = 0
     mount: int = 0
-
-
-def mount_id(descriptor: int) -> int:
-    """Return the identifier of the mount a descriptor was opened on.
-
-    It differs across a bind mount even when the device does not.
-
-    Returns
-    -------
-    int
-        The mount identifier.
-
-    Raises
-    ------
-    Kept
-        If the kernel does not report one.
-
-    Examples
-    --------
-    >>> fd = os.open("/", os.O_RDONLY)
-    >>> mount_id(fd) > 0
-    True
-    >>> os.close(fd)
-    """
-    with open(f"/proc/self/fdinfo/{descriptor}", encoding="ascii") as info:  # ruff: ignore[builtin-open] - a fixed procfs path
-        for line in info:
-            if line.startswith("mnt_id:"):
-                return int(line.split()[1])
-    raise Kept(Reason.UNKNOWN_MOUNT)
-
-
-def open_directory(name: str, parent: int) -> int:
-    """Open a child directory, refusing links.
-
-    Returns
-    -------
-    int
-        A descriptor for the directory.
-
-    Raises
-    ------
-    Kept
-        If it cannot be opened as a real directory.
-
-    Examples
-    --------
-    >>> root = os.open("/", os.O_RDONLY)
-    >>> os.close(open_directory("proc", root))
-    >>> os.close(root)
-    """
-    try:
-        return os.open(name, _DIRECTORY, dir_fd=parent)
-    except PermissionError as error:
-        raise Kept(Reason.UNREADABLE) from error
-    except OSError as error:
-        raise Kept(Reason.CHANGED) from error
 
 
 class _Walk:
@@ -393,63 +295,3 @@ def inspect(
     finally:
         os.close(descriptor)
     return walk.found
-
-
-def measure(parent: int, name: str, max_entries: int = 1_000_000) -> int:
-    """Return the bytes a tree occupies, following no link.
-
-    For reporting what a protection holds back: whatever cannot be read is left
-    out, and the walk stops at ``max_entries``.
-
-    Returns
-    -------
-    int
-        Bytes allocated, counting each inode once.
-
-    Examples
-    --------
-    >>> fd = os.open("/", os.O_RDONLY)
-    >>> measure(fd, "no-such-entry")
-    0
-    >>> os.close(fd)
-    """
-    sizes: dict[int, int] = {}
-    try:
-        status = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        sizes[status.st_ino] = status.st_blocks * 512
-        top = os.open(name, _DIRECTORY, dir_fd=parent)
-    except OSError:
-        return sum(sizes.values())
-    try:
-        _Measure(status.st_dev, sizes, max_entries).below(top, _MEASURE_DEPTH)
-    finally:
-        os.close(top)
-    return sum(sizes.values())
-
-
-@dc.dataclass(slots=True)
-class _Measure:
-    """What :func:`measure` carries down a tree."""
-
-    device: int
-    sizes: dict[int, int]
-    max_entries: int
-
-    def below(self, descriptor: int, depth: int) -> None:
-        """Add what an open directory holds."""
-        with contextlib.suppress(OSError), os.scandir(descriptor) as entries:
-            for found in entries:
-                if len(self.sizes) >= self.max_entries:
-                    return
-                status = found.stat(follow_symlinks=False)
-                if status.st_dev != self.device:
-                    continue
-                self.sizes[status.st_ino] = status.st_blocks * 512
-                # Depth bounds both the recursion and the open descriptors.
-                if stat.S_ISDIR(status.st_mode) and depth:
-                    with contextlib.suppress(OSError):
-                        child = os.open(found.name, _DIRECTORY, dir_fd=descriptor)
-                        try:
-                            self.below(child, depth - 1)
-                        finally:
-                            os.close(child)

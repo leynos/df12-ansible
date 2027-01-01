@@ -14,7 +14,7 @@ pytestmark = pytest.mark.usefixtures("aged_by_mtime")
 # Each case kills the sweep around one call: "before" or "after" it runs.
 STEPS = {
     "recorded": ("quarantine.Journal", "save", "after", 1),
-    "renamed": ("sweep", "rename_exclusive", "after", 1),
+    "renamed": ("judging", "rename_exclusive", "after", 1),
     "marked-deleting": ("quarantine.Journal", "save", "after", 2),
     "part-deleted": ("os", "unlink", "after", 1),
     "deleted": ("quarantine.Journal", "forget", "before", 1),
@@ -22,7 +22,7 @@ STEPS = {
 _KILLED = """
 import os, signal, sys
 sys.path.insert(0, {app!r})
-from scratch_sweep import quarantine, sweep, tree as walk
+from scratch_sweep import judging, quarantine, sweep, tree as walk
 if {aged}:
     walk.last_changed = lambda status: status.st_mtime
 target, name, when, count = {target}, {name!r}, {when!r}, {count}

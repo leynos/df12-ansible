@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
-from scratch_sweep import cli, recovery
+from scratch_sweep import cli, judging, recovery
 from scratch_sweep import sweep as sweep_module
 from scratch_sweep import tree as tree_module
 from scratch_sweep.activity import ProbeError
@@ -172,7 +172,7 @@ def test_an_error_judging_one_tree_keeps_only_that_tree(
             raise OSError(5, "input/output error")
         return real(parent, path, *args)
 
-    monkeypatch.setattr(sweep_module, "inspect", broken)
+    monkeypatch.setattr(judging, "inspect", broken)
     report = sweep(tmp_path, first, second)
     assert not second.exists(), "the other tree was not removed"
     assert [path for path, _ in report.kept] == [str(first)], report.kept

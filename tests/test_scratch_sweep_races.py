@@ -64,7 +64,7 @@ def test_a_replaced_candidate_is_never_renamed(
     tree = make_tree(tmp_path)
     renames: list[object] = []
     monkeypatch.setattr(
-        "scratch_sweep.sweep.rename_exclusive", lambda *a: renames.append(a)
+        "scratch_sweep.judging.rename_exclusive", lambda *a: renames.append(a)
     )
 
     def replace() -> None:

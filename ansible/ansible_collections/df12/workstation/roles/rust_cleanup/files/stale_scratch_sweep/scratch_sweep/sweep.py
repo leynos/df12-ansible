@@ -14,47 +14,22 @@ import time
 
 from . import directory
 from .activity import Host, Scanner, Snapshot
-from .quarantine import Journal, Record, delete, identity_of, rename_exclusive, restore
-from .recovery import recover
-from .tree import (
-    Inventory,
-    Kept,
-    Reason,
-    Rules,
-    inspect,
-    is_reserved,
-    measure,
+from .judging import (
+    Candidate,
+    Entry,
+    failed,
+    judge,
+    moved_aside,
+    require_unused,
+    size_of,
+    unchanged,
+    why_kept,
 )
+from .quarantine import Journal, Record, delete, restore
+from .recovery import recover
+from .verdicts import Kept, Reason
 
 BATCH = 64
-
-
-@dc.dataclass(frozen=True, slots=True)
-class Candidate:
-    """A directory that may be removed, and how idle it must be.
-
-    Attributes
-    ----------
-    path : str
-        The directory.
-    idle_seconds : float
-        How long nothing in it may have been modified.
-    empty_seconds : float or None
-        The same for a directory with no entries; ``None`` uses
-        ``idle_seconds``.
-    remove_git : bool
-        Whether a tree holding ``.git`` may be removed.
-
-    Examples
-    --------
-    >>> Candidate("/tmp/a", 60).remove_git
-    False
-    """
-
-    path: str
-    idle_seconds: float
-    empty_seconds: float | None = None
-    remove_git: bool = False
 
 
 @dc.dataclass(slots=True)
@@ -95,14 +70,6 @@ class Report:
             Counts by reason.
         """
         return dict(sorted(collections.Counter(r for _, r in self.kept).items()))
-
-
-@dc.dataclass(slots=True)
-class _Entry:
-    """A candidate judged removable and what its walk found."""
-
-    candidate: Candidate
-    inventory: Inventory
 
 
 @dc.dataclass(slots=True)
@@ -172,16 +139,16 @@ class Sweeper:
     def _sweep_batch(self, batch: list[Candidate]) -> None:
         """Judge one batch and remove what stays idle."""
         activity = self.snapshot(c.path for c in batch)
-        judged: list[_Entry] = []
+        judged: list[Entry] = []
         for candidate in batch:
             try:
-                judged.append(_Entry(candidate, _judge(candidate, activity)))
+                judged.append(Entry(candidate, judge(candidate, activity)))
             except Kept as verdict:
                 self.report.kept.append((candidate.path, verdict.reason))
                 if verdict.reason == Reason.GIT:
-                    self.report.git.append((candidate.path, _size(candidate.path)))
+                    self.report.git.append((candidate.path, size_of(candidate.path)))
             except OSError as error:
-                self.report.kept.append((candidate.path, _failed(error)))
+                self.report.kept.append((candidate.path, failed(error)))
         if not judged:
             return
         if self.dry_run:
@@ -191,12 +158,12 @@ class Sweeper:
             return
         self._remove(judged)
 
-    def _remove(self, judged: list[_Entry]) -> None:
+    def _remove(self, judged: list[Entry]) -> None:
         # Walking a batch takes time, so scan again before renaming: moving a
         # tree that has come back into use should be rare.
         """Set a batch aside, check it again and delete it."""
         activity = self.snapshot(e.candidate.path for e in judged)
-        moved: list[tuple[_Entry, Record]] = []
+        moved: list[tuple[Entry, Record]] = []
         try:
             for entry in judged:
                 try:
@@ -204,7 +171,7 @@ class Sweeper:
                 except Kept as verdict:
                     self.report.kept.append((entry.candidate.path, verdict.reason))
                 except OSError as error:
-                    self.report.kept.append((entry.candidate.path, _failed(error)))
+                    self.report.kept.append((entry.candidate.path, failed(error)))
             activity = self.snapshot(e.candidate.path for e, _ in moved)
             while moved:
                 self._finish(*moved.pop(0), activity)
@@ -213,7 +180,7 @@ class Sweeper:
             for _, record in moved:
                 self._put_back(record)
 
-    def _set_aside(self, entry: _Entry, activity: Snapshot) -> Record:
+    def _set_aside(self, entry: Entry, activity: Snapshot) -> Record:
         """Rename one tree to its quarantine name.
 
         Returns
@@ -227,7 +194,7 @@ class Sweeper:
             If the tree must stay.
         """
         candidate, inventory = entry.candidate, entry.inventory
-        _require_unused(candidate.path, inventory, activity)
+        require_unused(candidate.path, inventory, activity)
         record = Record.new(
             candidate.path,
             inventory.top,
@@ -236,12 +203,12 @@ class Sweeper:
         )
         with directory.held(record.parent) as parent:
             self.journal.save(record)
-            if not _moved_aside(parent, record):
+            if not moved_aside(parent, record):
                 self.journal.forget(record)
                 raise Kept(Reason.CHANGED)
         return record
 
-    def _finish(self, entry: _Entry, record: Record, activity: Snapshot) -> None:
+    def _finish(self, entry: Entry, record: Record, activity: Snapshot) -> None:
         """Delete a renamed tree, or give it its name back.
 
         A failure keeps this tree, under its quarantine name if it cannot be
@@ -251,21 +218,21 @@ class Sweeper:
             with directory.held(record.parent) as parent:
                 self._delete_or_restore(parent, entry, record, activity)
         except (Kept, OSError) as error:
-            why = f"{_why(error)}; left as {record.moved} for the next run"
+            why = f"{why_kept(error)}; left as {record.moved} for the next run"
             self.report.kept.append((entry.candidate.path, why))
 
     def _delete_or_restore(
-        self, parent: int, entry: _Entry, record: Record, activity: Snapshot
+        self, parent: int, entry: Entry, record: Record, activity: Snapshot
     ) -> None:
         """Delete a renamed tree whose parent is open, or restore it."""
         path = entry.candidate.path
         try:
-            current = _unchanged(entry, activity, record.moved)
+            current = unchanged(entry, activity, record.moved)
             record.deleting = True
             self.journal.save(record)
             delete(parent, record.moved, current)
         except (Kept, OSError) as error:
-            reason = _why(error)
+            reason = why_kept(error)
             if not restore(parent, record, self.journal):
                 reason = f"{reason}; name taken, kept as {record.moved}"
             self.report.kept.append((path, reason))
@@ -279,147 +246,5 @@ class Sweeper:
             with directory.held(record.parent) as parent:
                 restore(parent, record, self.journal)
         except (Kept, OSError) as error:
-            note = f"{record.parent}/{record.moved}: not restored ({_why(error)})"
+            note = f"{record.parent}/{record.moved}: not restored ({why_kept(error)})"
             self.report.notes.append(note)
-
-
-def _why(error: Kept | OSError) -> str:
-    """Say why a tree was kept.
-
-    Returns
-    -------
-    str
-        The reason.
-    """
-    return error.reason if isinstance(error, Kept) else _failed(error)
-
-
-def _failed(error: OSError) -> str:
-    """Describe an error that keeps a tree.
-
-    Returns
-    -------
-    str
-        The reason.
-    """
-    return f"{Reason.ERROR}: {error.strerror or type(error).__name__}"
-
-
-def _size(path: str) -> int:
-    """Measure a tree that is being kept, or return zero.
-
-    Returns
-    -------
-    int
-        Bytes allocated.
-    """
-    parent_path, name = os.path.split(path)
-    try:
-        with directory.held(parent_path) as parent:
-            return measure(parent, name)
-    except (Kept, OSError):
-        return 0
-
-
-def _require_unused(path: str, inventory: Inventory, activity: Snapshot) -> None:
-    """Raise if the tree has come into use.
-
-    Raises
-    ------
-    Kept
-        If the tree must stay.
-    """
-    if activity.names(path) or activity.mounted(path):
-        raise Kept(Reason.REFERENCED)
-    if any(activity.holds((inventory.top[0], i)) for i in inventory.entries):
-        raise Kept(Reason.IN_USE)
-
-
-def _moved_aside(parent: int, record: Record) -> bool:
-    """Rename the inspected tree, unless something else now has its name.
-
-    Returns
-    -------
-    bool
-        Whether the tree now has its quarantine name.
-    """
-    if identity_of(parent, record.original) != (record.device, record.inode):
-        return False
-    try:
-        rename_exclusive(parent, record.original, record.moved)
-    except OSError:
-        return False
-    return True
-
-
-def _unchanged(entry: _Entry, activity: Snapshot, moved: str) -> Inventory:
-    """Inspect a renamed tree again and require what was found before.
-
-    Returns
-    -------
-    Inventory
-        What both walks found.
-
-    Raises
-    ------
-    Kept
-        If the tree must stay.
-    """
-    if activity.names(entry.candidate.path):
-        raise Kept(Reason.REFERENCED)
-    current = _judge(entry.candidate, activity, moved=moved)
-    if current != entry.inventory:
-        raise Kept(Reason.CHANGED)
-    return current
-
-
-def _judge(
-    candidate: Candidate, activity: Snapshot, *, moved: str | None = None
-) -> Inventory:
-    """Inspect a candidate where it now is, raising if it must be kept.
-
-    Returns
-    -------
-    Inventory
-        What the walk found.
-
-    Raises
-    ------
-    Kept
-        If the tree must stay.
-    """
-    parent_path, name = os.path.split(candidate.path)
-    if is_reserved(name):
-        raise Kept(Reason.RESERVED)
-    path = f"{parent_path}/{moved or name}"
-    with directory.held(parent_path) as parent:
-        idle = candidate.idle_seconds
-        if candidate.empty_seconds is not None and _is_empty(parent, moved or name):
-            idle = candidate.empty_seconds
-        rules = Rules(
-            uid=os.getuid(),
-            newest_allowed=time.time() - idle,
-            remove_git=candidate.remove_git,
-            renamed=moved is not None,
-        )
-        return inspect(parent, path, rules, activity)
-
-
-def _is_empty(parent: int, name: str) -> bool:
-    """Report whether a directory has no entries.
-
-    Returns
-    -------
-    bool
-        ``False`` also when it cannot be opened.
-    """
-    try:
-        descriptor = os.open(
-            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
-        )
-    except OSError:
-        return False
-    try:
-        return next(os.scandir(descriptor), None) is None
-    finally:
-        os.close(descriptor)

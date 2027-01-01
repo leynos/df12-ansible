@@ -40,7 +40,10 @@ rust_cleanup_scratch_sweep_files:
   - scratch_sweep/cli.py
   - scratch_sweep/config.py
   - scratch_sweep/directory.py
+  - scratch_sweep/judging.py
+  - scratch_sweep/measure.py
   - scratch_sweep/quarantine.py
   - scratch_sweep/recovery.py
   - scratch_sweep/sweep.py
   - scratch_sweep/tree.py
+  - scratch_sweep/verdicts.py
