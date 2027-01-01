@@ -28,17 +28,13 @@ def _in_ignored_table(item: handover.Setting | handover.Entry) -> bool:
     """Report whether a TOML item of Codex's configuration lies under ``env``.
 
     The key is split as the writer splits it, so that an escaped spelling of
-    the table's name is the same name here.
+    the table's name is the same name here. A key with an empty component
+    raises the error of :func:`.wrapper_files.split_key`.
 
     Returns
     -------
     bool
         Whether the item is one Codex ignores.
-
-    Raises
-    ------
-    HandoverError
-        If the key of such a file has an empty component.
     """
     in_codex = PurePosixPath(item.path).parts[-2:] == (".codex", "config.toml")
     return in_codex and item.format == "toml" and split_key(item.key)[0] == "env"

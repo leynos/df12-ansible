@@ -356,7 +356,7 @@ def test_an_escaped_recorded_key_is_removed_not_restored() -> None:
 
 
 def test_an_escaped_dot_does_not_name_the_ignored_table() -> None:
-    """``env\\.x`` is one key named ``env.x``, outside the table."""
+    r"""``env\\.x`` is one key named ``env.x``, outside the table."""
     refuse_ignored([Setting(_CODEX, "toml", r"env\.x", "/adapter")])
 
 
