@@ -8,19 +8,27 @@ whichever test module happened to need them first.
 
 from __future__ import annotations
 
+import ast
 import json
+import tomllib
 import typing as typ
 from pathlib import Path
 
 import tomlkit
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
     read_current,
+    save_record,
     split_key,
+)
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
+    Entry,
 )
 
 ADAPTER = "/home/dev/.local/bin/build-limits-rustc"
 RUSTDOC = "/home/dev/.local/bin/build-limits-rustdoc"
 NOTDEADYET = "/home/dev/.local/bin/notdeadyet"
+FLAG_KEY: typ.Final = "env.FLAG"
+FORMATS: typ.Final = ("json", "toml")
 
 
 def read_value(path: str, format_: str, key: str) -> str | None:
@@ -128,3 +136,95 @@ def module_args(tmp_path: Path, state: str = "present") -> dict[str, object]:
             },
         ],
     }
+
+
+def store_value(path: Path, form: str, value: object) -> None:
+    """Write ``env.FLAG`` holding *value*, beside an entry added by hand.
+
+    Parameters
+    ----------
+    path
+        The file to write.
+    form
+        ``json`` or ``toml``.
+    value
+        The value stored under the key.
+    """
+    document = {"env": {"FLAG": value, "MINE": 7}}
+    dump = json.dumps if form == "json" else tomlkit.dumps
+    path.write_text(dump(document), "utf-8")
+
+
+def stored_env(path: Path, form: str) -> dict[str, object]:
+    """Return the stored ``env`` table.
+
+    Parameters
+    ----------
+    path
+        The file to read.
+    form
+        ``json`` or ``toml``.
+
+    Returns
+    -------
+    dict[str, object]
+        The table.
+    """
+    text = path.read_text(encoding="utf-8")
+    return (json.loads if form == "json" else tomllib.loads)(text)["env"]
+
+
+def recorded_arguments(
+    directory: Path, form: str, written: str, state: str = "present"
+) -> tuple[Path, dict[str, object]]:
+    """Return the managed file and arguments, with a record of *written*.
+
+    Parameters
+    ----------
+    directory
+        Where the file and record live.
+    form
+        ``json`` or ``toml``.
+    written
+        The text the record says was written.
+    state
+        The direction of the run.
+
+    Returns
+    -------
+    tuple[Path, dict[str, object]]
+        The managed file and the module arguments.
+    """
+    path = directory / f"settings.{form}"
+    record = directory / "handover.json"
+    save_record(str(record), [Entry(str(path), form, FLAG_KEY, None, written)])
+    setting = {"path": str(path), "format": form, "key": FLAG_KEY, "value": written}
+    return path, {"state": state, "record": str(record), "settings": [setting]}
+
+
+def apply_planned(result: dict[str, object]) -> None:
+    """Make the edits the module planned.
+
+    Parameters
+    ----------
+    result
+        The payload the module returned.
+    """
+    for change in planned_changes(result):
+        write_change(change)
+
+
+def converted_value(text: str) -> object:
+    """Return what Ansible makes of *text*.
+
+    Parameters
+    ----------
+    text
+        The text given to Ansible.
+
+    Returns
+    -------
+    object
+        The converted value.
+    """
+    return ast.literal_eval(text)

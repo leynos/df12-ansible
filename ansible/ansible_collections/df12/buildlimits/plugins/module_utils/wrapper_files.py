@@ -142,10 +142,31 @@ def _is_converted(value: object, written: str) -> bool:
     try:
         # As a file holds it: a tuple, for one, is written as an array.
         converted = json.loads(json.dumps(ast.literal_eval(written)))
-    except (SyntaxError, TypeError, ValueError):
+        return _identical(converted, value)
+    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
         return False
-    # ``repr`` tells ``True`` from ``1`` and ``45.0`` from ``45``.
-    return repr(converted) == repr(value)
+
+
+def _identical(left: object, right: object) -> bool:
+    """Compare two values by exact type and value, ignoring mapping key order.
+
+    Returns
+    -------
+    bool
+        Whether they match at every depth. ``True`` is not ``1``, and ``45.0``
+        is not ``45``.
+    """
+    if type(left) is not type(right):
+        return False
+    match left, right:
+        case dict(), dict():
+            return left.keys() == right.keys() and all(
+                _identical(item, right[key]) for key, item in left.items()
+            )
+        case list(), list():
+            return len(left) == len(right) and all(map(_identical, left, right))
+        case _:
+            return left == right
 
 
 def _read_bytes(path: str) -> bytes | None:

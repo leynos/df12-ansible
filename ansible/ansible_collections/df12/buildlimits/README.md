@@ -93,10 +93,11 @@ refuses the whole takeover if any setting holds a value that is neither absent,
 already managed, nor listed as replaceable, and returns the edits to make. It
 also restores recorded settings omitted from the managed list: apply those
 edits and run the module again to finish retirement. The record retains pending
-entries until their restorations succeed. If an omitted setting has changed
-since takeover, the module warns, leaves it unchanged, and drops its entry. With
-`state: absent` it restores all recorded values; run it again after applying
-the edits, and it removes its record.
+entries until their restorations succeed, and an entry whose value the file
+holds as another type until a run finds it written back as text. If an omitted
+setting has changed since takeover, the module warns, leaves it unchanged, and
+drops its entry. With `state: absent` it restores all recorded values; run it
+again after applying the edits, and it removes its record.
 
 The module only plans and records. Apply its `changes` with the structured TOML
 and JSON modules the playbook already uses, so each file keeps a single writer:

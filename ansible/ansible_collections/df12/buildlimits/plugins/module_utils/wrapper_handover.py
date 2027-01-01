@@ -132,7 +132,10 @@ type Current = cabc.Mapping[tuple[str, str], str | None]
 
 
 def plan_takeover(
-    settings: cabc.Sequence[Setting], current: Current, record: cabc.Sequence[Entry]
+    settings: cabc.Sequence[Setting],
+    current: Current,
+    record: cabc.Sequence[Entry],
+    converted: cabc.Set[tuple[str, str]] = frozenset(),
 ) -> tuple[list[Entry], list[Change], list[str], bool]:
     """Plan installing the managed values, recording prior values first.
 
@@ -144,6 +147,9 @@ def plan_takeover(
         Each setting's current value, by path and key; ``None`` when absent.
     record : Sequence[Entry]
         The existing record.
+    converted : Set[tuple[str, str]]
+        Addresses that hold a converted copy of the text last written. An
+        omitted setting among them stays recorded until a run finds it repaired.
 
     Returns
     -------
@@ -171,8 +177,8 @@ def plan_takeover(
     error = _unknown_supplied(settings, current, recorded)
     if error:
         raise HandoverError(error)
-    entries, retirement_changes, warnings = _retire_omitted(
-        settings, current, record, recorded
+    entries, retirement_changes, warnings, retired = _retire_omitted(
+        settings, current, record, converted
     )
 
     changes = []
@@ -190,7 +196,7 @@ def plan_takeover(
                 )
             )
     changes.extend(retirement_changes)
-    return list(entries.values()), changes, warnings, not retirement_changes
+    return list(entries.values()), changes, warnings, retired
 
 
 def _unknown_supplied(
@@ -219,24 +225,27 @@ def _retire_omitted(
     settings: cabc.Sequence[Setting],
     current: Current,
     record: cabc.Sequence[Entry],
-    recorded: dict[tuple[str, str], Entry],
-) -> tuple[dict[tuple[str, str], Entry], list[Change], list[str]]:
+    converted: cabc.Set[tuple[str, str]],
+) -> tuple[dict[tuple[str, str], Entry], list[Change], list[str], bool]:
     """Restore recorded settings whose addresses are no longer supplied.
 
     Returns
     -------
-    tuple[dict[tuple[str, str], Entry], list[Change], list[str]]
-        The pending record, edits to apply, and warnings for operator changes.
+    tuple[dict[tuple[str, str], Entry], list[Change], list[str], bool]
+        The pending record, edits to apply, warnings for operator changes, and
+        whether no omitted setting is still waiting for an edit or a repair.
     """
     supplied_addresses = {setting.address for setting in settings}
     omitted = [entry for entry in record if entry.address not in supplied_addresses]
     retirement_changes, warnings = plan_restore(omitted, current)
     pending_addresses = {(change.path, change.key) for change in retirement_changes}
-    entries = dict(recorded)
+    unrepaired = {entry.address for entry in omitted} & converted
+    entries = {entry.address: entry for entry in record}
     for entry in omitted:
-        if entry.address not in pending_addresses:
+        if entry.address not in pending_addresses | unrepaired:
             entries.pop(entry.address, None)
-    return entries, retirement_changes, warnings
+    retired = not (retirement_changes or unrepaired)
+    return entries, retirement_changes, warnings, retired
 
 
 def plan_restore(

@@ -142,8 +142,9 @@ changes:
 complete:
   description:
     - Whether restoration is finished. With O(state=present), this is false
-      while an omitted recorded setting still needs a restoration edit. With
-      O(state=absent), it is false while any restoration edit remains. In
+      while an omitted recorded setting still needs a restoration edit or the
+      repair of a converted value. With O(state=absent), it is false while any
+      such edit remains. In
       check mode this describes the planned result; no record is written or
       removed. A non-check-mode O(state=absent) call removes the record when
       this is true.
@@ -278,7 +279,7 @@ def _take_over(
     settings = settings_from(module.params["settings"])
     current, converted = _read_all([*settings, *record], record)
     entries, changes, warnings, complete = handover.plan_takeover(
-        settings, current, record
+        settings, current, record, converted
     )
     changes += handover.plan_rewrites(record, converted, changes)
     for warning in warnings:
