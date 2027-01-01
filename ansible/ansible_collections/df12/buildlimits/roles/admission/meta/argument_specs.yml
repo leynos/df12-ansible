@@ -39,7 +39,13 @@ argument_specs:
           removed once the restart succeeds.
       admission_bin_dir:
         type: path
-        description: Where uv installs the entry points.
+        description: Where the entry points are linked.
+      admission_releases_dir:
+        type: path
+        description:
+          - The directory that holds one install of the package per commit and
+            Python version. The default is buildlimits-releases under
+            XDG_DATA_HOME, or under ~/.local/share when that is unset.
       admission_uv:
         type: path
         description: The uv executable.

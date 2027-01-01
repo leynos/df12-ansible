@@ -102,6 +102,7 @@ def test_a_first_activating_run_installs_restarts_verifies_and_retires() -> None
         legacy_environment=False,
         legacy_source=False,
         install_calls=1,
+        built=frozenset({REVISION_A}),
         sccache_enabled=True,
         supervisor_enabled=True,
         supervisor_active=True,
@@ -284,8 +285,8 @@ def test_a_fault_before_mutation_leaves_the_receipt_unchanged() -> None:
     )
 
 
-def test_a_fault_after_the_receipt_leaves_links_for_the_next_run() -> None:
-    """A torn install leaves the new receipt and invalid links behind."""
+def test_a_fault_after_the_receipt_switches_nothing_until_the_next_run() -> None:
+    """A torn build is beside the active release, so nothing points at it."""
     failed_state, failed = step(
         TransitionState(),
         TransitionInput(REVISION_A, 2, activate=True, install_fault="after_receipt"),
@@ -295,8 +296,8 @@ def test_a_fault_after_the_receipt_leaves_links_for_the_next_run() -> None:
     assert failed.failing_task == TASK_INSTALL, (
         "expected failed.failing_task to equal TASK_INSTALL"
     )
-    assert failed.installed_revision_after == REVISION_A, (
-        "expected failed.installed_revision_after to equal REVISION_A"
+    assert failed.installed_revision_after is None, (
+        "expected failed.installed_revision_after to be absent"
     )
     assert not failed.links_valid_after, "expected failed.links_valid_after to be false"
     assert failed.intent_after, "expected failed.intent_after to hold"

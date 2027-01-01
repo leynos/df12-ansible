@@ -46,6 +46,7 @@ def _arrange_activation_case(
     verification_case.role_variables.update({
         "admission_home": str(home),
         "admission_uv_tool_dir": {"stdout": str(tools)},
+        "admission_releases_dir": str(home / ".local/share/buildlimits-releases"),
         "admission_restart_marker": str(marker),
         "admission_activate": True,
         "admission_units": {"changed": False},

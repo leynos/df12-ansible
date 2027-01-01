@@ -65,6 +65,8 @@ class TransitionState:
         Whether the vendored source directory still exists.
     install_calls
         Cumulative number of ``uv tool install`` invocations.
+    built
+        Revisions with a complete release installed, which a switch reuses.
     sccache_enabled
         Whether the managed sccache unit is enabled in the user manager.
     supervisor_enabled
@@ -80,6 +82,7 @@ class TransitionState:
     legacy_environment: bool = True
     legacy_source: bool = True
     install_calls: int = 0
+    built: frozenset[str] = frozenset()
     sccache_enabled: bool = False
     supervisor_enabled: bool = False
     supervisor_active: bool = False
@@ -188,6 +191,7 @@ class _Progress:
     supervisor_enabled: bool
     supervisor_active: bool
     install_calls: int = 0
+    built: frozenset[str] = frozenset()
     restart_attempts: int = 0
     restart_succeeded: bool = False
     status_attempts: int = 0
@@ -229,6 +233,7 @@ def step(
         links_valid=state.links_valid,
         rendered_slots=state.rendered_slots,
         install_calls=state.install_calls,
+        built=state.built,
         sccache_enabled=state.sccache_enabled,
         supervisor_enabled=state.supervisor_enabled,
         supervisor_active=state.supervisor_active,
@@ -242,30 +247,26 @@ def step(
 
 
 def _install_phase(progress: _Progress, request: TransitionInput) -> None:
-    """Apply the install rule, including either injected fault."""
-    install_needed = (
-        progress.installed_revision != request.revision or not progress.links_valid
-    )
-    if not install_needed:
-        return
+    """Build a missing release beside the active one, then switch to it."""
     previous_revision = progress.installed_revision
-    progress.intent = True
-    progress.install_calls += 1
-    progress.marker_at_install.append(progress.intent)
-    if request.install_fault == "before_mutation":
-        progress.run_failed = True
-        progress.failing_task = TASK_INSTALL
+    if previous_revision == request.revision and progress.links_valid:
         return
+    progress.intent = True
+    # A release already installed is switched to without running uv; a failed
+    # build leaves the active release and its links as they were.
+    if request.revision not in progress.built or not progress.links_valid:
+        progress.install_calls += 1
+        progress.marker_at_install.append(progress.intent)
+        if request.install_fault != "none":
+            progress.run_failed = True
+            progress.failing_task = TASK_INSTALL
+            return
+        progress.built |= {request.revision}
     progress.installed_revision = request.revision
+    progress.links_valid = True
     progress.units_changed = (
         progress.rendered_slots is None or previous_revision != request.revision
     )
-    if request.install_fault == "after_receipt":
-        progress.links_valid = False
-        progress.run_failed = True
-        progress.failing_task = TASK_INSTALL
-        return
-    progress.links_valid = True
 
 
 def _render_phase(progress: _Progress, request: TransitionInput) -> None:
@@ -351,6 +352,7 @@ def _next_state(progress: _Progress) -> TransitionState:
         legacy_environment=progress.legacy_environment,
         legacy_source=progress.legacy_source,
         install_calls=progress.install_calls,
+        built=progress.built,
         sccache_enabled=progress.sccache_enabled,
         supervisor_enabled=progress.supervisor_enabled,
         supervisor_active=progress.supervisor_active,

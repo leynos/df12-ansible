@@ -1,0 +1,13 @@
+---
+# Runs only after the restarted supervisor has been verified. It keeps the
+# current and previous releases, and anything a public link leads into or a
+# process still runs from: an install that a long compile is using stays for a
+# later run. The environment an earlier version of this role made with
+# `uv tool install` is removed as a directory, never with `uv tool uninstall`,
+# which would delete the public links by the paths in its receipt.
+- name: Remove the releases and environments nothing uses
+  df12.buildlimits.admission_release:
+    state: retired
+    releases_dir: "{{ admission_releases_dir }}"
+    bin_dir: "{{ admission_bin_dir }}"
+    legacy_dir: "{{ admission_uv_tool_dir.stdout }}/buildlimits"

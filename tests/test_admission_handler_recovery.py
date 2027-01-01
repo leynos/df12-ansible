@@ -67,6 +67,9 @@ def _make_handler_harness(
     (role / "handlers").mkdir()
     (role / "handlers/main.yml").symlink_to(ADMISSION_ROLE / "handlers/main.yml")
     (role / "templates").symlink_to(ADMISSION_ROLE / "templates")
+    collection = tmp_path / "ansible_collections/df12"
+    collection.mkdir()
+    (collection / "buildlimits").symlink_to(ADMISSION_ROLE.parents[1])
     tasks: list[dict[str, object]] = [
         {"name": "Install", "ansible.builtin.include_tasks": str(INSTALL_TASKS)},
         {"name": "Render units", "ansible.builtin.include_tasks": str(UNITS_TASKS)},

@@ -16,6 +16,13 @@ admission_python: "3.14"
 admission_restart_marker: "{{ admission_home }}/.local/state/buildlimits/restart-pending"
 
 admission_bin_dir: "{{ admission_home }}/.local/bin"
+
+# Each build of the package is installed in its own directory here, beside the
+# ones in use; the links in admission_bin_dir are switched between them.
+admission_releases_dir: >-
+  {{ ansible_env.XDG_DATA_HOME
+     if (ansible_env.XDG_DATA_HOME | default('')).startswith('/')
+     else admission_home ~ '/.local/share' }}/buildlimits-releases
 admission_uv: "{{ admission_bin_dir }}/uv"
 
 # Supervisor settings, written to ~/.config/buildlimits/supervisor.toml.

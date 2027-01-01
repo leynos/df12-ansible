@@ -4674,12 +4674,12 @@ observed failure and manual cleanup results are tracked in site issue 313.
 Provisioning installs the package from its own repository, at one commit that
 the `admission` role pins in `admission_package_rev`. The managed host needs
 `git` and network access to GitHub; nothing is staged from the provisioning
-machine, which no longer needs `rsync`. The role runs
-`uv tool install --python 3.14 --reinstall --force` for that commit only when
-uv's receipt in the `buildlimits` tool environment does not already record it,
-or a console script is missing or broken, so a rerun that finds the pinned
-package changes nothing and restarts nothing. `--force` is what lets the new
-tool take over the links that an earlier install left in `~/.local/bin`.
+machine, which no longer needs `rsync`. The role installs the commit beside the
+ones in use and then moves the links in `~/.local/bin` to it, so builds may
+keep running. A rerun that finds the links running the pinned package intact
+changes nothing and restarts nothing. The package does not appear in
+`uv tool list`; see the
+[migration note](migration-0.2.0-build-limits-releases.md).
 
 A host that was provisioned with the vendored `python/build_limits` package has
 a `build-limits` tool environment and a staged source tree. Once the supervisor

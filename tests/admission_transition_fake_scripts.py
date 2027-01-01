@@ -1,15 +1,13 @@
 """Source templates for the admission transition command substitutes.
 
 Each template is a standalone Python program whose ``__CONFIG__`` token the
-fixture manager replaces with a literal configuration mapping. The programs
-share one managed home and write JSON-line logs so a test can attribute every
-boundary observation to one role run.
+fixture manager replaces with a literal mapping. They share one managed home and
+write JSON-line logs, so each boundary observation belongs to one role run.
 
-The substitutes are deliberately fail-closed. The ``uv`` program rejects any
-subcommand other than ``tool dir`` and ``tool install``; the ``systemctl``
-program rejects any argument vector that activation, the restart handler or
-verification does not use. A rejected invocation both appears in the log and
-exits non-zero, so an unexpected operation cannot pass silently.
+The substitutes are deliberately fail-closed: ``uv`` rejects any subcommand but
+``tool dir`` and ``tool install``, and ``systemctl`` any argument vector that
+activation, the restart handler or verification does not use. A rejected call is
+logged and exits non-zero, so an unexpected operation cannot pass silently.
 """
 
 from __future__ import annotations
@@ -96,18 +94,23 @@ def _install():
     requirement = ARGV[-1]
     name, _, source = requirement.partition(" @ ")
     url, _, revision = source.removeprefix("git+").rpartition("@")
-    environment = TOOLS / name
+    environment = pathlib.Path(os.environ.get("UV_TOOL_DIR", TOOLS)) / name
     (environment / "bin").mkdir(parents=True, exist_ok=True)
+    entries = "".join('{name="%s"},' % n for n in EXECUTABLES)
     (environment / "uv-receipt.toml").write_text(
         "[tool]\\n"
         f'requirements = [{{ name = "{name}", git = "{url}?rev={revision}" }}]\\n'
-        f'python = "{python}"\\n',
+        f'python = "{python}"\\n'
+        f"entrypoints = [{entries}]\\n",
         encoding="utf-8",
     )
     bin_dir = pathlib.Path(os.environ["UV_TOOL_BIN_DIR"])
     bin_dir.mkdir(parents=True, exist_ok=True)
     for executable in EXECUTABLES:
         target = environment / "bin" / executable
+        if fault == "after_receipt" and executable == BROKEN_LINK:
+            target.unlink(missing_ok=True)
+            continue
         if executable == DELIVER_STATUS:
             _write_status_target(target)
         else:
@@ -116,8 +119,6 @@ def _install():
         link = bin_dir / executable
         if link.is_symlink() or link.exists():
             link.unlink()
-        if fault == "after_receipt" and executable == BROKEN_LINK:
-            continue
         link.symlink_to(target)
     record["marker_after"] = MARKER.exists()
     _record(record)

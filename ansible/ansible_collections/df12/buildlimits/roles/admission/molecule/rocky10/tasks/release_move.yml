@@ -1,0 +1,96 @@
+---
+- name: Read the status before the move
+  ansible.builtin.command:
+    argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_move_before
+  changed_when: false
+
+- name: Create the evidence directory for this move
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}"
+    state: directory
+    mode: '0700'
+
+- name: Put load on admission across the move
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_verify_release }}/buildlimits/bin/python"
+      - "/usr/local/lib/buildlimits-fixture/{{ admission_verify_move.load }}.py"
+      - "{{ admission_verify_bin }}/build-limits-rustc"
+      - "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  async: 900
+  poll: 0
+  register: admission_verify_move_job
+  changed_when: false
+
+- name: Wait for the load to be running
+  ansible.builtin.wait_for:
+    path: "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}/ready.json"
+    timeout: 180
+
+- name: Move the role to the other release
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+  vars:
+    admission_package_rev: "{{ admission_verify_move.rev }}"
+    admission_device: /run/guild-upgrade-fifo
+    admission_slots: 1
+    admission_sccache: /usr/local/lib/buildlimits-fixture/fake-sccache
+    admission_nofile_limit: 40000
+
+- name: Stop the compile loop
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}/stop"
+    state: touch
+    mode: '0600'
+  when: admission_verify_move.load == 'compile_loop'
+
+- name: Wait for the load to finish
+  ansible.builtin.async_status:
+    jid: "{{ admission_verify_move_job.ansible_job_id }}"
+  register: admission_verify_move_result
+  until: admission_verify_move_result.finished
+  retries: 180
+  delay: 5
+  changed_when: false
+
+- name: Require every compile and build to have succeeded
+  ansible.builtin.assert:
+    that:
+      - admission_verify_move_result.rc == 0
+    fail_msg: "{{ admission_verify_move.label }}: {{ admission_verify_move_result }}"
+
+- name: Read the status after the move
+  ansible.builtin.command:
+    argv: ["{{ admission_verify_bin }}/build-limits-status", --json]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_move_after
+  changed_when: false
+  until: (admission_verify_move_after.stdout | from_json).healthy
+  retries: 30
+  delay: 1
+
+- name: Read the active release's receipt
+  ansible.builtin.slurp:
+    src: "{{ admission_verify_release }}/buildlimits/uv-receipt.toml"
+  register: admission_verify_move_receipt
+
+- name: Require the same pool on the new release
+  vars:
+    before: "{{ admission_verify_move_before.stdout | from_json }}"
+    after: "{{ admission_verify_move_after.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - admission_verify_move_receipt.content | b64decode is search('[?]rev=' ~ admission_verify_move.rev ~ '"')
+      - after.capacity == before.capacity
+      # The Guildmaster backend is reported as pool_backend where the release
+      # has it, and as the device otherwise.
+      - >-
+        (after.pool_backend | default(after.device | default('')))
+        == (before.pool_backend | default(before.device | default('')))
+    fail_msg: "{{ admission_verify_move.label }}: before {{ before }}; after {{ after }}"

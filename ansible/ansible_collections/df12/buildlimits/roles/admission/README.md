@@ -8,19 +8,12 @@ sccache server as systemd user services. Run the role as the owner, after
 ## What it does
 
 1. Installs the `buildlimits` distribution from its own repository, at the one
-   commit named by `admission_package_rev`, as a uv tool on Python 3.14. uv
-   fetches and builds that commit on the managed host, so the managed host needs
-   `git` and network access to GitHub and nothing is staged from the
-   controller. The install is
-   `uv tool install --python 3.14 --reinstall
-   --force "buildlimits @ git+<repository>@<commit>"`.
-   It provides `build-limits-rustc`, `build-limits-rustdoc`,
-   `build-limits-supervisor`, `build-limits-status`, `build-limits-recover`,
-   `build-limits-metrics` and `build-limits-outcome-archive` in `~/.local/bin`.
-   It runs only when the tool environment's receipt does not already record
-   that commit and interpreter, or a console script is missing or broken, so a
-   second run changes nothing. `--force` is what lets the new tool take over
-   the links that the earlier vendored package left behind.
+   commit named by `admission_package_rev`, with uv on Python 3.14. uv fetches
+   and builds that commit on the managed host, so the managed host needs `git`
+   and network access to GitHub and nothing is staged from the controller. It
+   links every command the package provides into `~/.local/bin`. It changes
+   nothing when the links already run that commit and interpreter intact, so a
+   second run changes nothing. See [Releases](#releases).
 2. Writes `~/.config/buildlimits/supervisor.toml` and five user units:
    `buildlimits.slice`, `buildlimits-supervisor.service`,
    `buildlimits-sccache.service`, `buildlimits-outcome-archive.service` and
@@ -76,6 +69,21 @@ same soft and hard limit, subject to systemd's user-manager ceiling and
 limit of `524288`. The supervisor's hard limit must accommodate caller soft
 limits, or those requests are refused. Increasing the default soft limit grants
 launch headroom while retaining the hard limit available to existing callers.
+
+## Releases
+
+Each commit is installed into its own directory under `admission_releases_dir`
+(by default `$XDG_DATA_HOME/buildlimits-releases`, or
+`~/.local/share/buildlimits-releases`). The links in `~/.local/bin` go through
+one `current` link there, so an upgrade or a rollback is a single rename and a
+compile that starts at any moment finds its adapter. The current and previous
+releases are kept.
+
+The package is not a uv tool of the user: `uv tool list` and `uv tool dir` do
+not show it, and `uv tool install` or `uv tool uninstall` of `buildlimits`
+would take over or delete the role's links. A host provisioned before this
+layout is moved on its first run; see the
+[migration note](../../../../../../docs/migration-0.2.0-build-limits-releases.md).
 
 ## Readiness and troubleshooting
 

@@ -9,6 +9,9 @@
 
   vars:
     admission_verify_bin: "{{ ansible_env.HOME }}/.local/bin"
+    # The tool directory of whichever release is active (the role's default
+    # admission_releases_dir).
+    admission_verify_release: "{{ ansible_env.HOME }}/.local/share/buildlimits-releases/current/tools"
     # The role's one pin, read from its defaults so that the scenario follows a
     # bump without a second copy of the commit.
     admission_verify_pin: >-
@@ -170,12 +173,12 @@
 
     - name: Read the installed package's receipt
       ansible.builtin.slurp:
-        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+        src: "{{ admission_verify_release }}/buildlimits/uv-receipt.toml"
       register: admission_verify_receipt
 
     - name: Read the tool environment's interpreter
       ansible.builtin.command:
-        argv: ["{{ admission_verify_tools.stdout }}/buildlimits/bin/python", --version]
+        argv: ["{{ admission_verify_release }}/buildlimits/bin/python", --version]
       register: admission_verify_python
       changed_when: false
 
@@ -221,8 +224,9 @@
           - receipt is search('git = "https://github.com/leynos/buildlimits[?]rev=' ~ admission_verify_pin ~ '"')
           - receipt is search('(?m)^python = "3[.]14"$')
           - "'Python 3.14' in admission_verify_python.stdout"
-          # Exactly the new tool is installed: stale executables cannot shadow it.
-          - admission_verify_tool_list.stdout is search('(?m)^buildlimits v')
+          # The package is installed beside uv's tools, not among them, and
+          # stale executables cannot shadow it.
+          - admission_verify_tool_list.stdout is not search('(?m)^buildlimits v')
           - admission_verify_tool_list.stdout is not search('(?m)^build-limits v')
           - admission_verify_retired.results | selectattr('stat.exists') | list | length == 0
           # Every console script resolves, and each belongs to the new tool: the
@@ -230,7 +234,7 @@
           - admission_verify_scripts.results | length == 7
           - >-
             admission_verify_scripts.results | map(attribute='stdout')
-            | select('search', '/tools/buildlimits/bin/build-limits-') | list | length == 7
+            | select('search', '/buildlimits-releases/[^/]+/tools/buildlimits/bin/build-limits-') | list | length == 7
         fail_msg: >-
           receipt: {{ receipt }}; tools: {{ admission_verify_tool_list.stdout }};
           retired: {{ admission_verify_retired.results | map(attribute='stat.exists') | list }}
@@ -388,7 +392,7 @@
     - name: Queue real requests beyond the old descriptor ceiling
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/nofile_smoke.py
           - "/run/user/{{ admission_verify_uid.stdout }}/buildlimits/supervisor.sock"
           - >-
@@ -481,7 +485,7 @@
     - name: Detach cached work, queue a request, and recover admission
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/cached_wait.py
           - "{{ admission_verify_bin }}/build-limits-rustc"
           - "{{ admission_verify_bin }}"
@@ -572,7 +576,7 @@
     - name: Detach cached work and let the starvation trigger recover admission
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/cached_starved.py
           - "{{ admission_verify_bin }}/build-limits-rustc"
           - "{{ admission_verify_bin }}"
@@ -626,7 +630,7 @@
     - name: Kill waiting cached builds and let attribution return their tokens
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/cached_attributed.py
           - "{{ admission_verify_bin }}/build-limits-rustc"
           - "{{ admission_verify_bin }}"
@@ -666,7 +670,7 @@
     - name: Verify trusted pressure records and live reclamation
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/pressure_journal.py
           - active
       environment:
@@ -697,7 +701,7 @@
     - name: Verify the final trusted zero-retention journal snapshot
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/pressure_journal.py
           - stopped
       environment:
@@ -1130,7 +1134,7 @@
 
     - name: Read the earlier commit's receipt
       ansible.builtin.slurp:
-        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+        src: "{{ admission_verify_release }}/buildlimits/uv-receipt.toml"
       register: admission_verify_earlier_receipt
 
     - name: Read the earlier supervisor's process id
@@ -1210,7 +1214,7 @@
 
     - name: Read the upgraded receipt
       ansible.builtin.slurp:
-        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+        src: "{{ admission_verify_release }}/buildlimits/uv-receipt.toml"
       register: admission_verify_upgraded_receipt
 
     - name: Read the upgraded supervisor's process id
@@ -1314,7 +1318,7 @@
     - name: Hold a running and a queued build across the upgrade
       ansible.builtin.command:
         argv:
-          - "{{ admission_verify_tools.stdout }}/buildlimits/bin/python"
+          - "{{ admission_verify_release }}/buildlimits/bin/python"
           - /usr/local/lib/buildlimits-fixture/graceful_upgrade.py
           - "{{ admission_verify_bin }}/build-limits-rustc"
           - "{{ ansible_env.HOME }}/graceful-upgrade"
@@ -1354,7 +1358,7 @@
 
     - name: Read the installed receipt after the live upgrade
       ansible.builtin.slurp:
-        src: "{{ admission_verify_tools.stdout }}/buildlimits/uv-receipt.toml"
+        src: "{{ admission_verify_release }}/buildlimits/uv-receipt.toml"
       register: admission_verify_live_receipt
 
     - name: Require the live upgrade to install the pinned package
@@ -1396,6 +1400,9 @@
         - (admission_verify_live_health.stdout | from_json).queued | length == 0
       retries: 30
       delay: 1
+
+    - name: Move between releases while builds run
+      ansible.builtin.include_tasks: tasks/releases.yml
 
     # Exercise the role's real activation and status rescue in a nested play.
     # The user manager belongs to the outer Molecule connection, so the nested
