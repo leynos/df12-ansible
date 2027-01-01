@@ -30,9 +30,13 @@ _NAMES = st.one_of(
     ),
     st.sampled_from(["blob", "mode", "tree", "directory"]),
 )
-_LEAVES = st.tuples(
-    st.sampled_from(["100644", "100755", "120000"]),
-    st.text(alphabet="xy\n", min_size=1, max_size=4),
+_LEAVES = st.one_of(
+    st.tuples(
+        st.sampled_from(["100644", "100755", "120000"]),
+        st.text(alphabet="xy\n", min_size=1, max_size=4),
+    ),
+    # Links that may resolve to a directory: itself, its parent or a neighbour.
+    st.tuples(st.just("120000"), st.one_of(st.sampled_from([".", ".."]), _NAMES)),
 )
 _TREES = st.recursive(
     st.dictionaries(_NAMES, _LEAVES, min_size=1, max_size=4),
@@ -67,10 +71,8 @@ def test_an_entry_named_blob_is_an_ordinary_file(tmp_path: Path) -> None:
     assert skill_pack_inventory.pack_tree_id(pack) is not None, "must fingerprint"
 
 
-@settings(max_examples=40, deadline=None)
-@given(tree=_TREES)
-def test_the_fingerprint_is_the_tree_git_writes(tree: dict) -> None:
-    """Ordering, nesting, links and modes all agree with ``git write-tree``."""
+def _assert_agrees_with_git(tree: dict) -> None:
+    """Materialize a tree and compare its fingerprint with ``git write-tree``."""
     env = os.environ | {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
     with tempfile.TemporaryDirectory() as scratch:
         pack = Path(scratch) / "pack"
@@ -83,6 +85,21 @@ def test_the_fingerprint_is_the_tree_git_writes(tree: dict) -> None:
         ).stdout.strip()
 
         assert skill_pack_inventory.pack_tree_id(pack) == written, tree
+
+
+@settings(max_examples=40, deadline=None)
+@given(tree=_TREES)
+def test_the_fingerprint_is_the_tree_git_writes(tree: dict) -> None:
+    """Ordering, nesting, links and modes all agree with ``git write-tree``."""
+    _assert_agrees_with_git(tree)
+
+
+def test_a_link_to_a_directory_is_recorded_as_a_link() -> None:
+    """Git records the link itself, never what lies behind it."""
+    _assert_agrees_with_git({
+        "references": {"options.md": ("100644", "x")},
+        "alias": ("120000", "references"),
+    })
 
 
 @dataclasses.dataclass(slots=True)

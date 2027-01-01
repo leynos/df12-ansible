@@ -1893,19 +1893,20 @@ adapter through the repository's Ansible module harness. The main test files are
 `test_skill_repository_process_locks.py`, `test_agent_skill_repos_modules.py`,
 and `test_skill_repos_coordination.py`. Retirement is covered by
 `test_retired_skill_packs.py`, `test_retired_skill_pack_safety.py`,
-`test_retired_skill_pack_query.py`, `test_retired_skill_pack_trees.py`,
-`test_skill_retirement_policy.py` and, for the role wiring,
-`tests/test_agent_tools_retired_skills_behaviour.py`. The Rocky 10 role fixture
-creates local committed repositories through `fixture_git_repositories.py`;
-role policy is pinned by the `tests/test_agent_tools_*.py` contracts. A
-repository convergence restores a managed pack after individual content edits
-or an individual absent-state operation, so choose distinct pack names when
-combining the APIs. Cross-file fixture APIs are public and have NumPy-style
-docstrings. Keep shared Rocky 10 scenario data and environment setup in
-`fixture_git_support.py`, Git execution in `fixture_git_runner.py`, and
-collection unit-test helpers in `test_skill_repo_fixtures.py`. The collection
-snapshot helper records the root, directories, and files with their modes,
-modification times, and bytes, while excluding read access times.
+`test_retired_skill_pack_query.py`, `test_retired_skill_pack_races.py`,
+`test_retired_skill_pack_trees.py`, `test_skill_retirement_policy.py` and, for
+the role wiring, `tests/test_agent_tools_retired_skills_behaviour.py`. The
+Rocky 10 role fixture creates local committed repositories through
+`fixture_git_repositories.py`; role policy is pinned by the
+`tests/test_agent_tools_*.py` contracts. A repository convergence restores a
+managed pack after individual content edits or an individual absent-state
+operation, so choose distinct pack names when combining the APIs. Cross-file
+fixture APIs are public and have NumPy-style docstrings. Keep shared Rocky 10
+scenario data and environment setup in `fixture_git_support.py`, Git execution
+in `fixture_git_runner.py`, and collection unit-test helpers in
+`test_skill_repo_fixtures.py`. The collection snapshot helper records the root,
+directories, and files with their modes, modification times, and bytes, while
+excluding read access times.
 
 ### CodeGraph MCP launcher
 

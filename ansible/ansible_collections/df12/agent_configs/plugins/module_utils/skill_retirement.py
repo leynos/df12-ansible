@@ -307,7 +307,9 @@ def retire_skill_packs(
     survey = _survey(root, selections)
     if survey.removed and not module.check_mode:
         with pack_publish.destination_lock(module, root):
-            # A publisher may have changed the root since the first survey.
+            # A publisher may have changed the root since the first survey, or
+            # something may have turned it into a link that leaves its parent.
+            pack_inventory.resolve_skills_root(root)
             survey = _survey(root, selections)
             if survey.removed:
                 _remove(root, selections, survey)

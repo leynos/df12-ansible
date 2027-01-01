@@ -1,0 +1,24 @@
+# What the retirement step left behind.
+---
+- name: Look for the unchanged retired pack
+  ansible.builtin.stat:
+    path: "{{ ansible_env.HOME }}/.claude/skills/retired-fixture"
+  register: agent_tools_verify_retired
+
+- name: Read the packs that must stay
+  ansible.builtin.slurp:
+    src: "{{ ansible_env.HOME }}/.claude/skills/{{ item }}/SKILL.md"
+  loop:
+    - edited-fixture
+    - operator-fixture
+  register: agent_tools_verify_kept
+
+- name: Assert only the unchanged retired pack was removed
+  ansible.builtin.assert:
+    that:
+      - not agent_tools_verify_retired.stat.exists
+      - "'own note' in (agent_tools_verify_kept.results[0].content | b64decode)"
+      - >-
+        (agent_tools_verify_kept.results[1].content | b64decode)
+        == '---\nname: operator-fixture\n---\n'
+    fail_msg: The retirement step did not leave the planted packs as it should

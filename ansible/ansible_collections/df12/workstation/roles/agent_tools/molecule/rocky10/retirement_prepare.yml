@@ -1,0 +1,59 @@
+# Plant three packs that no manifest owns: an unchanged copy of a retired pack,
+# an edited one and a skill the operator wrote. Git, not the module under test,
+# says what tree each retired pack had when it was published.
+---
+- name: Create the packs left from before the ownership manifest
+  ansible.builtin.file:
+    path: "{{ ansible_env.HOME }}/.claude/skills/{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - retired-fixture
+    - edited-fixture
+    - operator-fixture
+
+- name: Write each planted skill as it was published
+  ansible.builtin.copy:
+    dest: "{{ ansible_env.HOME }}/.claude/skills/{{ item }}/SKILL.md"
+    content: |
+      ---
+      name: {{ item }}
+      ---
+    mode: '0644'
+  loop:
+    - retired-fixture
+    - edited-fixture
+    - operator-fixture
+
+- name: Record the published tree ID of each retired pack with Git
+  ansible.builtin.shell: |
+    set -eu
+    scratch=$(mktemp -d)
+    for name in retired-fixture edited-fixture; do
+      set -- git --git-dir="$scratch/$name" --work-tree="$HOME/.claude/skills/$name"
+      "$@" init --quiet
+      "$@" add --all --force
+      printf '%s %s\n' "$name" "$("$@" write-tree)"
+    done
+  environment:
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_NOSYSTEM: '1'
+  register: agent_tools_planted_trees
+  changed_when: false
+
+- name: Keep the tree IDs for converge
+  ansible.builtin.copy:
+    dest: "{{ agent_tools_fixture_helper_dir }}/retired-trees.json"
+    content: >-
+      {{ dict(agent_tools_planted_trees.stdout_lines | map('split')) | to_json }}
+    mode: '0600'
+
+- name: Edit one of the retired packs after its publication
+  ansible.builtin.copy:
+    dest: "{{ ansible_env.HOME }}/.claude/skills/edited-fixture/SKILL.md"
+    content: |
+      ---
+      name: edited-fixture
+      ---
+      An operator's own note.
+    mode: '0644'

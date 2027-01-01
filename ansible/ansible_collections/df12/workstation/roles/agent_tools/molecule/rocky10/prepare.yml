@@ -131,3 +131,6 @@
           - "{{ agent_tools_git_root }}"
       register: agent_tools_fixture_repositories
       changed_when: "'changed=true' in agent_tools_fixture_repositories.stdout"
+
+    - name: Plant packs for the retirement step
+      ansible.builtin.include_tasks: retirement_prepare.yml

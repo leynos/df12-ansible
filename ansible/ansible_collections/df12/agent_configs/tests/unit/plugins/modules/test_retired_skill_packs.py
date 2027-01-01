@@ -27,9 +27,9 @@ _PACK: typ.Final = {
 }
 
 
-def _write_pack(directory: Path, files: dict[str, str] = _PACK) -> Path:
-    """Write one pack with an executable support script."""
-    for name, content in files.items():
+def _write_pack(directory: Path, files: dict[str, str] | None = None) -> Path:
+    """Write one pack, the published one unless files are given."""
+    for name, content in (_PACK if files is None else files).items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")

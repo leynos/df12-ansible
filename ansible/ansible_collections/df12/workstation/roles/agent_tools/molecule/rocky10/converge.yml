@@ -5,6 +5,9 @@
   gather_subset:
     - env
 
+  vars_files:
+    - retirement_vars.yml
+
   vars:
     agent_tools_user: root
     agent_tools_clone_remote_repos: false
@@ -72,6 +75,11 @@
     BUN_FAKE_LOG: "{{ fake_bun_log_dir }}/bun-commands.jsonl"
 
   pre_tasks:
+    - name: Read the tree IDs that prepare recorded
+      ansible.builtin.slurp:
+        src: "{{ ansible_env.HOME }}/.cache/agent-tools-molecule/retired-trees.json"
+      register: agent_tools_fixture_trees
+
     - name: Ensure fake Bun directory exists
       ansible.builtin.file:
         path: "{{ ansible_env.HOME }}/.bun/bin"
@@ -202,3 +210,7 @@
   roles:
     - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
     - role: df12.agent_configs.deepseek_tui
+
+  post_tasks:
+    - name: Check the retirement report
+      ansible.builtin.include_tasks: retirement_report.yml
