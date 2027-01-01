@@ -4794,8 +4794,10 @@ top-level `env` table, which Codex ignores: no earlier value is written back to
 it, so the managed value is removed and forgotten, when disabling as well as
 when a key moves. An empty `[env]` table can be left behind; Codex warns about
 it until the next `sccache_user` run removes it. The role makes a finishing
-pass when restoration is pending. An operator-changed value is left alone,
-reported in a warning and dropped from the handover record.
+pass when restoration is pending. Codex's file is recognized by its `.codex`
+directory; one moved with `CODEX_HOME` is treated like any other file. An
+operator-changed value is left alone, reported in a warning and dropped from
+the handover record.
 
 To verify that Codex supplies the wrapper independently of inherited
 environment variables, remove `RUSTC_WRAPPER`, `RUSTDOC`, `BUILD_LIMITS_RUSTUP`
