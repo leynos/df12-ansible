@@ -10,7 +10,7 @@ knows nothing of Codex, so this adapter tells it which addresses those are.
 from __future__ import annotations
 
 import contextlib
-import posixpath
+import os.path
 import typing as typ
 from pathlib import PurePosixPath
 
@@ -37,7 +37,10 @@ def _in_ignored_table(item: handover.Setting | handover.Entry) -> bool:
     bool
         Whether the item is one Codex ignores.
     """
-    named = PurePosixPath(posixpath.normpath(item.path))
+    named = PurePosixPath(item.path)
+    # Only the filesystem can say where a ``..`` after a link leads.
+    if ".." in named.parts:
+        named = PurePosixPath(os.path.realpath(item.path))
     in_codex = named.parts[-2:] == (".codex", "config.toml")
     return in_codex and item.format == "toml" and split_key(item.key)[0] == "env"
 

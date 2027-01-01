@@ -175,15 +175,26 @@ def test_the_guard_leaves_near_misses_alone(tmp_path: Path, source: str) -> None
     assert scan.code_offenders(tmp_path) == [], source
 
 
-def test_the_exemption_is_for_one_module_not_for_its_name(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "where",
+    [
+        "other/plugins/modules/codex_cli_env.py",
+        "other/agent_configs/plugins/modules/codex_cli_env.py",
+    ],
+)
+def test_the_exemption_is_for_one_module_not_for_its_name(
+    tmp_path: Path, where: str
+) -> None:
     """Another plugin called ``codex_cli_env.py`` is still reported.
 
     Parameters
     ----------
     tmp_path : Path
         Stands in for an ``ansible`` tree holding one plugin.
+    where : str
+        A path that shares the exempt module's name or its last directories.
     """
-    plugin = tmp_path / "other/plugins/modules/codex_cli_env.py"
+    plugin = tmp_path / where
     plugin.parent.mkdir(parents=True)
     plugin.write_text('document["env"] = {}\n', encoding="utf-8")
 
