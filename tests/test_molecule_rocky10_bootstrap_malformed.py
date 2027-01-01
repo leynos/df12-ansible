@@ -12,9 +12,10 @@ import pytest
 from molecule_playbook_tasks import play_tasks_with_guards, role_tasks
 from molecule_rocky10_bootstrap_contract import (
     bootstrap_contract_violations,
-    discover_dnf_using_fixtures,
+    discover_dnf_using_scenarios,
 )
 from molecule_scenario_builder import BOOTSTRAP, INSTALL, play_of, write_role_file
+from molecule_unconditional_tasks import unconditional_tasks
 
 _PREPARE = "molecule/rocky10/prepare.yml"
 _PLAY = "- name: Prepare\n  hosts: all\n"
@@ -34,10 +35,19 @@ _PLAYBOOKS = {
 }
 
 
+def _judge(path: Path) -> list[str]:
+    """Hold the scenario of the playbook at *path* to the contract.
+
+    Returns
+    -------
+    list[str]
+        The contract's diagnostics.
+    """
+    return bootstrap_contract_violations(path.parent)
+
+
 @pytest.mark.parametrize("body", _PLAYBOOKS.values(), ids=_PLAYBOOKS)
-@pytest.mark.parametrize(
-    "read", [play_tasks_with_guards, bootstrap_contract_violations]
-)
+@pytest.mark.parametrize("read", [play_tasks_with_guards, _judge])
 def test_a_malformed_playbook_is_an_error(
     tmp_path: Path, read: cabc.Callable[[Path], object], body: str
 ) -> None:
@@ -67,7 +77,7 @@ def test_discovery_stops_at_a_malformed_playbook(tmp_path: Path) -> None:
     write_role_file(tmp_path, "molecule/rocky10/converge.yml", "tasks: []\n")
 
     with pytest.raises(TypeError, match=r"converge\.yml: expected a"):
-        discover_dnf_using_fixtures(tmp_path)
+        discover_dnf_using_scenarios(tmp_path)
 
 
 @pytest.mark.parametrize("name", ["tasks/main.yml", "molecule/rocky10/verify.yml"])
@@ -78,7 +88,7 @@ def test_discovery_reads_on_after_it_has_found_dnf(tmp_path: Path, name: str) ->
     write_role_file(tmp_path, name, "not-a-list\n")
 
     with pytest.raises(TypeError, match=rf"{Path(name).name}: expected a"):
-        discover_dnf_using_fixtures(tmp_path)
+        discover_dnf_using_scenarios(tmp_path)
 
 
 @pytest.mark.parametrize("section", ["tasks", "handlers", "roles", "pre_tasks"])
@@ -94,7 +104,9 @@ def test_a_settings_file_is_not_a_playbook(tmp_path: Path) -> None:
     path = write_role_file(tmp_path, _PREPARE, play_of(BOOTSTRAP, INSTALL))
     write_role_file(tmp_path, "molecule/rocky10/collections.yml", "collections: []\n")
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the scenario was not found"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the scenario was not found"
+    )
 
 
 def _tree(root: Path) -> dict[Path, tuple[int, bytes]]:
@@ -112,13 +124,18 @@ def _tree(root: Path) -> dict[Path, tuple[int, bytes]]:
     }
 
 
-def test_discovery_and_validation_write_nothing(tmp_path: Path) -> None:
+def test_discovery_validation_and_the_readers_write_nothing(tmp_path: Path) -> None:
     """They read a scenario that breaks the contract and leave it as it was."""
     path = write_role_file(tmp_path, _PREPARE, play_of(INSTALL, BOOTSTRAP))
     write_role_file(tmp_path, "tasks/main.yml", INSTALL)
     before = _tree(tmp_path)
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "it must be examined"
-    assert bootstrap_contract_violations(path), "it must be refused"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "it must be examined"
+    )
+    assert bootstrap_contract_violations(path.parent), "it must be refused"
+    assert play_tasks_with_guards(path), "the playbook must be read"
+    assert unconditional_tasks(path), "the playbook must be read"
+    assert role_tasks(path.parents[2]), "the role must be read"
 
     assert _tree(tmp_path) == before, "a reader changed the scenario"

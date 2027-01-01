@@ -4,6 +4,8 @@ Contract tests use this to ask what a scenario does without running it. Nested
 ``block`` sections are flattened; imported playbooks and included task files are
 followed. A file whose name is known only at run time cannot be.
 
+Whether a task is sure to run is for :mod:`molecule_unconditional_tasks` to say.
+
 The readers only read, and a file that Ansible would refuse for its structure
 raises ``TypeError`` here: an answer of "no tasks" must mean that there are none.
 """
@@ -26,17 +28,30 @@ TASK_FILE_KEYS = (
 # The order in which Ansible runs them, whatever order a play declares.
 PLAY_SECTIONS = ("pre_tasks", "tasks", "post_tasks")
 TASK_FILE_SUFFIXES = (".yml", ".yaml")
-# Ansible runs ``never`` only on request; Molecule always skips the other two.
-SKIPPING_TAGS = frozenset({"never", "notest", "molecule-notest"})
-# A loop may have no items, and ``with_*`` is its older spelling.
-LOOP_KEYS = ("loop", "with_")
-# The only pattern that is sure to name every host, without an inventory.
-EVERY_HOST = "all"
 ACTION_KEYS = ("action", "local_action")
 ROLE_TASK_DIRECTORIES = ("tasks", "handlers")
 
 
-def _task_mappings(tasks: object, source: Path) -> cabc.Iterator[dict[str, object]]:
+class Play(typ.NamedTuple):
+    """One play of a playbook.
+
+    Attributes
+    ----------
+    keywords
+        The play as its file states it.
+    source
+        File that holds it, beside which its includes are resolved.
+    imports
+        The ``import_playbook`` entries that lead to it, outermost first.
+        Ansible gives the play their conditions and tags.
+    """
+
+    keywords: dict[str, object]
+    source: Path
+    imports: tuple[dict[str, object], ...]
+
+
+def task_mappings(tasks: object, source: Path) -> cabc.Iterator[dict[str, object]]:
     """Yield the entries of a YAML list of tasks or plays.
 
     Parameters
@@ -69,7 +84,7 @@ def _task_mappings(tasks: object, source: Path) -> cabc.Iterator[dict[str, objec
         yield typ.cast("dict[str, object]", entry)
 
 
-def _nested_task_sections(task: dict[str, object]) -> tuple[object, ...]:
+def nested_task_sections(task: dict[str, object]) -> tuple[object, ...]:
     """Return a task's ``block``, ``rescue`` and ``always`` sections.
 
     Parameters
@@ -146,8 +161,8 @@ def _flatten_tasks(
         names it under ``action``. An include is yielded too, ahead of what
         its file holds.
     """
-    for task in _task_mappings(tasks, source):
-        nested_sections = _nested_task_sections(task)
+    for task in task_mappings(tasks, source):
+        nested_sections = nested_task_sections(task)
         for section in nested_sections:
             yield from _flatten_tasks(section, source, above)
         if nested_sections:
@@ -178,9 +193,9 @@ def play_tasks(path: Path) -> list[dict[str, object]]:
     """
     return [
         task
-        for play, source, _skippable in _plays(path)
+        for play in plays(path)
         for section in PLAY_SECTIONS
-        for task in _flatten_tasks(play.get(section), source)
+        for task in _flatten_tasks(play.keywords.get(section), play.source)
     ]
 
 
@@ -195,70 +210,27 @@ def _document(path: Path) -> object:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _is_skippable(entry: dict[str, object]) -> bool:
-    """Return whether a condition, a loop or a tag on *entry* could skip it.
-
-    Returns
-    -------
-    bool
-        True for any ``when`` or loop, which are not evaluated, for a tag in
-        :data:`SKIPPING_TAGS`, whether the tags are a list or a comma-separated
-        string, and for ``run_once``, which skips every host but one.
-    """
-    tags = entry.get("tags", ())
-    names = tags if isinstance(tags, list) else str(tags).split(",")
-    return (
-        "when" in entry
-        or "run_once" in entry
-        or any(key.startswith(LOOP_KEYS) for key in entry)
-        or not SKIPPING_TAGS.isdisjoint(str(name).strip() for name in names)
-    )
-
-
-def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
+def plays(path: Path) -> cabc.Iterator[Play]:
     """Yield a playbook's plays, with each imported playbook's in its place.
-
-    Yields
-    ------
-    tuple[dict[str, object], pathlib.Path, bool]
-        Each play in the order Ansible runs them, the file that holds it, and
-        whether a condition or tag, on the play or on an import, could skip
-        it. An import that names no file raises, as it would in Ansible.
-    """
-    for play in _task_mappings(_document(path), path):
-        imported = [play[key] for key in IMPORT_PLAYBOOK_KEYS if key in play]
-        if not imported:
-            yield play, path, _is_skippable(play)
-            continue
-        for inner, source, skippable in _plays(path.parent / str(imported[0])):
-            yield inner, source, skippable or _is_skippable(play)
-
-
-def unconditional_tasks(path: Path) -> list[dict[str, object]]:
-    """Return the tasks that an ordinary run of a playbook cannot skip.
 
     Parameters
     ----------
     path
         Playbook to parse.
 
-    Returns
-    -------
-    list[dict[str, object]]
-        The tasks that stand directly in a play for every host (``hosts:
-        all``), where neither they, the play
-        nor an import that leads to it has a ``when``, a loop, ``run_once`` or
-        a tag that is skipped. A task inside a ``block`` is left out, because an
-        earlier failure there can skip it.
+    Yields
+    ------
+    Play
+        Each play in the order Ansible runs them. An import that names no file
+        raises, as it would in Ansible.
     """
-    return [
-        task
-        for play, source, skippable in _plays(path)
-        if not skippable and play.get("hosts") == EVERY_HOST
-        for section in PLAY_SECTIONS
-        for task in _task_mappings(play.get(section), source)
-        if not _is_skippable(task) and not _nested_task_sections(task)
-    ]
+    for entry in task_mappings(_document(path), path):
+        imported = [entry[key] for key in IMPORT_PLAYBOOK_KEYS if key in entry]
+        if not imported:
+            yield Play(entry, path, ())
+            continue
+        for play in plays(path.parent / str(imported[0])):
+            yield play._replace(imports=(entry, *play.imports))
 
 
 def _listed_roles(play: dict[str, object], source: Path) -> list[dict[str, object]]:
@@ -306,14 +278,14 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
         that one can run: any task may notify or flush them.
     """
     collected: list[tuple[dict[str, object], int]] = []
-    for play, source, _skippable in _plays(path):
+    for play, source, _imports in plays(path):
         before, *after = (play.get(section) for section in PLAY_SECTIONS)
         sections = (before, _listed_roles(play, source), *after)
-        ordered = [task for tasks in sections for task in _task_mappings(tasks, source)]
+        ordered = [task for tasks in sections for task in task_mappings(tasks, source)]
         # Read even where no task could notify them, so that a fault is reported.
         handlers = [
             list(_flatten_tasks([handler], source))
-            for handler in _task_mappings(play.get("handlers"), source)
+            for handler in task_mappings(play.get("handlers"), source)
         ]
         groups = [list(_flatten_tasks([task], source)) for task in ordered]
         for leaves in (*groups[:1], *(handlers if groups else ()), *groups[1:]):

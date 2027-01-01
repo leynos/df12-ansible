@@ -16,7 +16,7 @@ from molecule_rocky10_bootstrap_contract import (
     BOOTSTRAP_TASK_NAME,
     BOOTSTRAP_TASKS_FROM,
     bootstrap_contract_violations,
-    discover_dnf_using_fixtures,
+    discover_dnf_using_scenarios,
 )
 
 
@@ -58,9 +58,9 @@ def test_discovery_rejects_a_new_dnf_fixture_without_the_bootstrap(
         _prepare_playbook(_DNF_TASK),
     )
 
-    discovered = discover_dnf_using_fixtures(tmp_path)
+    discovered = discover_dnf_using_scenarios(tmp_path)
 
-    assert [path.name for path in discovered] == ["prepare.yml"], (
+    assert [scenario.name for scenario in discovered] == ["rocky10"], (
         "the new DNF-using fixture must be discovered automatically"
     )
     assert bootstrap_contract_violations(discovered[0]), (
@@ -76,7 +76,7 @@ def test_discovery_rejects_a_bootstrap_ordered_after_dnf(tmp_path: Path) -> None
         _prepare_playbook(_DNF_TASK, _BOOTSTRAP_INCLUDE),
     )
 
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         "the bootstrap include must precede the first DNF transaction"
     )
 
@@ -89,7 +89,7 @@ def test_discovery_accepts_a_correctly_ordered_fixture(tmp_path: Path) -> None:
         _prepare_playbook(_BOOTSTRAP_INCLUDE, _DNF_TASK),
     )
 
-    assert not bootstrap_contract_violations(path), (
+    assert not bootstrap_contract_violations(path.parent), (
         "a correctly ordered fixture must satisfy the contract"
     )
 
@@ -146,10 +146,10 @@ def _assert_nested_dnf_is_caught(section: str, tmp_path: Path) -> None:
         _guarded_playbook(section),
     )
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], (
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
         f"a DNF task in a {section} section must still select the fixture"
     )
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         f"{section} nesting must not evade the bootstrap requirement"
     )
 
@@ -196,7 +196,7 @@ def test_bootstrap_inside_a_block_does_not_guard_a_nested_dnf(
         ),
     )
 
-    assert bootstrap_contract_violations(path), (
+    assert bootstrap_contract_violations(path.parent), (
         f"a bootstrap inside the block cannot guard a DNF task in {section}"
     )
 
@@ -218,7 +218,7 @@ def test_bootstrap_before_the_block_guards_a_nested_dnf(
         _prepare_playbook(_BOOTSTRAP_INCLUDE + body),
     )
 
-    assert not bootstrap_contract_violations(path), (
+    assert not bootstrap_contract_violations(path.parent), (
         f"a bootstrap before the block must guard a DNF task in {section}"
     )
 

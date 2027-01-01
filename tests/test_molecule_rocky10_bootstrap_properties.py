@@ -154,6 +154,6 @@ def test_only_a_sure_bootstrap_before_any_dnf_is_accepted(case: Case) -> None:
             root, "molecule/rocky10/prepare.yml", yaml.safe_dump(document)
         )
 
-        violations = bootstrap_contract_violations(path)
+        violations = bootstrap_contract_violations(path.parent)
 
     assert bool(violations) is not _is_safe(case), violations

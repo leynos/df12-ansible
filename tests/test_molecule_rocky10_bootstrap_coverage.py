@@ -15,7 +15,8 @@ from molecule_playbook_tasks import play_tasks, role_tasks
 from molecule_rocky10_bootstrap_contract import (
     BOOTSTRAP_TASK_NAME,
     bootstrap_contract_violations,
-    discover_dnf_using_fixtures,
+    discover_dnf_using_scenarios,
+    prepare_file,
 )
 from molecule_scenario_builder import (
     BOOTSTRAP,
@@ -38,8 +39,12 @@ def test_a_scenario_with_a_suffix_is_examined(tmp_path: Path) -> None:
         tmp_path, "molecule/rocky10-daemon/prepare.yml", play_of(INSTALL)
     )
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "it must be discovered"
-    assert bootstrap_contract_violations(path), "the missing bootstrap must be reported"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "it must be discovered"
+    )
+    assert bootstrap_contract_violations(path.parent), (
+        "the missing bootstrap must be reported"
+    )
 
 
 @pytest.mark.parametrize("key", ["ansible.builtin.import_playbook", "import_playbook"])
@@ -50,8 +55,12 @@ def test_an_imported_install_needs_the_bootstrap(tmp_path: Path, key: str) -> No
         tmp_path, "molecule/rocky10/prepare.yml", _import("../shared/prepare.yml", key)
     )
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the import must be read"
-    assert bootstrap_contract_violations(path), "the missing bootstrap must be reported"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the import must be read"
+    )
+    assert bootstrap_contract_violations(path.parent), (
+        "the missing bootstrap must be reported"
+    )
 
 
 @pytest.mark.parametrize("bootstrap_first", [True, False])
@@ -67,7 +76,7 @@ def test_an_imported_bootstrap_counts_where_it_is_imported(
         "".join(parts if bootstrap_first else reversed(parts)),
     )
 
-    violations = bootstrap_contract_violations(path)
+    violations = bootstrap_contract_violations(path.parent)
 
     assert bool(violations) is not bootstrap_first, violations
 
@@ -85,12 +94,16 @@ def test_a_role_that_runs_dnf_needs_the_bootstrap(tmp_path: Path, module: str) -
     )
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(PROBE))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the role must be read"
-    assert bootstrap_contract_violations(path), "the missing bootstrap must be reported"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the role must be read"
+    )
+    assert bootstrap_contract_violations(path.parent), (
+        "the missing bootstrap must be reported"
+    )
 
     path.write_text(play_of(PROBE, BOOTSTRAP), encoding="utf-8")
 
-    assert not bootstrap_contract_violations(path), (
+    assert not bootstrap_contract_violations(path.parent), (
         "the bootstrap anywhere in prepare runs before the role"
     )
 
@@ -103,7 +116,7 @@ def test_a_scenario_without_dnf_is_left_alone(tmp_path: Path) -> None:
         tmp_path, "molecule/rocky10/prepare.yml", _import("../shared/prepare.yml")
     )
 
-    assert not discover_dnf_using_fixtures(tmp_path), "no scenario here runs DNF"
+    assert not discover_dnf_using_scenarios(tmp_path), "no scenario here runs DNF"
 
 
 def test_plays_keep_their_order_around_an_import(tmp_path: Path) -> None:
@@ -148,8 +161,8 @@ def test_a_bootstrap_that_might_not_run_is_refused(
     write_role_file(tmp_path, "tasks/main.yml", INSTALL)
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(bootstrap))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the role runs DNF"
-    violations = bootstrap_contract_violations(path)
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], "the role runs DNF"
+    violations = bootstrap_contract_violations(path.parent)
     assert any("unconditional" in text for text in violations), violations
 
 
@@ -168,7 +181,7 @@ def test_a_bootstrap_behind_a_skippable_import_is_refused(
         f"{_import('../shared/prepare.yml')}  {skip}\n",
     )
 
-    violations = bootstrap_contract_violations(path)
+    violations = bootstrap_contract_violations(path.parent)
     assert any("unconditional" in text for text in violations), violations
 
 
@@ -181,7 +194,7 @@ def test_a_bootstrap_in_a_play_that_is_skipped_is_refused(
     play = play_of(BOOTSTRAP).replace("  tasks:\n", f"  tags: [{tag}]\n  tasks:\n")
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play)
 
-    violations = bootstrap_contract_violations(path)
+    violations = bootstrap_contract_violations(path.parent)
     assert any("unconditional" in text for text in violations), violations
 
 
@@ -191,7 +204,7 @@ def test_a_tag_that_skips_nothing_is_allowed(tmp_path: Path) -> None:
     tagged = f"{BOOTSTRAP}  tags: [repos, nevermore]\n"
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(tagged))
 
-    assert not bootstrap_contract_violations(path), "neither tag skips a task"
+    assert not bootstrap_contract_violations(path.parent), "neither tag skips a task"
 
 
 @pytest.mark.parametrize("section", ["tasks", "pre_tasks"])
@@ -206,7 +219,7 @@ def test_a_role_listed_in_a_play_runs_before_its_tasks(
         tmp_path, "molecule/rocky10/prepare.yml", f"{play}  roles:\n    - {role}\n"
     )
 
-    violations = bootstrap_contract_violations(path)
+    violations = bootstrap_contract_violations(path.parent)
 
     assert bool(violations) is (section == "tasks"), violations
 
@@ -224,11 +237,11 @@ def test_a_role_included_before_the_bootstrap_is_refused(
         tmp_path, "molecule/rocky10/prepare.yml", play_of(include, BOOTSTRAP)
     )
 
-    assert bootstrap_contract_violations(path), "the role could run DNF"
+    assert bootstrap_contract_violations(path.parent), "the role could run DNF"
 
     path.write_text(play_of(BOOTSTRAP, include), encoding="utf-8")
 
-    assert not bootstrap_contract_violations(path), "the bootstrap comes first"
+    assert not bootstrap_contract_violations(path.parent), "the bootstrap comes first"
 
 
 def test_a_scenario_without_a_prepare_playbook_is_examined(tmp_path: Path) -> None:
@@ -238,9 +251,11 @@ def test_a_scenario_without_a_prepare_playbook_is_examined(tmp_path: Path) -> No
         tmp_path, "molecule/rocky10/molecule.yml", "driver: {}\n"
     ).parent
 
-    path = scenario / "prepare.yml"
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the scenario must be found"
-    assert bootstrap_contract_violations(path), "the missing bootstrap must be reported"
+    assert discover_dnf_using_scenarios(tmp_path) == [scenario], "it must be found"
+    assert prepare_file(scenario) is None, "its absence must be explicit"
+    assert bootstrap_contract_violations(scenario) == [
+        "must have a prepare.yml that includes the bootstrap"
+    ], "the missing file must be reported as such"
 
 
 def test_an_empty_directory_is_not_a_scenario(tmp_path: Path) -> None:
@@ -248,7 +263,7 @@ def test_an_empty_directory_is_not_a_scenario(tmp_path: Path) -> None:
     write_role_file(tmp_path, "tasks/main.yml", INSTALL)
     (tmp_path / "ansible/roles/sample/molecule/rocky10").mkdir(parents=True)
 
-    assert not discover_dnf_using_fixtures(tmp_path), "no scenario is defined there"
+    assert not discover_dnf_using_scenarios(tmp_path), "no scenario is defined there"
 
 
 _COMMANDS = {
@@ -267,7 +282,9 @@ def test_dnf_run_as_a_command_is_found(tmp_path: Path, call: str) -> None:
     install = "- name: Install\n" + "".join(f"  {line}\n" for line in call.splitlines())
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(install))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the command must be read"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the command must be read"
+    )
 
 
 @pytest.mark.parametrize(
@@ -286,7 +303,7 @@ def test_a_path_or_package_named_after_dnf_is_not_a_run(
     probe = f"- name: Look\n  ansible.builtin.command: {command}\n"
     write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(probe))
 
-    assert not discover_dnf_using_fixtures(tmp_path), "nothing here runs DNF"
+    assert not discover_dnf_using_scenarios(tmp_path), "nothing here runs DNF"
 
 
 @pytest.mark.parametrize("key", ["ansible.builtin.include_tasks", "import_tasks"])
@@ -304,12 +321,14 @@ def test_an_included_task_file_is_read(tmp_path: Path, key: str, value: str) -> 
         tmp_path, "molecule/rocky10/prepare.yml", play_of(include, BOOTSTRAP)
     )
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the includes must be read"
-    assert bootstrap_contract_violations(path), "the bootstrap comes too late"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the includes must be read"
+    )
+    assert bootstrap_contract_violations(path.parent), "the bootstrap comes too late"
 
     path.write_text(play_of(BOOTSTRAP, include), encoding="utf-8")
 
-    assert not bootstrap_contract_violations(path), "the bootstrap comes first"
+    assert not bootstrap_contract_violations(path.parent), "the bootstrap comes first"
 
 
 def test_an_include_that_reaches_itself_is_read_once(tmp_path: Path) -> None:
@@ -318,7 +337,9 @@ def test_an_include_that_reaches_itself_is_read_once(tmp_path: Path) -> None:
     write_role_file(tmp_path, "molecule/rocky10/loop.yml", loop + INSTALL)
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(loop))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the install must be found"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the install must be found"
+    )
 
 
 @pytest.mark.parametrize("target", ["'{{ chosen }}.yml'", "absent.yml"])
@@ -341,8 +362,10 @@ def test_post_tasks_are_read_last(tmp_path: Path) -> None:
     )
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play)
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "post_tasks must be read"
-    assert not bootstrap_contract_violations(path), "tasks run before post_tasks"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "post_tasks must be read"
+    )
+    assert not bootstrap_contract_violations(path.parent), "tasks run before post_tasks"
 
 
 @pytest.mark.parametrize("playbook", ["converge.yml", "side_effect.yml", "verify.yml"])
@@ -353,7 +376,9 @@ def test_a_later_playbook_of_the_scenario_is_read(
     write_role_file(tmp_path, f"molecule/rocky10/{playbook}", play_of(INSTALL))
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(PROBE))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the playbook must be read"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the playbook must be read"
+    )
 
 
 def test_a_role_task_file_may_end_in_yaml(tmp_path: Path) -> None:
@@ -361,4 +386,6 @@ def test_a_role_task_file_may_end_in_yaml(tmp_path: Path) -> None:
     write_role_file(tmp_path, "tasks/install.yaml", INSTALL)
     path = write_role_file(tmp_path, "molecule/rocky10/prepare.yml", play_of(PROBE))
 
-    assert discover_dnf_using_fixtures(tmp_path) == [path], "the role must be read"
+    assert discover_dnf_using_scenarios(tmp_path) == [path.parent], (
+        "the role must be read"
+    )

@@ -6121,12 +6121,15 @@ scenario change is described in one place.
 ### `tests/molecule_rocky10_bootstrap_contract.py`
 
 Owns the rule that a Rocky 10 scenario bootstraps its repositories before DNF.
-`discover_dnf_using_fixtures(root)` finds the scenarios that the rule covers,
-and `bootstrap_contract_violations(path)` returns one message for each part of
-the rule that a `prepare.yml` breaks. It decides what counts as the bootstrap,
-and leaves recognizing DNF and reading playbooks to the three modules below. A
-scenario that names the bootstrap in any form is examined; only the exact form
-passes. Contract tests call it on this repository and on synthetic scenarios.
+`discover_dnf_using_scenarios(root)` returns the directories of the scenarios
+that the rule covers, and `bootstrap_contract_violations(scenario)` one message
+for each part of the rule that a scenario breaks. Each part has its own
+function, which returns its messages; add a part as another. `prepare_file`
+returns `None` for a scenario without a `prepare.yml`. The module decides what
+counts as the bootstrap, and leaves recognizing DNF, reading playbooks and
+judging what can be skipped to the four modules below. A scenario that names
+the bootstrap in any form is examined; only the exact form passes. Contract
+tests call it on this repository and on synthetic scenarios.
 
 ### `tests/molecule_dnf_tasks.py`
 
@@ -6139,14 +6142,19 @@ anywhere, since many commands run what their arguments name. Only a few, such as
 
 Reads the tasks of a playbook or role. `play_tasks_with_guards(path)` returns
 every task in the order Ansible runs them, each with the position of the
-top-level task that encloses it. `unconditional_tasks(path)` returns only the
-tasks that every host is sure to run, without those whose tags Ansible or
-Molecule skips by default. `role_tasks(role)` returns every task and handler of
-a role, and `play_tasks(path)` the tasks as the file lists them. Blocks are
+top-level task that encloses it. `plays(path)` yields each play with the
+imports that lead to it. `role_tasks(role)` returns every task and handler of a
+role, and `play_tasks(path)` the tasks as the file lists them. Blocks are
 flattened, and imported playbooks and included task files are followed, except
-where a name is a template. Nothing is evaluated, so any condition counts as
-one that could be false. A file whose structure Ansible would refuse raises
+where a name is a template. A file whose structure Ansible would refuse raises
 `TypeError`, so that no task in it goes unseen.
+
+### `tests/molecule_unconditional_tasks.py`
+
+Holds the policy on what can be skipped. `unconditional_tasks(path)` returns
+only the tasks that every host is sure to run, without those whose tags Ansible
+or Molecule skips by default. Nothing is evaluated, so any condition counts as
+one that could be false.
 
 ### `tests/molecule_playbook_order.py`
 
