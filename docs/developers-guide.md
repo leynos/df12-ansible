@@ -1725,11 +1725,31 @@ boundary belongs in the collection because the cache, tree and publication
 rules are independent of a particular host inventory; enablement and source
 selection remain role policy.
 
+Publication and retirement read an installed pack through the same
+`installed_files` function in `skill_pack_inventory.py`. It raises `OSError` on
+any traversal or read failure, because a directory that cannot be listed must
+never pass for an empty one. Publication then fails and leaves the pack
+unchanged; retirement keeps the pack and reports it as `unreadable`.
+
 Retirement of unmanaged packs is a second boundary beside publication.
 `retired_skill_packs` delegates to `skill_retirement.py`, which identifies a
 pack by `pack_tree_id` in `skill_pack_inventory.py`. `kept_reason` decides from
 a frozen `PackFacts` value alone; only the probe that builds that value reads
-the disk. The lock order is:
+the disk.
+
+`pack_tree_id` computes the Git tree object ID from the installed files, under
+these rules:
+
+- A regular file is recorded as `100755` when its owner may execute it and as
+  `100644` otherwise. Other permission differences are ignored, as Git ignores
+  them, although publication still treats them as drift.
+- A symbolic link inside the pack is recorded as `120000` with its target text,
+  and is never followed.
+- The result is `None` when the pack directory is itself a link or is not a
+  directory, or when it holds anything that Git does not record, such as an
+  empty directory or a named pipe.
+
+The lock order is:
 
 1. survey without any lock, writing nothing;
 2. if something is to be removed, outside check mode, take

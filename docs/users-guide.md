@@ -563,12 +563,12 @@ Each value in `trees` is the Git tree ID of the pack as it was published, which
 `git rev-parse <commit>:skills/old-skill` prints in the source repository, or
 `<commit>:skill/old-skill` where the repository uses the singular directory.
 List one for every version that may be installed. A directory is removed only
-when its tree ID is listed and no manifest tracks it; owner-only file
-permissions do not count as a change. An edited copy, a handwritten skill of
-the same name, a directory with extra content, a pack that cannot be read in
-full, one holding a read-only directory and a symlink are left in place and
-named in the play output. Each pack is checked again after it is moved aside,
-and put back if it changed.
+when its tree ID is listed and no manifest tracks it. As in Git, the only file
+permission that counts as a change is whether the owner may execute the file.
+An edited copy, a handwritten skill of the same name, a directory with extra
+content, a pack that cannot be read in full, one holding a read-only directory
+and a symlink are left in place and named in the play output. Each pack is
+checked again after it is moved aside, and put back if it changed.
 
 `agent_tools_report_untracked_skills` also lists every skill that no manifest
 tracks. It removes nothing, because some skills are installed by hand. Both

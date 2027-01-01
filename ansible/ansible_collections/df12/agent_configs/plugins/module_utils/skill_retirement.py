@@ -3,7 +3,7 @@
 Repository publication prunes only what its manifest owns. A pack installed
 before the manifest existed stays behind when its repository drops it, and the
 manifest cannot say whether anyone has edited it since. The Git tree ID of the
-directory can: it matches only an exact copy of what the repository published.
+directory can: it matches only the files and Git modes the repository published.
 """
 
 from __future__ import annotations
