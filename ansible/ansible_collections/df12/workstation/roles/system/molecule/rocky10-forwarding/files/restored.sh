@@ -17,4 +17,11 @@ until /usr/bin/python3 /usr/local/libexec/df12-forward-guard/forward_guard.py ch
   fi
   sleep 0.2
 done
-echo "guard restored after $(($(date +%s%3N) - start)) ms"
+
+# A check that succeeds too late is still a failure.
+elapsed=$(($(date +%s%3N) - start))
+if [ "$elapsed" -gt $(($1 * 1000)) ]; then
+  echo "the guard passed its check only after $elapsed ms, over the $1 s limit" >&2
+  exit 1
+fi
+echo "the guard passed its check $elapsed ms after the wait began"

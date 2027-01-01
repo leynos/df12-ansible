@@ -60,7 +60,7 @@
       register: system_forwarding_accept
       changed_when: true
 
-    - name: Report how long the added rule lasted
+    - name: Report how long the guard took to return once the watcher resumed
       ansible.builtin.debug:
         msg: "{{ system_forwarding_accept.stdout_lines }}"
 
