@@ -26,7 +26,9 @@ does not exist is reported and skipped.
   `rust_cleanup_scan_roots`: its root list grows on the next run of the role.
 - A host that sets `rust_cleanup_scan_roots`: nothing changes.
 - A host with management off, which is the default: the role writes no list, so
-  this default does not apply. The installed package's built-in defaults do.
+  this default does not apply. A `scan.roots` list already in the configuration
+  file stays in force, including one an earlier managed run wrote. Only where
+  there is none do the installed package's built-in defaults apply.
 
 ## Keep the earlier scope
 
@@ -39,9 +41,9 @@ rust_cleanup_scan_roots:
   - "~/Projects"
 ```
 
-A host that leaves management off and wants to keep two roots needs these
-settings too, or its own `scan.roots` list in the `rust-cleanup` configuration
-file.
+A host that leaves management off, has no `scan.roots` list of its own and
+wants to keep two roots needs these settings too, or its own list in the
+`rust-cleanup` configuration file.
 
 To check the result, read the `Scan roots` lines the service writes to the user
 journal after its next run:
