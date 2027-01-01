@@ -87,7 +87,8 @@ def test_load_toml_file_strips_legacy_block_and_returns_tuple(
     fake_module: FakeModule, tmp_path: Path
 ) -> None:
     """load_toml_file returns a (document, removed_legacy_block) tuple."""
-    config_path = tmp_path / "config.toml"
+    config_path = tmp_path / ".codex" / "config.toml"
+    config_path.parent.mkdir()
     config_path.write_text(
         "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
         "[env]\n"

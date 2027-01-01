@@ -88,7 +88,8 @@ def test_toml_file_removes_legacy_sccache_block_before_writing(
     tmp_path: Path,
 ) -> None:
     """Verify toml_file repairs the obsolete sccache block that duplicated [env]."""
-    path = tmp_path / "config.toml"
+    path = tmp_path / ".codex" / "config.toml"
+    path.parent.mkdir()
     path.write_text(
         '[env]\nPATH = "/usr/bin"\n\n'
         "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
@@ -152,7 +153,8 @@ def test_toml_file_absent_with_legacy_block_and_missing_key_reports_change(
     tmp_path: Path,
 ) -> None:
     """Verify state=absent with legacy block removal reports changed=True without empty tables."""
-    path = tmp_path / "config.toml"
+    path = tmp_path / ".codex" / "config.toml"
+    path.parent.mkdir()
     path.write_text(
         "[features]\nhooks = true\n\n"
         "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
@@ -184,7 +186,8 @@ def test_toml_file_check_mode_toml_legacy_block_reports_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify the CheckModeToml path reports changed=True when a legacy block is present."""
-    path = tmp_path / "config.toml"
+    path = tmp_path / ".codex" / "config.toml"
+    path.parent.mkdir()
     path.write_text(
         '[env]\nPATH = "/usr/bin"\n\n'
         "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
@@ -323,3 +326,36 @@ def test_toml_file_does_not_mask_unexpected_parse_errors(tmp_path: Path) -> None
 
     with pytest.raises(RuntimeError, match="unexpected parser failure"):
         toml_file.load_document(DummyModule(), BrokenTomlkit, parse_error, str(path))
+
+
+@pytest.mark.parametrize(
+    "relative", ["rust-analyzer.toml", "config.toml", ".cargo/config.toml"]
+)
+def test_toml_file_keeps_the_same_block_in_other_files(
+    tmp_path: Path, relative: str
+) -> None:
+    """Only Codex's ``config.toml`` ever held the block this module retires.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    relative : str
+        A file that is not Codex's configuration.
+    """
+    path = tmp_path / relative
+    path.parent.mkdir(exist_ok=True)
+    block = (
+        "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
+        "[env]\n"
+        'SCCACHE_DIR = "/mine"\n'
+        "# END ANSIBLE MANAGED BLOCK - sccache env\n"
+    )
+    path.write_text(f"numThreads = 2\n{block}", encoding="utf-8")
+    args: dict[str, object] = {"path": str(path), "key": "numThreads", "value": 2}
+
+    unchanged = run_module(toml_file, args)
+
+    assert unchanged["changed"] is False, unchanged
+    run_module(toml_file, {**args, "value": 3})
+    assert block in path.read_text(encoding="utf-8"), "the block is the user's"

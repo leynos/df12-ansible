@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import tomllib
 import typing as typ
+from pathlib import Path
 
 if typ.TYPE_CHECKING:
     import types
@@ -45,6 +46,34 @@ def strip_legacy_sccache_env_block(content: str) -> tuple[str, bool]:
     """
     cleaned = LEGACY_SCCACHE_ENV_BLOCK_RE.sub("\n", content)
     return cleaned, cleaned != content
+
+
+def clean_codex_config(path: str, content: str) -> tuple[str, bool]:
+    """Strip the obsolete block from Codex's ``config.toml``, and no other file.
+
+    Only ``.codex/config.toml`` ever held that block. The same text in any
+    other file belongs to whoever wrote it.
+
+    Parameters
+    ----------
+    path : str
+        The file the content was read from.
+    content : str
+        The file's text.
+
+    Returns
+    -------
+    tuple[str, bool]
+        The text to parse and whether the block was removed.
+
+    Examples
+    --------
+    >>> clean_codex_config("/home/a/rust-analyzer.toml", "a = 1")
+    ('a = 1', False)
+    """
+    if Path(path).parts[-2:] != (".codex", "config.toml"):
+        return content, False
+    return strip_legacy_sccache_env_block(content)
 
 
 class _CheckModeTomlkit:
@@ -220,7 +249,7 @@ def load_toml_file(module: ConfigModule, path: str) -> tuple[TomlMapping, bool]:
         fail_with_io_error(module, "read_toml", path, exc)
     if content is None:
         return typ.cast("TomlMapping", engine.document()), False
-    cleaned, removed_legacy_block = strip_legacy_sccache_env_block(content)
+    cleaned, removed_legacy_block = clean_codex_config(path, content)
     try:
         return typ.cast("TomlMapping", engine.parse(cleaned)), removed_legacy_block
     except parse_error as exc:

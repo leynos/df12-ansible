@@ -165,7 +165,8 @@ def test_manage_named_toml_entry_reports_changed_on_legacy_block_only(
     fake_module: FakeModule, tmp_path: Path
 ) -> None:
     """Stripping the legacy block must report changed even on a no-op entry."""
-    config_path = tmp_path / "config.toml"
+    config_path = tmp_path / ".codex" / "config.toml"
+    config_path.parent.mkdir()
     config_path.write_text(
         "# BEGIN ANSIBLE MANAGED BLOCK - sccache env\n"
         "[env]\n"

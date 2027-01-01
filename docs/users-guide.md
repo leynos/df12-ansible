@@ -600,8 +600,10 @@ agents or editors run at once. With
 `agent_tools_configure_rust_analyzer: true`, and
 `agent_tools_run_runtime_config` left on, the `agent_tools` role manages these
 keys in `rust-analyzer/rust-analyzer.toml` under `XDG_CONFIG_HOME`, or under
-`~/.config` when that is unset (`agent_tools_rust_analyzer_config_dir` moves
-it):
+`~/.config` when that is unset. `agent_tools_rust_analyzer_config_dir` only
+moves where the role writes: rust-analyzer reads
+`rust-analyzer/rust-analyzer.toml` under the `XDG_CONFIG_HOME` it is started
+with, so the two must agree.
 
 | Key                       | Default | Effect                                          |
 | ------------------------- | ------- | ----------------------------------------------- |

@@ -195,11 +195,13 @@ argument_specs:
         description:
           - Directory holding the user-level C(rust-analyzer.toml). Defaults to
             C(rust-analyzer) under C(XDG_CONFIG_HOME), or under C(~/.config).
+            This only moves where the role writes. rust-analyzer reads the file
+            under its own C(XDG_CONFIG_HOME), so the two must agree.
       agent_tools_rust_analyzer_settings:
         type: dict
         description:
-          - Dot-separated keys and their values. A value of your own replaces
-            the whole default mapping. Keys that are not named are left alone.
+          - Dot-separated keys and their values. A supplied value replaces the
+            whole default mapping. Keys that are not named are left alone.
       agent_tools_configure_factory_droid_runtime:
         type: bool
         default: true
