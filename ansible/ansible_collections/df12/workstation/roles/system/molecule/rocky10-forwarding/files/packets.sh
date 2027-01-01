@@ -3,6 +3,13 @@
 # usage: packets.sh topology | send 4|6
 set -eu
 
+# `ip netns exec` also mounts a new /sys, which a rootless container may not do.
+inside() {
+  namespace=$1
+  shift
+  nsenter --net="/run/netns/$namespace" -- "$@"
+}
+
 case "$1" in
   topology)
     for side in 1 2; do
@@ -22,14 +29,14 @@ case "$1" in
     done
     # The first packet must not be lost to neighbour discovery.
     for side in 1 2; do
-      ip netns exec "side$side" ping -c 1 -W 5 "10.77.$side.1" >/dev/null
-      ip netns exec "side$side" ping -c 1 -W 5 "fd00:77:$side::1" >/dev/null
+      inside "side$side" ping -c 1 -W 5 "10.77.$side.1" >/dev/null
+      inside "side$side" ping -c 1 -W 5 "fd00:77:$side::1" >/dev/null
     done
     ;;
   send)
     # Succeeds only if a packet from side 1 is forwarded to side 2 and back.
     if [ "$2" = 4 ]; then address=10.77.2.2; else address=fd00:77:2::2; fi
-    ip netns exec side1 ping -c 2 -W 2 "$address" >/dev/null
+    inside side1 ping -c 2 -W 2 "$address" >/dev/null
     ;;
   *)
     echo "unknown action: $1" >&2
