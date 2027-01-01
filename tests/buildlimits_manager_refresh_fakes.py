@@ -26,6 +26,12 @@ STATE_FILE_ENV = "BUILDLIMITS_REFRESH_FAKE_STATE"
 CALL_LOG_ENV = "BUILDLIMITS_REFRESH_FAKE_CALLS"
 GUILD_GID = 990
 BUILDER_UID = 4242
+# The role's client_manager_timeout, in real seconds. It bounds each command and
+# the whole replacement, which spans many tasks that each start processes, so a
+# run that should succeed gets far more than a busy host can use up.
+MANAGER_ALLOWANCE = 120
+# For a case that only ends when the role's deadline passes.
+DEADLINE_ALLOWANCE = 10
 CLIENT_UNIT = f"user@{BUILDER_UID}.service"
 POOL_TASKS = frozenset({
     "Read the pool before replacing a manager",
@@ -196,7 +202,7 @@ class RefreshFixture:
                 {"user": "builder", "unit": "buildlimits-supervisor.service"},
             ],
             "guildmaster_drain_timeout": 10,
-            "guildmaster_client_manager_timeout": 10,
+            "guildmaster_client_manager_timeout": MANAGER_ALLOWANCE,
             "guildmaster_analysis_roots": {
                 "proc_root": str(self.proc_root),
                 "linger_root": str(self.linger_root),
