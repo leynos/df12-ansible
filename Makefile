@@ -698,7 +698,7 @@ check-fmt: uv ## Verify Python and Markdown formatting and import order
 lint-uv: ## Verify resolved uv executable for lint
 	$(call ensure_uv)
 
-lint: uv lint-uv skylos duplication yamllint actionlint ## Run Python linters
+lint: uv yamllint actionlint lint-uv skylos duplication ## Run Python linters
 	$(RUFF) check $(PYTHON_PATHS)
 	$(PYLINT) -j 0 --rcfile=pylintrc.toml $(PYLINT_TARGETS)
 	$(DF12_PYLINT) -j 0 --rcfile=pylintrc-df12.toml $(PYLINT_TARGETS)
