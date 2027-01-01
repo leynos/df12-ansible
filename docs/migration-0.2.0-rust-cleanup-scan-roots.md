@@ -26,9 +26,11 @@ does not exist is reported and skipped.
   `rust_cleanup_scan_roots`: its root list grows on the next run of the role.
 - A host that sets `rust_cleanup_scan_roots`: nothing changes.
 - A host with management off, which is the default: the role writes no list, so
-  this default does not apply. A `scan.roots` list already in the configuration
-  file stays in force, including one an earlier managed run wrote. Only where
-  there is none do the installed package's built-in defaults apply.
+  this default does not apply. With management off the service reads the XDG
+  configuration file. A `scan.roots` list there stays in force, including one
+  an earlier managed run wrote. A list written to a custom
+  `rust_cleanup_config_path` is no longer read. Where the service finds no
+  list, the installed package's built-in defaults apply.
 
 ## Keep the earlier scope
 
