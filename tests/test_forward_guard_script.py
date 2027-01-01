@@ -23,7 +23,8 @@ SCRIPT = (
 FAKE_NFT = """#!/bin/sh
 echo "$1 forwarding=$(cat {root}/ip_forward)" >> {root}/calls
 # A hung nft replaces the shell, so that killing it closes the pipes.
-[ -e {root}/hang-$1 ] && exec sleep 30
+[ -e "{root}/hang-$1" ] && exec sleep 30
+[ -e {root}/hang-all ] && exec sleep 30
 case "$1" in
   -f)
     [ -e {root}/bad-rules ] && {{ echo "syntax error" >&2; exit 1; }}
@@ -177,6 +178,20 @@ def test_a_hung_nft_turns_forwarding_off(guest: Guest, hung: str) -> None:
 
     assert guest.run("watch", "--checks", "1") == 1, "the watcher must fail"
     # The fake hangs for 30 seconds, so only the time limit ends it sooner.
+    assert time.monotonic() - started < 15, "the hung call must be cut off"
+    assert guest.forwarding == "0", "forwarding must be off"
+
+
+@pytest.mark.parametrize("action", ["on", "off"])
+def test_a_hung_nft_fails_an_action_with_forwarding_off(
+    guest: Guest, action: str
+) -> None:
+    """Neither enabling nor disabling waits for ever, or leaves forwarding on."""
+    guest.run("on")
+    (guest.root / "hang-all").touch()
+    started = time.monotonic()
+
+    assert guest.run(action) == 1, "the action must fail"
     assert time.monotonic() - started < 15, "the hung call must be cut off"
     assert guest.forwarding == "0", "forwarding must be off"
 

@@ -16,14 +16,14 @@ case "$1" in
       ip netns delete "side$side" 2>/dev/null || true
       ip link delete "to$side" 2>/dev/null || true
       ip netns add "side$side"
-      ip link add "to$side" type veth peer name up netns "side$side"
+      ip link add "to$side" type veth peer name uplink netns "side$side"
       ip address add "10.77.$side.1/24" dev "to$side"
       ip address add "fd00:77:$side::1/64" dev "to$side" nodad
       ip link set "to$side" up
       ip -n "side$side" link set lo up
-      ip -n "side$side" address add "10.77.$side.2/24" dev up
-      ip -n "side$side" address add "fd00:77:$side::2/64" dev up nodad
-      ip -n "side$side" link set up up
+      ip -n "side$side" address add "10.77.$side.2/24" dev uplink
+      ip -n "side$side" address add "fd00:77:$side::2/64" dev uplink nodad
+      ip -n "side$side" link set uplink up
       ip -n "side$side" route add default via "10.77.$side.1"
       ip -n "side$side" -6 route add default via "fd00:77:$side::1"
     done
