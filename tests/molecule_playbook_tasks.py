@@ -25,6 +25,10 @@ PLAY_SECTIONS = ("pre_tasks", "tasks", "post_tasks")
 TASK_FILE_SUFFIXES = (".yml", ".yaml")
 # Ansible runs a task with this tag only when a run asks for the tag.
 SKIPPING_TAG = "never"
+# A loop may have no items, and ``with_*`` is its older spelling.
+LOOP_KEYS = ("loop", "with_")
+ACTION_KEYS = ("action", "local_action")
+ROLE_TASK_DIRECTORIES = ("tasks", "handlers")
 
 
 def _task_mappings(tasks: object) -> cabc.Iterator[dict[str, object]]:
@@ -87,6 +91,24 @@ def _included_file(task: dict[str, object], source: Path) -> Path | None:
     return None
 
 
+def _with_module_key(task: dict[str, object]) -> dict[str, object]:
+    """Return *task* with the module that ``action`` names as its own key.
+
+    Returns
+    -------
+    dict[str, object]
+        The task itself when it does not use ``action`` or ``local_action``.
+    """
+    for action in (task[key] for key in ACTION_KEYS if key in task):
+        match action:
+            case str():
+                module, _space, arguments = action.partition(" ")
+                return {**task, module: arguments}
+            case {"module": module, **options}:
+                return {**task, str(module): options}
+    return task
+
+
 def _flatten_tasks(
     tasks: object, source: Path, above: tuple[Path, ...] = ()
 ) -> cabc.Iterator[dict[str, object]]:
@@ -104,8 +126,9 @@ def _flatten_tasks(
     Yields
     ------
     dict[str, object]
-        Each leaf task mapping. An include is yielded too, ahead of what its
-        file holds.
+        Each leaf task mapping, with the module as a key even where the task
+        names it under ``action``. An include is yielded too, ahead of what
+        its file holds.
     """
     for task in _task_mappings(tasks):
         nested_sections = _nested_task_sections(task)
@@ -113,8 +136,9 @@ def _flatten_tasks(
             yield from _flatten_tasks(section, source, above)
         if nested_sections:
             continue
-        yield task
-        included = _included_file(task, source)
+        leaf = _with_module_key(task)
+        yield leaf
+        included = _included_file(leaf, source)
         if included is not None and included.resolve() not in above:
             below = (*above, included.resolve())
             yield from _flatten_tasks(_yaml_list(included), included, below)
@@ -132,8 +156,9 @@ def play_tasks(path: Path) -> list[dict[str, object]]:
     -------
     list[dict[str, object]]
         Flattened ``pre_tasks``, ``tasks`` and ``post_tasks`` of each play in
-        turn, without the play's ``roles``. See :func:`play_tasks_with_guards`
-        for why that lexical order is not Ansible's execution order.
+        turn, without the play's ``roles`` and ``handlers``. See
+        :func:`play_tasks_with_guards` for why that lexical order is not
+        Ansible's execution order.
     """
     return [
         task
@@ -159,17 +184,21 @@ def _yaml_list(path: Path) -> list[object]:
 
 
 def _is_skippable(entry: dict[str, object]) -> bool:
-    """Return whether a condition or a tag on *entry* could skip it.
+    """Return whether a condition, a loop or a tag on *entry* could skip it.
 
     Returns
     -------
     bool
-        True for any ``when``, which is not evaluated, and for the ``never``
-        tag, whether the tags are a list or a comma-separated string.
+        True for any ``when`` or loop, which are not evaluated, and for the
+        ``never`` tag, whether the tags are a list or a comma-separated string.
     """
     tags = entry.get("tags", ())
     names = tags if isinstance(tags, list) else str(tags).split(",")
-    return "when" in entry or SKIPPING_TAG in {str(name).strip() for name in names}
+    return (
+        "when" in entry
+        or any(key.startswith(LOOP_KEYS) for key in entry)
+        or SKIPPING_TAG in {str(name).strip() for name in names}
+    )
 
 
 def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
@@ -203,9 +232,9 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     -------
     list[dict[str, object]]
         The tasks that stand directly in a play, where neither they, the play
-        nor an import that leads to it has a ``when`` or the ``never`` tag. A
-        task inside a ``block`` is left out, because an earlier failure there
-        can skip it.
+        nor an import that leads to it has a ``when``, a loop or the ``never``
+        tag. A task inside a ``block`` is left out, because an earlier failure
+        there can skip it.
     """
     return [
         task
@@ -250,20 +279,24 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
         guaranteed to have run first, and the construct's start is the only
         position that is. A play's ``roles`` stand where Ansible runs them,
         between ``pre_tasks`` and ``tasks``, each as an ``import_role`` task.
+        Its ``handlers`` stand straight after its first task, the earliest
+        that one can run: any task may notify or flush them.
     """
     collected: list[tuple[dict[str, object], int]] = []
     for play, source, _skippable in _plays(path):
         before, *after = (play.get(section) for section in PLAY_SECTIONS)
-        for tasks in (before, _listed_roles(play), *after):
-            for top_level in _task_mappings(tasks):
-                guard = len(collected)
-                leaves = _flatten_tasks([top_level], source)
-                collected.extend((leaf, guard) for leaf in leaves)
+        sections = (before, _listed_roles(play), *after)
+        ordered = [task for tasks in sections for task in _task_mappings(tasks)]
+        handlers = _task_mappings(play.get("handlers"))
+        for top_level in (*ordered[:1], *(handlers if ordered else ()), *ordered[1:]):
+            guard = len(collected)
+            leaves = _flatten_tasks([top_level], source)
+            collected.extend((leaf, guard) for leaf in leaves)
     return collected
 
 
 def role_tasks(role: Path) -> list[dict[str, object]]:
-    """Return every leaf task below a role's ``tasks`` directory.
+    """Return every leaf task of a role, its handlers included.
 
     Parameters
     ----------
@@ -273,12 +306,13 @@ def role_tasks(role: Path) -> list[dict[str, object]]:
     Returns
     -------
     list[dict[str, object]]
-        Flattened tasks of every task file, whether or not ``main`` reaches
-        it. Empty when the role has no tasks.
+        Flattened tasks of every file below ``tasks`` and ``handlers``,
+        whether or not ``main`` reaches it. Empty when the role has neither.
     """
     return [
         task
-        for path in sorted((role / "tasks").rglob("*"))
+        for directory in ROLE_TASK_DIRECTORIES
+        for path in sorted((role / directory).rglob("*"))
         if path.suffix in TASK_FILE_SUFFIXES
         for task in _flatten_tasks(_yaml_list(path), path)
     ]

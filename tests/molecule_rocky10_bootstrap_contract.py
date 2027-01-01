@@ -40,13 +40,13 @@ BOOTSTRAP_TASK_NAME = "Bootstrap Rocky repos"
 BOOTSTRAP_ROLE = "df12.agent_configs.molecule_support"
 BOOTSTRAP_TASKS_FROM = "rocky10_repo_bootstrap"
 DNF_MODULE = "ansible.builtin.dnf"
-# ``package`` resolves to DNF on Rocky Linux.
-DNF_MODULES = (DNF_MODULE, "ansible.builtin.package", "dnf", "package")
-COMMAND_MODULES = (
-    "ansible.builtin.command",
-    "ansible.builtin.shell",
-    "command",
-    "shell",
+# ``yum`` and ``package`` resolve to DNF on Rocky Linux.
+_PREFIXES = ("ansible.builtin.", "ansible.legacy.", "")
+DNF_MODULES = tuple(
+    prefix + name for prefix in _PREFIXES for name in ("dnf", "dnf5", "yum", "package")
+)
+COMMAND_MODULES = tuple(
+    prefix + name for prefix in _PREFIXES for name in ("command", "shell", "raw")
 )
 # The program's own name, and not a path or a package that contains it.
 _DNF_PROGRAM = re.compile(
@@ -153,7 +153,7 @@ def _scenario_runs_dnf(prepare_path: Path) -> bool:
     return any(
         _runs_dnf(task)
         for playbook in sorted(prepare_path.parent.glob("*.yml"))
-        for task in play_tasks(playbook)
+        for task, _guard in play_tasks_with_guards(playbook)
     )
 
 
@@ -201,16 +201,13 @@ def is_bootstrap_include(task: dict[str, object]) -> bool:
     Returns
     -------
     bool
-        True when the task includes the shared role with the shared task file.
+        True when the task includes the shared role with the shared task file
+        and no other option: ``apply`` could put a condition on its tasks.
     """
-    args = task.get(INCLUDE_ROLE_MODULE)
-    if not isinstance(args, dict):
-        return False
-    mapping = typ.cast("dict[str, object]", args)
-    return (
-        mapping.get("name") == BOOTSTRAP_ROLE
-        and mapping.get("tasks_from") == BOOTSTRAP_TASKS_FROM
-    )
+    return task.get(INCLUDE_ROLE_MODULE) == {
+        "name": BOOTSTRAP_ROLE,
+        "tasks_from": BOOTSTRAP_TASKS_FROM,
+    }
 
 
 def _could_run_dnf(task: dict[str, object]) -> bool:
@@ -264,8 +261,8 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
     if tasks[bootstrap_index] not in unconditional_tasks(path):
         problems.append(
             "the bootstrap include must be an unconditional task of a play, "
-            "outside any block and without the never tag, so that nothing can "
-            "skip it"
+            "outside any block and without a loop or the never tag, so that "
+            "nothing can skip it"
         )
 
     dnf_guards = [guard for task, guard in guarded if _could_run_dnf(task)]
