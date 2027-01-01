@@ -4356,7 +4356,7 @@ itself run without it and wait.
 - `sweep.py` handles candidates in batches of 64, so that `/proc` is scanned
   three times per batch rather than per tree. The renames come before the last
   scan, which is why no scan per tree is needed; see
-  [ADR 0031](adrs/adr-0031-remove-idle-scratch-directories.md).
+  [ADR 0033](adrs/adr-0033-remove-idle-scratch-directories.md).
 - `quarantine.py` and `recovery.py` rename, delete and recover. The journal
   record is written before the rename. Recovery only gives names back. Renames
   use `renameat2(RENAME_NOREPLACE)`, because `rename` replaces an empty

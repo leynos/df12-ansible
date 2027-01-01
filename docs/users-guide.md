@@ -503,7 +503,7 @@ host the sweep cannot see, not that anything went wrong.
 A write that arrives between a file's last check and its removal, a matter of
 microseconds, is lost. A process that needs a tree to survive longer than the
 idle age should hold a lock in it, or modify it.
-[ADR 0031](adrs/adr-0031-remove-idle-scratch-directories.md) records the design.
+[ADR 0033](adrs/adr-0033-remove-idle-scratch-directories.md) records the design.
 
 On a new host, set `rust_cleanup_scratch_sweep_dry_run: true` first: the timer
 then lists in the journal what it would remove, and removes nothing.

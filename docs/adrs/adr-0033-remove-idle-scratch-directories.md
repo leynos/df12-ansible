@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0031: Remove idle scratch directories
+# Architectural decision record (ADR) 0033: Remove idle scratch directories
 
 ## Status
 
