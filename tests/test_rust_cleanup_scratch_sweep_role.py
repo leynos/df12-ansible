@@ -1,10 +1,14 @@
 """Role contracts for the opt-in scratch sweep and uv cache prune."""
 
+import operator
 import shlex
 import typing as typ
+from pathlib import Path
 
 import jinja2
 import pytest
+from ansible_runner import interface
+from role_harness import RoleHarness, RoleHarnessConfig
 from scratch_sweep import config
 from scratch_sweep_support import APP
 from test_yaml_task_utils import load_yaml_mapping, load_yaml_tasks
@@ -193,8 +197,9 @@ def test_the_prune_requires_a_uv_that_waits_for_the_lock(
     task = _task("sweep_preflight.yml", "Require a uv that waits for the lock")
     (condition,) = task["ansible.builtin.assert"]["that"]
     environment = jinja2.Environment()
-    environment.tests["version"] = lambda have, want, op: (
-        tuple(map(int, have.split("."))) >= tuple(map(int, want.split(".")))
+    compare = {">=": operator.ge, ">": operator.gt}
+    environment.tests["version"] = lambda have, want, op: compare[op](
+        tuple(map(int, have.split("."))), tuple(map(int, want.split(".")))
     )
     result = environment.compile_expression(condition)(
         rust_cleanup_uv_version={"stdout": version}
@@ -223,3 +228,35 @@ def test_the_sweep_is_refused_for_root_before_anything_is_written(
         "Require a pinned rust-cleanup package source",
         "Check what the sweep and the prune need",
     ], order
+
+
+@pytest.mark.parametrize(
+    ("identity", "accepted"), [("uid=0(root)", False), ("uid=1000(owner)", True)]
+)
+def test_the_role_stops_at_the_preflight_for_root(
+    tmp_path: Path, identity: str, accepted: bool
+) -> None:
+    """The real tasks run, with the account's identity stood in."""
+    collections = tmp_path / "ansible_collections"
+    role = collections / "dev_env_rocky_tests/role_harness/roles/preflight_fixture"
+    (role / "tasks").mkdir(parents=True)
+    tasks = (ROLE / "tasks/sweep_preflight.yml").read_text(encoding="utf-8")
+    assert "argv: [id]" in tasks, "the identity command is not where it was"
+    (role / "tasks/main.yml").write_text(
+        tasks.replace("argv: [id]", f'argv: [echo, "{identity}"]'), encoding="utf-8"
+    )
+    harness = RoleHarness(
+        tmp_path / "runner",
+        "dev_env_rocky_tests.role_harness.preflight_fixture",
+        config=RoleHarnessConfig(
+            collections_path=collections,
+            repo_root=tmp_path,
+            runner_run=interface.run,
+        ),
+    )
+    result = harness.converge({
+        "rust_cleanup_scratch_sweep_enabled": True,
+        "rust_cleanup_uv_cache_prune_enabled": False,
+        "rust_cleanup_uv": "/bin/false",
+    })
+    assert result.is_successful() is accepted, result

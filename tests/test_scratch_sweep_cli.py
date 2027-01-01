@@ -103,3 +103,17 @@ def test_a_comment_may_follow_an_entry() -> None:
         "/var/cache-*",
         "/var/y",
     ], text
+
+
+def test_the_command_releases_repositories_only_when_told(tmp_path: Path) -> None:
+    """``--remove-git`` is what stands between a checkout and deletion."""
+    tree = make_tree(tmp_path)
+    (tree / ".git").mkdir()
+    age(tree)
+    conf = tmp_path / "conf"
+    conf.write_text(f"{tree} 1\n")
+    arguments = ["--config", str(conf), "--state-directory", str(tmp_path / "state")]
+    assert cli.main(arguments) == 0, "the command failed"
+    assert tree.exists(), "a checkout was removed without being asked"
+    assert cli.main([*arguments, "--remove-git"]) == 0, "the command failed"
+    assert not tree.exists(), "the option did not reach the sweep"

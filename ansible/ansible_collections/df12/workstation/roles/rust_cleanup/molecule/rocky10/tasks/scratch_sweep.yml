@@ -66,6 +66,8 @@
     cmd: |
       set -eu
       base="{{ rust_cleanup_fx_scratch }}"
+      # A repeated verify must not find the last run's fixtures, aged.
+      rm -rf -- "$base/idle" "$base/repository" "$base/fresh"
       mkdir -p "$base/idle/a" "$base/repository/.git"
       echo data > "$base/idle/a/file"
       # Change times cannot be set back, so the fixtures age by waiting.

@@ -226,7 +226,9 @@ def _mention_pattern(watched: tuple[str, ...]) -> re.Pattern[str] | None:
     """
     if not watched:
         return None
-    parents = "|".join(re.escape(path) for path in watched)
+    # Deepest first: where one watched directory holds another, the longer one
+    # must win, or a candidate of the inner one is read as the inner directory.
+    parents = "|".join(re.escape(path) for path in sorted(watched, key=len)[::-1])
     return re.compile(rf"(?=((?:{parents})/+)([^/\0]+))")
 
 

@@ -306,6 +306,11 @@ def _expected(parent: int, name: str, inventory: Inventory) -> tuple[str, bool]:
     is_inspected = (
         status.st_dev == inventory.top[0] and status.st_ino in inventory.entries
     )
-    if not is_inspected or inventory.entries[status.st_ino] != mtime:
+    # The change time also betrays a rewrite that put the old date back.
+    ctime = inventory.changed.get(status.st_ino, status.st_ctime_ns)
+    if not is_inspected or (inventory.entries[status.st_ino], ctime) != (
+        mtime,
+        status.st_ctime_ns,
+    ):
         raise Kept(Reason.CHANGED_DURING_REMOVAL)
     return name, is_directory

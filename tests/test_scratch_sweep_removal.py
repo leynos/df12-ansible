@@ -20,12 +20,10 @@ pytestmark = pytest.mark.usefixtures("aged_by_mtime")
 def test_an_idle_tree_is_removed_with_its_size(tmp_path: Path) -> None:
     """An idle tree is removed with its size."""
     tree = make_tree(tmp_path)
+    allocated = sum(p.lstat().st_blocks * 512 for p in (tree, *tree.rglob("*")))
     report = sweep(tmp_path, tree)
     assert not tree.exists(), "the idle directory should have been removed"
-    ((path, size),) = report.removed
-    assert (path, size > 0) == (str(tree), True), (
-        "the sweep did not do what this case requires"
-    )
+    assert report.removed == [(str(tree), allocated)], "the bytes are not reported"
     assert listing(tmp_path / "journal") == [], "the journal should be empty"
 
 

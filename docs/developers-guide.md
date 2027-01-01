@@ -7366,8 +7366,10 @@ the intentional change is missing its `--snapshot-update` snapshot commit. See
 the [Test Utilities](#test-utilities) section for the repository's module-test
 helpers.
 
-`pytest.ini` configures `pythonpath = ansible` for repository-level pytest
-runs. Keep that setting in place so focused commands such as
+`pytest.ini` configures `pythonpath` with `ansible` and the scratch sweep's
+package directory, `roles/rust_cleanup/files/stale_scratch_sweep`, so that its
+tests import `scratch_sweep` as the installed command does. `ansible` is there
+for repository-level pytest runs. Keep it in place so focused commands such as
 `pytest tests/test_codex_cli_subagent_snapshots.py` can import the local
 `ansible_collections.df12` package without a caller-provided
 `PYTHONPATH=ansible` workaround. The Makefile still passes `PYTHONPATH=ansible`

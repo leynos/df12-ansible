@@ -146,3 +146,7 @@ def test_deletion_stops_at_anything_the_inspection_missed(
         "the tree was not kept for the expected reason"
     )
     assert (tree / "a" / "b" / "file").exists(), "something that had to survive is gone"
+    if change == "new-file":
+        assert (tree / "a" / "b" / "late").read_text() == "x", "the arrival was lost"
+    if change == "modified":
+        assert (tree / "a" / "b" / "file").read_text() == "new", "the change was lost"

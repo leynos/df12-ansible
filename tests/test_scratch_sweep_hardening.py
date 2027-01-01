@@ -1,5 +1,6 @@
 """Fresh files with old dates, bare repositories, and runs that fail part way."""
 
+import os
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from scratch_sweep_support import (
     DAY,
     Meddler,
     age,
+    holder,
     listing,
     make_tree,
     reason,
@@ -203,3 +205,51 @@ def test_an_error_recovering_one_tree_does_not_stop_the_others(
     report = sweep(tmp_path)
     assert len(report.notes) == 2, report.notes
     assert list(second.parent.glob("*")) == [second], "the second was not restored"
+
+
+@pytest.mark.usefixtures("aged_by_mtime")
+def test_a_rewrite_that_keeps_the_old_date_stops_the_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change time shows what a restored modification time hides."""
+    tree = make_tree(tmp_path)
+    real = sweep_module.delete
+
+    def rewrite_first(parent: int, name: str, inventory: object) -> None:
+        """Rewrite a file after the last walk, keeping its date."""
+        target = tmp_path / name / "top"
+        before = target.stat()
+        time.sleep(0.05)
+        target.write_text("new!")
+        os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+        real(parent, name, inventory)
+
+    monkeypatch.setattr(sweep_module, "delete", rewrite_first)
+    assert reason(sweep(tmp_path, tree)) == "changed-during-removal", "not noticed"
+    assert (tree / "top").read_text() == "new!", "the new contents were lost"
+
+
+@pytest.mark.usefixtures("aged_by_mtime")
+def test_hard_links_within_a_tree_do_not_stop_its_removal(tmp_path: Path) -> None:
+    """Unlinking one name moves the change time of the others."""
+    tree = make_tree(tmp_path)
+    for number in range(3):
+        (tree / f"link-{number}").hardlink_to(tree / "top")
+    age(tree)
+    time.sleep(0.05)
+    report = sweep(tmp_path, tree)
+    assert not tree.exists(), report.kept
+
+
+@pytest.mark.usefixtures("aged_by_mtime")
+def test_a_process_naming_a_tree_below_two_watched_directories_keeps_it(
+    tmp_path: Path,
+) -> None:
+    """The inner of two watched directories must not be read as a candidate."""
+    (tmp_path / "root" / "nested").mkdir(parents=True)
+    outer = make_tree(tmp_path / "root")
+    inner = make_tree(tmp_path / "root" / "nested")
+    with holder("", str(inner)):
+        report = sweep(tmp_path, outer, inner)
+    assert inner.exists(), "a tree named on a command line was taken"
+    assert [path for path, _ in report.removed] == [str(outer)], report.kept

@@ -92,6 +92,9 @@ class Inventory:
     entries : dict
         Modification time of every entry, keyed by inode number; ``None`` for
         directories, whose time changes as entries are removed.
+    changed : dict
+        Change time of every file with a single name. Unlinking one name of a
+        file moves the change time of the others, so linked files are left out.
     size : int
         Bytes allocated, counting each inode once.
     mount : int
@@ -105,6 +108,7 @@ class Inventory:
 
     top: tuple[int, int]
     entries: dict[int, int | None] = dc.field(default_factory=dict)
+    changed: dict[int, int] = dc.field(default_factory=dict)
     size: int = 0
     mount: int = 0
 
@@ -147,6 +151,8 @@ class _Walk:
         if status.st_ino not in self.found.entries:
             self.found.size += status.st_blocks * 512
         self.found.entries[status.st_ino] = None if is_directory else status.st_mtime_ns
+        if not is_directory and status.st_nlink == 1:
+            self.found.changed[status.st_ino] = status.st_ctime_ns
 
     def directory(self, descriptor: int, depth: int) -> None:
         """Walk the entries of an open directory.

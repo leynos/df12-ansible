@@ -6,6 +6,7 @@ import types
 from pathlib import Path
 
 import pytest
+from scratch_sweep import cli
 from scratch_sweep import tree as tree_module
 from scratch_sweep.activity import Host, ProbeError
 from scratch_sweep_support import (
@@ -90,9 +91,8 @@ def test_a_tree_only_named_by_a_process_is_kept_and_nothing_is_echoed(
     assert reason(report) == "referenced", (
         "the tree was not kept for the expected reason"
     )
-    assert secret not in repr(report), (
-        "text from a process's environment or arguments leaked"
-    )
+    shown = repr(report) + cli.render(report, dry_run=False, verbose=True)
+    assert secret not in shown, "text from a process's environment or arguments leaked"
 
 
 @pytest.mark.parametrize(

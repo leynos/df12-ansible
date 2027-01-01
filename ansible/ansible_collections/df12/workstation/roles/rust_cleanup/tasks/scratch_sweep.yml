@@ -7,6 +7,7 @@
   loop:
     - "{{ rust_cleanup_home }}/.local/lib/stale-scratch-sweep/scratch_sweep"
     - "{{ rust_cleanup_home }}/.local/bin"
+    - "{{ rust_cleanup_home }}/.config/systemd/user"
 
 - name: Install the scratch sweep package
   ansible.builtin.copy:

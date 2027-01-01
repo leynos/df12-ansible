@@ -439,7 +439,9 @@ the launcher neither locks it nor waits for a cleaner that holds it.
 `rust-cleanup` removes only Cargo target directories. Two further user timers
 of the same role, both off by default, deal with other scratch:
 `stale-scratch-sweep`, and a nightly `uv cache prune` that waits up to an hour
-for the cache lock and never forces it.
+for the cache lock and never forces it. The
+[migration note](migration-0.2.0-rust-cleanup-scratch-sweep.md) says who needs
+to act.
 
 The sweep runs only as an unprivileged account: the role refuses
 `rust_cleanup_scratch_sweep_enabled` for root before it changes anything. The
