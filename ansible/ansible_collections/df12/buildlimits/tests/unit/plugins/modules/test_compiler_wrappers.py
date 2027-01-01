@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
-    read_value,
     split_key,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
@@ -21,6 +20,7 @@ from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wr
     ADAPTER,
     NOTDEADYET,
     RUSTDOC,
+    read_value,
 )
 from hypothesis import given
 from hypothesis import strategies as st

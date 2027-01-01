@@ -287,6 +287,41 @@ def plan_restore(
     return changes, warnings
 
 
+def plan_rewrites(
+    record: cabc.Sequence[Entry],
+    converted: cabc.Set[tuple[str, str]],
+    changes: cabc.Sequence[Change],
+) -> list[Change]:
+    """Plan writing back as text the values a file holds as another type.
+
+    Parameters
+    ----------
+    record : Sequence[Entry]
+        The record of the takeover.
+    converted : Set[tuple[str, str]]
+        Addresses that hold a converted copy of the text last written.
+    changes : Sequence[Change]
+        The edits already planned, which take precedence.
+
+    Returns
+    -------
+    list[Change]
+        One rewrite of the recorded text for each address not otherwise edited.
+
+    Examples
+    --------
+    >>> entry = Entry("/s.json", "json", "env.FLAG", None, "True")
+    >>> plan_rewrites([entry], {entry.address}, [])[0].value
+    'True'
+    """
+    planned = {(change.path, change.key) for change in changes}
+    return [
+        Change(entry.path, entry.format, entry.key, "present", entry.managed)
+        for entry in record
+        if entry.address in converted - planned
+    ]
+
+
 def _may_replace(
     setting: Setting, value: str | None, recorded: dict[tuple[str, str], Entry]
 ) -> bool:

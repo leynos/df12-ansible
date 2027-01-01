@@ -14,12 +14,33 @@ from pathlib import Path
 
 import tomlkit
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
+    read_current,
     split_key,
 )
 
 ADAPTER = "/home/dev/.local/bin/build-limits-rustc"
 RUSTDOC = "/home/dev/.local/bin/build-limits-rustdoc"
 NOTDEADYET = "/home/dev/.local/bin/notdeadyet"
+
+
+def read_value(path: str, format_: str, key: str) -> str | None:
+    """Read one setting's value with no record of what was written to it.
+
+    Parameters
+    ----------
+    path
+        The configuration file.
+    format_
+        ``toml`` or ``json``.
+    key
+        The key path.
+
+    Returns
+    -------
+    str | None
+        The value, or ``None`` when the file or key is absent.
+    """
+    return read_current(path, format_, key)[0]
 
 
 def write_change(change: dict[str, object]) -> None:

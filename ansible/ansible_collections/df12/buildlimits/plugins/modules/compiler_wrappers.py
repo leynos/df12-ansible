@@ -27,6 +27,9 @@ from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
 )
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 DOCUMENTATION = r"""
 ---
 module: compiler_wrappers
@@ -238,6 +241,30 @@ class Outcome:
     complete: bool
 
 
+def _read_all(
+    targets: cabc.Sequence[handover.Setting | handover.Entry],
+    record: cabc.Sequence[handover.Entry],
+) -> tuple[handover.Current, set[tuple[str, str]]]:
+    """Read every target's value, knowing what the record says was written.
+
+    Returns
+    -------
+    tuple[handover.Current, set[tuple[str, str]]]
+        The values by address, and the addresses holding a converted copy.
+    """
+    written = {entry.address: entry.managed for entry in record}
+    current: dict[tuple[str, str], str | None] = {}
+    converted = set()
+    for target in targets:
+        value, is_converted = files.read_current(
+            target.path, target.format, target.key, written.get(target.address)
+        )
+        current[target.address] = value
+        if is_converted:
+            converted.add(target.address)
+    return current, converted
+
+
 def _take_over(
     module: AnsibleModule, record_path: Path, record: list[handover.Entry]
 ) -> Outcome:
@@ -249,15 +276,11 @@ def _take_over(
         The planned edits and the new record.
     """
     settings = settings_from(module.params["settings"])
-    current = {s.address: files.read_value(s.path, s.format, s.key) for s in settings}
-    for entry in record:
-        if entry.address not in current:
-            current[entry.address] = files.read_value(
-                entry.path, entry.format, entry.key
-            )
+    current, converted = _read_all([*settings, *record], record)
     entries, changes, warnings, complete = handover.plan_takeover(
         settings, current, record
     )
+    changes += handover.plan_rewrites(record, converted, changes)
     for warning in warnings:
         module.warn(warning)
     record_changed = entries != record
@@ -276,8 +299,9 @@ def _give_back(
     Outcome
         The planned edits and what is left of the record.
     """
-    current = {e.address: files.read_value(e.path, e.format, e.key) for e in record}
+    current, converted = _read_all(record, record)
     changes, warnings = handover.plan_restore(record, current)
+    changes += handover.plan_rewrites(record, converted, changes)
     for warning in warnings:
         module.warn(warning)
     complete = not changes
