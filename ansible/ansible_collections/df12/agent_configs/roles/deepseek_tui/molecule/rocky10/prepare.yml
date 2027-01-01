@@ -7,6 +7,12 @@
     fake_bun_log_dir: /tmp/fake-bun-log
 
   tasks:
+    # The role under test runs DNF, for its Python package installer.
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
     - name: Ensure Bun binary directory exists
       ansible.builtin.file:
         path: /root/.bun/bin

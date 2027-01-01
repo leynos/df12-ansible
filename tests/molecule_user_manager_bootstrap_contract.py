@@ -17,12 +17,12 @@ import typing as typ
 from pathlib import Path
 
 import yaml
+from molecule_playbook_tasks import play_tasks
 from molecule_rocky10_bootstrap_contract import (
     BOOTSTRAP_ROLE,
     DNF_MODULE,
     INCLUDE_ROLE_MODULE,
     REPO_ROOT,
-    play_tasks,
 )
 
 CAPABILITY_VARIABLE = "molecule_support_user_manager_uid"

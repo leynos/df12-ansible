@@ -3,8 +3,10 @@
 The Rocky 10 container image configures its repositories with ``mirrorlist=``
 URLs. When the upstream Rocky mirrorlist transiently returns no BaseOS URLs,
 DNF fails before package resolution and the affected Molecule scenarios flake.
-Each DNF-using Rocky 10 ``prepare.yml`` therefore includes one collection-
-resolved support role before its first DNF transaction.
+The ``prepare.yml`` of each Rocky 10 scenario that runs DNF therefore includes
+one collection-resolved support role before its first DNF transaction. The
+transaction may be in that playbook, in one it imports, or in the role under
+test.
 
 Affected fixtures are discovered from the working tree rather than listed, so a
 new Rocky 10 scenario is covered the moment it runs DNF. The logic lives here
@@ -13,14 +15,18 @@ synthetic fixture tree without mutating repository fixtures, and so neither
 module outgrows the repository's module-size limit.
 """
 
-import collections.abc as cabc
 import typing as typ
 from pathlib import Path
 
 import yaml
+from molecule_playbook_tasks import (
+    play_tasks,
+    play_tasks_with_guards,
+    role_tasks,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PREPARE_GLOB = "ansible/**/molecule/rocky10/prepare.yml"
+PREPARE_GLOB = "ansible/**/molecule/rocky10*/prepare.yml"
 COLLECTIONS_ROOT = REPO_ROOT / "ansible/ansible_collections"
 
 SHARED_TASKS_FILE = (
@@ -31,155 +37,9 @@ BOOTSTRAP_TASK_NAME = "Bootstrap Rocky repos"
 BOOTSTRAP_ROLE = "df12.agent_configs.molecule_support"
 BOOTSTRAP_TASKS_FROM = "rocky10_repo_bootstrap"
 DNF_MODULE = "ansible.builtin.dnf"
+# ``package`` resolves to DNF on Rocky Linux.
+DNF_MODULES = (DNF_MODULE, "ansible.builtin.package", "dnf", "package")
 INCLUDE_ROLE_MODULE = "ansible.builtin.include_role"
-
-
-NESTED_TASK_KEYS = ("block", "rescue", "always")
-
-
-def _task_mappings(tasks: object) -> cabc.Iterator[dict[str, object]]:
-    """Yield the mapping entries of a YAML task list.
-
-    Parameters
-    ----------
-    tasks
-        A task list loaded from a playbook, or any non-list placeholder.
-
-    Yields
-    ------
-    dict[str, object]
-        Each mapping entry, in document order. A non-list value yields
-        nothing and non-mapping entries are skipped, so a malformed fixture
-        degrades to "no tasks" rather than raising.
-    """
-    if not isinstance(tasks, list):
-        return
-    for entry in typ.cast("list[object]", tasks):
-        if isinstance(entry, dict):
-            yield typ.cast("dict[str, object]", entry)
-
-
-def _nested_task_sections(task: dict[str, object]) -> tuple[list[object], ...]:
-    """Return a task's list-valued ``block``, ``rescue`` and ``always`` sections.
-
-    Parameters
-    ----------
-    task
-        Task mapping to inspect.
-
-    Returns
-    -------
-    tuple[list[object], ...]
-        Each list-valued nested section, in the order the keys are declared
-        in :data:`NESTED_TASK_KEYS`. Empty for an ordinary leaf task.
-    """
-    return tuple(
-        typ.cast("list[object]", section)
-        for section in (task.get(key) for key in NESTED_TASK_KEYS)
-        if isinstance(section, list)
-    )
-
-
-def _flatten_tasks(tasks: object) -> cabc.Iterator[dict[str, object]]:
-    """Yield leaf tasks in lexical order from nested task sections.
-
-    Yields
-    ------
-    dict[str, object]
-        Each leaf task mapping.
-    """
-    for task in _task_mappings(tasks):
-        nested_sections = _nested_task_sections(task)
-        if not nested_sections:
-            yield task
-            continue
-        for section in nested_sections:
-            yield from _flatten_tasks(section)
-
-
-def play_tasks(path: Path) -> list[dict[str, object]]:
-    """Return every leaf task of a prepare playbook in lexical order.
-
-    Parameters
-    ----------
-    path
-        Playbook to parse.
-
-    Returns
-    -------
-    list[dict[str, object]]
-        Flattened ``pre_tasks`` then ``tasks`` across all plays, in the order
-        the keys are declared. See :func:`_play_tasks_with_guards` for why
-        that lexical order is not Ansible's execution order.
-    """
-    return [task for task, _guard in _play_tasks_with_guards(path)]
-
-
-def _yaml_list(path: Path) -> list[object]:
-    """Return a YAML document's top-level list, or an empty list.
-
-    Returns
-    -------
-    list[object]
-        The parsed sequence, or an empty list when the document is not a
-        sequence. Parser errors propagate.
-    """
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(document, list):
-        return []
-    return typ.cast("list[object]", document)
-
-
-def _play_task_sections(play: dict[str, object]) -> tuple[object, object]:
-    """Return a play's task-bearing sections in declaration order.
-
-    Returns
-    -------
-    tuple[object, object]
-        ``pre_tasks`` then ``tasks``, unvalidated: ``_task_mappings``
-        discards anything that is not a list of mappings.
-    """
-    return play.get("pre_tasks"), play.get("tasks")
-
-
-def _extend_guarded_tasks(
-    collected: list[tuple[dict[str, object], int]],
-    tasks: object,
-) -> None:
-    """Append one section's leaves, each paired with its guarding index.
-
-    Extends *collected* in place; *tasks* may be any value
-    ``_task_mappings`` will discard.
-    """
-    for top_level in _task_mappings(tasks):
-        guard_index = len(collected)
-        collected.extend((leaf, guard_index) for leaf in _flatten_tasks([top_level]))
-
-
-def _play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
-    """Return each leaf task paired with its enclosing task's start index.
-
-    Parameters
-    ----------
-    path
-        Playbook to parse.
-
-    Returns
-    -------
-    list[tuple[dict[str, object], int]]
-        Each flattened leaf task and the flattened index at which its
-        outermost top-level task begins. A top-level leaf guards itself.
-        Ansible can enter a ``block`` and fail before reaching a task declared
-        inside it, then run ``rescue``; and ``always`` runs regardless. So a
-        bootstrap nested in the same construct as a DNF task is not
-        guaranteed to have run first, and the construct's start is the only
-        position that is.
-    """
-    collected: list[tuple[dict[str, object], int]] = []
-    for play in _task_mappings(_yaml_list(path)):
-        for section in _play_task_sections(play):
-            _extend_guarded_tasks(collected, section)
-    return collected
 
 
 def discover_rocky10_prepare_files(root: Path) -> list[Path]:
@@ -198,8 +58,31 @@ def discover_rocky10_prepare_files(root: Path) -> list[Path]:
     return sorted(root.glob(PREPARE_GLOB))
 
 
+def _runs_dnf(task: dict[str, object]) -> bool:
+    """Return whether *task* calls a module that runs DNF on Rocky Linux.
+
+    Returns
+    -------
+    bool
+        True for any of :data:`DNF_MODULES`.
+    """
+    return any(module in task for module in DNF_MODULES)
+
+
+def _role_runs_dnf(prepare_path: Path) -> bool:
+    """Return whether the role that a scenario tests holds a DNF task.
+
+    Returns
+    -------
+    bool
+        True even when a variable could skip the task, since the scenario's
+        variables are not evaluated here.
+    """
+    return any(_runs_dnf(task) for task in role_tasks(prepare_path.parents[2]))
+
+
 def discover_dnf_using_fixtures(root: Path) -> list[Path]:
-    """Return the Rocky 10 prepare playbooks that run a DNF transaction.
+    """Return the prepare playbooks of the Rocky 10 scenarios that run DNF.
 
     Parameters
     ----------
@@ -209,12 +92,13 @@ def discover_dnf_using_fixtures(root: Path) -> list[Path]:
     Returns
     -------
     list[Path]
-        Playbooks containing at least one ``ansible.builtin.dnf`` task.
+        Playbooks where one of :data:`DNF_MODULES` is called by the playbook,
+        by one it imports, or by the role under test.
     """
     return [
         path
         for path in discover_rocky10_prepare_files(root)
-        if any(DNF_MODULE in task for task in play_tasks(path))
+        if any(_runs_dnf(task) for task in play_tasks(path)) or _role_runs_dnf(path)
     ]
 
 
@@ -255,7 +139,7 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
         One diagnostic per violated requirement; empty when the fixture
         satisfies the contract.
     """
-    guarded = _play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path)
     tasks = [task for task, _guard in guarded]
     problems: list[str] = []
 
@@ -276,10 +160,9 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
             f"{tasks[bootstrap_index].get('name')!r}"
         )
 
-    dnf_guards = [guard for task, guard in guarded if DNF_MODULE in task]
-    if not dnf_guards:
-        problems.append(f"must run at least one {DNF_MODULE} task")
-    elif bootstrap_index >= dnf_guards[0]:
+    dnf_guards = [guard for task, guard in guarded if _runs_dnf(task)]
+    # Without one, the role under test runs DNF, which is always after prepare.
+    if dnf_guards and bootstrap_index >= dnf_guards[0]:
         problems.append(
             "must include the repository bootstrap before the task guarding "
             f"its first DNF transaction (bootstrap at {bootstrap_index}, "

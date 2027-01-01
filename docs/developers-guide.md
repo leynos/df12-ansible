@@ -651,6 +651,15 @@ no additional debug output. The module edits system repository sources, so it
 fails outside a container, and a scenario calls it only through the
 `molecule_support` role.
 
+Every `rocky10` and `rocky10-*` scenario that runs DNF must include that
+bootstrap in `prepare.yml` before its first transaction, because Rocky's mirror
+list is sometimes empty. The transaction may be in the playbook, in one that it
+imports, or in any task file of the role under test.
+`tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
+when one lacks the bootstrap. It does not evaluate variables, so a role whose
+DNF task a scenario switches off still needs it. It does not see DNF run
+through a command, or in a task file that the playbook includes.
+
 ## External Artefact Downloads
 
 Roles install tools that have no DNF package from pinned upstream releases.

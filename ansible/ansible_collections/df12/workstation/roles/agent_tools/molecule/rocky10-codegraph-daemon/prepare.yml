@@ -16,6 +16,11 @@
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_tools_fixture_owner_uid }}/bus"
 
   tasks:
+    - name: Bootstrap Rocky repos
+      ansible.builtin.include_role:
+        name: df12.agent_configs.molecule_support
+        tasks_from: rocky10_repo_bootstrap
+
     # `acl` is also what lets Ansible become an unprivileged user without
     # world-readable module temp files.
     - name: Install the fixture's host tooling

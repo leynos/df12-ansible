@@ -10,14 +10,13 @@ contract applied to the real fixtures lives in
 from pathlib import Path
 
 import pytest
+from molecule_playbook_tasks import play_tasks, play_tasks_with_guards
 from molecule_rocky10_bootstrap_contract import (
     BOOTSTRAP_ROLE,
     BOOTSTRAP_TASK_NAME,
     BOOTSTRAP_TASKS_FROM,
-    _play_tasks_with_guards,
     bootstrap_contract_violations,
     discover_dnf_using_fixtures,
-    play_tasks,
 )
 
 
@@ -295,7 +294,7 @@ def test_block_leaves_share_their_enclosing_guard_index(tmp_path: Path) -> None:
         _prepare_playbook(_TWO_LEAF_BLOCK),
     )
 
-    guarded = _play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path)
 
     names = [task.get("name") for task, _guard in guarded]
     guards = [guard for _task, guard in guarded]
@@ -315,7 +314,7 @@ def test_a_later_top_level_task_starts_a_new_guard_index(tmp_path: Path) -> None
         _prepare_playbook(_TWO_LEAF_BLOCK, _SINGLE_TOP_LEVEL),
     )
 
-    guards = [guard for _task, guard in _play_tasks_with_guards(path)]
+    guards = [guard for _task, guard in play_tasks_with_guards(path)]
 
     assert guards == [0, 0, 2], (
         "the later top-level task must take the next index after the block's "
@@ -331,7 +330,7 @@ def test_guards_are_empty_for_a_non_list_document(tmp_path: Path) -> None:
         "just-a-scalar-document\n",
     )
 
-    guarded = _play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path)
 
     assert not guarded, (
         f"a non-list document must yield no guarded tasks, got {guarded!r}"
@@ -347,7 +346,7 @@ def test_guards_skip_non_mapping_plays_and_tasks(tmp_path: Path) -> None:
         "    - a bare task\n" + _SINGLE_TOP_LEVEL,
     )
 
-    guarded = _play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path)
 
     assert [task.get("name") for task, _guard in guarded] == ["Later task"], (
         "only the valid task survives a bare play and a bare task entry"

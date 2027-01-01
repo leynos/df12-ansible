@@ -1,7 +1,7 @@
 """Contract tests for the shared Rocky 10 repository bootstrap.
 
-Every DNF-using Rocky 10 ``prepare.yml`` must include the shared
-``df12.agent_configs.molecule_support`` bootstrap before its first DNF
+The ``prepare.yml`` of every Rocky 10 scenario that runs DNF must include the
+shared ``df12.agent_configs.molecule_support`` bootstrap before the first DNF
 transaction. Fixtures are discovered by
 :mod:`molecule_rocky10_bootstrap_contract`, so adding a scenario cannot quietly
 escape the contract, and synthetic fixture trees under ``tmp_path`` prove the
@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from molecule_playbook_tasks import play_tasks
 from molecule_rocky10_bootstrap_contract import (
     PREPARE_GLOB,
     REPO_ROOT,
@@ -35,7 +36,6 @@ from molecule_rocky10_bootstrap_contract import (
     is_bootstrap_include,
     load_shared_tasks,
     module_args,
-    play_tasks,
     rewrite_task,
 )
 
@@ -48,7 +48,7 @@ def _fixture_id(path: Path) -> str:
 
 
 def test_dnf_using_fixtures_are_discovered() -> None:
-    """Discovery must find the DNF-using Rocky 10 fixtures to validate."""
+    """Discovery must find the Rocky 10 fixtures that run DNF."""
     assert DNF_FIXTURES, (
         f"no DNF-using Rocky 10 prepare fixtures matched {PREPARE_GLOB!r}; "
         "the bootstrap contract would silently validate nothing"
