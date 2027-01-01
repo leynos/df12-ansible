@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -216,6 +217,54 @@ def remove_path(module: ConfigModule, path: str, *, recursive: bool = False) -> 
     return True
 
 
+class _NonStandardNumberError(ValueError):
+    """A number that Python reads but a JSON file cannot hold."""
+
+
+def _refuse_constant(token: str) -> typ.NoReturn:
+    """Refuse ``NaN`` and the infinities.
+
+    Raises
+    ------
+    _NonStandardNumberError
+        Always, carrying the token.
+    """
+    raise _NonStandardNumberError(token)
+
+
+def _finite(token: str) -> float:
+    """Read one number, refusing one too large to write back.
+
+    Returns
+    -------
+    float
+        The number.
+    """
+    number = float(token)
+    return number if math.isfinite(number) else _refuse_constant(token)
+
+
+def _strict_loads(text: str) -> object:
+    """Parse *text*, refusing numbers that are not JSON.
+
+    Returns
+    -------
+    object
+        The parsed value.
+
+    Raises
+    ------
+    json.JSONDecodeError
+        If the text is not JSON; the position of a refused number is that of
+        its first appearance.
+    """
+    try:
+        return json.loads(text, parse_constant=_refuse_constant, parse_float=_finite)
+    except _NonStandardNumberError as exc:
+        message = f"{exc} is not a JSON value"
+        raise json.JSONDecodeError(message, text, text.find(str(exc))) from exc
+
+
 def load_json_file(
     path: str, default: ConfigurationValue | None = None
 ) -> ConfigurationValue:
@@ -225,14 +274,17 @@ def load_json_file(
     -------
     ConfigurationValue
         The parsed JSON value, or a deep copy of default when the file is absent.
+        ``NaN``, the infinities and numbers too large for a float raise
+        :class:`json.JSONDecodeError`, since writing them back would not give
+        a JSON document.
     """
     path = expand_path(path)
     if default is None:
         default = {}
     if not Path(path).exists():
         return deep_copy(default)
-    with Path(path).open(encoding="utf-8") as handle:
-        return typ.cast("ConfigurationValue", json.load(handle))
+    text = Path(path).read_text(encoding="utf-8")
+    return typ.cast("ConfigurationValue", _strict_loads(text))
 
 
 def load_json_file_or_fail(
