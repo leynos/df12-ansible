@@ -28,6 +28,9 @@ ARCHIVE_UNITS = (
     "buildlimits-outcome-archive.service",
 )
 if any(unit in arguments for unit in ARCHIVE_UNITS):
+    if "--property=NeedDaemonReload" in arguments:
+        print("no\\n\\nno")
+        raise SystemExit(0)
     if "is-enabled" in arguments:
         print("not-found")
         raise SystemExit(4)

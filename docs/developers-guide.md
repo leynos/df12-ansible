@@ -5316,9 +5316,11 @@ The role writes the archive units even when `admission_activate` is false, and
 a timer that an earlier run enabled keeps firing.
 `tasks/archive_unit_reload.yml` therefore asks the user manager, through
 `NeedDaemonReload`, whether it holds an older definition of either archive
-unit, and reloads it if so. It runs before the supervisor's units are written,
-and a reload restarts nothing. `tests/test_admission_archive_unit_reload.py`
-covers it.
+unit, and reloads it if so. It leaves unasked only a manager with neither a
+private socket nor a process; otherwise a timeout, an error or an unreadable
+answer fails the run. It runs before the supervisor's units are written, and a
+reload restarts nothing. `tests/test_admission_archive_unit_reload.py` covers
+it.
 
 #### Bumping the buildlimits pin
 

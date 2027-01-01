@@ -23,6 +23,8 @@ from admission_package_install import ADMISSION_ROLE, role_defaults
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
+    from role_harness import RoleResult
+
 RELOAD_TASKS = ADMISSION_ROLE / "tasks/archive_unit_reload.yml"
 _QUERY = [
     "--user",
@@ -35,32 +37,72 @@ _QUERY = [
 _RELOAD = ["--user", "daemon-reload"]
 
 
-@pytest.mark.parametrize(
-    ("scenario", "expected"),
-    [
-        pytest.param(
-            {"need_reload": "yes\n\nno"}, [_QUERY, _RELOAD], id="service-changed"
-        ),
-        pytest.param(
-            {"need_reload": "no\n\nyes"}, [_QUERY, _RELOAD], id="timer-changed"
-        ),
-        pytest.param({"need_reload": "no\n\nno"}, [_QUERY], id="already-loaded"),
-        pytest.param({"need_reload_rc": 1}, [_QUERY], id="no-manager"),
-    ],
-)
-def test_only_an_obsolete_definition_is_reloaded(
-    tmp_path: Path, scenario: dict[str, object], expected: list[list[str]]
-) -> None:
-    """The manager is reloaded when it holds an older unit than the disk."""
+def _run(
+    tmp_path: Path, scenario: dict[str, object], *, socket: bool
+) -> tuple[RoleResult, list[list[str]]]:
+    """Run the reload tasks with or without the manager's private socket."""
     harness, calls = _harness(tmp_path, scenario, RELOAD_TASKS)
+    path = tmp_path / "private"
+    if socket:
+        path.touch()
 
     result = harness.converge({
         **role_defaults(),
         "admission_archive_timer_uid": {"stdout": "1000"},
+        "admission_manager_socket": str(path),
     })
 
+    return result, _calls(calls)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        pytest.param("yes\n\nno", [_QUERY, _RELOAD], id="service-changed"),
+        pytest.param("no\n\nyes", [_QUERY, _RELOAD], id="timer-changed"),
+        pytest.param("no\n\nno", [_QUERY], id="already-loaded"),
+    ],
+)
+def test_only_an_obsolete_definition_is_reloaded(
+    tmp_path: Path, answer: str, expected: list[list[str]]
+) -> None:
+    """The manager is reloaded when it holds an older unit than the disk."""
+    result, calls = _run(tmp_path, {"need_reload": answer}, socket=True)
+
     assert result.is_successful(), result
-    assert _calls(calls) == expected, "unexpected systemctl calls"
+    assert calls == expected, "unexpected systemctl calls"
+
+
+def test_an_absent_manager_is_not_asked(tmp_path: Path) -> None:
+    """No socket and no process: the manager reads the files when it starts."""
+    result, calls = _run(tmp_path, {"need_reload_rc": 1}, socket=False)
+
+    assert result.is_successful(), result
+    assert calls == [], "there is no manager to ask"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "socket"),
+    [
+        pytest.param({"need_reload_rc": 124}, True, id="timeout"),
+        pytest.param({"need_reload_rc": 1}, True, id="error"),
+        pytest.param({"need_reload": "maybe\n\nno"}, True, id="garbage"),
+        pytest.param({"need_reload": ""}, True, id="no-answer"),
+        pytest.param(
+            {"need_reload_rc": 1, "manager_process_rc": 0},
+            False,
+            id="unlinked-socket",
+        ),
+    ],
+)
+def test_an_unanswered_query_fails_closed(
+    tmp_path: Path, scenario: dict[str, object], *, socket: bool
+) -> None:
+    """A live timer may keep the old unit, so silence is not absence."""
+    result, calls = _run(tmp_path, scenario, socket=socket)
+
+    assert not result.is_successful(), "the run must fail"
+    assert calls == [_QUERY], "nothing is reloaded"
 
 
 def test_check_mode_leaves_the_manager_alone(tmp_path: Path) -> None:
