@@ -30,12 +30,9 @@ from molecule_rocky10_bootstrap_contract import (
     bootstrap_contract_violations,
     bootstrap_replacements,
     discover_dnf_using_fixtures,
-    discover_rocky10_prepare_files,
     expected_collections_root,
-    is_bootstrap_include,
     load_shared_tasks,
     module_args,
-    prepare_tasks,
     rewrite_task,
 )
 
@@ -83,22 +80,6 @@ def test_dnf_fixture_prioritizes_workspace_collection(prepare_path: Path) -> Non
     assert collection_path.split(":", maxsplit=1)[0] == expected, (
         f"{_fixture_id(prepare_path)} must prioritize {expected}, got "
         f"{collection_path!r}"
-    )
-
-
-def test_non_dnf_fixtures_omit_the_bootstrap_include() -> None:
-    """Fixtures that never run DNF must not carry the repository bootstrap."""
-    dnf_using = set(DNF_FIXTURES)
-    offenders = [
-        _fixture_id(path)
-        for path in discover_rocky10_prepare_files(REPO_ROOT)
-        if path not in dnf_using
-        and any(is_bootstrap_include(task) for task in prepare_tasks(path))
-    ]
-
-    assert not offenders, (
-        "fixtures without a DNF transaction must not include the Rocky "
-        f"repository bootstrap: {offenders}"
     )
 
 

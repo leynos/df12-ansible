@@ -20,9 +20,9 @@ import typing as typ
 from pathlib import Path
 
 import yaml
+from molecule_playbook_order import playbooks_before_prepare, scenario_playbooks
 from molecule_playbook_tasks import (
     ROLE_IMPORT,
-    play_tasks,
     play_tasks_with_guards,
     role_tasks,
     unconditional_tasks,
@@ -77,22 +77,6 @@ def discover_rocky10_prepare_files(root: Path) -> list[Path]:
     )
 
 
-def prepare_tasks(path: Path) -> list[dict[str, object]]:
-    """Return the tasks of a discovered prepare playbook.
-
-    Parameters
-    ----------
-    path
-        A path from :func:`discover_rocky10_prepare_files`.
-
-    Returns
-    -------
-    list[dict[str, object]]
-        Its leaf tasks; empty when the scenario has no such playbook.
-    """
-    return play_tasks(path) if path.is_file() else []
-
-
 def _command_runs_dnf(task: dict[str, object]) -> bool:
     """Return whether *task* is a command that names a DNF program.
 
@@ -143,16 +127,17 @@ def _runs_dnf(task: dict[str, object]) -> bool:
 
 
 def _scenario_runs_dnf(prepare_path: Path) -> bool:
-    """Return whether any playbook beside *prepare_path* runs DNF.
+    """Return whether any playbook of the scenario runs DNF.
 
     Returns
     -------
     bool
-        True for the prepare playbook itself and for those that run later.
+        True also when one includes the bootstrap, which declares DNF that
+        cannot be seen here.
     """
     return any(
-        _runs_dnf(task)
-        for playbook in sorted(prepare_path.parent.glob("*.yml"))
+        _runs_dnf(task) or is_bootstrap_include(task)
+        for playbook in scenario_playbooks(prepare_path.parent)
         for task, _guard in play_tasks_with_guards(playbook)
     )
 
@@ -181,7 +166,8 @@ def discover_dnf_using_fixtures(root: Path) -> list[Path]:
     -------
     list[Path]
         The prepare playbook of each scenario where DNF is run by one of its
-        playbooks, by a file they import or include, or by the role under test.
+        playbooks, by a file they import or include, or by the role under
+        test, and of each that includes the bootstrap without visible DNF.
     """
     return [
         path
@@ -239,7 +225,11 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
     """
     guarded = play_tasks_with_guards(path) if path.is_file() else []
     tasks = [task for task, _guard in guarded]
-    problems: list[str] = []
+    problems = [
+        f"{playbook.name} runs before prepare, so it must not run DNF or a role"
+        for playbook in playbooks_before_prepare(path.parent)
+        if any(_could_run_dnf(task) for task, _ in play_tasks_with_guards(playbook))
+    ]
 
     include_indexes = [
         index for index, task in enumerate(tasks) if is_bootstrap_include(task)
@@ -261,8 +251,8 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
     if tasks[bootstrap_index] not in unconditional_tasks(path):
         problems.append(
             "the bootstrap include must be an unconditional task of a play, "
-            "outside any block and without a loop or the never tag, so that "
-            "nothing can skip it"
+            "outside any block and without a loop, run_once or the never "
+            "tag, so that nothing can skip it on any host"
         )
 
     dnf_guards = [guard for task, guard in guarded if _could_run_dnf(task)]

@@ -189,13 +189,15 @@ def _is_skippable(entry: dict[str, object]) -> bool:
     Returns
     -------
     bool
-        True for any ``when`` or loop, which are not evaluated, and for the
-        ``never`` tag, whether the tags are a list or a comma-separated string.
+        True for any ``when`` or loop, which are not evaluated, for the
+        ``never`` tag, whether the tags are a list or a comma-separated
+        string, and for ``run_once``, which skips every host but one.
     """
     tags = entry.get("tags", ())
     names = tags if isinstance(tags, list) else str(tags).split(",")
     return (
         "when" in entry
+        or "run_once" in entry
         or any(key.startswith(LOOP_KEYS) for key in entry)
         or SKIPPING_TAG in {str(name).strip() for name in names}
     )
@@ -232,9 +234,9 @@ def unconditional_tasks(path: Path) -> list[dict[str, object]]:
     -------
     list[dict[str, object]]
         The tasks that stand directly in a play, where neither they, the play
-        nor an import that leads to it has a ``when``, a loop or the ``never``
-        tag. A task inside a ``block`` is left out, because an earlier failure
-        there can skip it.
+        nor an import that leads to it has a ``when``, a loop, ``run_once`` or
+        the ``never`` tag. A task inside a ``block`` is left out, because an
+        earlier failure there can skip it.
     """
     return [
         task

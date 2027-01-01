@@ -655,19 +655,22 @@ Every `rocky10` and `rocky10-*` scenario that runs DNF must include that
 bootstrap in `prepare.yml` before its first transaction, because Rocky's mirror
 list is sometimes empty. The include must be a task of the play itself, outside
 any `block`. Neither it, its play nor an import that leads to it may have a
-`when`, a loop or the `never` tag, and it may pass no option but the role and
-its task file, so that nothing can skip it. No other role may run before it,
-whether a task includes the role or the play lists it under `roles`. In a play
-whose handlers run DNF, it must be the first task, or stand in an earlier play.
-The transaction may be a module or a command, in any playbook of the scenario,
-in a file that one of them imports or includes, or in any task or handler file
-of the role under test. A command counts when it names `dnf`, `yum` or
-`microdnf`, alone or in `/bin` or `/usr/bin`.
+`when`, a loop, `run_once` or the `never` tag, and it may pass no option but
+the role and its task file, so that nothing can skip it on any host. No other
+role may run before it, whether a task includes the role or the play lists it
+under `roles`. In a play whose handlers run DNF, it must be the first task, or
+stand in an earlier play. The transaction may be a module or a command, in any
+playbook of the scenario, in a file that one of them imports or includes, or in
+any task or handler file of the role under test. A command counts when it names
+`dnf`, `yum` or `microdnf`, alone or in `/bin` or `/usr/bin`.
 `tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
 when one lacks the bootstrap. It does not evaluate variables, so a role whose
 DNF task a scenario switches off still needs it. A scenario is not found when
 its only DNF run is in a script, in another role, or in an included file whose
-name is a template.
+name is a template. Include the bootstrap there too: a scenario that does is
+held to the same rules. Playbooks that Molecule runs before `prepare.yml`, such
+as `create.yml`, must not run DNF or a role; the test reads `test_sequence` and
+`provisioner.playbooks` in `molecule.yml` to find them.
 
 ## External Artefact Downloads
 
