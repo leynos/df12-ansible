@@ -653,12 +653,14 @@ fails outside a container, and a scenario calls it only through the
 
 Every `rocky10` and `rocky10-*` scenario that runs DNF must include that
 bootstrap in `prepare.yml` before its first transaction, because Rocky's mirror
-list is sometimes empty. The transaction may be in the playbook, in one that it
-imports, or in any task file of the role under test.
+list is sometimes empty. The include must be a task of the play itself, without
+a `when` and outside any `block`, so that nothing can skip it. The transaction
+may be a module or a command, in any playbook of the scenario, in a file that
+one of them imports or includes, or in any task file of the role under test.
 `tests/test_molecule_rocky10_repo_bootstrap.py` finds these scenarios and fails
 when one lacks the bootstrap. It does not evaluate variables, so a role whose
-DNF task a scenario switches off still needs it. It does not see DNF run
-through a command, or in a task file that the playbook includes.
+DNF task a scenario switches off still needs it. It cannot see DNF run by a
+script, by another role, or in an included file whose name is a template.
 
 ## External Artefact Downloads
 

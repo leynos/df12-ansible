@@ -22,11 +22,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from molecule_playbook_tasks import play_tasks
 from molecule_rocky10_bootstrap_contract import (
-    PREPARE_GLOB,
     REPO_ROOT,
     REWRITE_MODULE,
+    SCENARIO_GLOB,
     SHARED_TASKS_FILE,
     bootstrap_contract_violations,
     bootstrap_replacements,
@@ -36,6 +35,7 @@ from molecule_rocky10_bootstrap_contract import (
     is_bootstrap_include,
     load_shared_tasks,
     module_args,
+    prepare_tasks,
     rewrite_task,
 )
 
@@ -50,7 +50,7 @@ def _fixture_id(path: Path) -> str:
 def test_dnf_using_fixtures_are_discovered() -> None:
     """Discovery must find the Rocky 10 fixtures that run DNF."""
     assert DNF_FIXTURES, (
-        f"no DNF-using Rocky 10 prepare fixtures matched {PREPARE_GLOB!r}; "
+        f"no DNF-using Rocky 10 prepare fixtures matched {SCENARIO_GLOB!r}; "
         "the bootstrap contract would silently validate nothing"
     )
 
@@ -93,7 +93,7 @@ def test_non_dnf_fixtures_omit_the_bootstrap_include() -> None:
         _fixture_id(path)
         for path in discover_rocky10_prepare_files(REPO_ROOT)
         if path not in dnf_using
-        and any(is_bootstrap_include(task) for task in play_tasks(path))
+        and any(is_bootstrap_include(task) for task in prepare_tasks(path))
     ]
 
     assert not offenders, (

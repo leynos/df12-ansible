@@ -5,8 +5,8 @@ URLs. When the upstream Rocky mirrorlist transiently returns no BaseOS URLs,
 DNF fails before package resolution and the affected Molecule scenarios flake.
 The ``prepare.yml`` of each Rocky 10 scenario that runs DNF therefore includes
 one collection-resolved support role before its first DNF transaction. The
-transaction may be in that playbook, in one it imports, or in the role under
-test.
+transaction may be a module or a command, in any playbook of the scenario, in a
+file that one of them imports or includes, or in the role under test.
 
 Affected fixtures are discovered from the working tree rather than listed, so a
 new Rocky 10 scenario is covered the moment it runs DNF. The logic lives here
@@ -15,6 +15,7 @@ synthetic fixture tree without mutating repository fixtures, and so neither
 module outgrows the repository's module-size limit.
 """
 
+import re
 import typing as typ
 from pathlib import Path
 
@@ -23,10 +24,11 @@ from molecule_playbook_tasks import (
     play_tasks,
     play_tasks_with_guards,
     role_tasks,
+    unconditional_tasks,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PREPARE_GLOB = "ansible/**/molecule/rocky10*/prepare.yml"
+SCENARIO_GLOB = "ansible/**/molecule/rocky10*"
 COLLECTIONS_ROOT = REPO_ROOT / "ansible/ansible_collections"
 
 SHARED_TASKS_FILE = (
@@ -39,11 +41,19 @@ BOOTSTRAP_TASKS_FROM = "rocky10_repo_bootstrap"
 DNF_MODULE = "ansible.builtin.dnf"
 # ``package`` resolves to DNF on Rocky Linux.
 DNF_MODULES = (DNF_MODULE, "ansible.builtin.package", "dnf", "package")
+COMMAND_MODULES = (
+    "ansible.builtin.command",
+    "ansible.builtin.shell",
+    "command",
+    "shell",
+)
+# The program's own name, and not a path or a package that contains it.
+_DNF_PROGRAM = re.compile(r"(?<![\w./-])(?:/usr/bin/)?(?:dnf|yum|microdnf)(?![\w./-])")
 INCLUDE_ROLE_MODULE = "ansible.builtin.include_role"
 
 
 def discover_rocky10_prepare_files(root: Path) -> list[Path]:
-    """Return every Rocky 10 Molecule prepare playbook beneath *root*.
+    """Return the prepare playbook of every Rocky 10 scenario beneath *root*.
 
     Parameters
     ----------
@@ -53,20 +63,94 @@ def discover_rocky10_prepare_files(root: Path) -> list[Path]:
     Returns
     -------
     list[Path]
-        Matching playbooks, sorted for deterministic parametrisation.
+        One path per scenario, sorted for deterministic parametrisation. The
+        file itself is absent when a scenario has no prepare playbook.
     """
-    return sorted(root.glob(PREPARE_GLOB))
+    return sorted(
+        scenario / "prepare.yml"
+        for scenario in root.glob(SCENARIO_GLOB)
+        if any((scenario / name).is_file() for name in ("molecule.yml", "prepare.yml"))
+    )
 
 
-def _runs_dnf(task: dict[str, object]) -> bool:
-    """Return whether *task* calls a module that runs DNF on Rocky Linux.
+def prepare_tasks(path: Path) -> list[dict[str, object]]:
+    """Return the tasks of a discovered prepare playbook.
+
+    Parameters
+    ----------
+    path
+        A path from :func:`discover_rocky10_prepare_files`.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Its leaf tasks; empty when the scenario has no such playbook.
+    """
+    return play_tasks(path) if path.is_file() else []
+
+
+def _command_runs_dnf(task: dict[str, object]) -> bool:
+    """Return whether *task* is a command that names a DNF program.
 
     Returns
     -------
     bool
-        True for any of :data:`DNF_MODULES`.
+        True wherever the name stands in the command, since a shell line may
+        hold several commands.
     """
-    return any(module in task for module in DNF_MODULES)
+    return any(
+        _DNF_PROGRAM.search(word)
+        for module in COMMAND_MODULES
+        if module in task
+        for source in (task[module], task.get("args"))
+        for word in _command_words(source)
+    )
+
+
+def _command_words(source: object) -> list[str]:
+    """Return the text of a command given as a string, ``cmd`` or ``argv``.
+
+    Returns
+    -------
+    list[str]
+        The strings to search; empty for anything else.
+    """
+    match source:
+        case str():
+            return [source]
+        case {"argv": [*words]}:
+            return [str(word) for word in words]
+        case {"cmd": command}:
+            return [str(command)]
+        case _:
+            return []
+
+
+def _runs_dnf(task: dict[str, object]) -> bool:
+    """Return whether *task* runs DNF on Rocky Linux.
+
+    Returns
+    -------
+    bool
+        True for any of :data:`DNF_MODULES`, and for a command that names the
+        program.
+    """
+    return any(module in task for module in DNF_MODULES) or _command_runs_dnf(task)
+
+
+def _scenario_runs_dnf(prepare_path: Path) -> bool:
+    """Return whether any playbook beside *prepare_path* runs DNF.
+
+    Returns
+    -------
+    bool
+        True for the prepare playbook itself and for those that run later.
+    """
+    return any(
+        _runs_dnf(task)
+        for playbook in sorted(prepare_path.parent.glob("*.yml"))
+        for task in play_tasks(playbook)
+    )
 
 
 def _role_runs_dnf(prepare_path: Path) -> bool:
@@ -92,13 +176,13 @@ def discover_dnf_using_fixtures(root: Path) -> list[Path]:
     Returns
     -------
     list[Path]
-        Playbooks where one of :data:`DNF_MODULES` is called by the playbook,
-        by one it imports, or by the role under test.
+        The prepare playbook of each scenario where DNF is run by one of its
+        playbooks, by a file they import or include, or by the role under test.
     """
     return [
         path
         for path in discover_rocky10_prepare_files(root)
-        if any(_runs_dnf(task) for task in play_tasks(path)) or _role_runs_dnf(path)
+        if _scenario_runs_dnf(path) or _role_runs_dnf(path)
     ]
 
 
@@ -139,7 +223,7 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
         One diagnostic per violated requirement; empty when the fixture
         satisfies the contract.
     """
-    guarded = play_tasks_with_guards(path)
+    guarded = play_tasks_with_guards(path) if path.is_file() else []
     tasks = [task for task, _guard in guarded]
     problems: list[str] = []
 
@@ -158,6 +242,12 @@ def bootstrap_contract_violations(path: Path) -> list[str]:
         problems.append(
             f"bootstrap include must be named {BOOTSTRAP_TASK_NAME!r}, got "
             f"{tasks[bootstrap_index].get('name')!r}"
+        )
+
+    if tasks[bootstrap_index] not in unconditional_tasks(path):
+        problems.append(
+            "the bootstrap include must be an unconditional task of a play, "
+            "outside any block, so that nothing can skip it"
         )
 
     dnf_guards = [guard for task, guard in guarded if _runs_dnf(task)]

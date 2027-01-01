@@ -2,7 +2,8 @@
 
 Each case is a scenario that DNF reaches by a route other than a task in
 ``molecule/rocky10/prepare.yml``: a differently named scenario, an imported
-playbook, or the role under test. The ordering rules are covered by
+playbook, an included task file, a command, or the role under test. Others show
+a bootstrap that might not run. The ordering rules are covered by
 :mod:`test_molecule_rocky10_bootstrap_validator`.
 """
 
@@ -136,3 +137,168 @@ def test_plays_keep_their_order_around_an_import(tmp_path: Path) -> None:
 def test_a_role_without_tasks_has_none(tmp_path: Path) -> None:
     """A role directory with no ``tasks`` yields an empty list."""
     assert not role_tasks(tmp_path), "a missing directory holds no tasks"
+
+
+def _indented(task: str) -> str:
+    """Return ``task`` as an entry of a nested section."""
+    return "".join(f"    {line}\n" for line in task.splitlines())
+
+
+_UNCERTAIN = {
+    "rescue": f"- name: Try\n  block:\n{_indented(_PROBE)}"
+    f"  rescue:\n{_indented(_BOOTSTRAP)}",
+    "always": f"- name: Try\n  block:\n{_indented(_PROBE)}"
+    f"  always:\n{_indented(_BOOTSTRAP)}",
+    "block": f"- name: Try\n  block:\n{_indented(_PROBE + _BOOTSTRAP)}",
+    "condition": f"{_BOOTSTRAP}  when: prepare_wants_repos\n",
+}
+
+
+@pytest.mark.parametrize("bootstrap", _UNCERTAIN.values(), ids=_UNCERTAIN)
+def test_a_bootstrap_that_might_not_run_is_refused(
+    tmp_path: Path, bootstrap: str
+) -> None:
+    """Coming first is not enough: nothing may be able to skip the bootstrap."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(bootstrap))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the role runs DNF"
+    violations = bootstrap_contract_violations(path)
+    assert any("unconditional" in text for text in violations), violations
+
+
+def test_a_bootstrap_behind_a_conditional_import_is_refused(tmp_path: Path) -> None:
+    """A condition on the import decides whether the bootstrap runs."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    _write(tmp_path, "molecule/shared/prepare.yml", _play(_BOOTSTRAP))
+    path = _write(
+        tmp_path,
+        "molecule/rocky10/prepare.yml",
+        _import("../shared/prepare.yml") + "  when: prepare_wants_repos\n",
+    )
+
+    violations = bootstrap_contract_violations(path)
+    assert any("unconditional" in text for text in violations), violations
+
+
+def test_a_scenario_without_a_prepare_playbook_is_examined(tmp_path: Path) -> None:
+    """A scenario whose role runs DNF needs a ``prepare.yml`` to bootstrap in."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    scenario = _write(tmp_path, "molecule/rocky10/molecule.yml", "driver: {}\n").parent
+
+    path = scenario / "prepare.yml"
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the scenario must be found"
+    assert bootstrap_contract_violations(path), "the missing bootstrap must be reported"
+
+
+def test_an_empty_directory_is_not_a_scenario(tmp_path: Path) -> None:
+    """A directory left behind by another branch holds nothing to examine."""
+    _write(tmp_path, "tasks/main.yml", _INSTALL)
+    (tmp_path / "ansible/roles/sample/molecule/rocky10").mkdir(parents=True)
+
+    assert not discover_dnf_using_fixtures(tmp_path), "no scenario is defined there"
+
+
+_COMMANDS = {
+    "argv": "ansible.builtin.command: {argv: [dnf, -y, install, acl]}",
+    "args": "ansible.builtin.command:\nargs: {argv: [/usr/bin/dnf, makecache]}",
+    "string": "ansible.builtin.command: dnf -y install acl",
+    "cmd": "ansible.builtin.command: {cmd: yum -y install acl}",
+    "shell": "shell: set -e; /usr/bin/dnf -y install acl",
+}
+
+
+@pytest.mark.parametrize("call", _COMMANDS.values(), ids=_COMMANDS)
+def test_dnf_run_as_a_command_is_found(tmp_path: Path, call: str) -> None:
+    """A command reaches the same repositories as the module."""
+    install = "- name: Install\n" + "".join(f"  {line}\n" for line in call.splitlines())
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(install))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the command must be read"
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cat /etc/dnf/dnf.conf", "rpm -q dnf-plugins-core", "ls /etc/yum.repos.d"],
+)
+def test_a_path_or_package_named_after_dnf_is_not_a_run(
+    tmp_path: Path, command: str
+) -> None:
+    """Only the program's own name counts."""
+    probe = f"- name: Look\n  ansible.builtin.command: {command}\n"
+    _write(tmp_path, "molecule/rocky10/prepare.yml", _play(probe))
+
+    assert not discover_dnf_using_fixtures(tmp_path), "nothing here runs DNF"
+
+
+@pytest.mark.parametrize("key", ["ansible.builtin.include_tasks", "import_tasks"])
+@pytest.mark.parametrize("value", ["tasks/outer.yml", "{file: tasks/outer.yml}"])
+def test_an_included_task_file_is_read(tmp_path: Path, key: str, value: str) -> None:
+    """DNF two includes away is found, and ordered where the include stands."""
+    _write(tmp_path, "molecule/rocky10/tasks/inner.yml", _INSTALL)
+    _write(
+        tmp_path,
+        "molecule/rocky10/tasks/outer.yml",
+        "- name: Inner\n  ansible.builtin.include_tasks: inner.yml\n",
+    )
+    include = f"- name: Outer\n  {key}: {value}\n"
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(include, _BOOTSTRAP))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the includes must be read"
+    assert bootstrap_contract_violations(path), "the bootstrap comes too late"
+
+    path.write_text(_play(_BOOTSTRAP, include), encoding="utf-8")
+
+    assert not bootstrap_contract_violations(path), "the bootstrap comes first"
+
+
+def test_an_include_that_reaches_itself_is_read_once(tmp_path: Path) -> None:
+    """A task file that includes itself under a condition does not hang."""
+    loop = "- name: Again\n  ansible.builtin.include_tasks: loop.yml\n"
+    _write(tmp_path, "molecule/rocky10/loop.yml", loop + _INSTALL)
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(loop))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the install must be found"
+
+
+@pytest.mark.parametrize("target", ["'{{ chosen }}.yml'", "absent.yml"])
+def test_an_include_that_names_no_known_file_is_kept(
+    tmp_path: Path, target: str
+) -> None:
+    """A file known only at run time cannot be read, and is no error."""
+    include = f"- name: Later\n  ansible.builtin.include_tasks: {target}\n"
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(include))
+
+    assert [task["name"] for task in play_tasks(path)] == ["Later"], (
+        "the include itself must be listed"
+    )
+
+
+def test_post_tasks_are_read_last(tmp_path: Path) -> None:
+    """``post_tasks`` run after ``tasks``, wherever the play declares them."""
+    play = _play(_BOOTSTRAP).replace(
+        "  tasks:\n", f"  post_tasks:\n{_indented(_INSTALL)}  tasks:\n"
+    )
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", play)
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "post_tasks must be read"
+    assert not bootstrap_contract_violations(path), "tasks run before post_tasks"
+
+
+@pytest.mark.parametrize("playbook", ["converge.yml", "side_effect.yml", "verify.yml"])
+def test_a_later_playbook_of_the_scenario_is_read(
+    tmp_path: Path, playbook: str
+) -> None:
+    """DNF after prepare still needs the bootstrap that prepare runs."""
+    _write(tmp_path, f"molecule/rocky10/{playbook}", _play(_INSTALL))
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(_PROBE))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the playbook must be read"
+
+
+def test_a_role_task_file_may_end_in_yaml(tmp_path: Path) -> None:
+    """Ansible accepts both extensions, so both are read."""
+    _write(tmp_path, "tasks/install.yaml", _INSTALL)
+    path = _write(tmp_path, "molecule/rocky10/prepare.yml", _play(_PROBE))
+
+    assert discover_dnf_using_fixtures(tmp_path) == [path], "the role must be read"

@@ -1,7 +1,8 @@
 """Read the tasks that a Molecule playbook, or a role, would run.
 
 Contract tests use this to ask what a scenario does without running it. Nested
-``block`` sections are flattened and imported playbooks are followed.
+``block`` sections are flattened; imported playbooks and included task files are
+followed. A file whose name is known only at run time cannot be.
 """
 
 import collections.abc as cabc
@@ -12,6 +13,15 @@ import yaml
 
 NESTED_TASK_KEYS = ("block", "rescue", "always")
 IMPORT_PLAYBOOK_KEYS = ("ansible.builtin.import_playbook", "import_playbook")
+TASK_FILE_KEYS = (
+    "ansible.builtin.include_tasks",
+    "ansible.builtin.import_tasks",
+    "include_tasks",
+    "import_tasks",
+)
+# The order in which Ansible runs them, whatever order a play declares.
+PLAY_SECTIONS = ("pre_tasks", "tasks", "post_tasks")
+TASK_FILE_SUFFIXES = (".yml", ".yaml")
 
 
 def _task_mappings(tasks: object) -> cabc.Iterator[dict[str, object]]:
@@ -57,21 +67,54 @@ def _nested_task_sections(task: dict[str, object]) -> tuple[list[object], ...]:
     )
 
 
-def _flatten_tasks(tasks: object) -> cabc.Iterator[dict[str, object]]:
-    """Yield leaf tasks in lexical order from nested task sections.
+def _included_file(task: dict[str, object], source: Path) -> Path | None:
+    """Return the task file that *task* includes, when it can be known.
+
+    Returns
+    -------
+    pathlib.Path | None
+        ``None`` for any other task, and for a name that no file beside
+        *source* has, such as one that holds a template.
+    """
+    for value in (task[key] for key in TASK_FILE_KEYS if key in task):
+        name = value.get("file") if isinstance(value, dict) else value
+        path = source.parent / str(name)
+        if path.is_file():
+            return path
+    return None
+
+
+def _flatten_tasks(
+    tasks: object, source: Path, above: tuple[Path, ...] = ()
+) -> cabc.Iterator[dict[str, object]]:
+    """Yield leaf tasks in lexical order from nested sections and includes.
+
+    Parameters
+    ----------
+    tasks
+        A task list loaded from *source*.
+    source
+        File that the list comes from; includes are resolved beside it.
+    above
+        Files whose includes led here. One that includes itself is read once.
 
     Yields
     ------
     dict[str, object]
-        Each leaf task mapping.
+        Each leaf task mapping. An include is yielded too, ahead of what its
+        file holds.
     """
     for task in _task_mappings(tasks):
         nested_sections = _nested_task_sections(task)
-        if not nested_sections:
-            yield task
-            continue
         for section in nested_sections:
-            yield from _flatten_tasks(section)
+            yield from _flatten_tasks(section, source, above)
+        if nested_sections:
+            continue
+        yield task
+        included = _included_file(task, source)
+        if included is not None and included.resolve() not in above:
+            below = (*above, included.resolve())
+            yield from _flatten_tasks(_yaml_list(included), included, below)
 
 
 def play_tasks(path: Path) -> list[dict[str, object]]:
@@ -85,9 +128,9 @@ def play_tasks(path: Path) -> list[dict[str, object]]:
     Returns
     -------
     list[dict[str, object]]
-        Flattened ``pre_tasks`` then ``tasks`` across all plays, in the order
-        the keys are declared. See :func:`play_tasks_with_guards` for why
-        that lexical order is not Ansible's execution order.
+        Flattened ``pre_tasks``, ``tasks`` and ``post_tasks`` of each play in
+        turn. See :func:`play_tasks_with_guards` for why that lexical order
+        is not Ansible's execution order.
     """
     return [task for task, _guard in play_tasks_with_guards(path)]
 
@@ -107,47 +150,48 @@ def _yaml_list(path: Path) -> list[object]:
     return typ.cast("list[object]", document)
 
 
-def _plays(path: Path) -> cabc.Iterator[dict[str, object]]:
+def _plays(path: Path) -> cabc.Iterator[tuple[dict[str, object], Path, bool]]:
     """Yield a playbook's plays, with each imported playbook's in its place.
 
     Yields
     ------
-    dict[str, object]
-        Each play, in the order Ansible runs them. An import that names no
-        file raises, as it would in Ansible.
+    tuple[dict[str, object], pathlib.Path, bool]
+        Each play in the order Ansible runs them, the file that holds it, and
+        whether a condition on an import could skip it. An import that names
+        no file raises, as it would in Ansible.
     """
     for play in _task_mappings(_yaml_list(path)):
         imported = [play[key] for key in IMPORT_PLAYBOOK_KEYS if key in play]
-        if imported:
-            yield from _plays(path.parent / str(imported[0]))
-        else:
-            yield play
+        if not imported:
+            yield play, path, False
+            continue
+        for inner, source, conditional in _plays(path.parent / str(imported[0])):
+            yield inner, source, conditional or "when" in play
 
 
-def _play_task_sections(play: dict[str, object]) -> tuple[object, object]:
-    """Return a play's task-bearing sections in declaration order.
+def unconditional_tasks(path: Path) -> list[dict[str, object]]:
+    """Return the tasks that a playbook runs whatever its conditions decide.
+
+    Parameters
+    ----------
+    path
+        Playbook to parse.
 
     Returns
     -------
-    tuple[object, object]
-        ``pre_tasks`` then ``tasks``, unvalidated: ``_task_mappings``
-        discards anything that is not a list of mappings.
+    list[dict[str, object]]
+        The tasks that stand directly in a play and have no ``when``, in
+        plays that no import makes conditional. A task inside a ``block`` is
+        left out, because an earlier failure there can skip it.
     """
-    return play.get("pre_tasks"), play.get("tasks")
-
-
-def _extend_guarded_tasks(
-    collected: list[tuple[dict[str, object], int]],
-    tasks: object,
-) -> None:
-    """Append one section's leaves, each paired with its guarding index.
-
-    Extends *collected* in place; *tasks* may be any value
-    ``_task_mappings`` will discard.
-    """
-    for top_level in _task_mappings(tasks):
-        guard_index = len(collected)
-        collected.extend((leaf, guard_index) for leaf in _flatten_tasks([top_level]))
+    return [
+        task
+        for play, _source, conditional in _plays(path)
+        if not conditional
+        for section in PLAY_SECTIONS
+        for task in _task_mappings(play.get(section))
+        if "when" not in task and not _nested_task_sections(task)
+    ]
 
 
 def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
@@ -170,9 +214,12 @@ def play_tasks_with_guards(path: Path) -> list[tuple[dict[str, object], int]]:
         position that is.
     """
     collected: list[tuple[dict[str, object], int]] = []
-    for play in _plays(path):
-        for section in _play_task_sections(play):
-            _extend_guarded_tasks(collected, section)
+    for play, source, _conditional in _plays(path):
+        for section in PLAY_SECTIONS:
+            for top_level in _task_mappings(play.get(section)):
+                guard = len(collected)
+                leaves = _flatten_tasks([top_level], source)
+                collected.extend((leaf, guard) for leaf in leaves)
     return collected
 
 
@@ -192,6 +239,7 @@ def role_tasks(role: Path) -> list[dict[str, object]]:
     """
     return [
         task
-        for path in sorted((role / "tasks").rglob("*.yml"))
-        for task in _flatten_tasks(_yaml_list(path))
+        for path in sorted((role / "tasks").rglob("*"))
+        if path.suffix in TASK_FILE_SUFFIXES
+        for task in _flatten_tasks(_yaml_list(path), path)
     ]
