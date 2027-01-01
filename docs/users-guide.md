@@ -4261,7 +4261,8 @@ css-view https://example.org --browser chromium --pretty
 The `node_packages` role installs `@typescript/native-preview` through Bun and
 links `~/.local/bin/tsc` to the `tsgo` executable in `~/.bun/bin`. Earlier
 releases linked `tsc` to `~/.local/bin/tsgo`, which nothing creates, so the
-command did not run; the next run repoints the link.
+command did not run; the next run repoints the link. When upgrading, follow the
+[0.2.0 Bun global command directory migration note](migration-0.2.0-node-packages-bun-global-bin.md).
 
 When the role installs a package, Bun publishes its commands in `~/.bun/bin`,
 because later tasks run and link them there. A `BUN_INSTALL_BIN` in the

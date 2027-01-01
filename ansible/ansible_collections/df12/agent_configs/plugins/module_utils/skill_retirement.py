@@ -79,25 +79,78 @@ def validate_retired(retired: list[dict]) -> dict[str, frozenset[str]]:
     return selections
 
 
-def _kept_reason(path: Path, trees: frozenset[str], *, managed: bool) -> str | None:
-    """Say why a retired name must stay, or none when it may be removed.
+@dataclasses.dataclass(frozen=True, slots=True)
+class PackFacts:
+    """What is known of one retired name, which is all that decides its fate.
+
+    Parameters
+    ----------
+    managed
+        Whether an ownership manifest tracks the name.
+    symlink
+        Whether the path is a link.
+    tree_id
+        Git tree ID of the directory, or none when it has no such ID.
+    unreadable
+        Whether the directory could not be read in full.
+    deletable
+        Whether every directory in it lets its entries be removed.
+    trees
+        Tree IDs the source repository published.
+    """
+
+    managed: bool
+    symlink: bool
+    tree_id: str | None
+    unreadable: bool
+    deletable: bool
+    trees: frozenset[str]
+
+
+def kept_reason(facts: PackFacts) -> str | None:
+    """Say why a retired pack must stay, or none when it may be removed.
 
     Returns
     -------
     str or None
-        The reason reported to the operator.
+        The first reason that applies: ``managed``, ``symlink``,
+        ``unreadable``, ``modified`` or ``read-only``.
+
+    Examples
+    --------
+    >>> kept_reason(PackFacts(True, False, None, False, True, frozenset()))
+    'managed'
     """
-    if managed:
-        return "managed"
-    if path.is_symlink():
-        return "symlink"
-    try:
-        tree = pack_inventory.pack_tree_id(path)
-    except OSError:
-        return "unreadable"
-    if tree not in trees:
-        return "modified"
-    return None if _is_deletable(path) else "read-only"
+    reasons = (
+        ("managed", facts.managed),
+        ("symlink", facts.symlink),
+        ("unreadable", facts.unreadable),
+        ("modified", facts.tree_id not in facts.trees),
+        ("read-only", not facts.deletable),
+    )
+    return next((reason for reason, applies in reasons if applies), None)
+
+
+def _probe(path: Path, trees: frozenset[str], *, managed: bool) -> PackFacts:
+    """Read from disk what the decision needs, and no more.
+
+    A managed pack or a link is never read: nothing found there could change
+    the answer.
+
+    Returns
+    -------
+    PackFacts
+        The facts about this path.
+    """
+    symlink = path.is_symlink()
+    tree_id, unreadable = None, False
+    if not (managed or symlink):
+        try:
+            tree_id = pack_inventory.pack_tree_id(path)
+        except OSError:
+            unreadable = True
+    deletable = tree_id not in trees or _is_deletable(path)
+    return PackFacts(managed, symlink, tree_id, unreadable, deletable, trees)
 
 
 def _is_deletable(path: Path) -> bool:
@@ -149,7 +202,7 @@ def _survey(root: Path, selections: dict[str, frozenset[str]]) -> _Survey:
         if name.startswith("."):
             continue
         if name in selections:
-            reason = _kept_reason(path, selections[name], managed=name in owned)
+            reason = kept_reason(_probe(path, selections[name], managed=name in owned))
             if reason is None:
                 survey.removed.append(name)
                 continue
@@ -212,7 +265,7 @@ def _remove(root: Path, selections: dict, survey: _Survey) -> None:
     for name in list(survey.removed):
         staged = staging / name
         (root / name).rename(staged)
-        reason = _kept_reason(staged, selections[name], managed=False)
+        reason = kept_reason(_probe(staged, selections[name], managed=False))
         if reason is None:
             _delete(staged, root / name)
             continue
@@ -244,12 +297,18 @@ def retire_skill_packs(
 
     Notes
     -----
-    Holds the publication lock of this root, and writes nothing in check mode.
+    The survey reads only: it creates nothing and takes no lock, so a report or
+    a dry run neither writes nor waits. Only when something is to be removed,
+    outside check mode, is this root's publication lock taken, and the root
+    surveyed again under it.
     """
     selections = validate_retired(retired)
     root = pack_inventory.resolve_skills_root(Path(skills_root).expanduser().absolute())
-    with pack_publish.destination_lock(module, root):
-        survey = _survey(root, selections)
-        if survey.removed and not module.check_mode:
-            _remove(root, selections, survey)
+    survey = _survey(root, selections)
+    if survey.removed and not module.check_mode:
+        with pack_publish.destination_lock(module, root):
+            # A publisher may have changed the root since the first survey.
+            survey = _survey(root, selections)
+            if survey.removed:
+                _remove(root, selections, survey)
     return {"changed": bool(survey.removed), **dataclasses.asdict(survey)}
