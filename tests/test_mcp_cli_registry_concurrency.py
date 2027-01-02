@@ -19,7 +19,10 @@ from ansible_collections.df12.agent_configs.plugins.module_utils import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ANSIBLE_IMPORT_ROOT = REPO_ROOT / "ansible"
-_EVENT_TIMEOUT_SECONDS = 10
+# A guard against a hang and nothing else: the lock, the first-attempt signal
+# and the exit all wait on the scheduler, so on a loaded machine any tight limit
+# fails a transaction that is correct.
+_HANG_GUARD_SECONDS = 120
 
 _WORKER_SCRIPT = r"""
 import json
@@ -28,7 +31,9 @@ import sys
 import time
 from pathlib import Path
 
-collection_parent, registry_path, lock_path, writer_name, signal_fd = sys.argv[1:]
+collection_parent, registry_path, lock_path, writer_name, signal_fd, patience = (
+    sys.argv[1:]
+)
 sys.path.insert(0, collection_parent)
 from ansible_collections.df12.agent_configs.plugins.module_utils import (
     registry_lock,
@@ -52,7 +57,7 @@ transaction = registry_types.RegistryTransaction(
     lock_path=Path(lock_path),
     max_bytes=1048576,
     mode=0o600,
-    lock_timeout_seconds=5,
+    lock_timeout_seconds=float(patience),
     timing=registry_types.LockTimingDependencies(
         monotonic_clock=time.monotonic,
         sleeper=time.sleep,
@@ -81,6 +86,7 @@ def _writer_command(
         str(lock_path),
         writer_name,
         str(signal_fd),
+        str(_HANG_GUARD_SECONDS),
     ]
 
 
@@ -90,7 +96,7 @@ def _read_attempt_signal(
     writer_name: str,
 ) -> None:
     """Require one bounded first-attempt signal from a worker-local hook."""
-    ready, _, _ = select.select([events], [], [], _EVENT_TIMEOUT_SECONDS)
+    ready, _, _ = select.select([events], [], [], _HANG_GUARD_SECONDS)
     if not ready:
         stderr = (
             writer.stderr.read()
@@ -99,7 +105,7 @@ def _read_attempt_signal(
         )
         pytest.fail(
             f"{writer_name} did not attempt the production lock within "
-            f"{_EVENT_TIMEOUT_SECONDS}s; stderr={stderr!r}"
+            f"{_HANG_GUARD_SECONDS}s; stderr={stderr!r}"
         )
     event = events.readline()
     if event != b"attempted-lock\n":
@@ -146,10 +152,26 @@ def _terminate_if_running(writer: subprocess.Popen[str]) -> None:
     if writer.poll() is None:
         writer.terminate()
         try:
-            writer.communicate(timeout=1)
+            writer.communicate(timeout=_HANG_GUARD_SECONDS)
         except subprocess.TimeoutExpired:
             writer.kill()
-            writer.communicate(timeout=1)
+            writer.communicate()
+
+
+def _finish_writer(
+    writer: subprocess.Popen[str],
+    writer_name: str,
+    *,
+    timeout: float = _HANG_GUARD_SECONDS,
+) -> tuple[str, str]:
+    """Return the writer's output, failing with its name if it never exits."""
+    try:
+        return writer.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        writer.kill()
+        _, stderr = writer.communicate()
+        msg = f"{writer_name} did not finish within {timeout}s; stderr={stderr!r}"
+        raise AssertionError(msg) from error
 
 
 @contextlib.contextmanager
@@ -219,7 +241,12 @@ def test_mcp_cli_transaction_preserves_concurrent_writer_data(
             _read_attempt_signal(events, writer, writer_name)
 
         release_parent_lock()
-        results = [writer.communicate(timeout=5) for writer, _ in (writer_a, writer_b)]
+        results = [
+            _finish_writer(writer, writer_name)
+            for (writer, _), writer_name in zip(
+                (writer_a, writer_b), ("writer-a", "writer-b"), strict=True
+            )
+        ]
 
         assert [writer.returncode for writer, _ in (writer_a, writer_b)] == [0, 0], (
             f"both locked writers must complete successfully: {results!r}"
@@ -232,3 +259,25 @@ def test_mcp_cli_transaction_preserves_concurrent_writer_data(
     assert set(merged["mcpServers"]) == {"operator", "writer-a", "writer-b"}, (
         "later transactions must reread and retain the earlier writer's server"
     )
+
+
+def test_a_writer_that_never_finishes_is_named_with_its_standard_error() -> None:
+    """A hang is reported as one, with what the writer had said."""
+    script = (
+        "import sys, time\n"
+        "print('stuck here', file=sys.stderr, flush=True)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(3600)\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as writer:
+        assert writer.stdout is not None, "the writer has no output pipe"
+        assert writer.stdout.readline() == "ready\n", "the writer did not start"
+        with pytest.raises(AssertionError, match="stuck here") as failure:
+            _finish_writer(writer, "writer-x", timeout=0.1)
+    assert "writer-x did not finish" in str(failure.value), failure.value
+    assert writer.returncode is not None, "the writer was left running"
