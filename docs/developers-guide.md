@@ -9611,12 +9611,12 @@ The implementation lives in `tests/role_harness/`. Its public API is the
 adapter infrastructure internal to the test suite, not part of that API.
 `runner_inputs` renders the isolated inventory, wrapper playbook, extravars,
 and environment the harness hands to ansible-runner. `runner_streams` is the
-only module that starts ansible-runner and reads its output files:
-`run_playbook` is the default `runner_run`, a wrapper that observes events
-calls it too, and `read_windows` reads the end of each stream.
-`runner_diagnostics` turns those plain values and the events into a report and
-reads nothing. `run_report` holds the report's types and its layout. All are
-private. The supported methods are:
+only module that starts ansible-runner and reads its output files. Its
+`run_playbook` is the default `runner_run`. A wrapper that observes events calls
+`run_playbook` as well. Its `read_windows` reads the end of each stream after
+the run. `runner_diagnostics` turns those plain values and the events into a
+report and reads nothing. `run_report` holds the report's types and its layout.
+All are private. The supported methods are:
 
 - `RoleHarness.converge(role_vars)` runs the role normally.
 - `RoleHarness.check(role_vars)` runs the role with `--check`.

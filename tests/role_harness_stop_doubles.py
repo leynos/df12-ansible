@@ -9,7 +9,16 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-STATS = {"changed": {}, "ok": {"localhost": 1}, "failures": {}}
+
+def _stats() -> dict[str, dict[str, int]]:
+    """Return one run's complete statistics, fresh for each runner.
+
+    Returns
+    -------
+    dict[str, dict[str, int]]
+        The three counts the parser reads.
+    """
+    return {"changed": {}, "ok": {"localhost": 1}, "failures": {}}
 
 
 @dataclasses.dataclass(slots=True)
@@ -33,7 +42,7 @@ class StoppedRunner:
     """
 
     events: cabc.Iterable[object]
-    stats: object = dataclasses.field(default_factory=lambda: STATS)
+    stats: object = dataclasses.field(default_factory=_stats)
     output: str = "TASK [First task]\nok: [localhost]\n"
     errors: str = "something broke\n"
     rc: int = -9
