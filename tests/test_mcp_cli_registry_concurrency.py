@@ -275,9 +275,15 @@ def test_a_writer_that_never_finishes_is_named_with_its_standard_error() -> None
         stderr=subprocess.PIPE,
         text=True,
     ) as writer:
-        assert writer.stdout is not None, "the writer has no output pipe"
-        assert writer.stdout.readline() == "ready\n", "the writer did not start"
-        with pytest.raises(AssertionError, match="stuck here") as failure:
-            _finish_writer(writer, "writer-x", timeout=0.1)
+        try:
+            assert writer.stdout is not None, "the writer has no output pipe"
+            ready, _, _ = select.select([writer.stdout], [], [], _HANG_GUARD_SECONDS)
+            assert ready, f"the writer said nothing within {_HANG_GUARD_SECONDS}s"
+            assert writer.stdout.readline() == "ready\n", "the writer did not start"
+            with pytest.raises(AssertionError, match="stuck here") as failure:
+                _finish_writer(writer, "writer-x", timeout=0.1)
+            assert writer.returncode is not None, "the writer was left running"
+        finally:
+            # Leaving the block waits for the writer, however long it runs.
+            _terminate_if_running(writer)
     assert "writer-x did not finish" in str(failure.value), failure.value
-    assert writer.returncode is not None, "the writer was left running"
