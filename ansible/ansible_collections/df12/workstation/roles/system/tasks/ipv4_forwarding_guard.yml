@@ -1,4 +1,27 @@
 ---
+# A declined guard's table may still be loaded, and only a listing shows it. An
+# unreadable one stops the run here, before anything changes. A host that
+# declined the guard need not have nftables, so a missing nft does not.
+- name: Read the tables a declined guard may have left
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_tables.yml
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not system_ipv4_forwarding_guard | bool
+
+- name: Refuse to go on when the tables cannot be read
+  ansible.builtin.assert:
+    that: >-
+      not system_ipv4_forwarding_nft_file.stat.exists
+      or system_ipv4_forwarding_tables_fault | length == 0
+    fail_msg: >-
+      Whether the nftables table inet df12_forward_guard is loaded could not be
+      checked: {{ system_ipv4_forwarding_tables_fault }}
+      Nothing has been changed. Repair nftables and run the role again.
+    quiet: true
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not system_ipv4_forwarding_guard | bool
+
 - name: Install nftables for the forwarding guard
   ansible.builtin.package:
     name: "{{ system_ipv4_forwarding_package }}"

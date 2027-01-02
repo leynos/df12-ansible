@@ -4,31 +4,16 @@
     path: "{{ system_ipv4_forwarding_guard_rules }}"
   register: system_ipv4_forwarding_stale_rules
 
-# The table can outlive its file, so the kernel is asked too.
-- name: Look for nft
-  ansible.builtin.stat:
-    path: "{{ system_ipv4_forwarding_nft }}"
-  register: system_ipv4_forwarding_nft_file
-
-- name: List the tables the kernel holds
-  ansible.builtin.command:
-    argv: ["{{ system_ipv4_forwarding_nft }}", list, tables]
-  register: system_ipv4_forwarding_tables
-  changed_when: false
-  check_mode: false
-  when:
-    - system_ipv4_forwarding_apply | bool
-    - system_ipv4_forwarding_nft_file.stat.exists
-
 # The new unit knows nothing of the old table, so remove it by hand.
 - name: Remove a declined guard, with forwarding off meanwhile
   when:
+    # Without apply the table may stay loaded, so its rules file stays too.
+    - system_ipv4_forwarding_apply | bool
+    # The table can outlive its file, so the listing read earlier counts too.
     - >-
       system_ipv4_forwarding_stale_rules.stat.exists
       or 'table inet df12_forward_guard'
       in system_ipv4_forwarding_tables.stdout_lines | default([])
-    # Without apply the table may stay loaded, so its rules file stays too.
-    - system_ipv4_forwarding_apply | bool
   block:
     # A watcher still running with the rules would put the table back.
     - name: Stop the guard unit that still enforces the declined table

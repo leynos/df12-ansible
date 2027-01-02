@@ -36,6 +36,7 @@ FIXTURE_FILES = (
     "tasks/ipv4_forwarding_guard_files.yml",
     "tasks/ipv4_forwarding_guard_leftovers.yml",
     "tasks/ipv4_forwarding_guard_remove.yml",
+    "tasks/ipv4_forwarding_guard_tables.yml",
     "tasks/ipv4_forwarding_redirects.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
@@ -64,7 +65,9 @@ def main():
     given = {{k: v for k, v in module.params.items() if v is not None}}
     with open({log!r}, "a", encoding="utf-8") as stream:
         stream.write("{name} " + repr(sorted(given.items())) + "\\n")
-    if "{name}" == "fake_systemd":
+    # A unit that already failed runs none of its commands when stopped.
+    idle = given.get("state") == "stopped" and os.path.exists({down!r})
+    if "{name}" == "fake_systemd" and not idle:
         wanted = "ExecStopPost=" if given["state"] == "stopped" else "ExecStartPre="
         if given["state"] != "started":
             with open({unit!r}, encoding="utf-8") as stream:
@@ -82,13 +85,13 @@ main()
 FAKE_NFT = """#!/bin/sh
 [ "$1" = -j ] && shift
 echo "nft $1 forwarding=$(cat {root}/ip_forward)" >> "{log}"
+[ -e "{root}/nft-fails" ] && {{ echo "no netlink" >&2; exit 1; }}
 case "$1" in
   -f)
     [ -e "{root}/bad-rules" ] && exit 1
     cp "{root}/loads" "{root}/table" ;;
   list)
     if [ "$2" = tables ]; then
-      [ -e "{root}/nft-fails" ] && {{ echo "no netlink" >&2; exit 1; }}
       [ -e "{root}/nft-garbled" ] && {{ echo "?? not a listing"; exit 0; }}
       [ -e "{root}/table" ] && echo "table inet df12_forward_guard"; exit 0; fi
     if [ -e "{root}/table" ]; then cat "{root}/table"; else cat "{root}/empty"; fi ;;
@@ -209,6 +212,7 @@ def _write_fixture(role: Path, log: Path) -> None:
                 keys=keys,
                 log=str(log),
                 unit=str(unit),
+                down=str(log.parent / "unit-down"),
             ),
             encoding="utf-8",
         )

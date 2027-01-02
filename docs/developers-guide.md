@@ -10007,6 +10007,10 @@ and reports), `ipv4_forwarding_guard.yml` (writes and applies, and includes
 twice, first in check mode to learn whether a file will be replaced),
 `ipv4_forwarding_redirects.yml` (reports what changed),
 `ipv4_forwarding_guard_remove.yml` and `ipv4_forwarding_guard_leftovers.yml`.
+`ipv4_forwarding_guard_tables.yml` lists the kernel's tables and records why
+their state is unknown, if it is. Its two callers judge that: the left-over
+path refuses any fault, and a declined guard proceeds when `nft` is missing but
+fails, before anything changes, when a listing fails or cannot be read.
 
 `ipv4_forwarding_guard.yml` may write a file that a running unit has not yet
 read. The restart marker, `restart-pending` beside the guard script, records
@@ -10018,8 +10022,9 @@ applying run.
 
 The marker, the script and the rules are written before the unit, so the unit
 file alone does not say whether the role wrote anything. With forwarding off
-and apply true, a present unit selects `ipv4_forwarding_guard_remove.yml`.
-Without a unit, any of the other three files selects
+and apply true, a present unit selects `ipv4_forwarding_guard_remove.yml`,
+which removes the table when the installed unit passes `--rules` or the rules
+file exists. Without a unit, any of the other three files selects
 `ipv4_forwarding_guard_leftovers.yml`, which removes them and leaves the
 forwarding value alone. It fails before changing anything when the guard table
 is loaded, and when the table's state cannot be established: `nft` is missing

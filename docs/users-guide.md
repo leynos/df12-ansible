@@ -2193,7 +2193,8 @@ forwarding off removes nothing: the run leaves the guard and its files, and
 reports that a run with `system_ipv4_forwarding_apply: true` is needed.
 Declining the guard later keeps its rules file, but still writes the unit
 without the guard, so the next boot turns forwarding on with no table, whatever
-the running host holds now.
+the running host holds now. Without `nft` the role cannot see a table loaded
+earlier; such a table only drops forwarded traffic.
 
 If a first enabling run stopped part way, set `system_ipv4_forwarding: false`
 and run the role again. With no unit installed, it removes the files left

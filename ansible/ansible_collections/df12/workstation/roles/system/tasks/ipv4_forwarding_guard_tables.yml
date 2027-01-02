@@ -1,0 +1,30 @@
+---
+# Whether the guard table is loaded is known only from a listing that was read.
+# A failed or skipped one has no lines, which must not look like no tables, so
+# the fault is recorded for the caller to judge.
+- name: Look for nft
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_nft }}"
+  register: system_ipv4_forwarding_nft_file
+
+- name: List the tables the kernel holds
+  ansible.builtin.command:
+    argv: ["{{ system_ipv4_forwarding_nft }}", list, tables]
+  register: system_ipv4_forwarding_tables
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: system_ipv4_forwarding_nft_file.stat.exists
+
+- name: Say why the table state is unknown, if it is
+  ansible.builtin.set_fact:
+    system_ipv4_forwarding_tables_fault: >-
+      {%- if not system_ipv4_forwarding_nft_file.stat.exists -%}
+      {{ system_ipv4_forwarding_nft }} is missing.
+      {%- elif system_ipv4_forwarding_tables.rc != 0 -%}
+      {{ system_ipv4_forwarding_nft }} list tables failed:
+      {{ system_ipv4_forwarding_tables.stderr | default('') }}
+      {%- elif system_ipv4_forwarding_tables.stdout_lines
+               | reject('match', '^table \S+ \S+') | list | length > 0 -%}
+      {{ system_ipv4_forwarding_nft }} list tables printed something unreadable.
+      {%- endif -%}

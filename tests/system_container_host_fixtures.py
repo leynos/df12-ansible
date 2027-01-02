@@ -37,6 +37,7 @@ FIXTURE_FILES = (
     "tasks/ipv4_forwarding_guard_files.yml",
     "tasks/ipv4_forwarding_guard_leftovers.yml",
     "tasks/ipv4_forwarding_guard_remove.yml",
+    "tasks/ipv4_forwarding_guard_tables.yml",
     "tasks/ipv4_forwarding_redirects.yml",
     "templates/df12-forward-guard.nft.j2",
     "templates/df12-forward-guard.service.j2",
