@@ -118,7 +118,8 @@ def choose(
     tuple[str, bool]
         The directory name and whether it needs building.
     """
-    led_into = layout.led_into()
+    # `previous` is the way back, so its directory is as taken as a linked one.
+    held = layout.led_into() | {layout.pointed_release(PREVIOUS)}
     suffix = 0
     free = None
     while True:
@@ -127,7 +128,7 @@ def choose(
             return free or name, True
         if usable(layout, name, wanted):
             return name, False
-        if free is None and not (name in led_into or in_use(layout.releases / name)):
+        if free is None and not (name in held or in_use(layout.releases / name)):
             free = name
         suffix += 1
 
@@ -137,10 +138,16 @@ def remove(path: Path) -> None:
 
     The receipt goes first. A removal stopped part way through the tree then
     leaves something that is visibly incomplete, never a release that looks
-    whole and cannot import its package.
+    whole and cannot import its package. A link is removed as a link, and no
+    receipt is reached through one.
     """
+    if path.is_symlink():
+        path.unlink()
+        return
     for environment in (path / "tools" / PACKAGE, path):
-        (environment / "uv-receipt.toml").unlink(missing_ok=True)
+        inside = path.resolve() / environment.relative_to(path)
+        if environment.resolve() == inside:
+            (environment / "uv-receipt.toml").unlink(missing_ok=True)
     shutil.rmtree(path)
 
 
@@ -167,6 +174,46 @@ def point(link: Path, target: str | Path) -> None:
     staged.replace(link)
 
 
+def _leave_legacy_as_one(layout: Layout) -> None:
+    """Take every command off the legacy environment without changing build.
+
+    With the old commit kept as `previous`, the links first go through
+    `current` to that release. The move to the new one is then the usual single
+    rename, and no stop part way leaves commands on different builds.
+    """
+    kept = layout.pointed_release(PREVIOUS)
+    if kept is None or layout.pointed_release(CURRENT) is not None:
+        return
+    links = layout.public_links()
+    if not any(map(layout.is_legacy, links.values())) or damage(layout, kept):
+        return
+    point(layout.releases / CURRENT, kept)
+    for script in sorted(set(scripts(layout, kept)) & set(links)):
+        point(links[script], layout.link_target(script))
+
+
+def _script_names(layout: Layout, wanted: Wanted, name: str) -> set[str]:
+    """Return the scripts to link, each a plain file name.
+
+    A link is only ever made inside the bin directory.
+
+    Returns
+    -------
+    set[str]
+        The release's scripts and the required ones.
+
+    Raises
+    ------
+    ReleaseError
+        If a name would lead somewhere else.
+    """
+    names = {*scripts(layout, name), *wanted.required}
+    if paths := sorted(n for n in names if n in {"", ".", ".."} or "/" in n):
+        msg = f"cannot switch to {name}: not script names: {paths}"
+        raise ReleaseError(msg)
+    return names
+
+
 def switch(layout: Layout, wanted: Wanted, name: str) -> None:
     """Make the release called *name* the active one.
 
@@ -177,20 +224,22 @@ def switch(layout: Layout, wanted: Wanted, name: str) -> None:
     Raises
     ------
     ReleaseError
-        If the release is not intact and matching, or does not start.
+        If the release is not intact and matching, or does not start, or a
+        script name is not a plain file name.
     """
+    names = _script_names(layout, wanted, name)
     fault = damage(layout, name, wanted.required)
     if fault is None and not names_build(receipt(layout, name), wanted):
         fault = "it is another build"
     if fault := fault or start_fault(layout, name):
         msg = f"cannot switch to {name}: {fault}"
         raise ReleaseError(msg)
+    _leave_legacy_as_one(layout)
     old = layout.pointed_release(CURRENT)
     if old not in {None, name} and damage(layout, old) is None:
         point(layout.releases / PREVIOUS, old)
     point(layout.releases / CURRENT, name)
     layout.bin_dir.mkdir(parents=True, exist_ok=True)
-    names = {*scripts(layout, name), *wanted.required}
     for script in sorted(names):
         link = layout.bin_dir / script
         target = layout.link_target(script)

@@ -23,10 +23,13 @@ OTHER_REV = "0123456789abcdef0123456789abcdef01234567"
 ADAPTERS = ("build-limits-rustc", "build-limits-rustdoc")
 
 
-def compile_until(bin_dir: Path, stop: threading.Event, failures: list[str]) -> None:
+def compile_until(
+    bin_dir: Path, stop: threading.Event, failures: list[str], attempts: list[str]
+) -> None:
     """Run the adapters one after another until *stop* is set."""
     while not stop.is_set():
         for adapter in ADAPTERS:
+            attempts.append(adapter)
             try:
                 done = subprocess.run([bin_dir / adapter], check=False)
             except OSError as error:
@@ -45,11 +48,19 @@ def test_compiles_keep_starting_across_an_upgrade_and_a_rollback(
     bin_dir = tmp_path / "home/.local/bin"
     stop = threading.Event()
     failures: list[str] = []
-    loop = threading.Thread(target=compile_until, args=(bin_dir, stop, failures))
+    attempts: list[str] = []
+    # The stand-in probes both adapters between its steps, present or not.
+    (bin_dir / "require-adapters").touch()
+    loop = threading.Thread(
+        target=compile_until, args=(bin_dir, stop, failures, attempts)
+    )
     loop.start()
     try:
+        before = len(attempts)
         upgraded = run(install_harness, {**pinned, "admission_package_rev": OTHER_REV})
+        between = len(attempts)
         rolled_back = run(install_harness, pinned)
+        after = len(attempts)
     finally:
         stop.set()
         loop.join()
@@ -58,4 +69,5 @@ def test_compiles_keep_starting_across_an_upgrade_and_a_rollback(
     assert rolled_back.is_successful(), rolled_back
     probes = bin_dir / "probe.log"
     assert not probes.exists(), probes.read_text(encoding="utf-8")
+    assert before < between < after, "compiles ran during both moves"
     assert not failures, f"{len(failures)} compiles failed: {failures[:4]}"

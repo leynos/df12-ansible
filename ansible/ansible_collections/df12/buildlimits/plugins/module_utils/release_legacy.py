@@ -156,8 +156,10 @@ def record(layout: Layout, wanted: Wanted, failure: str) -> str | None:
         return None
     layout.releases.mkdir(parents=True, exist_ok=True)
     marker.touch()
+    # uv and git can echo the repository URL, credentials included.
+    said = re.sub(r"(?<=://)[^/\s@]+@", "***@", failure).strip()[-500:]
     reason = (
-        f"commit {build.rev} could not be built: {failure.strip()[-500:]}"
+        f"commit {build.rev} could not be built: {said}"
         if build
         else "its receipt names no commit to rebuild"
     )

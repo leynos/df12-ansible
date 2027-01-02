@@ -20,7 +20,10 @@ with (here / "uv.log").open("a", encoding="utf-8") as log:
 default_tools = here.parent / "share/uv/tools"
 tools = Path(os.environ.get("UV_TOOL_DIR", default_tools))
 adapters = [here / "build-limits-rustc", here / "build-limits-rustdoc"]
-present = [adapter for adapter in adapters if adapter.exists()]
+# A test that has installed the adapters says so; one that has since gone
+# missing is then a failure rather than something to skip.
+required = (here / "require-adapters").exists()
+present = [adapter for adapter in adapters if required or adapter.exists()]
 
 
 def probe(step):

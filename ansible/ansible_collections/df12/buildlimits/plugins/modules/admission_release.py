@@ -186,7 +186,8 @@ def prepared(
     """
     require_release_name(module, name)
     path = layout.releases / name
-    if name in layout.led_into() or processes.scanner()(path):
+    held = layout.led_into() | {layout.pointed_release(layouts.PREVIOUS)}
+    if name in held or processes.scanner()(path):
         module.fail_json(msg=f"refusing to rebuild {path}: it is in use")
     if module.check_mode:
         return {"changed": path.exists()}
