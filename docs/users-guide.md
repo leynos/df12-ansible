@@ -4306,12 +4306,17 @@ Claude receives the values under the JSON `env` object in
 role writes each one it manages as a JSON string, `"45"` included. Entries it
 does not manage, such as ones added by hand, are left as they are. Earlier
 releases stored `RUSTC_HEARTBEAT_SECS` as a number; the next run rewrites it,
-which is one change for this key, and reports any other pending changes as
-well. A value that an earlier hand-over stored with another type, such as
-`true` where its record says it wrote `"True"`, is rewritten as that text. Any
-other number, boolean, array or table under a managed key is still refused. A
-JSON `null` counts as absent, unless the record holds text that converts to
-`null`, namely `"None"`; then it is rewritten as that text too.
+which is one change for this key, and reports any other pending changes as well.
+
+The `handover` role of `df12.buildlimits` is stricter about the same files,
+because it has to restore what it replaces. It reads a managed setting that an
+earlier hand-over stored with another type, such as `true` where its record
+says it wrote `"True"`, as that text. While the setting stays managed and its
+wanted value is unchanged, the file is rewritten to hold the text; a changed
+value is written instead, and a setting that is given back gets its earlier
+value or is removed. Any other number, boolean, array or table under a managed
+key is refused. A JSON `null` counts as absent, unless the record holds the text
+`"None"`, whose conversion it is.
 
 Claude also receives a scoped `PATH` value in `~/.claude/settings.json` so
 stop-hook commands can find user-installed tools without changing Codex or the
