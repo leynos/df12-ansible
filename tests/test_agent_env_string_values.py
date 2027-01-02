@@ -170,7 +170,9 @@ def test_every_managed_env_value_is_stored_as_its_text(
     """Whatever the input's type, both roles store the text Jinja makes of it.
 
     Each example converges the roles once with several keys, because a role run
-    costs far more than a key.
+    costs far more than a key. Three examples is the floor: Hypothesis tries the
+    simplest input first, so three leaves two generated mixes of values, and
+    fewer would leave at most one.
 
     Parameters
     ----------

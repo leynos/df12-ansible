@@ -306,6 +306,11 @@ def test_an_optional_setting_is_retired_while_admission_stays(
 def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
     """Only environment values are written as text, in TOML and in JSON.
 
+    Text under any other key, even one that only resembles an environment
+    table's, is templated as it stands, so with native Jinja types ``"45"`` is
+    stored as a number. That is the path's existing behaviour, asserted to pin
+    down which keys are treated as environment values, and not a promise.
+
     Parameters
     ----------
     tmp_path : Path
@@ -323,7 +328,12 @@ def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
             "value": value,
         }
         for path, form in ((toml_file, "toml"), (json_file, "json"))
-        for key, value in (("limits.jobs", 4), ("env.TEXT", "45"))
+        for key, value in (
+            ("limits.jobs", 4),
+            ("limits.text", "45"),
+            ("environment.TEXT", "45"),
+            ("env.TEXT", "45"),
+        )
     ]
 
     result = make_harness(tmp_path, tasks_from="apply").converge({
@@ -339,3 +349,5 @@ def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
         jobs = document["limits"]["jobs"]
         assert (type(jobs), jobs) == (int, 4), document
         assert document["env"]["TEXT"] == "45", document
+        for outside in (document["limits"]["text"], document["environment"]["TEXT"]):
+            assert (type(outside), outside) == (int, 45), document
