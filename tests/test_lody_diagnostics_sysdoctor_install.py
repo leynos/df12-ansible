@@ -33,7 +33,7 @@ from test_yaml_task_utils import (
 )
 
 ROLE = REPO_ROOT / "ansible/ansible_collections/df12/workstation/roles/lody_diagnostics"
-PINNED_REVISION = "5c2e6f56e23bd8e27459a07c22377a70f2921524"
+PINNED_REVISION = "913179cbc34bcd5e2e8591c1c75d76de348b9180"
 REPOSITORY = "https://github.com/leynos/sysdoctor"
 TOOL_DIRECTORY = "/home/test/.local/share/uv/tools"
 BIN_DIRECTORY = "/home/test/.local/bin"
