@@ -47,3 +47,4 @@ rust_cleanup_scratch_sweep_files:
   - scratch_sweep/sweep.py
   - scratch_sweep/tree.py
   - scratch_sweep/verdicts.py
+  - scratch_sweep/worktree.py

@@ -23,7 +23,10 @@ def test_a_tree_holding_git_at_any_depth_is_kept(tmp_path: Path, kind: str) -> N
     if kind == "directory":
         marker.mkdir()
     else:
-        marker.write_text("gitdir: /nowhere\n")
+        # A git directory that is there: one that is not keeps the tree.
+        administration = tmp_path / "administration"
+        administration.mkdir()
+        marker.write_text(f"gitdir: {administration}\n")
     age(tree)
     assert reason(sweep(tmp_path, tree)) == "git", (
         "the tree was not kept for the expected reason"

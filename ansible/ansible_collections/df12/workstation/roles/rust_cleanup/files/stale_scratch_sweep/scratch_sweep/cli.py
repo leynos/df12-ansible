@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import config
 from .activity import ProbeError
+from .judging import failed
 from .quarantine import Journal
 from .sweep import Report, Sweeper
 
@@ -157,13 +158,21 @@ def main(argv: list[str]) -> int:
             deadline=time.monotonic() + options.time_budget,
         )
         try:
+            unseen: list[tuple[str, OSError]] = []
             candidates = list(
-                config.load(options.config, remove_git=options.remove_git)
+                config.load(
+                    options.config,
+                    remove_git=options.remove_git,
+                    unseen=lambda match, error: unseen.append((match, error)),
+                )
             )
             report = sweeper.run(candidates)
         except (OSError, config.ConfigError, ProbeError) as error:
             sys.stderr.write(f"stale-scratch-sweep: {error}\n")
             return 1
+    for match, error in unseen:
+        sys.stderr.write(f"stale-scratch-sweep: cannot look at {match!r}: {error}\n")
+        report.kept.append((match, failed(error)))
     text = render(report, dry_run=options.dry_run, verbose=options.verbose)
     sys.stdout.write(f"{text}\n")
     return 0

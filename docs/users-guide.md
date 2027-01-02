@@ -471,7 +471,9 @@ A tree is also kept when:
   `rust_cleanup_scratch_sweep_remove_git` releases both; a worktree locked with
   `git worktree lock` is kept even then. Each report counts the directories
   kept for this and the bytes they hold. A named glob is no exception: naming a
-  directory does not make a repository in it disposable;
+  directory does not make a repository in it disposable. A linked worktree
+  whose main repository cannot be reached, being gone, unmounted or unreadable,
+  is also kept, because its lock cannot be looked for;
 - a process has a file open or mapped in it, works in it, or names a path in it
   on its command line or in its environment (these are compared in memory and
   never logged);

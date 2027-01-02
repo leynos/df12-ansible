@@ -12,6 +12,7 @@ import stat
 
 from .activity import Snapshot
 from .verdicts import Kept, Reason, mount_id, open_directory
+from .worktree import keep_locked_worktree
 
 # Directories that belong to the system or to a running session, whatever
 # their age.
@@ -274,7 +275,7 @@ class _Walk:
             raise Kept(Reason.GIT)
         self.note(status)
         if name == ".git" and stat.S_ISREG(status.st_mode):
-            _keep_locked_worktree(parent, name)
+            keep_locked_worktree(parent, name)
         if not is_directory:
             return
         child = open_directory(name, parent)
@@ -282,23 +283,6 @@ class _Walk:
             self.directory(child, depth + 1)
         finally:
             os.close(child)
-
-
-def _keep_locked_worktree(parent: int, name: str) -> None:
-    """Raise if ``.git`` points at a locked worktree.
-
-    Raises
-    ------
-    Kept
-        If the tree must stay.
-    """
-    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
-    with os.fdopen(descriptor, "rb") as pointer:
-        text = os.fsdecode(pointer.read(4096))
-    target = text.removeprefix("gitdir:").strip()
-    # A relative pointer is not resolved: keeping the tree is the safe reading.
-    if not target.startswith("/") or os.path.exists(f"{target}/locked"):  # ruff: ignore[os-path-exists] - a plain string path
-        raise Kept(Reason.GIT_LOCKED)
 
 
 def is_reserved(name: str) -> bool:

@@ -24,6 +24,8 @@ process can prove that nothing is using a tree.
   no sign of use: no open, mapped or working-directory handle, lock, lease,
   mount or mention on a command line or in an environment. A tree holding a Git
   repository is kept unless the operator says otherwise.
+- A linked worktree is removed only if its git directory can be opened and
+  holds no `locked` entry: a main repository that cannot be reached keeps it.
 - `/proc` is read once for each stage of a batch, not once for each tree.
 - Before the last scan of a batch, each tree is renamed within its parent, and
   the rename is journalled first. After that scan, a process can reach the tree

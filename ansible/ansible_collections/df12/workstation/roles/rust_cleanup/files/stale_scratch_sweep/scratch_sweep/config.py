@@ -5,6 +5,7 @@ import glob
 import math
 import os
 import re
+import stat
 from pathlib import Path
 
 from .sweep import Candidate
@@ -89,8 +90,15 @@ def _is_safe_pattern(pattern: str, home: str) -> bool:
     return all((is_absolute, is_plain, is_deep, not holds_home))
 
 
-def load(path: Path, *, remove_git: bool = False) -> cabc.Iterator[Candidate]:
+def load(
+    path: Path,
+    *,
+    unseen: cabc.Callable[[str, OSError], object],
+    remove_git: bool = False,
+) -> cabc.Iterator[Candidate]:
     """Yield the directories the configuration file's globs match.
+
+    A match that cannot be looked at is not yielded; ``unseen`` is told of it.
 
     Yields
     ------
@@ -99,7 +107,7 @@ def load(path: Path, *, remove_git: bool = False) -> cabc.Iterator[Candidate]:
 
     Examples
     --------
-    >>> list(load(Path("/nonexistent")))
+    >>> list(load(Path("/nonexistent"), unseen=print))
     Traceback (most recent call last):
     ...
     FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent'
@@ -109,7 +117,15 @@ def load(path: Path, *, remove_git: bool = False) -> cabc.Iterator[Candidate]:
     for pattern, idle in parse(path.read_text(encoding="utf-8"), home):
         for match in sorted(glob.glob(pattern)):  # ruff: ignore[glob] - patterns are absolute strings
             match = match.rstrip("/")
-            if match not in seen and _is_candidate(match, home):
+            if match in seen:
+                continue
+            try:
+                wanted = _is_candidate(match, home)
+            except OSError as error:
+                seen.add(match)
+                unseen(match, error)
+                continue
+            if wanted:
                 seen.add(match)
                 yield Candidate(match, idle, remove_git=remove_git)
 
@@ -117,11 +133,19 @@ def load(path: Path, *, remove_git: bool = False) -> cabc.Iterator[Candidate]:
 def _is_candidate(match: str, home: str) -> bool:
     """Report whether a match is a real directory that does not hold home.
 
+    A match that is there and cannot be looked at raises the ``OSError``, so
+    that the caller can report it.
+
     Returns
     -------
     bool
         Whether it may be swept.
     """
-    if os.path.islink(match) or not os.path.isdir(match):  # ruff: ignore[os-path-isdir, os-path-islink] - paths stay strings
+    try:
+        status = os.lstat(match)
+    except FileNotFoundError:
+        # Gone since the glob read its name.
+        return False
+    if not stat.S_ISDIR(status.st_mode):
         return False
     return not f"{home}/".startswith(f"{match}/")
