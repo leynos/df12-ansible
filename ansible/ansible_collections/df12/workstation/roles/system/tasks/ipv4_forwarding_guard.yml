@@ -1,0 +1,127 @@
+---
+# A declined guard's table may still be loaded, and only a listing shows it. An
+# unreadable one stops the run here, before anything changes. A host that
+# declined the guard need not have nftables, so a missing nft does not.
+- name: Read the tables a declined guard may have left
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_tables.yml
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not system_ipv4_forwarding_guard | bool
+
+- name: Refuse to go on when the tables cannot be read
+  ansible.builtin.assert:
+    that: >-
+      not system_ipv4_forwarding_nft_file.stat.exists
+      or system_ipv4_forwarding_tables_fault == 'none'
+    fail_msg: >-
+      Whether the nftables table inet df12_forward_guard is loaded could not be
+      checked: {{ system_ipv4_forwarding_tables_fault }}
+      Nothing has been changed. Repair nftables and run the role again.
+    quiet: true
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not system_ipv4_forwarding_guard | bool
+
+- name: Install nftables for the forwarding guard
+  ansible.builtin.package:
+    name: "{{ system_ipv4_forwarding_package }}"
+    state: present
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - system_ipv4_forwarding_guard | bool
+
+- name: Create the forwarding guard script directory
+  ansible.builtin.file:
+    path: "{{ system_ipv4_forwarding_guard_script | dirname }}"
+    state: directory
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0755"
+
+# A changed file is applied only by a restart, and this run may not make it:
+# apply can be off, or the run can stop part way. The need is therefore recorded
+# in a marker before any file is replaced, and the marker is removed only once
+# the restarted unit has been verified.
+- name: Look for a restart the guard unit is still owed
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_restart_marker }}"
+  register: system_ipv4_forwarding_owed
+
+- name: Predict whether a guard file will be replaced
+  ansible.builtin.include_tasks:
+    file: ipv4_forwarding_guard_files.yml
+    apply:
+      check_mode: true
+
+- name: Decide whether the guard unit must be restarted
+  ansible.builtin.set_fact:
+    system_ipv4_forwarding_restart_due: >-
+      {{ system_ipv4_forwarding_owed.stat.exists
+         or system_ipv4_forwarding_guard_script_result is changed
+         or system_ipv4_forwarding_guard_rules_result is changed
+         or system_ipv4_forwarding_guard_unit_result is changed }}
+
+- name: Record the restart the guard unit is owed
+  ansible.builtin.copy:
+    content: "restart pending\n"
+    dest: "{{ system_ipv4_forwarding_restart_marker }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0600"
+  changed_when: false
+  when:
+    - system_ipv4_forwarding_restart_due | bool
+    - not ansible_check_mode
+
+- name: Write the guard files
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_files.yml
+
+- name: Remove a guard the operator has since declined
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_declined.yml
+  when: not system_ipv4_forwarding_guard | bool
+
+# Check mode has no unit to start on a host that never had one.
+- name: Apply forwarding to the running host
+  when:
+    - system_ipv4_forwarding_apply | bool
+    - not ansible_check_mode or system_ipv4_forwarding_managed.stat.exists
+  block:
+    - name: Read the live forwarding value
+      ansible.builtin.slurp:
+        src: "{{ system_ipv4_forwarding_control }}"
+      register: system_ipv4_forwarding_live
+
+    # The unit loads and verifies the guard before it sets the value, and fails
+    # with forwarding off when it cannot. A restart repairs any drift.
+    - name: Enable and start the forwarding guard
+      ansible.builtin.systemd_service:
+        name: "{{ system_ipv4_forwarding_guard_unit }}"
+        enabled: true
+        state: >-
+          {{ 'restarted' if (system_ipv4_forwarding_restart_due | bool
+                             or (system_ipv4_forwarding_live.content | b64decode | trim) != '1')
+             else 'started' }}
+        daemon_reload: true
+
+    # Compares the whole table, so a rule added beside the policy fails too.
+    - name: Verify that the guard is loaded
+      ansible.builtin.command:
+        argv:
+          - "{{ system_ipv4_forwarding_python }}"
+          - "{{ system_ipv4_forwarding_guard_script }}"
+          - check
+          - --nft
+          - "{{ system_ipv4_forwarding_nft }}"
+          - --rules
+          - "{{ system_ipv4_forwarding_guard_rules }}"
+      changed_when: false
+      when:
+        - system_ipv4_forwarding_guard | bool
+        - not ansible_check_mode
+
+    - name: Forget the restart now that the guard is applied
+      ansible.builtin.file:
+        path: "{{ system_ipv4_forwarding_restart_marker }}"
+        state: absent
+      changed_when: false
+      when: not ansible_check_mode

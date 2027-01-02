@@ -55,3 +55,43 @@ system_psi_token_pattern: '(?:^|[\s"])psi=1(?:[\s"]|$)'
 # Arguments to strip before the token is added back: enabling also replaces a
 # contradicting `psi=0`, disabling removes only the token this role adds.
 system_psi_drop_pattern: "{{ '^psi=(?!1$)' if system_psi_wanted | bool else '^psi=1$' }}"
+
+# Rootless kind and IPv4 forwarding. The paths and commands are internal so
+# that tests can aim the tasks at a temporary tree and fake tools.
+system_rootless_kind_modules:
+  - ip_tables
+  - ip6_tables
+  - iptable_nat
+  - ip6table_nat
+system_rootless_kind_modules_file: /etc/modules-load.d/90-df12-rootless-kind.conf
+system_rootless_kind_owner: root
+system_rootless_kind_group: root
+system_rootless_kind_sys_module_directory: /sys/module
+system_rootless_kind_modinfo: modinfo
+system_rootless_kind_modprobe: modprobe
+system_ipv4_forwarding_owner: root
+system_ipv4_forwarding_group: root
+system_ipv4_forwarding_sysctl_sources:
+  - /etc/sysctl.d
+  - /run/sysctl.d
+  - /usr/local/lib/sysctl.d
+  - /usr/lib/sysctl.d
+  - /etc/sysctl.conf
+system_ipv4_forwarding_package: nftables
+system_ipv4_forwarding_nft: /usr/sbin/nft
+system_ipv4_forwarding_guard_rules: /etc/df12-forward-guard.nft
+system_ipv4_forwarding_guard_unit_directory: /etc/systemd/system
+system_ipv4_forwarding_guard_unit: df12-forward-guard.service
+system_ipv4_forwarding_guard_script: /usr/local/libexec/df12-forward-guard/forward_guard.py
+system_ipv4_forwarding_python: /usr/bin/python3
+# Present while the guard unit is owed a restart; kept on disk across runs.
+system_ipv4_forwarding_restart_marker: >-
+  {{ system_ipv4_forwarding_guard_script | dirname }}/restart-pending
+system_ipv4_forwarding_control: /proc/sys/net/ipv4/ip_forward
+system_ipv4_forwarding_redirect_command:
+  - grep
+  - -r
+  - --include=accept_redirects
+  - --include=send_redirects
+  - .
+  - /proc/sys/net/ipv4/conf

@@ -1,4 +1,8 @@
 ---
+- name: Require the rootless kind modules before anything is written
+  ansible.builtin.include_tasks: rootless_kind_preflight.yml
+  when: system_rootless_kind_prerequisites | bool
+
 # Journal retention is validated and persisted first: a crash whose evidence
 # has already rotated out cannot be reported afterwards, and the rest of the
 # role's repairs are cheap to repeat.
@@ -118,6 +122,14 @@
     setype: _default
     selevel: _default
   when: "'sssd-common' in ansible_facts.packages"
+
+# Opt-in container host support; both are no-ops on a host that never enabled
+# them.
+- name: Manage the rootless kind prerequisites
+  ansible.builtin.include_tasks: rootless_kind.yml
+
+- name: Manage IPv4 forwarding and its guard
+  ansible.builtin.include_tasks: ipv4_forwarding.yml
 
 # Kept after the repairs above: it needs grubby and never reboots, so a host
 # without boot entries cannot stop them.

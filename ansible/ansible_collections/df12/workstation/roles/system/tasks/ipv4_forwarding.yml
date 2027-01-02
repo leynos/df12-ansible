@@ -1,0 +1,78 @@
+---
+- name: Look for the managed forwarding unit
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+  register: system_ipv4_forwarding_managed
+
+- name: Discover what else bears on IPv4 forwarding
+  ansible.builtin.include_tasks: ipv4_forwarding_discover.yml
+  when: system_ipv4_forwarding | bool
+
+- name: Enable IPv4 forwarding behind its guard
+  ansible.builtin.include_tasks: ipv4_forwarding_guard.yml
+  when: system_ipv4_forwarding | bool
+
+- name: Report what enabling forwarding did to the redirect settings
+  ansible.builtin.include_tasks: ipv4_forwarding_redirects.yml
+  when:
+    - system_ipv4_forwarding | bool
+    - system_ipv4_forwarding_apply | bool
+    - not ansible_check_mode or system_ipv4_forwarding_managed.stat.exists
+
+# The marker, the script and the rules are written before the unit, so a run
+# that stopped part-way can leave them with no unit.
+- name: Look for guard files an install may have left
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ system_ipv4_forwarding_restart_marker }}"
+    - "{{ system_ipv4_forwarding_guard_script }}"
+    - "{{ system_ipv4_forwarding_guard_rules }}"
+  register: system_ipv4_forwarding_file_stats
+  when: not system_ipv4_forwarding | bool
+
+- name: List the guard files that are present
+  ansible.builtin.set_fact:
+    system_ipv4_forwarding_leftovers: >-
+      {{ system_ipv4_forwarding_file_stats.results
+         | selectattr('stat.exists') | map(attribute='item') | list }}
+  when: not system_ipv4_forwarding | bool
+
+- name: Remove what a stopped first install left
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_leftovers.yml
+  when:
+    - not system_ipv4_forwarding | bool
+    - not system_ipv4_forwarding_managed.stat.exists
+    - system_ipv4_forwarding_leftovers | length > 0
+    - system_ipv4_forwarding_apply | bool
+
+# Only a host where the role installed its unit is turned off.
+- name: Turn off the forwarding this role enabled
+  ansible.builtin.include_tasks: ipv4_forwarding_guard_remove.yml
+  when:
+    - not system_ipv4_forwarding | bool
+    - system_ipv4_forwarding_managed.stat.exists
+    - system_ipv4_forwarding_apply | bool
+
+# Forwarding may still be on, so its guard stays until a run may turn it off.
+- name: Report forwarding left for a run that may apply it
+  ansible.builtin.debug:
+    msg: >-
+      system_ipv4_forwarding is false, but so is system_ipv4_forwarding_apply:
+      forwarding has not been changed, and the guard and its files are left in
+      place.
+      {% if system_ipv4_forwarding_managed.stat.exists %}
+      Run the role again with system_ipv4_forwarding_apply true to turn
+      forwarding off and remove them.
+      {% else %}
+      No unit is installed, and whether the guard table is loaded has not been
+      checked. A run with system_ipv4_forwarding_apply true checks it, and
+      removes the files only when it can see that the table is not loaded.
+      {% endif %}
+  register: system_ipv4_forwarding_left_in_place
+  when:
+    - not system_ipv4_forwarding | bool
+    - >-
+      system_ipv4_forwarding_managed.stat.exists
+      or system_ipv4_forwarding_leftovers | length > 0
+    - not system_ipv4_forwarding_apply | bool

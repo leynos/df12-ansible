@@ -44,7 +44,11 @@ def _options() -> dict[str, dict[str, object]]:
 def test_system_role_includes_journald_retention_first() -> None:
     """The retention gate runs before repairs that are cheap to repeat."""
     tasks = load_yaml_tasks(MAIN_TASKS)
-    include = tasks[0]
+    # Only the read-only module preflight may come before it.
+    assert tasks[0].get("ansible.builtin.include_tasks") == (
+        "rootless_kind_preflight.yml"
+    ), tasks[0]
+    include = tasks[1]
     assert include.get("name") == "Configure journald retention", (
         "the journald tasks must be the first thing the role does"
     )

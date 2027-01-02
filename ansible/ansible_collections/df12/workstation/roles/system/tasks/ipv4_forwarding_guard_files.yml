@@ -1,0 +1,31 @@
+---
+# Every file the guard unit runs from. Included twice by
+# ipv4_forwarding_guard.yml: in check mode to learn whether anything will be
+# replaced, then to replace it.
+- name: Install the forwarding guard script
+  ansible.builtin.copy:
+    src: forward_guard.py
+    dest: "{{ system_ipv4_forwarding_guard_script }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0755"
+  register: system_ipv4_forwarding_guard_script_result
+
+- name: Write the forwarding guard rules
+  ansible.builtin.template:
+    src: df12-forward-guard.nft.j2
+    dest: "{{ system_ipv4_forwarding_guard_rules }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0644"
+  register: system_ipv4_forwarding_guard_rules_result
+  when: system_ipv4_forwarding_guard | bool
+
+- name: Write the forwarding guard unit
+  ansible.builtin.template:
+    src: df12-forward-guard.service.j2
+    dest: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+    owner: "{{ system_ipv4_forwarding_owner }}"
+    group: "{{ system_ipv4_forwarding_group }}"
+    mode: "0644"
+  register: system_ipv4_forwarding_guard_unit_result

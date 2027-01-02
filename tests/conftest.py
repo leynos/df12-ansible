@@ -52,6 +52,8 @@ pytest_plugins = (
     "test_fake_bun_utils",
     "admission_package_install",
     "buildlimits_manager_refresh_harness",
+    "system_container_host_fixtures",
+    "system_forwarding_host_fixtures",
 )
 
 # The admission transition suite runs real Ansible roles and is deliberately

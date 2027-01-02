@@ -1,0 +1,43 @@
+---
+# The installed unit says whether it loaded a table, even when its rules file
+# has since gone. Removing the table reads no file.
+- name: Read the installed forwarding unit
+  ansible.builtin.slurp:
+    src: "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+  register: system_ipv4_forwarding_installed_unit
+
+- name: Look for the managed guard rules
+  ansible.builtin.stat:
+    path: "{{ system_ipv4_forwarding_guard_rules }}"
+  register: system_ipv4_forwarding_guard_rules_file
+
+- name: Stop and disable the forwarding guard
+  ansible.builtin.systemd_service:
+    name: "{{ system_ipv4_forwarding_guard_unit }}"
+    enabled: false
+    state: stopped
+
+# A unit that already failed runs nothing when stopped, so turn forwarding off
+# here too. The script writes the value before it removes the table, and fails
+# with the files in place if either step does.
+- name: Turn forwarding off, then remove the guard table
+  ansible.builtin.command:
+    argv: >-
+      {{ [system_ipv4_forwarding_python, system_ipv4_forwarding_guard_script,
+          'off', '--nft', system_ipv4_forwarding_nft,
+          '--control', system_ipv4_forwarding_control]
+         + (['--rules', system_ipv4_forwarding_guard_rules]
+            if (' --rules ' in (system_ipv4_forwarding_installed_unit.content | b64decode)
+                or system_ipv4_forwarding_guard_rules_file.stat.exists)
+            else []) }}
+  changed_when: true
+
+- name: Remove the forwarding guard files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ system_ipv4_forwarding_restart_marker }}"
+    - "{{ system_ipv4_forwarding_guard_unit_directory }}/{{ system_ipv4_forwarding_guard_unit }}"
+    - "{{ system_ipv4_forwarding_guard_rules }}"
+    - "{{ system_ipv4_forwarding_guard_script }}"

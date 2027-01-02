@@ -1,0 +1,12 @@
+# Managed by the df12 system role; change the role variables instead.
+# Declaring the table before deleting it lets the file be applied again.
+# The inet family drops forwarded IPv4 and IPv6 packets alike.
+table inet df12_forward_guard
+delete table inet df12_forward_guard
+table inet df12_forward_guard {
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        # Shows how many packets reached the policy.
+        counter
+    }
+}

@@ -1,0 +1,34 @@
+---
+- name: Remove the rootless kind module load list
+  ansible.builtin.file:
+    path: "{{ system_rootless_kind_modules_file }}"
+    state: absent
+  when: not system_rootless_kind_prerequisites | bool
+
+- name: Provide the rootless kind packet-filter modules
+  when: system_rootless_kind_prerequisites | bool
+  block:
+    - name: Load the packet-filter modules at every boot
+      ansible.builtin.copy:
+        dest: "{{ system_rootless_kind_modules_file }}"
+        content: |
+          # Managed by the df12 system role; change the role variables instead.
+          {% for module in system_rootless_kind_modules %}
+          {{ module }}
+          {% endfor %}
+        owner: "{{ system_rootless_kind_owner }}"
+        group: "{{ system_rootless_kind_group }}"
+        mode: "0644"
+
+    - name: Load the packet-filter modules that are missing now
+      ansible.builtin.command:
+        argv:
+          - "{{ system_rootless_kind_modprobe }}"
+          - "{{ item.item }}"
+        creates: "{{ system_rootless_kind_sys_module_directory }}/{{ item.item }}"
+      loop: >-
+        {{ system_rootless_kind_modinfo_results.results
+           | rejectattr('stdout', 'equalto', '(builtin)') | list }}
+      loop_control:
+        label: "{{ item.item }}"
+      when: system_rootless_kind_apply | bool

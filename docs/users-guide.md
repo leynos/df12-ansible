@@ -2078,6 +2078,139 @@ use without rebooting:
 sudo grubby --info=ALL | grep '^args='
 ```
 
+### Rootless kind prerequisites
+
+Rootless [kind](https://kind.sigs.k8s.io/docs/user/rootless/) needs four
+packet-filter modules that an unprivileged user cannot load. Set
+`system_rootless_kind_prerequisites: true` and the role checks that the running
+kernel provides `ip_tables`, `ip6_tables`, `iptable_nat` and `ip6table_nat`,
+lists them in `/etc/modules-load.d/90-df12-rootless-kind.conf` and loads any
+that are missing. A module built into the kernel is accepted. The role checks
+for the modules before anything else, so a kernel that lacks one fails the run
+before the role writes anything.
+
+Setting it back to `false` removes the list. Loaded modules stay until the next
+boot. `system_rootless_kind_apply: false` writes the list without loading, for
+environments that share a kernel.
+
+### IPv4 forwarding
+
+Rootless containers do not need `net.ipv4.ip_forward` on the host: their
+traffic leaves through ordinary host sockets, and Podman enables forwarding
+inside its own network namespace. Set `system_ipv4_forwarding: true` only for
+software that insists on the host value, or on a host that routes. The role
+never changes IPv6 forwarding.
+
+With forwarding on, a host routes packets that arrive for addresses it does not
+own, on any interface. Do not rely on Podman or an inactive firewall to stop
+them. The role therefore turns forwarding on only through
+`df12-forward-guard.service`, which works in this order:
+
+1. set `net.ipv4.ip_forward=0`, whatever set it before;
+2. load the `inet df12_forward_guard` nftables table, whose forward chain drops
+   every IPv4 and IPv6 packet;
+3. read the table back from the kernel and compare the whole of it with the
+   listing the guard script expects;
+4. set `net.ipv4.ip_forward=1`.
+
+If the table cannot be loaded or verified, the unit sets forwarding to `0` and
+fails, and so does the role. The same unit runs at boot, after
+`systemd-sysctl.service` and before `network-pre.target`. The role writes no
+`sysctl.d` file: `systemd-sysctl` would apply it whether or not the guard had
+loaded.
+
+A `sysctl.d` file that the operator manages and that enables forwarding is
+applied before the unit starts. It has no effect on packets on links that the
+network manager brings up, because NetworkManager and systemd-networkd start
+after `network-pre.target`, and the unit first sets forwarding to `0`. The
+ordering does not cover two cases: a link configured earlier, as the initramfs
+does for a network root file system, and a unit that cannot run at all, for
+instance without its script or a working Python. In both, the value that file
+set stays until the unit succeeds.
+
+Two consequences need saying plainly:
+
+- The table is in the `inet` family, so it drops forwarded IPv6 packets too. A
+  host that already routes IPv6 stops doing so when the guard is loaded.
+- After a ruleset flush, or a change to the table, packets can pass unguarded
+  until the watcher's next check: about one second plus the time the check
+  takes. If `nft` itself stalls on that check, the five-second time limit adds
+  to it: about six seconds in all.
+
+While it runs, the unit waits one second, compares the table, and repeats. If
+the table is gone or differs in any way, such as after `nft flush ruleset`, an
+added `accept` rule or a `dormant` flag, the unit sets forwarding to `0`, loads
+and verifies the table, then restores forwarding. If `nft` fails or does not
+answer within five seconds, the unit sets forwarding to `0`, fails and is
+restarted by systemd. Stopping the unit sets forwarding to `0` before it
+removes the table.
+
+The expected listing is a constant in the script, not a reading of the rules
+file. It matches the file the role writes. A rules file changed on the host is
+not noticed by the watcher while the loaded table still matches; the next load
+of a file that declares anything else fails, with forwarding off.
+
+The guard stops rootful containers and virtual machines from routing. A host
+that needs them must set `system_ipv4_forwarding_guard: false` and supply its
+own forward-hook policy. Install that policy, and verify it, before applying
+the opt-out: the role does not check for it, and turns forwarding on at once.
+
+The kernel applies the ICMP redirect settings differently once forwarding is
+on. The role changes none of them; it prints the `accept_redirects` and
+`send_redirects` values before and after when they differ. Writing the
+forwarding value also sets it on every existing interface. NetworkManager can
+set forwarding per interface; inspect its `ipv4.forwarding` setting on each
+connection if an interface does not follow the global value.
+
+To verify on the host:
+
+```shell
+sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding
+nft list table inet df12_forward_guard
+systemctl is-enabled df12-forward-guard.service
+systemctl is-active df12-forward-guard.service
+```
+
+To roll back, set `system_ipv4_forwarding: false` and run the role again. The
+run stops the unit, sets forwarding to `0`, then removes the table and the
+unit's files. Without the role, the same order is:
+
+```shell
+systemctl disable --now df12-forward-guard.service
+sysctl -w net.ipv4.ip_forward=0
+```
+
+A host where the role never installed its unit keeps its forwarding value.
+
+`system_ipv4_forwarding_apply: false` writes the files without starting the
+unit or changing forwarding. A unit that is already running keeps its old
+configuration until a run applies the change: the role records that a restart
+is owed in `restart-pending`, beside the guard script, before it replaces any
+guard file. The next run with apply true restarts the unit, verifies the guard
+and removes the record, also when an earlier run stopped part way. Check mode
+reports the restart and leaves the record as it is. With apply false, switching
+forwarding off removes nothing: the run leaves the guard and its files, and
+reports that a run with `system_ipv4_forwarding_apply: true` is needed.
+Declining the guard later keeps its rules file, but still writes the unit
+without the guard, so the next boot turns forwarding on with no table, whatever
+the running host holds now. Without `nft` the role cannot see a table loaded
+earlier; such a table only drops forwarded traffic.
+
+If a first enabling run stopped part way, set `system_ipv4_forwarding: false`
+and run the role again. With no unit installed, it removes the files left
+behind and does not change the forwarding value. If the guard table is loaded
+although the unit file is missing, the run fails without changing anything: run
+once with `system_ipv4_forwarding: true` to install the unit again, then turn
+it off. The run also fails, and keeps every file, when it cannot tell whether
+the table is loaded, for instance because `nft` is missing or reports an error:
+install or repair nftables and run again. With apply false it checks nothing
+and says so.
+
+The [0.2.0 migration note](migration-0.2.0-rootless-kind-prerequisites.md)
+summarizes what an upgrade changes, and
+[ADR 0032](adrs/adr-0032-guard-first-ipv4-forwarding.md) records why a unit,
+not a `sysctl.d` file, sets the value.
+
 ### Journal retention
 
 The role writes `/etc/systemd/journald.conf.d/60-dev-env-retention.conf` to

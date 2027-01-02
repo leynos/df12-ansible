@@ -1,0 +1,20 @@
+---
+# Restarting the guest runs its systemd boot again in a new network namespace.
+- name: Restart the guest
+  ansible.builtin.command:
+    argv:
+      - "{{ lookup('env', 'CONTAINER_DRIVER') | default('podman', true) }}"
+      - restart
+      - "{{ inventory_hostname }}"
+  delegate_to: localhost
+  changed_when: true
+
+# No module reports or waits for the boot state.
+- name: Wait for the boot to settle  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl is-system-running --wait
+  register: system_forwarding_boot
+  changed_when: false
+  failed_when: system_forwarding_boot.stdout not in ['running', 'degraded']
+  retries: 20
+  delay: 3
+  until: system_forwarding_boot.stdout in ['running', 'degraded']

@@ -204,3 +204,47 @@ argument_specs:
             without writing anything.
           - The role needs C(grubby). On a host without it, the role warns and
             skips the whole step instead of failing the run.
+      system_rootless_kind_prerequisites:
+        type: bool
+        default: false
+        description:
+          - >-
+            Load the ip_tables, ip6_tables, iptable_nat and ip6table_nat modules,
+            now and at every boot, for rootless kind. A module built into the
+            kernel is accepted and a missing one fails the run. When false, only
+            the role's load list is removed; loaded modules stay loaded.
+      system_rootless_kind_apply:
+        type: bool
+        default: true
+        description:
+          - >-
+            Load missing modules in the running kernel as well as at boot.
+      system_ipv4_forwarding:
+        type: bool
+        default: false
+        description:
+          - >-
+            Turn on net.ipv4.ip_forward through the role's guard unit, which
+            sets it only after the guard is verified. IPv6 forwarding is never
+            changed. Rootless containers do not need this. Turning it off again
+            on a host the role had enabled sets forwarding to 0 and then removes
+            the guard.
+      system_ipv4_forwarding_guard:
+        type: bool
+        default: true
+        description:
+          - >-
+            While forwarding is on, keep an nftables table that drops every
+            forwarded IPv4 and IPv6 packet, and turn forwarding off if the table
+            goes or changes. This stops rootful container and virtual machine routing;
+            disable it only where the host has its own forward-hook policy.
+      system_ipv4_forwarding_apply:
+        type: bool
+        default: true
+        description:
+          - >-
+            Enable and start the guard unit on the running host. A changed guard
+            file restarts it on the next run that applies. When false only the
+            files are written and forwarding is not changed; switching
+            forwarding off then removes nothing and asks for a run with this
+            set to true.
