@@ -5156,21 +5156,24 @@ compiler tokens as a substitute for accounting for active work.
   owner. Each entry holds `path`, `format`, `key`, `prior` (`null` when the key
   was absent) and `managed`. Its planning functions in
   `module_utils/wrapper_handover.py` are pure; `wrapper_files.py` reads the
-  settings and stores the record. `wrapper_files.read_current` only reads. It
-  takes, as `written`, the record's `managed` text for the setting and returns a
-  `wrapper_handover.Reading`: `text`, which is what the file holds when that
-  is text, and `converted_from`, which is the recorded text when the file holds
-  a converted copy of it. A stored value counts as converted only when it has
+  settings and stores the record. `wrapper_files.read_current` only reads: it
+  returns the stored node, or `wrapper_values.ABSENT` when the file or key is
+  missing. The pure `wrapper_values.reading_of` takes that node and, as
+  `written`, the record's `managed` text for the setting, and returns a
+  `wrapper_handover.Reading`: `text`, which is what the file holds when that is
+  text, and `converted_from`, which is the recorded text when the file holds a
+  converted copy of it. A stored value counts as converted only when it has
   exactly the type and value, at every depth, of what `ast.literal_eval`
   followed by a JSON round trip makes of `written`; the order of a mapping's
-  keys is ignored. `compiler_wrappers._read_all` supplies the record to the
-  reader, reading each address once, in the supplied setting's format.
-  `plan_takeover` and `plan_restore` each return every change, the rewrites of
-  converted values included, and an omitted setting stays recorded until a run
-  finds nothing left to restore or repair. Neither function takes a separate
-  argument for converted values: each `Reading` carries that fact, and neither
-  of its fields has a default, so every caller states both.
-  `test_wrapper_handover_converted.py`,
+  keys is ignored, and a recorded text that is not a literal matches nothing.
+  `compiler_wrappers._read_all` calls both, reading each address once; a
+  supplied format wins over a recorded one. `plan_takeover` and `plan_restore`
+  each return every change, the rewrites of converted values included, and an
+  omitted setting stays recorded until a run finds nothing left to restore or
+  repair. Neither function takes a separate argument for converted values: each
+  `Reading` carries that fact, and neither of its fields has a default, so
+  every caller states both. `test_wrapper_handover_converted.py`,
+  `test_wrapper_values.py`, `test_compiler_wrappers_failed_takeover.py`,
   `test_compiler_wrappers_stored_types.py` and
   `test_compiler_wrappers_stored_containers.py`, under the collection's
   `tests/unit/plugins/modules`, cover this contract.

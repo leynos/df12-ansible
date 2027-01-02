@@ -10,7 +10,6 @@ readable only by its owner.
 
 from __future__ import annotations
 
-import ast
 import dataclasses as dc
 import json
 import os
@@ -20,6 +19,9 @@ from pathlib import Path
 
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
+)
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_values import (
+    ABSENT,
 )
 
 if typ.TYPE_CHECKING:
@@ -80,17 +82,11 @@ def _characters(key: str) -> cabc.Iterator[tuple[str, bool]]:
             yield char, False
 
 
-_ABSENT: typ.Final = object()
+def read_current(path: str, format_: str, key: str) -> object:
+    """Read what one setting's file holds under its key. The file is only read.
 
-
-def read_current(
-    path: str, format_: str, key: str, written: str | None
-) -> handover.Reading:
-    """Read one setting, recognizing a converted copy of the text written to it.
-
-    Ansible can turn a text such as ``"True"`` into a boolean on its way into a
-    file. A value that is exactly what its conversion makes of *written* is
-    reported as such a copy. The file is only read.
+    A file that cannot be read or parsed stops the run with a
+    ``HandoverError``.
 
     Parameters
     ----------
@@ -100,75 +96,17 @@ def read_current(
         ``toml`` or ``json``.
     key : str
         The key path.
-    written : str or None
-        The text the handover record says was written to this key, or ``None``
-        when there is no record of it.
 
     Returns
     -------
-    handover.Reading
-        The text the file holds, if any, and the recorded text it holds a
-        converted copy of, if it does.
-
-    Raises
-    ------
-    HandoverError
-        If the file cannot be parsed or the key holds anything else that is
-        not a string.
+    object
+        The stored node, or :data:`.wrapper_values.ABSENT` when the file
+        or the key is missing.
     """
-    nothing = handover.Reading(None, None)
     raw = _read_bytes(path)
     if raw is None:
-        return nothing
-    node = _lookup(_parse(path, format_, raw), split_key(key))
-    if node is _ABSENT:
-        return nothing
-    if isinstance(node, str):
-        return handover.Reading(node, None)
-    if written is not None and _is_converted(node, written):
-        return handover.Reading(None, written)
-    if node is None:
-        return nothing
-    msg = f"{key} in {path} is not a string"
-    raise handover.HandoverError(msg)
-
-
-def _is_converted(value: object, written: str) -> bool:
-    """Decide whether *value* is what Ansible's conversion makes of *written*.
-
-    Returns
-    -------
-    bool
-        Whether *written* is a literal of exactly this value and type.
-    """
-    try:
-        # As a file holds it: a tuple, for one, is written as an array.
-        converted = json.loads(json.dumps(ast.literal_eval(written)))
-        return _identical(converted, value)
-    except (MemoryError, RecursionError, SyntaxError, TypeError, ValueError):
-        return False
-
-
-def _identical(left: object, right: object) -> bool:
-    """Compare two values by exact type and value, ignoring mapping key order.
-
-    Returns
-    -------
-    bool
-        Whether they match at every depth. ``True`` is not ``1``, and ``45.0``
-        is not ``45``.
-    """
-    if type(left) is not type(right):
-        return False
-    match left, right:
-        case dict(), dict():
-            return left.keys() == right.keys() and all(
-                _identical(item, right[key]) for key, item in left.items()
-            )
-        case list(), list():
-            return len(left) == len(right) and all(map(_identical, left, right))
-        case _:
-            return left == right
+        return ABSENT
+    return _lookup(_parse(path, format_, raw), split_key(key))
 
 
 def _read_bytes(path: str) -> bytes | None:
@@ -199,13 +137,13 @@ def _lookup(document: object, parts: list[str]) -> object:
     Returns
     -------
     object
-        The value at the path, or ``_ABSENT`` when any step is missing.
+        The value at the path, or ``ABSENT`` when any step is missing.
     """
     node = document
     for part in parts:
         if not isinstance(node, dict):
-            return _ABSENT
-        node = node.get(part, _ABSENT)
+            return ABSENT
+        node = node.get(part, ABSENT)
     return node
 
 

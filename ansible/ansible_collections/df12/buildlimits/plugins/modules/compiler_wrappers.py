@@ -26,6 +26,9 @@ from ansible_collections.df12.buildlimits.plugins.module_utils import (
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
 )
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    wrapper_values as values,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -267,6 +270,10 @@ def _read_all(
 ) -> handover.Current:
     """Read every target, knowing what the record says was written.
 
+    A supplied format wins over a recorded one: each address is read once, as
+    the first target naming it describes it, and a takeover lists the supplied
+    settings ahead of the record.
+
     Returns
     -------
     handover.Current
@@ -275,10 +282,10 @@ def _read_all(
     written = {entry.address: entry.managed for entry in record}
     current: dict[tuple[str, str], handover.Reading] = {}
     for target in targets:
-        # The first read of an address wins: a supplied format beats a recorded one.
         if target.address not in current:
-            current[target.address] = files.read_current(
-                target.path, target.format, target.key, written.get(target.address)
+            node = files.read_current(target.path, target.format, target.key)
+            current[target.address] = values.reading_of(
+                node, written.get(target.address), target.address
             )
     return current
 

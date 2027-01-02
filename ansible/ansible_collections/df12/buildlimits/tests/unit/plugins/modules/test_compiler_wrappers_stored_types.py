@@ -19,6 +19,9 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover 
     Entry,
     Reading,
 )
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_values import (
+    reading_of,
+)
 from ansible_collections.df12.buildlimits.plugins.modules import compiler_wrappers
 from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wrappers_fixtures import (
     FLAG_KEY,
@@ -355,7 +358,8 @@ def test_reading_a_setting_leaves_the_file_as_it_was(
     store_value(path, form, stored)
     before = path.read_bytes(), path.stat().st_mtime_ns
 
-    reading = read_current(str(path), form, FLAG_KEY, "True")
+    node = read_current(str(path), form, FLAG_KEY)
+    reading = reading_of(node, "True", (str(path), FLAG_KEY))
 
     assert reading == expected, reading
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before, "only a read"

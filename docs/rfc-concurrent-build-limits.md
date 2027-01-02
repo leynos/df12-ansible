@@ -1002,9 +1002,23 @@ two are the same. This extends the 2026-10-27 rule for recorded settings.
   `"None"`, when it is a converted copy of that text.
 - **Known limit.** A takeover writes the record before the caller applies the
   edits. If it changes a managed value and that write fails, the record holds
-  the new text while the file keeps the old value. The next run accepts the old
-  value only if it is text listed as replaceable, or a converted copy of the
-  new text. It refuses any other, which then needs correcting by hand.
+  the new text while the file keeps the old value, which the next takeover
+  judges as follows. A refused value needs correcting by hand.
+
+| Old value left in the file                     | Next takeover           |
+| ---------------------------------------------- | ----------------------- |
+| Key or file absent                             | Accepted                |
+| JSON `null`                                    | Accepted                |
+| Text equal to the new text                     | Accepted                |
+| Text listed as replaceable                     | Accepted                |
+| Converted copy of the new text                 | Accepted                |
+| Any other text, including the old managed text | Refused as unknown      |
+| Any other value that is not text               | Refused as not a string |
+
+A disabling run instead gives the earlier value back only over the new text or
+a converted copy of it. It leaves any other text, a `null` or an absent key as
+it is, warning unless that already is the earlier value, and drops the record.
+It stops on any other value that is not text.
 
 ## References
 

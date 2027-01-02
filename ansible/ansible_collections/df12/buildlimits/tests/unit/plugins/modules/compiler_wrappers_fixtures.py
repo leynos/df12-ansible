@@ -15,6 +15,9 @@ import typing as typ
 from pathlib import Path
 
 import tomlkit
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    wrapper_values as values,
+)
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
     read_current,
     save_record,
@@ -52,7 +55,8 @@ def read_value(path: str, format_: str, key: str) -> str | None:
     str | None
         The value, or ``None`` when the file or key is absent.
     """
-    return read_current(path, format_, key, None).text
+    node = read_current(path, format_, key)
+    return values.reading_of(node, None, (path, key)).text
 
 
 def readings(
