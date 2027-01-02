@@ -333,3 +333,26 @@ def test_a_compile_loop_that_runs_out_of_compiles_fails(
     printed = capsys.readouterr().out
     assert status == 1, printed
     assert "limit of 2" in printed, printed
+
+
+def test_a_compile_load_whose_first_compile_is_refused_never_reports_ready(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A load that cannot compile at all must stop before the move, with why."""
+    adapter = tmp_path / "refused"
+    adapter.write_text("#!/bin/sh\necho 'soft limit too high' >&2\nexit 1\n", "utf-8")
+    adapter.chmod(0o755)
+    spec = importlib.util.spec_from_file_location("compile_loop", LOOP)
+    assert spec is not None, "the fixture is importable"
+    assert spec.loader is not None, "the fixture is importable"
+    loop = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loop)
+
+    with mock.patch.object(loop, "LIMIT", 3):
+        status = loop.main([str(adapter), str(tmp_path)])
+
+    printed = capsys.readouterr().out
+    assert status == 1, printed
+    assert not (tmp_path / "ready.json").exists(), "never reported as running"
+    assert '"compiles": 1' in printed, "it stops at the first compile"
+    assert "soft limit too high" in printed, "with the adapter's reason"

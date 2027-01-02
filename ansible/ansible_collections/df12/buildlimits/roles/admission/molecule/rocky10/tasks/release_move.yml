@@ -8,6 +8,12 @@
 - name: Put load on admission across the move
   ansible.builtin.command:
     argv:
+      # The caller's soft limit has to be one the supervisor can grant, and the
+      # container's is higher than this scenario's; lower it as other calls do.
+      - /bin/sh
+      - -c
+      - 'ulimit -Sn 1024; exec "$@"'
+      - controlled-caller
       - "{{ admission_verify_release }}/buildlimits/bin/python"
       - "/usr/local/lib/buildlimits-fixture/{{ admission_verify_move.load }}.py"
       - "{{ admission_verify_bin }}/build-limits-rustc"
@@ -20,9 +26,21 @@
   changed_when: false
 
 - name: Wait for the load to be running
-  ansible.builtin.wait_for:
-    path: "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}/ready.json"
-    timeout: 180
+  block:
+    - name: Wait for the load to report a build admitted
+      ansible.builtin.wait_for:
+        path: "{{ ansible_env.HOME }}/release-move/{{ admission_verify_move.label }}/ready.json"
+        timeout: 180
+  rescue:
+    - name: Read what the load said
+      ansible.builtin.async_status:
+        jid: "{{ admission_verify_move_job.ansible_job_id }}"
+      register: admission_verify_move_started
+      failed_when: false
+
+    - name: Report why the load never started
+      ansible.builtin.fail:
+        msg: "{{ admission_verify_move.label }}: {{ admission_verify_move_started }}"
 
 - name: Move the role to the other release
   ansible.builtin.include_role:

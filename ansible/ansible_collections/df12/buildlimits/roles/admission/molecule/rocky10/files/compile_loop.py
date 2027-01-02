@@ -38,14 +38,23 @@ def main(argv: list[str]) -> int:
     while compiles < LIMIT and not (work / "stop").exists():
         try:
             done = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - the verifier's adapter.
-                [adapter, "/bin/true"], check=False, timeout=600
+                [adapter, "/bin/true"],
+                check=False,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=600,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             failures.append(str(error))
         else:
             if done.returncode != 0:
-                failures.append(f"exit {done.returncode}")
+                failures.append(f"exit {done.returncode}: {done.stderr.strip()}")
         compiles += 1
+        # Ready means a compile was admitted. A load whose first compile fails
+        # proves nothing about the move, so it stops there.
+        if compiles == 1 and failures:
+            print(json.dumps({"compiles": compiles, "failures": failures}))
+            return 1
         (work / "ready.json").touch()
     # A load that ended by itself says nothing about what happened afterwards.
     if not (work / "stop").exists():
