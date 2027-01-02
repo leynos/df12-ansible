@@ -58,9 +58,11 @@ the test suite and are not part of that API.
   `ArgumentError` are not visible to callers, so new runner shapes must be
   classified in the adapter before tests can assert on them.
 - Neutral: a failed result also carries `RunDiagnostics`, a bounded report of
-  the exit status, runner state, last task and end of the output. A run can
-  stop without a failed task, and no classification then says why. The report
-  is for reading only and takes no part in equality.
+  the exit status, runner state, last task and end of the output. The last
+  task's name is withheld unless a result shows it is not `no_log`; the output
+  is Ansible's own and prints every name. A run can stop without a failed task,
+  and no classification then says why. The report is for reading only and takes
+  no part in equality.
 - Neutral: the boundary applies to the test harness, not to production
   collection code.
 - Neutral: the harness still invokes ansible-runner under the hood, so runner

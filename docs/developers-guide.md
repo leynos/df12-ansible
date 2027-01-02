@@ -9639,13 +9639,21 @@ event dictionaries. The harness retains that infrastructure data privately.
 
 A failed result also carries `diagnostics`, a `RunDiagnostics` that the
 assertion message prints: the exit status, the runner's state, the last task
-started, and at most 30 lines and 4,000 characters from the end of each of
-Ansible's output and standard error. It is there for a person to read, takes no
-part in equality, and tests do not branch on it. It is built from Ansible's
-display output, which already censors the results of `no_log` tasks; a value
-that an unmarked task prints appears there too, so mark a task that holds a
-secret. `docs/adrs/adr-0009-role-harness-result-boundary.md` records that
-boundary decision.
+started with its action, file and line, and at most 30 lines and 4,000
+characters from the end of each of Ansible's output and standard error. It is
+there for a person to read, takes no part in equality, and tests do not branch
+on it. The tails are read from the last 64 KiB of each stream.
+
+Never template a secret into a task name: `no_log` does not hide names. Ansible
+censors the results of a `no_log` task but prints its name, in the task banner
+and in retry messages, so the name is in the output tail. The report's last
+task field is stricter: it gives the name only when a result of that task shows
+it is not censored, and otherwise says that the name is withheld, which
+includes a run that stopped before the task produced a result. The tails are
+not redacted, because a name cannot be found there reliably. A value that an
+unmarked task prints appears there too, so mark a task that handles a secret.
+`docs/adrs/adr-0009-role-harness-result-boundary.md` records that boundary
+decision.
 
 `is_successful()` returns `True` only for a `SuccessfulRoleResult`, and
 `has_failures()` returns `True` only for a `FailedRoleResult`. These methods

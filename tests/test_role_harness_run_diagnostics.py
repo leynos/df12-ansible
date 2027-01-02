@@ -7,8 +7,6 @@ task started and the end of Ansible's output and standard error.
 
 from __future__ import annotations
 
-import dataclasses
-import io
 import typing as typ
 
 import pytest
@@ -20,56 +18,13 @@ from role_harness import (
     RunDiagnostics,
 )
 from role_harness.runner_support import _parse_role_result, _RunnerLike
+from role_harness_stop_doubles import StoppedRunner, events
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
 HIDDEN = "a-value-never-to-be-shown"
 ROLE = "dev_env_rocky_tests.role_harness.stops"
-STATS = {"changed": {}, "ok": {"localhost": 1}, "failures": {}}
-
-
-@dataclasses.dataclass(slots=True)
-class _StoppedRunner:
-    """Runner double for a run that ended without a failed task."""
-
-    events: cabc.Iterable[object]
-    stats: object = dataclasses.field(default_factory=lambda: STATS)
-    output: str = "TASK [First task]\nok: [localhost]\n"
-    errors: str = "something broke\n"
-    rc: int = -9
-    status: str = "failed"
-
-    @property
-    def stdout(self) -> io.StringIO:
-        """A fresh handle on the run's output.
-
-        Returns
-        -------
-        io.StringIO
-            The output.
-        """
-        return io.StringIO(self.output)
-
-    @property
-    def stderr(self) -> io.StringIO:
-        """A fresh handle on the run's standard error.
-
-        Returns
-        -------
-        io.StringIO
-            The errors.
-        """
-        return io.StringIO(self.errors)
-
-
-def _events(*, complete: bool = True) -> list[object]:
-    """Return a task start, followed by the statistics when complete."""
-    started: list[object] = [
-        {"event": "playbook_on_task_start", "event_data": {"task": "First task"}}
-    ]
-    return [*started, {"event": "playbook_on_stats"}] if complete else started
 
 
 def _diagnostics(result: object) -> RunDiagnostics:
@@ -82,34 +37,65 @@ def _diagnostics(result: object) -> RunDiagnostics:
 @pytest.mark.parametrize("complete", [True, False], ids=["stats", "no-stats"])
 def test_a_run_that_stops_without_a_failed_task_says_where(complete: bool) -> None:
     """The last task and both streams survive into the assertion message."""
-    runner = _StoppedRunner(events=_events(complete=complete))
+    runner = StoppedRunner(events=events(complete=complete))
 
     result = _parse_role_result(typ.cast("_RunnerLike", runner))
 
     found = _diagnostics(result)
     assert (found.exit_status, found.state) == (-9, "failed"), found
     assert found.last_task == "First task", found
-    for fragment in ("-9", "First task", "ok: [localhost]", "something broke"):
+    for fragment in (
+        "-9",
+        "First task",
+        "tasks/main.yml:1",
+        "ok: [localhost]",
+        "something broke",
+    ):
         assert fragment in str(result), result
 
 
-def test_the_reported_output_is_bounded_and_keeps_the_end() -> None:
-    """Neither many lines nor one long line makes the report grow."""
-    runner = _StoppedRunner(
-        events=_events(),
-        output="".join(f"line {number}\n" for number in range(100_000)),
-        errors="x" * 1_000_000 + "the end",
-    )
+@pytest.mark.parametrize("seen", ["none", "censored"])
+def test_a_name_is_withheld_unless_a_result_shows_it_may_be_shown(seen: str) -> None:
+    """A run can stop before any result says whether the task is ``no_log``."""
+    runner = StoppedRunner(events=events(result=seen, name=HIDDEN))
 
     found = _diagnostics(_parse_role_result(typ.cast("_RunnerLike", runner)))
 
-    assert found.output_tail.endswith("line 99999"), found.output_tail[-100:]
-    assert "line 1\n" not in found.output_tail, "the start must be dropped"
-    assert found.error_tail.endswith("the end"), found.error_tail[-100:]
-    assert len(str(found)) < 12_000, "the report must stay small"
+    assert found.last_task is not None, found
+    assert HIDDEN not in found.last_task, found
+    assert "withheld" in found.last_task, found
+    assert found.last_task_at is not None, found
+    assert "tasks/main.yml:1" in found.last_task_at, found
 
 
-def _harness(tmp_path: Path, tasks: list[dict[str, object]], role: str) -> RoleHarness:
+@pytest.mark.parametrize("stream", ["output_tail", "error_tail"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "".join(f"line {number}\n" for number in range(100_000)) + "the end\n",
+        "x" * 1_000_000 + "the end",
+    ],
+    ids=["many-lines", "one-long-line"],
+)
+def test_each_stream_is_bounded_and_keeps_the_end(stream: str, text: str) -> None:
+    """At most thirty lines and four thousand characters, from the end."""
+    runner = StoppedRunner(events=events(), output=text, errors=text)
+
+    tail = getattr(
+        _diagnostics(_parse_role_result(typ.cast("_RunnerLike", runner))), stream
+    )
+
+    assert tail.count("\n") < 30, tail
+    assert len(tail) <= 4000, len(tail)
+    assert tail.endswith("the end"), tail[-100:]
+
+
+def _harness(
+    tmp_path: Path,
+    tasks: list[dict[str, object]],
+    role: str = ROLE,
+    extra_envvars: dict[str, str] | None = None,
+) -> RoleHarness:
     """Build a role of the given tasks and return a harness that runs *role*."""
     directory = (
         tmp_path / "ansible_collections/dev_env_rocky_tests/role_harness/roles/stops"
@@ -119,49 +105,88 @@ def _harness(tmp_path: Path, tasks: list[dict[str, object]], role: str) -> RoleH
     return RoleHarness(
         tmp_path / "runner",
         role,
-        config=RoleHarnessConfig(collections_path=tmp_path, repo_root=tmp_path),
+        config=RoleHarnessConfig(
+            collections_path=tmp_path,
+            repo_root=tmp_path,
+            extra_envvars=extra_envvars,
+        ),
     )
 
 
-def test_a_run_that_cannot_start_reports_what_ansible_said(tmp_path: Path) -> None:
+def test_a_process_that_cannot_start_reports_why(tmp_path: Path) -> None:
+    """``ansible-playbook`` is not on the path, so no process runs."""
+    harness = _harness(tmp_path, [], extra_envvars={"PATH": str(tmp_path / "nowhere")})
+
+    found = _diagnostics(harness.converge({}))
+
+    assert found.exit_status == 127, found
+    assert found.last_task is None, found
+    assert "ansible-playbook" in found.output_tail + found.error_tail, found
+
+
+def test_a_role_that_does_not_exist_reports_what_ansible_said(
+    tmp_path: Path,
+) -> None:
     """No task ran, so the output is all there is."""
     harness = _harness(tmp_path, [], "dev_env_rocky_tests.role_harness.absent")
 
-    result = harness.converge({})
+    found = _diagnostics(harness.converge({}))
 
-    found = _diagnostics(result)
     assert found.exit_status != 0, found
     assert found.last_task is None, found
     assert "absent" in found.output_tail + found.error_tail, found
 
 
-def test_an_ordinary_failed_task_is_named_and_hidden_values_stay_hidden(
+def test_an_ordinary_failed_task_is_named(tmp_path: Path) -> None:
+    """Its result shows that the name may be shown."""
+    tasks: list[dict[str, object]] = [
+        {"name": "Fail plainly", "ansible.builtin.command": "/bin/false"}
+    ]
+
+    found = _diagnostics(_harness(tmp_path, tasks).converge({}))
+
+    assert found.last_task == "Fail plainly", found
+    assert "fatal" in found.output_tail, found
+
+
+def test_a_hidden_value_in_a_result_stays_hidden(tmp_path: Path) -> None:
+    """Ansible censors the result of a ``no_log`` task."""
+    tasks: list[dict[str, object]] = [
+        {"ansible.builtin.command": f"/bin/false {HIDDEN}", "no_log": True}
+    ]
+
+    result = _harness(tmp_path, tasks).converge({})
+
+    assert "censored" in _diagnostics(result).output_tail, result
+    assert HIDDEN not in str(result), "a hidden value must stay hidden"
+
+
+def test_the_name_of_a_no_log_task_is_withheld_from_the_last_task(
     tmp_path: Path,
 ) -> None:
-    """A value a task marks ``no_log`` never reaches the report."""
+    """Ansible still prints the name, which the guide warns about."""
     tasks: list[dict[str, object]] = [
         {
-            "name": "Fail while holding a hidden value",
-            "ansible.builtin.command": f"/bin/false {HIDDEN}",
+            "name": "Use {{ hidden_value }}",
+            "ansible.builtin.command": "/bin/false",
             "no_log": True,
         }
     ]
 
-    result = _harness(tmp_path, tasks, ROLE).converge({})
+    found = _diagnostics(_harness(tmp_path, tasks).converge({"hidden_value": HIDDEN}))
 
-    found = _diagnostics(result)
-    assert found.exit_status != 0, found
     assert found.last_task is not None, found
-    assert "Fail while holding a hidden value" in found.last_task, found
-    assert "fatal" in found.output_tail, found
-    assert HIDDEN not in str(result), "a hidden value must stay hidden"
+    assert HIDDEN not in found.last_task, found
+    assert "tasks/main.yml:1" in str(found.last_task_at), found
+    # The limit of the redaction: the task banner in the output is Ansible's.
+    assert HIDDEN in found.output_tail, found
 
 
 def test_a_successful_run_keeps_no_output(tmp_path: Path) -> None:
     """Only a failure needs the report."""
     tasks: list[dict[str, object]] = [{"ansible.builtin.meta": "noop"}]
 
-    result = _harness(tmp_path, tasks, ROLE).converge({})
+    result = _harness(tmp_path, tasks).converge({})
 
     assert result.is_successful(), result
     assert "output_tail" not in str(result), result

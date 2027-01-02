@@ -3169,8 +3169,8 @@ The harness exposes four actions, each returning a typed domain result:
 
 Import `RoleHarness`, `RoleHarnessConfig`, `DEFAULT_COLLECTIONS_PATH`,
 `RoleResult`, `SuccessfulRoleResult`, `FailedRoleResult`, `RoleFailure`,
-`RoleFailureKind`, `ArgumentError`, and `ArgumentErrorKind` from the
-`role_harness` package root. The `role_harness.runner` and
+`RoleFailureKind`, `ArgumentError`, `ArgumentErrorKind`, and `RunDiagnostics`
+from the `role_harness` package root. The `role_harness.runner` and
 `role_harness.runner_support` modules are private adapter infrastructure: they
 carry runner return codes, status labels, statistics, raw events, environment
 mappings, and runner paths, and are not part of the public API.
@@ -3183,7 +3183,12 @@ result returned by the harness. Both variants carry `changed_count`, `ok_count`,
 argument-spec failures with their variable, kind, and message. A failed result
 additionally carries `failure_reasons`, a tuple of `RoleFailure` values. Each
 reason has a stable `RoleFailureKind` of `incomplete_result`, `execution`, or
-`task_failures`, plus a domain-level diagnostic message.
+`task_failures`, plus a domain-level diagnostic message. It also carries
+`diagnostics`, a `RunDiagnostics` for a person to read, which the assertion
+message prints: `exit_status`, `state`, `last_task`, `last_task_at`,
+`output_tail` and `error_tail`. It takes no part in equality. Task names appear
+in the output tail even for `no_log` tasks, so never template a secret into a
+name.
 
 `is_successful()` returns `True` only for a `SuccessfulRoleResult`, and
 `has_failures()` returns `True` only for a `FailedRoleResult`. Use these
