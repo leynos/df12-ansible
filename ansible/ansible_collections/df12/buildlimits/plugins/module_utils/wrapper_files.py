@@ -20,6 +20,9 @@ from pathlib import Path
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
 )
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_values import (
+    ABSENT,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -79,8 +82,11 @@ def _characters(key: str) -> cabc.Iterator[tuple[str, bool]]:
             yield char, False
 
 
-def read_value(path: str, format_: str, key: str) -> str | None:
-    """Read one setting's current value.
+def read_current(path: str, format_: str, key: str) -> object:
+    """Read what one setting's file holds under its key. The file is only read.
+
+    A file that cannot be read or parsed stops the run with a
+    ``HandoverError``.
 
     Parameters
     ----------
@@ -93,25 +99,14 @@ def read_value(path: str, format_: str, key: str) -> str | None:
 
     Returns
     -------
-    str | None
-        The value, or ``None`` when the file or key is absent.
-
-    Raises
-    ------
-    HandoverError
-        If the file cannot be parsed or the key holds something other than a
-        string.
+    object
+        The stored node, or :data:`.wrapper_values.ABSENT` when the file
+        or the key is missing.
     """
     raw = _read_bytes(path)
     if raw is None:
-        return None
-    node = _lookup(_parse(path, format_, raw), split_key(key))
-    if node is None:
-        return None
-    if not isinstance(node, str):
-        msg = f"{key} in {path} is not a string"
-        raise handover.HandoverError(msg)
-    return node
+        return ABSENT
+    return _lookup(_parse(path, format_, raw), split_key(key))
 
 
 def _read_bytes(path: str) -> bytes | None:
@@ -142,13 +137,13 @@ def _lookup(document: object, parts: list[str]) -> object:
     Returns
     -------
     object
-        The value at the path, or ``None`` when any step is missing.
+        The value at the path, or ``ABSENT`` when any step is missing.
     """
     node = document
     for part in parts:
         if not isinstance(node, dict):
-            return None
-        node = node.get(part)
+            return ABSENT
+        node = node.get(part, ABSENT)
     return node
 
 

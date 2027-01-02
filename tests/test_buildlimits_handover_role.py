@@ -13,6 +13,9 @@ import tomllib
 import typing as typ
 
 import pytest
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
+    writes_as_text,
+)
 from handover_role_support import (
     handover_vars,
     make_harness,
@@ -301,3 +304,55 @@ def test_an_optional_setting_is_retired_while_admission_stays(
     settled = harness.idempotence(handover_vars(home))
     assert settled.is_successful(), settled
     assert settled.changed_count == 0, settled
+
+
+def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
+    """Only environment values are written as text, in TOML and in JSON.
+
+    Text under any other key, even one that only resembles an environment
+    table's, is templated as it stands, so with native Jinja types ``"45"`` is
+    stored as a number. That is the path's existing behaviour, asserted to pin
+    down which keys are treated as environment values, and not a promise.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the files and the runner's.
+    """
+    toml_file, json_file = tmp_path / "config.toml", tmp_path / "settings.json"
+    toml_file.write_text("", encoding="utf-8")
+    json_file.write_text("{}", encoding="utf-8")
+    # Marked by the planner's own rule, as the module marks its changes.
+    changes = [
+        {
+            "path": str(path),
+            "format": form,
+            "key": key,
+            "state": "present",
+            "value": value,
+            "environment_text": writes_as_text(key, value),
+        }
+        for path, form in ((toml_file, "toml"), (json_file, "json"))
+        for key, value in (
+            ("limits.jobs", 4),
+            ("limits.text", "45"),
+            ("environment.TEXT", "45"),
+            ("env.TEXT", "45"),
+        )
+    ]
+
+    result = make_harness(tmp_path, tasks_from="apply").converge({
+        "handover_changes": changes
+    })
+
+    assert result.is_successful(), result
+    written = (
+        tomllib.loads(toml_file.read_text(encoding="utf-8")),
+        json.loads(json_file.read_text(encoding="utf-8")),
+    )
+    for document in written:
+        jobs = document["limits"]["jobs"]
+        assert (type(jobs), jobs) == (int, 4), document
+        assert document["env"]["TEXT"] == "45", document
+        for outside in (document["limits"]["text"], document["environment"]["TEXT"]):
+            assert (type(outside), outside) == (int, 45), document

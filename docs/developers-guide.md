@@ -5035,7 +5035,15 @@ compiler tokens as a substitute for accounting for active work.
   must be inspected separately when diagnosing its process resource needs.
 - `handover` applies the `compiler_wrappers` plan through
   `df12.agent_configs.toml_file` and `json_file`, and owns its environment
-  files outright.
+  files outright. `wrapper_handover.writes_as_text` decides which edits are
+  environment values: text under `env.` or `shell_environment_policy.set.`. The
+  module reports the result on each change as `environment_text`, and
+  `tasks/apply.yml` writes those through their own TOML and JSON tasks with a
+  bare `| string`, because any other expression lets Ansible turn `"True"` into
+  a boolean. The remaining edits, which are the `difference` of the plan and
+  that list, are templated as they stand. A value that was not text is given
+  back as it was, but text that looks like another type, such as `"45"`, is
+  stored as that type when native Jinja types are on.
 - `user_manager_info` reports whether a running user manager holds a group. The
   decision is in `module_utils/user_manager.py` with an injectable account
   database: `inspect` resolves the account, group, linger state, unit state and
@@ -5149,7 +5157,46 @@ compiler tokens as a substitute for accounting for active work.
   owner. Each entry holds `path`, `format`, `key`, `prior` (`null` when the key
   was absent) and `managed`. Its planning functions in
   `module_utils/wrapper_handover.py` are pure; `wrapper_files.py` reads the
-  settings and stores the record.
+  settings and stores the record. `wrapper_files.read_current` only reads: it
+  returns the stored node, or `wrapper_values.ABSENT` when the file or key is
+  missing. The pure `wrapper_values.reading_of` takes that node and, as
+  `written`, the record's `managed` text for the setting, and returns a
+  `wrapper_handover.Reading`: `text`, which is what the file holds when that is
+  text, and `converted_from`, which is the recorded text when the file holds a
+  converted copy of it. A stored value counts as converted only when it has
+  exactly the type and value, at every depth, of what `ast.literal_eval`
+  followed by a JSON round trip makes of `written`; the order of a mapping's
+  keys is ignored, and a recorded text that is not a literal matches nothing.
+  `compiler_wrappers._read_all` calls both, reading each address once; a
+  supplied format wins over a recorded one. `plan_takeover` and `plan_restore`
+  each return every change, the rewrites of converted values included, and an
+  omitted setting stays recorded until a run finds nothing left to restore or
+  repair. Neither function takes a separate argument for converted values: each
+  `Reading` carries that fact, and neither of its fields has a default, so
+  every caller states both. `test_wrapper_handover_converted.py`,
+  `test_wrapper_values.py`, `test_compiler_wrappers_failed_takeover.py`,
+  `test_compiler_wrappers_stored_types.py` and
+  `test_compiler_wrappers_stored_containers.py`, under the collection's
+  `tests/unit/plugins/modules`, cover this contract.
+
+The planner and module tests share
+`tests/unit/plugins/modules/compiler_wrappers_fixtures.py` in the collection.
+It holds the wrapper paths; `module_args`, arguments for a Cargo file and a
+Claude settings file; `read_value`, which reads one setting with no record of
+what was written; `readings`, which presents an in-memory store of texts as the
+planner's `Reading` values; `write_change`, `planned_changes` and
+`apply_planned`, which stand in for the structured-file modules; `store_value`
+and `stored_env`, which write and read an `env` table; `recorded_arguments`,
+which prepares a record of a written text and the matching module arguments; and
+`converted_value`, which evaluates a text as a Python literal to stand for
+Ansible's conversion.
+
+The handover role tests share `tests/handover_role_support.py`. Its
+`make_harness` takes `tasks_from`, to run one of the role's task files alone,
+and sets `ANSIBLE_JINJA2_NATIVE` through `extra_envvars`, as
+`ansible/ansible.cfg` does for every deployment. The harness does not otherwise
+get that setting, so a templated value would stay text and the typed writes
+would go untested.
 
 The `guildmaster` scenario runs in a rootless systemd container and checks
 installation, idempotence, and the refusals without CUSE and on a checksum
@@ -5403,8 +5450,14 @@ each with `| string`, which stops native types turning `"45"` into `45`.
 `sccache_user` also removes the top-level `[env]` table that earlier releases
 wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
 and the 2026-12-17 addendum to
-[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
-has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
+[ADR-005](adrs/adr-0005-structured-config-modules.md). Claude reads every value
+in the `env` block of `~/.claude/settings.json` as text too, so `sccache_user`
+and the `handover` role write each managed `env` value with `| string`.
+`tests/test_agent_env_string_values.py` runs both roles over real settings
+files and checks the stored type of every value that they write, that an entry
+added by hand is untouched, and that a second run changes nothing. The
+instruction limit has its own
+[migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
 would. The `toml_file` tasks that write `~/.codex/config.toml` pass
 `mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,

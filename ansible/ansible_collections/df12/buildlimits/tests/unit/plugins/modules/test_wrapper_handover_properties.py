@@ -10,6 +10,9 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover 
     Setting,
     plan_takeover,
 )
+from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wrappers_fixtures import (
+    readings,
+)
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -114,7 +117,7 @@ def test_retirement_preserves_mixed_record_state_transitions(
     """Retirement restores managed values, warns on edits, and keeps pending priors."""
     scenario = _build_scenario(cases)
     record, changes, warnings, complete = plan_takeover(
-        scenario.settings, scenario.current, scenario.record
+        scenario.settings, readings(scenario.current), scenario.record
     )
 
     assert {entry.address: entry for entry in record} == scenario.expected_record, (
@@ -137,7 +140,7 @@ def test_retirement_preserves_mixed_record_state_transitions(
 
     _apply_changes(scenario.current, changes)
     finished, remaining_changes, remaining_warnings, finished_complete = plan_takeover(
-        scenario.settings, scenario.current, record
+        scenario.settings, readings(scenario.current), record
     )
 
     assert {entry.address: entry for entry in finished} == scenario.supplied_record, (

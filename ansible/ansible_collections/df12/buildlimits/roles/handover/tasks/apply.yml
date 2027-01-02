@@ -1,11 +1,29 @@
 ---
+# Agents read environment values as text, so those are written through a bare
+# string filter: any other expression lets Ansible turn "True" into a boolean.
+# A recorded value that was not text is given back as it was.
+- name: Sort the edits into environment values and the rest
+  ansible.builtin.set_fact:
+    handover_env_edits: "{{ handover_changes | selectattr('environment_text') | list }}"
+
 - name: Apply the TOML edits
   df12.agent_configs.toml_file:
     path: "{{ item.path }}"
     key: "{{ item.key }}"
     value: "{{ item.value if item.state == 'present' else omit }}"
     state: "{{ item.state }}"
-  loop: "{{ handover_changes | selectattr('format', 'equalto', 'toml') }}"
+  loop: >-
+    {{ handover_changes | difference(handover_env_edits)
+    | selectattr('format', 'equalto', 'toml') }}
+  loop_control:
+    label: "{{ item.path }}: {{ item.key }}"
+
+- name: Apply the TOML environment values
+  df12.agent_configs.toml_file:
+    path: "{{ item.path }}"
+    key: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+  loop: "{{ handover_env_edits | selectattr('format', 'equalto', 'toml') }}"
   loop_control:
     label: "{{ item.path }}: {{ item.key }}"
 
@@ -15,6 +33,17 @@
     key: "{{ item.key }}"
     value: "{{ item.value if item.state == 'present' else omit }}"
     state: "{{ item.state }}"
-  loop: "{{ handover_changes | selectattr('format', 'equalto', 'json') }}"
+  loop: >-
+    {{ handover_changes | difference(handover_env_edits)
+    | selectattr('format', 'equalto', 'json') }}
+  loop_control:
+    label: "{{ item.path }}: {{ item.key }}"
+
+- name: Apply the JSON environment values
+  df12.agent_configs.json_file:
+    path: "{{ item.path }}"
+    key: "{{ item.key }}"
+    value: "{{ item.value | string }}"
+  loop: "{{ handover_env_edits | selectattr('format', 'equalto', 'json') }}"
   loop_control:
     label: "{{ item.path }}: {{ item.key }}"

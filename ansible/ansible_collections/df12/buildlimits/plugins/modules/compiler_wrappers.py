@@ -26,6 +26,12 @@ from ansible_collections.df12.buildlimits.plugins.module_utils import (
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     wrapper_handover as handover,
 )
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    wrapper_values as values,
+)
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 DOCUMENTATION = r"""
 ---
@@ -136,11 +142,19 @@ changes:
     value:
       description: The value to set, or null.
       type: str
+    environment_text:
+      description:
+        - Whether the value is an environment value, under C(env) or
+          C(shell_environment_policy.set), that the caller must write as text.
+          Pass such a value through a bare C(string) filter, or Ansible turns a
+          text such as C(True) into a boolean.
+      type: bool
 complete:
   description:
     - Whether restoration is finished. With O(state=present), this is false
-      while an omitted recorded setting still needs a restoration edit. With
-      O(state=absent), it is false while any restoration edit remains. In
+      while an omitted recorded setting still needs a restoration edit or the
+      repair of a converted value. With O(state=absent), it is false while any
+      such edit remains. In
       check mode this describes the planned result; no record is written or
       removed. A non-check-mode O(state=absent) call removes the record when
       this is true.
@@ -210,10 +224,22 @@ def run(module: AnsibleModule) -> dict[str, typ.Any]:
         outcome = _give_back(module, record_path, record)
     return {
         "changed": outcome.record_changed,
-        "changes": [dc.asdict(change) for change in outcome.changes],
+        "changes": [_as_result(change) for change in outcome.changes],
         "complete": outcome.complete,
         "record": [dc.asdict(entry) for entry in outcome.entries],
     }
+
+
+def _as_result(change: handover.Change) -> dict[str, typ.Any]:
+    """Return one change as the module reports it.
+
+    Returns
+    -------
+    dict[str, Any]
+        The change, marked when its value must be written as text.
+    """
+    marked = handover.writes_as_text(change.key, change.value)
+    return dc.asdict(change) | {"environment_text": marked}
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -238,6 +264,32 @@ class Outcome:
     complete: bool
 
 
+def _read_all(
+    targets: cabc.Sequence[handover.Setting | handover.Entry],
+    record: cabc.Sequence[handover.Entry],
+) -> handover.Current:
+    """Read every target, knowing what the record says was written.
+
+    A supplied format wins over a recorded one: each address is read once, as
+    the first target naming it describes it, and a takeover lists the supplied
+    settings ahead of the record.
+
+    Returns
+    -------
+    handover.Current
+        What each file holds, by address.
+    """
+    written = {entry.address: entry.managed for entry in record}
+    current: dict[tuple[str, str], handover.Reading] = {}
+    for target in targets:
+        if target.address not in current:
+            node = files.read_current(target.path, target.format, target.key)
+            current[target.address] = values.reading_of(
+                node, written.get(target.address), target.address
+            )
+    return current
+
+
 def _take_over(
     module: AnsibleModule, record_path: Path, record: list[handover.Entry]
 ) -> Outcome:
@@ -249,12 +301,7 @@ def _take_over(
         The planned edits and the new record.
     """
     settings = settings_from(module.params["settings"])
-    current = {s.address: files.read_value(s.path, s.format, s.key) for s in settings}
-    for entry in record:
-        if entry.address not in current:
-            current[entry.address] = files.read_value(
-                entry.path, entry.format, entry.key
-            )
+    current = _read_all([*settings, *record], record)
     entries, changes, warnings, complete = handover.plan_takeover(
         settings, current, record
     )
@@ -276,7 +323,7 @@ def _give_back(
     Outcome
         The planned edits and what is left of the record.
     """
-    current = {e.address: files.read_value(e.path, e.format, e.key) for e in record}
+    current = _read_all(record, record)
     changes, warnings = handover.plan_restore(record, current)
     for warning in warnings:
         module.warn(warning)

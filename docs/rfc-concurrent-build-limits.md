@@ -981,6 +981,45 @@ invocation, a query error and an unreadable or unparsable command line are
 unchanged in kind. The drain-and-restart recovery remains for the cases that
 still need a new process.
 
+### 2027-01-02: Repair converted values before retiring their records
+
+Ansible can turn a text such as `"True"` or `"45"` into a boolean or a number
+on its way into a file, and agents read their environment values as text. The
+handover therefore treats a stored value that is a converted copy of its
+recorded text as still its own: a takeover writes the managed text over it, and
+a give-back puts the earlier value back, or rewrites the managed text where the
+two are the same. This extends the 2026-10-27 rule for recorded settings.
+
+- **Retention.** A setting omitted from the managed list that holds a converted
+  copy stays recorded until a later run rereads the file and finds nothing left
+  to restore or repair.
+- **Recognition.** A value counts as converted only when it has exactly the type
+  and value, at every depth, of what `ast.literal_eval` followed by a JSON
+  round trip makes of the recorded text. The order of a mapping's keys is
+  ignored; the order of a list's items is not. Any other value that is not text
+  still stops the run.
+- **Null.** A JSON `null` counts as absent, unless the recorded text is
+  `"None"`, when it is a converted copy of that text.
+- **Known limit.** A takeover writes the record before the caller applies the
+  edits. If it changes a managed value and that write fails, the record holds
+  the new text while the file keeps the old value, which the next takeover
+  judges as follows. A refused value needs correcting by hand.
+
+| Old value left in the file                     | Next takeover           |
+| ---------------------------------------------- | ----------------------- |
+| Key or file absent                             | Accepted                |
+| JSON `null`                                    | Accepted                |
+| Text equal to the new text                     | Accepted                |
+| Text listed as replaceable                     | Accepted                |
+| Converted copy of the new text                 | Accepted                |
+| Any other text, including the old managed text | Refused as unknown      |
+| Any other value that is not text               | Refused as not a string |
+
+A disabling run instead gives the earlier value back only over the new text or
+a converted copy of it. It leaves any other text, a `null` or an absent key as
+it is, warning unless that already is the earlier value, and drops the record.
+It stops on any other value that is not text.
+
 ## References
 
 [^1]: [Cuprum Makefile](https://github.com/leynos/cuprum/blob/7927e529cb7ef14bdcd31a26e618c28ca2d59901/Makefile)

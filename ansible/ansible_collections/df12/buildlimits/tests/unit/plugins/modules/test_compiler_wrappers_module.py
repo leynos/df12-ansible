@@ -7,7 +7,6 @@ import typing as typ
 from pathlib import Path
 
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
-    read_value,
     save_record,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
@@ -20,6 +19,7 @@ from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wr
     RUSTDOC,
     module_args,
     planned_changes,
+    read_value,
     write_change,
 )
 from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.module_test_utils import (
