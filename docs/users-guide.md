@@ -5031,10 +5031,15 @@ Before that write, the module records the values in
 `df12-buildlimits/buildlimits-sccache.service.set-property.json` under the
 owner's runtime directory, and removes the record once the drop-ins are gone.
 If the run is killed in between, the next one finds the record, removes the
-runtime drop-ins that hold exactly the recorded values and goes on. A runtime
-value that somebody else has set since is left in place, and is refused like
-any other. A record that cannot be read or understood fails the run, which
-names it.
+runtime drop-ins that hold exactly the recorded values, warns of how many, and
+goes on. A runtime drop-in with any other value is left in place, and is
+refused like any other. One case cannot be told apart: if the owner sets the
+*same* value with `set-property` after the interrupted run, the file is
+identical to the role's, and the next run removes it. Set the value again after
+that run, or better, set it in a persistent drop-in of your own, such as
+`~/.config/systemd/user/buildlimits-sccache.service.d/50-owner.conf`, which the
+role never removes. A record that cannot be read or understood fails the run,
+which names it.
 
 The role manages the bound only while a variable is set or a drop-in of its own
 exists. Otherwise it asks the manager nothing, reloads nothing and leaves the

@@ -22,8 +22,6 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.query_error impor
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory import (
     LIMIT_FILES,
-    is_recorded_write,
-    recorded_values,
 )
 
 if typ.TYPE_CHECKING:
@@ -43,6 +41,81 @@ def record_path(runtime_dir: Path, unit: str) -> Path:
         A file in the role's own directory under the runtime directory.
     """
     return runtime_dir / "df12-buildlimits" / f"{unit}.set-property.json"
+
+
+def recorded_values(text: str, unit: str) -> dict[str, str] | None:
+    r"""Return the values a record says were about to be written to *unit*.
+
+    Parameters
+    ----------
+    text : str
+        The record's text.
+    unit : str
+        The unit the record must name.
+
+    Returns
+    -------
+    dict[str, str] or None
+        One value for each limit, or ``None`` when the text is not a record of
+        a write to this unit.
+
+    Examples
+    --------
+    >>> recorded_values("{}", "example.service") is None
+    True
+    """
+    try:
+        record = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(record, dict) or record.get("unit") != unit:
+        return None
+    values = record.get("values")
+    if not isinstance(values, dict) or set(values) != set(LIMIT_FILES):
+        return None
+    if not all(isinstance(value, str) for value in values.values()):
+        return None
+    return values
+
+
+def is_recorded_write(
+    name: str, drop_in: str, recorded: cabc.Mapping[str, str]
+) -> bool:
+    r"""Say whether a runtime drop-in is the one the recorded write leaves.
+
+    Only a file that assigns exactly the recorded value, and nothing else, is
+    ours; anything more or different in it is somebody else's. ``set-property``
+    writes the same text whoever calls it, so the same value set again by the
+    owner is taken for ours: an accepted limit.
+
+    Parameters
+    ----------
+    name : str
+        The property the file is named for.
+    drop_in : str
+        The file's text.
+    recorded : Mapping[str, str]
+        The values the record holds.
+
+    Returns
+    -------
+    bool
+        Whether the file is ours to remove.
+
+    Examples
+    --------
+    >>> is_recorded_write("MemoryMax", "[Service]\nMemoryMax=4\n", {"MemoryMax": "4"})
+    True
+    >>> is_recorded_write("MemoryMax", "[Service]\nMemoryMax=5\n", {"MemoryMax": "4"})
+    False
+    """
+    lines = [
+        line.strip()
+        for line in drop_in.splitlines()
+        if line.strip() and not line.startswith(("#", ";"))
+    ]
+    section, *assignments = lines or [""]
+    return section.startswith("[") and assignments == [f"{name}={recorded[name]}"]
 
 
 def read_optional(path: Path) -> str | None:

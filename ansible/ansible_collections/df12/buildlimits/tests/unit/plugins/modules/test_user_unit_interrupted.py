@@ -1,4 +1,10 @@
-"""A `set-property` write that was killed part way is finished later."""
+"""A `set-property` write that was killed part way is finished later.
+
+The `user_unit_memory` module is run against `FakeManager` and killed at points
+inside its write. The tests require the next run to remove only the runtime
+drop-ins that hold the recorded values, and to say that it did. The record and
+drop-in parsers of `limit_write` are tested here too.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +14,7 @@ import typing as typ
 
 import pytest
 from ansible.module_utils import basic
-from ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory import (
+from ansible_collections.df12.buildlimits.plugins.module_utils.limit_write import (
     is_recorded_write,
     recorded_values,
 )
@@ -126,6 +132,48 @@ def test_an_owners_value_set_after_the_kill_survives(
     assert "MemoryMax" in message, message
     assert theirs.read_text() == text, "left as it was"
     assert list(manager.control.glob("*.conf")) == [theirs], "ours are gone"
+
+
+def test_the_same_value_set_again_cannot_be_told_apart(
+    manager: FakeManager,
+) -> None:
+    """Pin an accepted limit: an owner's file equal to ours is taken for ours.
+
+    `set-property` writes the same text whoever calls it, so a value the owner
+    sets after the kill, equal to the recorded one, is removed with the module's
+    own drop-ins. The owner sets it again afterwards, or uses a persistent
+    drop-in.
+    """
+    _kill(manager, "set-property")
+    theirs = manager.control / "50-MemoryMax.conf"
+    theirs.write_text(set_property_file("MemoryMax", BOUND[1]))
+    manager.load()
+    _bounds(manager, UNBOUND)
+
+    run_module(user_unit_memory, manager.arguments())
+
+    assert not theirs.exists(), "removed as the module's own"
+    assert manager.kernel() == _kernel(UNBOUND), "and no longer in force"
+
+
+@pytest.mark.parametrize(
+    ("at", "removed"), [("set-property", 3), ("before-daemon-reload", 0)]
+)
+def test_a_run_that_finishes_a_write_warns_of_what_it_removed(
+    manager: FakeManager, monkeypatch: pytest.MonkeyPatch, at: str, removed: int
+) -> None:
+    """The log names the unit and counts the runtime drop-ins."""
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        basic.AnsibleModule, "warn", lambda _module, text: warnings.append(text)
+    )
+    _kill(manager, at)
+
+    run_module(user_unit_memory, manager.arguments())
+
+    (warning,) = warnings
+    assert UNIT in warning, warning
+    assert f"removes {removed} runtime drop-in(s)" in warning, warning
 
 
 @pytest.mark.parametrize(

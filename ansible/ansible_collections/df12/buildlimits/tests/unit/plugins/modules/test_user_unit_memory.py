@@ -1,4 +1,12 @@
-"""Tests for the user_unit_memory module."""
+"""Behaviour of `user_unit_memory` against a scripted manager and control group.
+
+The module is run in process while `FakeManager` answers its `systemctl` calls
+and holds the control group files. The tests require the kernel to hold the
+manager's properties, a second run to change nothing, a unit that is not running
+to be left alone, check mode to write nothing, a manager that does not answer to
+leave the unit unchanged, and unsafe, foreign or overridden limits to be
+refused.
+"""
 
 from __future__ import annotations
 

@@ -91,4 +91,7 @@ def test_a_limit_is_refused_exactly_when_the_unit_does_not_fit(
     refusal = unit_memory.fit_refusal(stat, str(limit), page_size)
 
     assert (refusal is None) is (held < limit - limit % page_size), (held, limit)
+    assert refusal is None or (refusal.held, refusal.new_max) == (held, str(limit)), (
+        "the reason states what was compared"
+    )
     assert unit_memory.fit_refusal(stat, "infinity", page_size) is None, "unlimited"

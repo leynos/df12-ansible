@@ -9,7 +9,7 @@ here alone.
 
 from __future__ import annotations
 
-import json
+import dataclasses as dc
 import re
 import typing as typ
 
@@ -204,7 +204,23 @@ def overridden(
     )
 
 
-def fit_refusal(memory_stat: str, new_max: str, page_size: int) -> str | None:
+@dc.dataclass(frozen=True, slots=True)
+class FitRefusal:
+    """Why a unit does not fit a new MemoryMax.
+
+    Attributes
+    ----------
+    held : int
+        The bytes the unit cannot give back.
+    new_max : str
+        The MemoryMax it was to be given.
+    """
+
+    held: int
+    new_max: str
+
+
+def fit_refusal(memory_stat: str, new_max: str, page_size: int) -> FitRefusal | None:
     r"""Say why a unit does not fit a new MemoryMax.
 
     Writing a limit at or below what the unit cannot give back has the kernel
@@ -221,13 +237,15 @@ def fit_refusal(memory_stat: str, new_max: str, page_size: int) -> str | None:
 
     Returns
     -------
-    str or None
+    FitRefusal or None
         The reason, or ``None`` when the unit fits.
 
     Examples
     --------
     >>> fit_refusal("anon 4096\n", "8192", 4096) is None
     True
+    >>> fit_refusal("anon 8192\n", "8192", 4096)
+    FitRefusal(held=8192, new_max='8192')
     """
     limit = kernel_value(new_max, page_size)
     if limit == "max":
@@ -235,80 +253,4 @@ def fit_refusal(memory_stat: str, new_max: str, page_size: int) -> str | None:
     held = unreclaimable(memory_stat)
     if held < int(limit):
         return None
-    return (
-        f"the unit holds {held} bytes that it cannot give back, so writing "
-        f"MemoryMax={new_max} to the kernel would kill inside it"
-    )
-
-
-def recorded_values(text: str, unit: str) -> dict[str, str] | None:
-    r"""Return the values a record says were about to be written to *unit*.
-
-    Parameters
-    ----------
-    text : str
-        The record's text.
-    unit : str
-        The unit the record must name.
-
-    Returns
-    -------
-    dict[str, str] or None
-        One value for each limit, or ``None`` when the text is not a record of
-        a write to this unit.
-
-    Examples
-    --------
-    >>> recorded_values("{}", "example.service") is None
-    True
-    """
-    try:
-        record = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(record, dict) or record.get("unit") != unit:
-        return None
-    values = record.get("values")
-    if not isinstance(values, dict) or set(values) != set(LIMIT_FILES):
-        return None
-    if not all(isinstance(value, str) for value in values.values()):
-        return None
-    return values
-
-
-def is_recorded_write(
-    name: str, drop_in: str, recorded: cabc.Mapping[str, str]
-) -> bool:
-    r"""Say whether a runtime drop-in is the one the recorded write leaves.
-
-    Only a file that assigns exactly the recorded value, and nothing else, is
-    ours; anything more or different in it is somebody else's.
-
-    Parameters
-    ----------
-    name : str
-        The property the file is named for.
-    drop_in : str
-        The file's text.
-    recorded : Mapping[str, str]
-        The values the record holds.
-
-    Returns
-    -------
-    bool
-        Whether the file is ours to remove.
-
-    Examples
-    --------
-    >>> is_recorded_write("MemoryMax", "[Service]\nMemoryMax=4\n", {"MemoryMax": "4"})
-    True
-    >>> is_recorded_write("MemoryMax", "[Service]\nMemoryMax=5\n", {"MemoryMax": "4"})
-    False
-    """
-    lines = [
-        line.strip()
-        for line in drop_in.splitlines()
-        if line.strip() and not line.startswith(("#", ";"))
-    ]
-    section, *assignments = lines or [""]
-    return section.startswith("[") and assignments == [f"{name}={recorded[name]}"]
+    return FitRefusal(held, new_max)

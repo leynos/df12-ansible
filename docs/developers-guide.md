@@ -5374,9 +5374,12 @@ first, atomically and with mode 0600, in `df12-buildlimits/` under the runtime
 directory. The record goes only after the drop-ins are gone and the reload has
 succeeded. `query` looks for it on every run; a drop-in is the module's only if
 the record exists and the file assigns exactly the recorded value
-(`unit_memory.is_recorded_write`). `apply` removes those, reloads, drops the
-record and queries again before going on. Check mode and `plan_only` report the
-unfinished write and change nothing.
+(`limit_write.is_recorded_write`). `apply` removes those, reloads, drops the
+record and queries again before going on, and the module warns of how many it
+removes. An owner who sets the same value with `set-property` after the kill
+writes an identical file, which is removed too; this limit is accepted and
+pinned by a test. Check mode and `plan_only` report the unfinished write and
+change nothing.
 
 `tests/test_buildlimits_sccache_memory*.py` run the task files against the
 `systemctl` and control group double in `tests/sccache_memory_host.py`, which

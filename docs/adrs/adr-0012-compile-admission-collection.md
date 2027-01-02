@@ -150,7 +150,10 @@ writing them to the running unit's control group. The role reconciles this with
 command writes, and reloads. The kernel keeps the limits, and nothing is left
 to override later changes. The values are recorded in the same runtime
 directory before they are written, so that a process killed in between does not
-leave limits in force that no run can recognize as the module's own.
+leave limits in force that no run can recognize as the module's own. Ownership
+rests on the value, so the same value set again by an owner with `set-property`
+after such a kill is taken for the module's; that limit is accepted, and a
+persistent drop-in avoids it.
 
 `buildlimits.slice` is not bounded. It also holds the supervisor, and the
 kernel could choose the supervisor as the victim of a limit on the slice.

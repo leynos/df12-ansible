@@ -50,8 +50,12 @@ description:
     and removes the record once the drop-ins are gone and the manager has
     reloaded. A run that finds the record, whether or not anything differs,
     first removes each of the three drop-ins that assigns exactly the recorded
-    value, then reloads and compares again. Any other runtime drop-in is left
-    as it is. A record that cannot be read or understood fails the run, naming
+    value, then reloads and compares again, with a warning naming the unit and
+    how many it removes. Any other runtime drop-in is left as it is. The same
+    value set again by an owner with C(set-property) after the interruption
+    cannot be told from the module's own, so it is removed too; the owner sets
+    it again after the run, or better, uses a persistent drop-in. A record
+    that cannot be read or understood fails the run, naming
     it. With O(plan_only) or in check mode the unfinished write is reported as
     a change, with a warning, and nothing is written.
   - Fails, writing nothing, when a requested or new C(MemoryMax) is at or below
@@ -174,15 +178,17 @@ def gather(module: AnsibleModule) -> dict[str, object]:
             "effective": {},
             "reload_needed": False,
         }
-    if module.check_mode or module.params["plan_only"]:
+    reading = module.check_mode or module.params["plan_only"]
+    if plan.unfinished is not None:
+        run = "a run that may write" if reading else "this run"
+        module.warn(
+            f"an earlier write of the limits of {unit.name} is unfinished; "
+            f"{run} removes {len(plan.unfinished)} runtime drop-in(s) of it, "
+            "reloads and compares again"
+        )
+    if reading:
         plan.refuse()
         after = plan
-        if plan.unfinished is not None:
-            module.warn(
-                f"an earlier write of the limits of {unit.name} is unfinished; "
-                f"a run that may write removes {len(plan.unfinished)} runtime "
-                "drop-in(s) of it, reloads and compares again"
-            )
     else:
         after = user_unit.apply(unit, plan, page_size=page_size, expected=expected)
     return {

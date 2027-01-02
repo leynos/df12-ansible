@@ -43,6 +43,10 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory import (
+        FitRefusal,
+    )
+
 # The properties a caller may request, and so compare.
 SETTINGS = (*LIMIT_FILES, "OOMPolicy")
 
@@ -247,6 +251,16 @@ def _foreign_limits(unit: UserUnit, ours: tuple[Path, ...]) -> str | None:
     )
 
 
+def _misfit(refusal: FitRefusal | None) -> str | None:
+    """Word why writing a new MemoryMax would kill inside the unit."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
+    return (
+        None
+        if refusal is None
+        else f"the unit holds {refusal.held} bytes that it cannot give back, so "
+        f"writing MemoryMax={refusal.new_max} to the kernel would kill inside it"
+    )
+
+
 def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -> Plan:
     """Read the unit and decide what its kernel limits need.
 
@@ -289,7 +303,7 @@ def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -
         if stat is None:
             msg = f"cannot tell whether {unit.name} fits: {group}/memory.stat is absent"
             raise QueryError(msg)
-        refusals.append(fit_refusal(stat, new_max, page_size))
+        refusals.append(_misfit(fit_refusal(stat, new_max, page_size)))
     return Plan(properties, kernel, changes, tuple(filter(None, refusals)), left)
 
 

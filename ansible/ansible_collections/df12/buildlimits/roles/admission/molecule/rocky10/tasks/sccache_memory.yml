@@ -124,6 +124,123 @@
     fail_msg: >-
       {{ admission_verify_again.limits }} {{ admission_verify_bound_again.stdout }}
 
+# A module killed after `set-property` and before its clean-up leaves runtime
+# drop-ins that nothing differs from. Here a `systemctl` on the module's PATH
+# runs the real command and then kills the module that called it, so real
+# systemd writes the files that the next run must recognize as the module's.
+- name: Create a directory for a systemctl that kills its caller
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .admission-verify
+  register: admission_verify_shim
+
+- name: Write the systemctl that kills its caller
+  ansible.builtin.copy:
+    dest: "{{ admission_verify_shim.path }}/systemctl"
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      /usr/bin/systemctl "$@"
+      status=$?
+      case " $* " in
+        *" set-property "*) kill -KILL "$PPID" ;;
+      esac
+      exit "$status"
+
+- name: Raise the ceiling in the role's drop-in without running the role
+  ansible.builtin.lineinfile:
+    path: >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf
+    regexp: '^MemoryMax='
+    line: MemoryMax=3G
+
+- name: Load the raised ceiling
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Kill the module after it has written the raised ceiling
+  df12.buildlimits.user_unit_memory: &admission_verify_module
+    name: buildlimits-sccache.service
+    runtime_dir: "/run/user/{{ admission_verify_uid.stdout }}"
+  environment:
+    PATH: "{{ admission_verify_shim.path }}:/usr/local/bin:/usr/bin:/bin"
+  register: admission_verify_killed
+  ignore_errors: true
+
+- name: Read what the killed module left
+  ansible.builtin.find: &admission_verify_leftovers
+    paths:
+      - "/run/user/{{ admission_verify_uid.stdout }}/systemd/user.control/buildlimits-sccache.service.d"
+      - "/run/user/{{ admission_verify_uid.stdout }}/df12-buildlimits"
+    patterns:
+      - 50-Memory*.conf
+      - '*.set-property.json'
+  register: admission_verify_left
+
+- name: Require the kill to have left three drop-ins and a private record
+  ansible.builtin.assert:
+    that:
+      - admission_verify_killed is failed
+      - admission_verify_left.matched == 4
+      - >-
+        admission_verify_left.files | selectattr('path', 'search', 'set-property')
+        | map(attribute='mode') | list == ['0600']
+    fail_msg: >-
+      {{ admission_verify_killed.msg | default('the module was not killed') }}:
+      {{ admission_verify_left.files | map(attribute='path') | list }}
+
+- name: Finish the killed write
+  df12.buildlimits.user_unit_memory: *admission_verify_module
+  register: admission_verify_recovered
+
+- name: Read what is left after the write is finished
+  ansible.builtin.find: *admission_verify_leftovers
+  register: admission_verify_cleared
+
+- name: Read the unit after the write is finished
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_finished
+  changed_when: false
+
+- name: Read the kernel's ceiling after the write is finished
+  ansible.builtin.slurp:
+    src: >-
+      /sys/fs/cgroup{{ admission_verify_finished.stdout_lines
+      | select('match', 'ControlGroup=') | first
+      | regex_replace('^ControlGroup=', '') }}/memory.max
+  register: admission_verify_finished_ceiling
+
+- name: Require the killed write to be finished
+  ansible.builtin.assert:
+    that:
+      - admission_verify_recovered is changed
+      - admission_verify_cleared.matched == 0
+      - "'MemoryMax=3221225472' in admission_verify_finished.stdout_lines"
+      - admission_verify_finished_ceiling.content | b64decode | trim == '3221225472'
+    fail_msg: >-
+      {{ admission_verify_cleared.files | map(attribute='path') | list }}:
+      {{ admission_verify_finished.stdout }}
+
+- name: Restore the bound
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Remove the systemctl that kills its caller
+  ansible.builtin.file:
+    path: "{{ admission_verify_shim.path }}"
+    state: absent
+
 - name: Withdraw the bound
   ansible.builtin.include_role:
     name: df12.buildlimits.admission
