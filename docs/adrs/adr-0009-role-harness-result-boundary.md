@@ -62,6 +62,25 @@ the test suite and are not part of that API.
 - Neutral: the harness still invokes ansible-runner under the hood, so runner
   availability and invocation errors are unchanged.
 
+## Addendum — 2027-01-02
+
+A run can stop without a failed task, and no classification then says why. A
+failed result therefore also carries `RunDiagnostics`, part of the public API:
+the exit status, the runner's state, the last task started with its action,
+file and line, and at most 30 lines and 4,000 characters from the end of each
+output stream, read from the last 64 KiB of it. It is for a person to read,
+takes no part in equality, and tests do not branch on it. The decision to keep
+process metadata and raw events private is unchanged for every other purpose.
+
+- A task's name is shown, as the last task and in the tails, only when a result
+  of that task shows it is not `no_log`. Otherwise it is replaced. A value that
+  reaches the output by another route is not removed.
+- The harness runs ansible-runner in its `subprocess` mode, so that standard
+  error is a stream of its own and a process stopped by a signal has the
+  negative signal number as its exit status. ansible-runner offers no argument
+  for this on a playbook run, so the harness sets the mode on the runner before
+  it starts. A command that cannot be run at all reports 254 and a traceback.
+
 ## Related documents
 
 - [0.2.0 migration notes](../migration-0.2.0-role-harness-result-boundary.md)

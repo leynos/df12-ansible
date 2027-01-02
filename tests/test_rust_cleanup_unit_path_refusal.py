@@ -14,10 +14,10 @@ import typing as typ
 import unicodedata
 
 import pytest
-from ansible_runner import interface
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 from rust_cleanup_role_support import ROLE, evaluate
 from test_yaml_task_utils import load_yaml_tasks, task_module
 
@@ -80,7 +80,7 @@ def _converge(
             collections_path=collections,
             repo_root=base,
             runner_run=functools.partial(
-                interface.run,
+                run_playbook,
                 event_handler=functools.partial(_keep_message, messages),
             ),
         ),

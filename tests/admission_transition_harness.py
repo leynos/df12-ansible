@@ -40,8 +40,8 @@ from admission_transition_state import (
     read_host_state,
 )
 from admission_verify_role_process import _start_supervisor_process
-from ansible_runner import interface
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -180,7 +180,7 @@ class _TransitionExample:
             return True
 
         arguments["event_handler"] = record
-        return typ.cast("RunnerLike", interface.run(**arguments))
+        return run_playbook(**arguments)
 
     def _variables(self, request: TransitionInput) -> dict[str, object]:
         """Build the production role variables for one transition.

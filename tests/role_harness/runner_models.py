@@ -25,6 +25,8 @@ import dataclasses
 import enum
 import typing as typ
 
+from .run_report import RunDiagnostics
+
 type ArgumentErrorKind = typ.Literal["missing", "type", "choices", "other"]
 
 
@@ -273,6 +275,8 @@ class FailedRoleResult(RoleResult):
         Normalized role argument-spec validation errors.
     failure_reasons
         Stable, structured reasons describing the unsuccessful execution.
+    diagnostics
+        What the run was doing when it stopped, for a person to read.
 
     Raises
     ------
@@ -299,6 +303,8 @@ class FailedRoleResult(RoleResult):
     """
 
     failure_reasons: tuple[RoleFailure, ...]
+    # For a reader, not for comparison: equal outcomes stay equal.
+    diagnostics: RunDiagnostics | None = dataclasses.field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         """Reject a failed result that does not explain its domain failure.

@@ -95,7 +95,7 @@ class TestHarnessEnvironment:
         )
 
     def test_harness_uses_private_ansible_config(self, tmp_path: pathlib.Path) -> None:
-        """Verify that harness uses private ansible config."""
+        """The private config holds the settings a host runs with."""
         harness = RoleHarness(
             tmp_path,
             EXAMPLE_MARKER_ROLE,
@@ -106,9 +106,8 @@ class TestHarnessEnvironment:
 
         config_path = pathlib.Path(harness._envvars["ANSIBLE_CONFIG"])
         assert config_path == harness._ansible_config_path, "Assertion condition failed"
-        expected_ansible_config = (
-            "[defaults]\nretry_files_enabled = False\nstdout_callback = default\n"
-        )
+        repository = pathlib.Path(__file__).parents[1] / "ansible/ansible.cfg"
+        expected_ansible_config = repository.read_text(encoding="utf-8")
         assert config_path.read_text(encoding="utf-8") == expected_ansible_config, (
             "Assertion condition failed"
         )

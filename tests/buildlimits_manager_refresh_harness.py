@@ -24,6 +24,7 @@ from buildlimits_manager_refresh_scripts import (
     install_substitutes,
 )
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -64,7 +65,6 @@ def harness(fixture: RefreshFixture, tmp_path: Path) -> RoleHarness:
     RoleHarness
         A harness that runs the fixture role named `clients`.
     """
-    from ansible_runner import interface
 
     def runner_run(**arguments: object) -> object:
         """Capture ordered events while preserving the real runner result.
@@ -75,7 +75,7 @@ def harness(fixture: RefreshFixture, tmp_path: Path) -> RoleHarness:
             The real Ansible Runner result.
         """
         arguments["event_handler"] = record_event(fixture.events)
-        return interface.run(**arguments)
+        return run_playbook(**arguments)
 
     return RoleHarness(
         tmp_path / "runner",

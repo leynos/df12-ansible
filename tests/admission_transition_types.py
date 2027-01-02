@@ -10,6 +10,8 @@ from __future__ import annotations
 import dataclasses
 import typing as typ
 
+from role_harness.runner_streams import StreamSource
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -57,7 +59,7 @@ class Mutation:
     transform: cabc.Callable[[str], str]
 
 
-class RunnerLike(typ.Protocol):
+class RunnerLike(StreamSource, typ.Protocol):
     """Subset of the Ansible Runner result the harness consumes."""
 
     rc: int

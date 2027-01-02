@@ -15,6 +15,7 @@ from .runner_models import (
     RoleFailure,
     RoleFailureKind,
     RoleResult,
+    RunDiagnostics,
     SuccessfulRoleResult,
 )
 
@@ -28,5 +29,6 @@ __all__ = [
     "RoleHarness",
     "RoleHarnessConfig",
     "RoleResult",
+    "RunDiagnostics",
     "SuccessfulRoleResult",
 ]

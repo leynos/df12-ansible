@@ -13,9 +13,9 @@ import os
 import shutil
 import typing as typ
 
-from ansible_runner import interface
 from conftest import REPO_ROOT
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 from system_journald_fake_systemctl import (
     FakeSystemctlConfig,
     write_fake_systemctl,
@@ -31,9 +31,11 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from role_harness.runner_streams import StreamSource
+
     type RunnerEvent = dict[str, object]
 
-    class _RunnerLike(typ.Protocol):
+    class _RunnerLike(StreamSource, typ.Protocol):
         """Structural subset of an ansible-runner result the harness reads."""
 
         rc: int
@@ -85,7 +87,7 @@ def recording_runner(
             structural protocol.
         """
         arguments["event_handler"] = handler
-        return typ.cast("_RunnerLike", interface.run(**arguments))
+        return run_playbook(**arguments)
 
     return runner_run
 

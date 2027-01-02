@@ -20,8 +20,8 @@ from admission_credentials_role_support import (
     REPO_ROOT,
     CredentialCase,
 )
-from ansible_runner import interface
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -108,7 +108,7 @@ def _recording_runner(
             The real Ansible Runner result.
         """
         arguments["event_handler"] = handler
-        return interface.run(**arguments)
+        return run_playbook(**arguments)
 
     return runner_run
 

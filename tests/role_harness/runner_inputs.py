@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import pathlib
 import sys
 import typing as typ
 
@@ -17,9 +18,11 @@ import yaml
 
 from . import collection_paths, playbook_templates, runner_support
 
-if typ.TYPE_CHECKING:
-    import pathlib
-
+# The settings every deployment runs with, native Jinja types among them. Its
+# paths are absolute or absent, so a copy behaves as the file does.
+REPOSITORY_ANSIBLE_CONFIG: typ.Final = (
+    pathlib.Path(__file__).resolve().parents[2] / "ansible/ansible.cfg"
+)
 ENVIRONMENT_DIRECTORY_NAMES = (
     "home",
     "ansible_home",
@@ -182,8 +185,7 @@ def write_runner_inputs(paths: RunnerInputPaths, run: RunnerInputRun) -> None:
     paths.inventory_path.parent.mkdir(parents=True, exist_ok=True)
     paths.playbook_path.parent.mkdir(parents=True, exist_ok=True)
     paths.ansible_config_path.write_text(
-        "[defaults]\nretry_files_enabled = False\nstdout_callback = default\n",
-        encoding="utf-8",
+        REPOSITORY_ANSIBLE_CONFIG.read_text(encoding="utf-8"), encoding="utf-8"
     )
     paths.inventory_path.write_text(
         playbook_templates.INVENTORY.format(python=sys.executable),

@@ -19,6 +19,7 @@ from role_harness import (
     RoleHarness,
     RoleHarnessConfig,
     RoleResult,
+    RunDiagnostics,
     SuccessfulRoleResult,
 )
 
@@ -35,6 +36,7 @@ def test_role_harness_public_api_imports() -> None:
         "RoleHarness",
         "RoleHarnessConfig",
         "RoleResult",
+        "RunDiagnostics",
         "SuccessfulRoleResult",
     ]
     assert role_harness.__all__ == expected_exports, (
@@ -66,6 +68,9 @@ def test_role_harness_public_api_imports() -> None:
     )
     assert role_harness.RoleResult is RoleResult, (
         "role_harness.RoleResult should reference the imported class"
+    )
+    assert role_harness.RunDiagnostics is RunDiagnostics, (
+        "role_harness.RunDiagnostics should reference the imported class"
     )
     assert role_harness.SuccessfulRoleResult is SuccessfulRoleResult, (
         "role_harness.SuccessfulRoleResult should reference the imported class"

@@ -21,11 +21,12 @@ from role_harness import (
     RoleResult,
     SuccessfulRoleResult,
 )
+from role_harness.runner_doubles import QuietStreams
 from role_harness.runner_support import _parse_role_result, _RunnerLike
 
 
 @dataclasses.dataclass(slots=True)
-class CompletedRunner:
+class CompletedRunner(QuietStreams):
     """Represent a completed runner-shaped input for parser contract tests.
 
     Parameters
@@ -41,9 +42,8 @@ class CompletedRunner:
 
     Notes
     -----
-    ``stats`` and ``events`` deliberately provide only the complete shape the
-    adapter needs. The test then verifies that no runner-shaped data escapes
-    into the returned domain result.
+    ``stats`` and ``events`` give only the complete shape the adapter needs, and
+    the test verifies that no runner-shaped data escapes into the result.
     """
 
     rc: int
@@ -96,7 +96,7 @@ def _build_successful(counts: dict[str, int]) -> SuccessfulRoleResult:
     return SuccessfulRoleResult(**counts, argument_errors=())
 
 
-def _build_failed(counts: dict[str, int]) -> FailedRoleResult:
+def _build_failed(counts: dict[str, typ.Any]) -> FailedRoleResult:
     """Build a failed result from a task-count mapping."""
     return FailedRoleResult(
         **counts,
