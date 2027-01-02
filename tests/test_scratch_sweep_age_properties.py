@@ -134,6 +134,8 @@ def _verdict(tree: Path, now: float) -> str:
 @settings(max_examples=30, deadline=None)
 @given(entries=_AGED)
 @example(entries=[(["d"], -48, -48)])
+# Every modification time is old, the top's too: only a change time is recent.
+@example(entries=[([], -48, -48)])
 def test_a_tree_is_idle_only_once_its_newest_time_is_old(
     tmp_path_factory: pytest.TempPathFactory,
     entries: list[tuple[list[str], int, int]],
