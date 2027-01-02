@@ -167,15 +167,15 @@ def gather(module: AnsibleModule) -> dict[str, object]:
         }
     if module.check_mode or module.params["plan_only"]:
         plan.refuse()
-        limits = dict(plan.kernel)
+        after = plan
     else:
-        limits = user_unit.apply(unit, plan, page_size=page_size, expected=expected)
+        after = user_unit.apply(unit, plan, page_size=page_size, expected=expected)
     return {
         "changed": bool(plan.changes),
         "running": plan.running,
-        "limits": limits,
-        "effective": {name: plan.properties[name] for name in user_unit.SETTINGS},
-        "reload_needed": plan.properties["NeedDaemonReload"] == "yes",
+        "limits": dict(after.kernel),
+        "effective": {name: after.properties[name] for name in user_unit.SETTINGS},
+        "reload_needed": after.properties["NeedDaemonReload"] == "yes",
     }
 
 

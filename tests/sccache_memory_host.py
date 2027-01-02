@@ -57,9 +57,9 @@ class Host:
         `systemctl` verb that does its work and reports failure once. `systemd`
         is the manager's version.
         """
-        kill = tmp_path / "kill_run.py"
-        kill.write_text(KILL_RUN, encoding="utf-8")
-        collections = _lay_out_collections(tmp_path, str(kill))
+        self.kill = tmp_path / "kill_run.py"
+        self.kill.write_text(KILL_RUN, encoding="utf-8")
+        collections = _lay_out_collections(tmp_path, str(self.kill))
         self.home = tmp_path / "home"
         units = self.home / ".config/systemd/user"
         units.mkdir(parents=True)
@@ -123,6 +123,11 @@ class Host:
 
         arguments["event_handler"] = record_event(self.events)
         return interface.run(**arguments)
+
+    @property
+    def killed(self) -> bool:
+        """Say whether the last run reached its stop point and was killed."""
+        return self.kill.with_name("killed").exists()
 
     def failures(self) -> str:
         """Return the messages of the tasks that failed, in order.
@@ -208,6 +213,7 @@ class Host:
         bool
             Whether the run succeeded.
         """
+        self.kill.with_name("killed").unlink(missing_ok=True)
         return self.harness.converge(self.variables(**settings)).is_successful()
 
     def sections(self) -> dict[str, dict[str, str]]:

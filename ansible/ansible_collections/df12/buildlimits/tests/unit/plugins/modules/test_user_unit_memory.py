@@ -267,6 +267,18 @@ def test_a_request_overridden_during_the_write_fails(manager: FakeManager) -> No
     assert "overrides the request" in message, message
 
 
+def test_the_result_states_what_was_verified_after_the_write(
+    manager: FakeManager,
+) -> None:
+    """The reload after the write can load a setting the plan did not see."""
+    manager.loaded_by_reload = {"OOMPolicy": "continue"}
+
+    result = run_module(user_unit_memory, manager.arguments())
+
+    effective = typ.cast("dict[str, str]", result["effective"])
+    assert effective["OOMPolicy"] == "continue", "the later reading is reported"
+
+
 def test_a_request_in_force_is_not_an_override(manager: FakeManager) -> None:
     """Sizes and page rounding are compared as the kernel holds them."""
     manager.limits["MemoryMax"] = str(4 * 1024**3)

@@ -34,7 +34,7 @@ sccache server as systemd user services. Run the role as the owner, after
    `admission_sccache_memory_high`, `admission_sccache_memory_max`,
    `admission_sccache_memory_swap_max` or `admission_sccache_oom_policy` is set
    (all are unset by default), it writes a drop-in for the sccache server and
-   applies it without a restart; the first three limit its memory, and the OOM
+   applies it without a restart; the first two limit its memory, the third its swap, and the OOM
    policy alone limits nothing. With all four unset it removes only a drop-in
    it wrote, and with no such drop-in it does nothing. systemd 258 and later
    write the memory limits to the running unit at a manager reload; systemd 257

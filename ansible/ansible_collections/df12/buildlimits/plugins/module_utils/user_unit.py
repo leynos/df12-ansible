@@ -341,7 +341,7 @@ def apply(
     *,
     page_size: int,
     expected: cabc.Mapping[str, str],
-) -> dict[str, str]:
+) -> Plan:
     """Write what *plan* says the kernel does not hold.
 
     Parameters
@@ -357,8 +357,8 @@ def apply(
 
     Returns
     -------
-    dict[str, str]
-        What the control group holds afterwards.
+    Plan
+        What the manager reports and the control group holds afterwards.
 
     Raises
     ------
@@ -369,7 +369,7 @@ def apply(
     _require_in_force(unit, plan, expected, page_size)
     plan.refuse()
     if not plan.changes:
-        return dict(plan.kernel)
+        return plan
     _write_limits(unit, plan.properties)
     kernel = read_kernel(unit.group(plan.properties["ControlGroup"]))
     after = unit.properties()
@@ -379,4 +379,4 @@ def apply(
     if still:
         msg = f"the kernel still does not hold {', '.join(still)} of {unit.name}"
         raise QueryError(msg)
-    return kernel
+    return Plan(after, kernel)

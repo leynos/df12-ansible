@@ -66,6 +66,7 @@ def _check(host: Host, step: Step) -> None:
 
     if step.kill_after:
         # It may stop anywhere; the runs that follow must put it right.
+        assert not (host.killed and succeeded), "a killed run does not succeed"
         return
     assert host.runtime_files() == [], "no runtime drop-in survives a run"
     if not step.activate:
@@ -124,23 +125,70 @@ def test_the_drop_in_follows_any_sequence_of_runs(steps: list[Step]) -> None:
         assert "set-property" not in host.calls(), "nothing changed, no write"
 
 
+# Stop points that no run below passes: a rescue of a check that does not
+# fail here, and what follows a task that always fails.
+_NEVER = {
+    "Report a sccache server memory limit that must not be loaded",
+    "Record that the server may still hold the withdrawn bound",
+    "Report the sccache server memory bound that was not applied",
+    "Take back the sccache server memory bound that was not applied",
+}
+# Passed only when an application fails.
+_ROLLBACK = {
+    "Keep why the sccache server memory bound was not applied",
+    "Look for a sccache server memory drop-in to withdraw",
+    "Take the withdrawn bound from the running server",
+    "Empty the sccache server memory drop-in",
+    "Reload the owner's user manager without the memory bound",
+    "Make the kernel let the withdrawn bound go",
+    "Remove the withdrawn sccache server memory drop-in",
+}
+# Passed only when a bound is withdrawn.
+_REMOVE = {
+    "Delete the emptied sccache server memory drop-in",
+    "Reload the owner's user manager without the memory drop-in",
+}
+# Not passed when the reload for a new drop-in fails.
+_AFTER_RELOAD = {
+    "Apply the sccache server memory settings",
+    "Write or withdraw the sccache server memory bound",
+    "Bring the sccache server memory drop-in up to date",
+    "Reload the owner's user manager for the memory bound",
+    "Make the kernel hold the sccache server's memory limits",
+    "Remove the sccache server memory drop-in that is no longer wanted",
+    "State the sccache server memory limits in force",
+}
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Interrupted:
+    """The run that is killed, the one that follows and what cannot be passed."""
+
+    killed: Step
+    following: Step
+    unreached: set[str]
+
+
 @pytest.mark.parametrize("task", task_names())
 @pytest.mark.parametrize(
-    ("killed", "following"),
+    "case",
     [
-        (Step(), Step()),
-        (Step(limit="6G"), Step(high="3G")),
-        (Step(limit="6G", fault="daemon-reload"), Step()),
+        Interrupted(Step(), Step(), _NEVER | _ROLLBACK),
+        Interrupted(Step(limit="6G"), Step(high="3G"), _NEVER | _ROLLBACK | _REMOVE),
+        Interrupted(
+            Step(limit="6G", fault="daemon-reload"), Step(), _NEVER | _AFTER_RELOAD
+        ),
     ],
     ids=["withdrawal", "application", "rollback"],
 )
 def test_a_run_killed_after_any_task_is_put_right(
-    tmp_path: Path, task: str, killed: Step, following: Step
+    tmp_path: Path, task: str, case: Interrupted
 ) -> None:
     """A bound is in force; the next run is killed; the one after ends right."""
     host = Host(tmp_path, anonymous=GIB, systemd=257)
     _check(host, Step(limit="4G"))
 
-    _check(host, dc.replace(killed, kill_after=task))
+    _check(host, dc.replace(case.killed, kill_after=task))
+    assert host.killed is (task not in case.unreached), "the run stops where it should"
 
-    _check(host, following)
+    _check(host, case.following)

@@ -30,8 +30,8 @@ def _run(fake: FakeManager) -> tuple[bool, dict[str, str]]:
         run_command=fake,
     )
     plan = user_unit.query(unit, page_size=PAGE, expected={})
-    kernel = user_unit.apply(unit, plan, page_size=PAGE, expected={})
-    return bool(plan.changes), kernel
+    after = user_unit.apply(unit, plan, page_size=PAGE, expected={})
+    return bool(plan.changes), dict(after.kernel)
 
 
 @given(st.tuples(LIMITS, LIMITS, LIMITS), st.tuples(HELD, HELD, HELD))

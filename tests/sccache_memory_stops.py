@@ -22,6 +22,7 @@ while pid > 1:
         found = pid
     pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
 if found is not None:
+    Path(__file__).with_name("killed").touch()
     group = os.getpgid(found)
     (os.killpg if group == found else os.kill)(found, signal.SIGKILL)
 """
