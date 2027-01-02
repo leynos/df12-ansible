@@ -20,8 +20,13 @@ from admission_archive_timer_fixtures import (
 )
 from admission_package_install import ADMISSION_ROLE, role_defaults, write_uv_stub
 from admission_systemctl_stub import write_delegating_systemctl
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
 from conftest import REPO_ROOT
+from hypothesis import example, given
+from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
+from test_yaml_task_utils import load_yaml_tasks
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -180,3 +185,54 @@ def test_the_role_reloads_when_activation_is_deferred(tmp_path: Path) -> None:
     assert calls[asked + 1] == [_RELOAD, False], (
         "the reload follows the answer and precedes the supervisor's unit"
     )
+
+
+def _role_trusts(rc: int, stdout: str) -> bool:
+    """Evaluate the role's own assertion over one answer from the manager."""
+    block = load_yaml_tasks(RELOAD_TASKS)[0]["block"]
+    task = next(
+        task
+        for task in typ.cast("list[dict[str, typ.Any]]", block)
+        if task["name"] == "Require an answer about the archive units"
+    )
+    variables: dict[str, object] = {
+        "admission_archive_units_need_reload": {
+            "rc": rc,
+            "stdout_lines": stdout.splitlines(),
+        }
+    }
+    variables["admission_archive_reload_answers"] = Templar(
+        loader=DataLoader(), variables=variables
+    ).template(task["vars"]["admission_archive_reload_answers"])
+    templar = Templar(loader=DataLoader(), variables=variables)
+    # As `assert` does, each condition is an `if` test.
+    return all(
+        str(
+            templar.template("{% if " + condition + " %}True{% else %}False{% endif %}")
+        )
+        == "True"
+        for condition in task["ansible.builtin.assert"]["that"]
+    )
+
+
+_LINES = st.sampled_from(["yes", "no", "", "Yes", "NO", "yes ", " no", "maybe"])
+_STDOUT = st.one_of(st.lists(_LINES, max_size=4).map("\n".join), st.text(max_size=20))
+
+
+@given(rc=st.sampled_from([0, 0, 0, 1, 124, 125, 127, -9]), stdout=_STDOUT)
+@example(rc=0, stdout="yes\n\nno")  # the shape systemctl gives for two units
+@example(rc=0, stdout="no\nno")
+@example(rc=1, stdout="yes\n\nno")  # the right answer from a failed command
+@example(rc=0, stdout="")
+@example(rc=0, stdout="no")  # one line
+@example(rc=0, stdout="no\nno\nno")  # three lines
+@example(rc=0, stdout="Yes\n\nno")
+@example(rc=0, stdout="yes \n\nno")  # a trailing blank
+@example(rc=0, stdout="no\n\n\n\nno")  # blank lines between
+@example(rc=0, stdout="maybe\n\nno")
+def test_only_two_clean_answers_are_trusted(rc: int, stdout: str) -> None:
+    """The run goes on only with exit 0 and a yes or no for each unit."""
+    answers = [line for line in stdout.splitlines() if line]
+    expected = rc == 0 and len(answers) == 2 and set(answers) <= {"yes", "no"}
+
+    assert _role_trusts(rc, stdout) is expected, f"{rc} {stdout!r}"

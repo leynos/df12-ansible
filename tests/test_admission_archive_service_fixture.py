@@ -16,7 +16,12 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
+from hypothesis import example, given
+from hypothesis import strategies as st
 from role_harness import RoleHarness, RoleHarnessConfig
+from test_yaml_task_utils import load_yaml_tasks
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TASKS = (
@@ -208,3 +213,75 @@ def test_a_missing_journal_position_stops_the_check(tmp_path: Path) -> None:
 
     assert not run.succeeded, "the check must not continue without a position"
     assert run.calls == _COMMANDS[:1], "the unit must not be started"
+
+
+def _assertion_passes(rc: int, result: str, main_status: int, journal: str) -> bool:
+    """Evaluate the scenario's own final assertion over one outcome."""
+    task = load_yaml_tasks(TASKS)[-1]
+    assertion = typ.cast("dict[str, list[str]]", task["ansible.builtin.assert"])
+    templar = Templar(
+        loader=DataLoader(),
+        variables={
+            "admission_verify_archive_service": {"rc": rc},
+            "admission_verify_archive_result": {
+                "stdout": f"Result={result}\nExecMainStatus={main_status}"
+            },
+            "admission_verify_archive_journal": {"stdout": journal},
+        },
+    )
+    return all(
+        str(
+            templar.template("{% if " + condition + " %}True{% else %}False{% endif %}")
+        )
+        == "True"
+        for condition in assertion["that"]
+    )
+
+
+# The values systemd documents for `Result`.
+_RESULTS = st.sampled_from([
+    "success",
+    "success",
+    "exit-code",
+    "signal",
+    "timeout",
+    "core-dump",
+    "oom-kill",
+    "resources",
+])
+_STATUSES = st.one_of(st.just(0), st.integers(0, 255))
+_JOURNAL_LINES = st.sampled_from([
+    "status: ok",
+    "status: ok",
+    "status: failed",
+    "status: okay",
+    " status: ok",
+    "reason: unreadable",
+    "history: 0 records",
+    "",
+])
+_JOURNALS = st.lists(_JOURNAL_LINES, max_size=4).map("\n".join)
+
+
+@given(rc=_STATUSES, result=_RESULTS, main_status=_STATUSES, journal=_JOURNALS)
+@example(rc=0, result="success", main_status=0, journal="status: ok")
+@example(rc=1, result="success", main_status=0, journal="status: ok")
+@example(rc=0, result="exit-code", main_status=0, journal="status: ok")
+@example(rc=0, result="success", main_status=1, journal="status: ok")
+@example(rc=0, result="success", main_status=0, journal="status: okay")
+@example(
+    rc=0, result="success", main_status=0, journal="status: ok\nreason: unreadable"
+)
+def test_the_assertion_passes_only_a_wholly_clean_run(
+    rc: int, result: str, main_status: int, journal: str
+) -> None:
+    """Every sign must be clean, with an ok line and nothing unreadable."""
+    expected = (
+        rc == 0
+        and result == "success"
+        and main_status == 0
+        and "status: ok" in journal.split("\n")
+        and "unreadable" not in journal
+    )
+
+    assert _assertion_passes(rc, result, main_status, journal) is expected
