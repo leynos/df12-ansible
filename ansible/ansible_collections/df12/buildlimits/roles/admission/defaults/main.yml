@@ -27,6 +27,14 @@ admission_nofile_limit: 524288
 admission_cancel_grace_seconds: 10
 admission_drain_timeout_seconds: 120
 admission_compilers_slice: buildlimits-compilers.slice
+# OOM score (OOMScoreAdjust) of the supervisor and of the managed sccache
+# server, each opt-in: null leaves the unit's score alone. The package scores the
+# processes the supervisor launches at 800, so a value here must be lower. An
+# unprivileged owner cannot go below the user manager's own score, commonly 100.
+# A cache-miss compile is a child of the sccache server and takes its score, so
+# lowering the server's score protects those compiles too.
+admission_supervisor_oom_score_adjust: null
+admission_sccache_oom_score_adjust: null
 
 # sccache composes admitted compilers with a managed server (ADR 011); direct
 # runs each compiler without a cache.

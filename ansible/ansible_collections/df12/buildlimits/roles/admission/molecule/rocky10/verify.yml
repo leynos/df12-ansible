@@ -139,6 +139,9 @@
     - name: Exercise per-request labels and the upgrade and downgrade around them
       ansible.builtin.include_tasks: tasks/request_labels.yml
 
+    - name: Rank the control plane below a memory hog in a compile scope
+      ansible.builtin.include_tasks: tasks/oom_ranking.yml
+
     - name: Require a healthy, caching supervisor with the configured capacity
       ansible.builtin.assert:
         that:
@@ -362,7 +365,9 @@
           - "{{ admission_verify_bin }}/build-limits-rustc"
           - /bin/sh
           - -c
-          - 'ulimit -Sn; ulimit -Hn; cat /proc/self/cgroup'
+          - >-
+            ulimit -Sn; ulimit -Hn; cat /proc/self/cgroup;
+            cat /proc/self/oom_score_adj
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
       register: admission_verify_direct
@@ -384,6 +389,17 @@
         fail_msg: >-
           The compiler ran in {{ admission_verify_direct.stdout }};
           {{ admission_verify_direct.stderr }}
+
+    # The package, not this role, ranks what the supervisor launches. The
+    # admitted command reads its own score while it lives; the supervisor's own
+    # score is lower, so 800 was not inherited from it.
+    - name: Require the admitted compile to have been ranked by the package
+      ansible.builtin.assert:
+        that:
+          - admission_verify_direct.stdout_lines | last == '800'
+        fail_msg: >-
+          an admitted compile ran with oom_score_adj
+          {{ admission_verify_direct.stdout_lines | last }}, not 800
 
     - name: Queue real requests beyond the old descriptor ceiling
       ansible.builtin.command:

@@ -14,6 +14,9 @@
     fail_msg: Recording cache outcomes requires cache_mode sccache.
     quiet: true
 
+- name: Require supported control-plane OOM scores
+  ansible.builtin.import_tasks: oom_ranking_validate.yml
+
 # The package rejects the same values at start-up. Checking here stops the run
 # before the role has written the file and restarted the supervisor. The digit
 # match precedes `int` for the reason given below: an overlong string would
@@ -161,9 +164,21 @@
 - name: Retire the outcome archive timer before a changed policy
   ansible.builtin.include_tasks: archive_timer.yml
 
+# Activation reloads the manager itself once the supervisor is verified.
+- name: Load changed outcome archive units when activation is deferred
+  ansible.builtin.include_tasks: archive_unit_reload.yml
+  vars:
+    admission_archive_reload_uid: "{{ admission_archive_timer_uid.stdout }}"
+  when: not (admission_activate | bool)
+
 - name: Configure the supervisor and its user units
   ansible.builtin.include_tasks: units.yml
 
 - name: Start and verify the supervisor
   ansible.builtin.include_tasks: activate.yml
   when: admission_activate | bool
+
+# The control plane is ranked below the compiles by drop-ins, not by the unit
+# files, so applying the ranking never queues the graceful supervisor restart.
+- name: Rank the control plane below the compiles for the OOM killer
+  ansible.builtin.include_tasks: oom_ranking.yml

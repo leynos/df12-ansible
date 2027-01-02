@@ -61,6 +61,20 @@ argument_specs:
         description:
           - Supervisor soft and hard open-file limit; an integer of at least
             4096, within the user manager's hard limit and the kernel ceiling.
+      admission_supervisor_oom_score_adjust:
+        type: int
+        description:
+          - OOMScoreAdjust of the supervisor, from 0 to 799, set by a drop-in
+            and applied to the running process without a restart. Unset, the
+            role manages no score and removes a drop-in it wrote earlier.
+          - An unprivileged owner cannot go below the user manager's own score,
+            which is commonly 100; a lower value fails the run.
+      admission_sccache_oom_score_adjust:
+        type: int
+        description:
+          - As C(admission_supervisor_oom_score_adjust), for the managed sccache
+            server.
+          - Cache-miss compiles are children of the server and take this score.
       admission_drain_timeout_seconds:
         type: int
         default: 120

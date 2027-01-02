@@ -5290,6 +5290,68 @@ checks validate the repository change; only a post-provisioning host inspection
 establishes that a host has applied the new unit, and successful reruns of
 previously affected gates establish their own results.
 
+#### Sandboxing options in user units
+
+Every unit the admission role installs runs in the owner's *user* manager.
+systemd.exec(5) documents that file-system namespacing is not available to user
+services on its own. In systemd 257, options such as `PrivateTmp=`,
+`PrivateDevices=`, `ProtectHome=`, `ProtectSystem=`, `ReadOnlyPaths=`,
+`ReadWritePaths=`, `InaccessiblePaths=`, `BindPaths=`, `BindReadOnlyPaths=`,
+`BindLogSockets=`, `TemporaryFileSystem=`, `PrivateIPC=`, `PrivateMounts=`,
+`ProtectHostname=`, `ProtectClock=` and `ProtectKernel*=` make the user manager
+enable `PrivateUsers=` implicitly. That namespace maps only the owner's uid, so
+root-owned `/` and `/home` appear as uid 65534 and any path-trust check that
+requires the user or root as owner refuses them. `PrivateTmp=yes` broke the
+outcome archive this way. Do not add any of them to a user unit; keep
+`NoNewPrivileges=`, `UMask=` and the control group (cgroup) limits.
+`RestrictNamespaces=` filters system calls and needs no namespace, so it is
+allowed. Use a system unit when a service needs real sandboxing.
+[ADR 0031](adrs/adr-0031-no-namespace-sandboxing-in-user-units.md) records the
+decision. `tests/test_buildlimits_user_unit_sandboxing.py` pins the forbidden
+set against every rendered template, and the admission Molecule scenario starts
+the archive service through the user manager (`tasks/archive_service.yml`) so
+its rendered properties are exercised, not only the command.
+
+The role writes the archive units even when `admission_activate` is false, and
+a timer that an earlier run enabled keeps firing.
+`tasks/archive_unit_reload.yml` therefore asks the user manager, through
+`NeedDaemonReload`, whether it holds an older definition of either archive
+unit, and reloads it if so. It leaves unasked only a manager with neither a
+private socket nor a process; otherwise a timeout, an error or an unreadable
+answer fails the run. It runs before the supervisor's units are written, and a
+reload restarts nothing. `tests/test_admission_archive_unit_reload.py` covers
+it.
+
+#### OOM ranking of the control plane
+
+`tasks/oom_ranking.yml` scores `buildlimits-supervisor.service` and
+`buildlimits-sccache.service` with `OOMScoreAdjust`, each from its own opt-in
+variable. The score is set by the drop-in template
+`buildlimits-control-plane-oom.conf.j2`, never in the unit templates:
+`units.yml` dry-runs those, and any change to them records the restart marker
+and queues the graceful supervisor restart, which this setting must not cost.
+`tests/test_buildlimits_oom_ranking.py` pins that split and runs the task file
+against a controlled `systemctl` and `/proc` tree.
+`tests/test_buildlimits_oom_ranking_sequences.py` checks short sequences of
+set, unset and deferred runs against a model of the drop-ins, reloads and live
+scores. `tests/test_buildlimits_oom_score_rule.py` evaluates the assert's own
+expressions over generated scores.
+
+A drop-in applies to later starts after a `daemon-reload`, which updates the
+unit's property but not a running process. The task therefore also writes the
+value into `/proc/<MainPID>/oom_score_adj` of each ranked service. A value
+below the manager's floor is refused by the kernel and fails the task.
+
+The role ranks no compile. `OOMScoreAdjust` cannot be set on a slice or a
+transient scope, so ranking compiles belongs to the buildlimits package, which
+raises the supervisor's launch processes to `compiler_oom_score_adj` (800 by
+default). The role refuses a control-plane score at or above that. A cache-miss
+compile is a child of the sccache server and keeps the server's score until
+[buildlimits issue 112](https://github.com/leynos/buildlimits/issues/112) is
+delivered. The Molecule scenario's `tasks/oom_ranking.yml` raises a memory
+hog's score as the package does, and checks that the hog, capped by
+`MemoryMax=64M`, dies while both services keep their PIDs.
+
 #### Bumping the buildlimits pin
 
 `admission_package_rev` in

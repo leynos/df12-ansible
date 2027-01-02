@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+# Ranks this service below the compiles it manages for the OOM killer, so that
+# memory pressure kills a compile first. An unprivileged owner cannot go below
+# the user manager's own score, which is commonly 100.
+[Service]
+OOMScoreAdjust={{ item.score | int }}

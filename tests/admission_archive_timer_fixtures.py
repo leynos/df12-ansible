@@ -113,6 +113,9 @@ if stateful and any(word in arguments for word in ("start", "stop")):
     state[key] = "active" if "start" in arguments else "inactive"
     save()
     raise SystemExit(0)
+if "--property=NeedDaemonReload" in arguments:
+    print(scenario.get("need_reload", ""))
+    raise SystemExit(scenario.get("need_reload_rc", 0))
 if "show" in arguments:
     print("LoadState=loaded")
     print("ActiveState=active")
@@ -127,9 +130,20 @@ raise SystemExit(0)
 
 
 def _harness(
-    tmp_path: Path, scenario: cabc.Mapping[str, object]
+    tmp_path: Path,
+    scenario: cabc.Mapping[str, object],
+    tasks: Path = TIMER_TASKS,
 ) -> tuple[RoleHarness, Path]:
-    """Run the production retirement tasks with a stand-in systemctl.
+    """Run production timer or unit tasks with a stand-in systemctl.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Directory for the harness, the commands and their records.
+    scenario : collections.abc.Mapping[str, object]
+        The answers the stand-in commands give.
+    tasks : Path
+        The production task file to run.
 
     Returns
     -------
@@ -142,8 +156,8 @@ def _harness(
     (role / "tasks/main.yml").write_text(
         yaml.safe_dump([
             {
-                "name": "Run the production archive-timer retirement",
-                "ansible.builtin.include_tasks": str(TIMER_TASKS),
+                "name": "Run the production archive tasks",
+                "ansible.builtin.include_tasks": str(tasks),
             }
         ]),
         encoding="utf-8",

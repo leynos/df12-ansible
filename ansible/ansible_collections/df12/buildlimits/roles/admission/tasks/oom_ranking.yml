@@ -1,0 +1,122 @@
+---
+# OOMScoreAdjust is an exec property, so it belongs to the two services only: a
+# slice and a transient scope have no exec context and cannot carry it. It sits
+# in drop-ins rather than in the unit files because a unit-file change owes the
+# supervisor a graceful restart, and this setting must not cost one. A manager
+# reload makes every later start use it; the running main processes are
+# re-scored in place, which an owner may do down to the manager's own floor.
+# Each service is ranked only when its variable is set; unset, the role removes
+# the drop-in it wrote and leaves the running processes as they are.
+- name: Require supported control-plane OOM scores
+  ansible.builtin.import_tasks: oom_ranking_validate.yml
+
+- name: Gather the control-plane OOM scores
+  ansible.builtin.set_fact:
+    admission_oom_services:
+      - unit: buildlimits-supervisor.service
+        score: "{{ admission_supervisor_oom_score_adjust }}"
+      - unit: buildlimits-sccache.service
+        score: "{{ admission_sccache_oom_score_adjust }}"
+
+- name: Create the control-plane drop-in directories
+  ansible.builtin.file:
+    path: "{{ admission_home }}/.config/systemd/user/{{ item.unit }}.d"
+    state: directory
+    mode: '0755'
+  # Spelt out so that the shared directory mode scan can resolve each path.
+  loop:
+    - unit: buildlimits-supervisor.service
+      score: "{{ admission_supervisor_oom_score_adjust }}"
+    - unit: buildlimits-sccache.service
+      score: "{{ admission_sccache_oom_score_adjust }}"
+  loop_control:
+    label: "{{ item.unit }}"
+  when: item.score is not none
+
+- name: Install the control-plane OOM drop-ins
+  ansible.builtin.template:
+    src: buildlimits-control-plane-oom.conf.j2
+    dest: "{{ admission_home }}/.config/systemd/user/{{ item.unit }}.d/10-oom.conf"
+    mode: '0644'
+  loop: "{{ admission_oom_services }}"
+  register: admission_oom_drop_ins
+  when: item.score is not none
+
+- name: Remove the OOM drop-ins of services that are no longer ranked
+  ansible.builtin.file:
+    path: "{{ admission_home }}/.config/systemd/user/{{ item.unit }}.d/10-oom.conf"
+    state: absent
+  loop: "{{ admission_oom_services }}"
+  register: admission_oom_removed
+  when: item.score is none
+
+# A run with admission_activate false writes a drop-in without a reload, and a
+# later run then sees no change, so ask the manager whether it is out of date.
+- name: Ask whether a control-plane unit awaits a manager reload
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - --property=NeedDaemonReload
+      - --value
+      - "{{ item.unit }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  loop: "{{ admission_oom_services }}"
+  register: admission_oom_stale
+  changed_when: false
+  check_mode: false
+  when: admission_activate | bool
+
+- name: Reload the owner's user manager for the OOM drop-ins
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  when:
+    - admission_activate | bool
+    - >-
+      admission_oom_drop_ins.changed or admission_oom_removed.changed
+      or admission_oom_stale.results | selectattr('stdout', 'defined')
+         | selectattr('stdout', 'equalto', 'yes') | list | length > 0
+
+- name: Read each ranked service's main process
+  ansible.builtin.command:
+    argv: [systemctl, --user, show, --property=MainPID, --value, "{{ item.unit }}"]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_uid.stdout }}"
+  loop: "{{ admission_oom_services }}"
+  register: admission_oom_main_pids
+  changed_when: false
+  check_mode: false
+  when:
+    - admission_activate | bool
+    - item.score is not none
+
+# A stopped service reports MainPID 0; its next start reads the drop-in.
+- name: Read each running main process's OOM score adjustment
+  ansible.builtin.slurp:
+    src: "{{ admission_proc_root | default('/proc') }}/{{ item.stdout | trim }}/oom_score_adj"
+  loop: >-
+    {{ admission_oom_main_pids.results
+       | selectattr('stdout', 'defined')
+       | rejectattr('stdout', 'equalto', '0') | list }}
+  loop_control:
+    label: "{{ item.item.unit }}"
+  register: admission_oom_current
+  when: admission_activate | bool
+
+- name: Re-score each running main process
+  ansible.builtin.shell:
+    cmd: >-
+      echo {{ item.item.item.score | int }} >
+      {{ (admission_proc_root | default('/proc')) | quote }}/{{ item.item.stdout | trim }}/oom_score_adj
+  loop: "{{ admission_oom_current.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.item.unit }}"
+  when:
+    - admission_activate | bool
+    - (item.content | b64decode | trim) != (item.item.item.score | int | string)
+  changed_when: true

@@ -4516,6 +4516,40 @@ cannot reach the manager fails closed, since it cannot rule out a live unit;
 check mode reports the plan instead. Activation restarts the supervisor,
 verifies the policy, then enables the timer.
 
+A run with `admission_activate: false` still installs the archive units, and a
+timer that an earlier run enabled keeps firing the definition that the user
+manager loaded last. Such a run therefore asks the manager whether either
+archive unit is out of date, and reloads the manager if one is. The reload
+starts, stops and restarts nothing. A run with no manager, meaning neither its
+private socket nor its process, skips the question. A run fails when a manager
+that is present cannot answer. Find out why it does not, for instance with
+`systemctl --user is-system-running` and `journalctl --user`, and rerun once it
+answers. Check mode asks nothing, so it does not report a pending reload.
+
+When upgrading from a release whose archive unit set `PrivateTmp=yes`, remove
+any drop-in that sets it and run `systemctl --user daemon-reload`. The
+[migration note](migration-0.2.0-outcome-archive-privatetmp.md) gives the steps.
+
+If a run of the archive service exits `1` and reports `reason: unreadable`, a
+file or directory it needs could not be used. The report uses that reason for
+every filesystem error except a full disk or an exhausted quota, which it calls
+`no_headroom`, and a run that stops early shows `history: 0 records` whatever
+is stored, so check these causes in turn:
+
+- A sandboxing option that needs a namespace. The managed unit must not set one
+  such as `PrivateTmp=yes`: a user manager then runs it in a private user
+  namespace in which root-owned `/` and `/home` appear as uid 65534, and the
+  archiver refuses a state directory below an owner other than the user or
+  root. Look for one, or a drop-in that sets one, in
+  `systemctl --user cat buildlimits-outcome-archive.service`.
+  `RestrictNamespaces=` needs no namespace and can stay. Remove any drop-in
+  that sets a namespacing option and run `systemctl --user daemon-reload`.
+- The owner and permissions of `~/.local/state/buildlimits`, its files and the
+  directories above it.
+- Input or output errors in the system journal.
+
+Confirm that the next timer firing reports `status: ok`.
+
 Report the effective policy and retained history with:
 
 ```bash
@@ -4914,6 +4948,64 @@ supervisor with no `SERVER_DRAIN` tokens, an operator can resume caching by
 starting `buildlimits-sccache.service` explicitly:
 `systemctl --user start buildlimits-sccache.service`. Do not start it while a
 drain is unknown or retained, or while the supervisor is unhealthy.
+
+### Memory pressure and OOM ranking
+
+Under memory pressure the kernel prefers the process with the highest adjusted
+score within the memory domain that is exhausted, whether the host or one
+control group. The score biases that choice and guarantees nothing: memory use
+still counts, and a process outside the domain is never considered. The
+buildlimits package raises every process that the supervisor launches to 800
+(`compiler_oom_score_adj`). The role can score the two control plane services
+lower. Both settings are unset by default:
+
+| Variable                                | Service                          |
+| --------------------------------------- | -------------------------------- |
+| `admission_supervisor_oom_score_adjust` | `buildlimits-supervisor.service` |
+| `admission_sccache_oom_score_adjust`    | `buildlimits-sccache.service`    |
+
+Existing hosts need no action; see the
+[migration note](migration-issue-89-buildlimits-oom-ranking.md).
+
+Each takes a whole number from 0 to 799. An unprivileged owner's user manager
+cannot grant a score below its own, commonly 100; such a request fails the run
+rather than report a ranking that did not happen.
+
+Cache-miss compiles are children of the sccache server, not of the supervisor's
+launch process, so they keep the server's score
+([buildlimits issue 112](https://github.com/leynos/buildlimits/issues/112)).
+Lowering the server's score therefore makes those compiles *less* likely to be
+killed than other processes of the owner. Rank the supervisor alone unless
+protecting the whole cache cgroup is the intended policy.
+
+For a set variable the role writes `10-oom.conf` beside the unit in
+`~/.config/systemd/user/`. Unsetting it removes that file only.
+
+No restart is needed, and none happens. The drop-ins live outside the unit
+files because a unit-file change owes the supervisor a graceful restart:
+
+- the user manager is reloaded, so every later start of the service takes the
+  score;
+- the running main process is re-scored in place, by writing its
+  `/proc/<pid>/oom_score_adj`;
+- processes that the service has already spawned keep the score they
+  inherited, and later ones inherit the new one;
+- after unsetting a variable, running processes keep the old score until the
+  service next restarts.
+
+With `admission_activate: false` the role only writes or removes the drop-in.
+The next activating run reloads the manager and applies each configured score
+to the running process. A removed score leaves the running process as it is
+until the service restarts.
+
+Check the live ranking with:
+
+```bash
+for unit in buildlimits-supervisor buildlimits-sccache; do
+  pid=$(systemctl --user show --property=MainPID --value "$unit.service")
+  printf '%s %s\n' "$unit" "$(cat "/proc/$pid/oom_score_adj")"
+done
+```
 
 ### Serialize mold links
 
