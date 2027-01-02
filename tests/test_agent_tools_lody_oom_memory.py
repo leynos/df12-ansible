@@ -42,6 +42,7 @@ def _serve(
     changes = iter(between)
 
     def sleep(_seconds: float) -> None:
+        """Apply the next change in place of waiting, or end the loop."""
         change = next(changes, None)
         if change is None:
             raise _Stop
