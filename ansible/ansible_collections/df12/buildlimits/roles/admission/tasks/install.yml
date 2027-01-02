@@ -213,7 +213,7 @@
     # URL, so any credentials are hidden before the value leaves the play.
     keep_failure: >-
       {{ admission_legacy_build.stderr | default('')
-         | regex_replace('(?<=://)[^/\\s]+@', '***@') }}
+         | regex_replace('(?<=://)[^/\s]+@', '***@') }}
   when:
     - not ansible_check_mode
     - not admission_install_is_current
