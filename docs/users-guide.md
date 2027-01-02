@@ -5039,9 +5039,16 @@ removes the file, so the file records the work until it is done. A run that
 stops between writing a limit and reloading leaves the limit waiting for the
 next reload, by whoever makes it. Before its own first reload of the owner's
 user manager, the role checks that the running server fits a waiting
-`MemoryMax`, and stops if it does not, naming the file. A reload made by someone
-else before then cannot be prevented: systemd applies the waiting limit, and on
-systemd 258 the kernel kills inside a server that does not fit it.
+`MemoryMax`, and stops if it does not, naming the file. A reload made by
+someone else before then cannot be prevented: systemd applies the waiting
+limit, and on systemd 258 the kernel kills inside a server that does not fit it.
+
+The role reads the user manager about the bound in two cases. An activating run
+that manages the bound asks it. A run with `admission_activate: false` asks
+only when the role's own drop-in exists, because such a run can still reload
+the manager to retire the archive timer; it only reads, and an absent manager
+is a warning, not a failure. Without a drop-in, it does not ask the manager
+about the bound at all.
 
 The requested values must be the ones in force. After the reload the role
 compares each one with what the manager reports, and fails, naming the
@@ -5058,8 +5065,8 @@ memory cannot be read or the user manager does not answer. Kernel memory
 charged to the unit, such as page tables and stacks, is not counted, so leave
 room above what the server holds. If the bound cannot be applied, the role
 withdraws it in the order above, takes the limits from the running server where
-it can, and fails, so that no later reload applies them unchecked. An activating run prints
-the settings in force and what the control group holds.
+it can, and fails, so that no later reload applies them unchecked. An
+activating run prints the settings in force and what the control group holds.
 
 It also refuses a size that systemd would ignore: a zero `MemoryHigh` or
 `MemoryMax`, or 8 EiB and above. A zero `MemorySwapMax` is allowed and forbids

@@ -5334,18 +5334,18 @@ The decisions behind this design are recorded in
 which `tasks/main.yml` also imports before the role changes anything, then runs
 `sccache_memory_preflight.yml` and `sccache_memory_apply.yml`. The preflight
 reads the owner's user id, names the runtime directory once and imports
-`sccache_memory_checks.yml`, which decides whether the role manages the bound at
-all (a variable is set, or its own drop-in exists), checks a drop-in that still
-waits for a reload and, when activating, makes the plan query. It writes
+`sccache_memory_checks.yml`, which decides whether the role manages the bound
+at all (a variable is set, or its own drop-in exists), checks a drop-in that
+still waits for a reload and, when activating, makes the plan query. It writes
 nothing, and `main.yml` also includes it before the role's first reload of the
 owner's user manager. `sccache_memory_apply.yml` imports
-`sccache_memory_drop_in.yml`, which renders the drop-in and reloads the manager,
-then reconciles the kernel and, when nothing is set, imports
+`sccache_memory_drop_in.yml`, which renders the drop-in and reloads the
+manager, then reconciles the kernel and, when nothing is set, imports
 `sccache_memory_remove.yml`; on a failure it imports
-`sccache_memory_rollback.yml`, which withdraws in the same order. A drop-in that
-holds only the role's heading is an unfinished withdrawal. The bound is not in the unit template because
-`units.yml` dry-runs the template, and a change there queues the graceful
-supervisor restart.
+`sccache_memory_rollback.yml`, which withdraws in the same order. A drop-in
+that holds only the role's heading is an unfinished withdrawal. The bound is
+not in the unit template because `units.yml` dry-runs the template, and a
+change there queues the graceful supervisor restart.
 
 A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
 limits to the unit's control group only from systemd 258; systemd 257 reports

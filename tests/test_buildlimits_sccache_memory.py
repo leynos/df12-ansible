@@ -359,9 +359,9 @@ def test_every_directive_is_written_in_the_service_section(tmp_path: Path) -> No
     wanted = {"MemoryHigh": "3G", "MemoryMax": "4G", "MemorySwapMax": "0"}
     wanted["OOMPolicy"] = "continue"
 
-    assert host.converge(
-        **{name: wanted[directive] for name, directive in SETTINGS.items()}
-    ), "the bound must be applied"
+    assert host.converge(**{
+        name: wanted[directive] for name, directive in SETTINGS.items()
+    }), "the bound must be applied"
 
     assert host.sections() == {"Service": wanted}, "one section holds them all"
 

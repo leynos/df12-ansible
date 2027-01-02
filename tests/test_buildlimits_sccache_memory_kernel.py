@@ -153,3 +153,34 @@ def test_a_withdrawal_that_is_killed_is_finished_by_the_next_run(
     assert host.kernel() == UNBOUNDED, "the kernel lets the bound go"
     assert host.manager_limits() == UNBOUNDED, "so does the manager"
     assert not host.drop_in.exists(), "the drop-in is gone"
+
+
+@pytest.mark.parametrize("manager", ["current", "silent"])
+def test_a_deferred_run_with_a_role_drop_in_only_reads_the_manager(
+    tmp_path: Path, manager: str
+) -> None:
+    """The archive timer can reload a deferred run's manager, so it is read."""
+    host = Host(tmp_path, anonymous=GIB)
+    assert host.converge(**BOUND), "the bound must be applied"
+    host.behave(manager)
+    host.trace.unlink()
+
+    assert host.converge(admission_activate=False), "a deferred run succeeds"
+
+    calls = host.calls().splitlines()
+    assert calls, "it asks the manager"
+    assert all(" show " in call for call in calls), "it only reads"
+    absent = "the limits could not be compared" in host.warnings()
+    assert absent is (manager == "silent"), "an absent manager only warns"
+
+
+@pytest.mark.parametrize("settings", [{}, BOUND])
+def test_a_deferred_run_without_a_role_drop_in_leaves_the_manager_alone(
+    tmp_path: Path, settings: dict[str, str]
+) -> None:
+    """There is no waiting limit of the role's to check."""
+    host = Host(tmp_path, anonymous=GIB, manager="silent")
+
+    assert host.converge(admission_activate=False, **settings), "it succeeds"
+
+    assert not host.calls(), "the manager is not asked anything"

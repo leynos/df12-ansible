@@ -18,6 +18,8 @@ import typing as typ
 import yaml
 from buildlimits_manager_refresh_events import record_event
 from role_harness import RoleHarness, RoleHarnessConfig
+from sccache_memory_stops import KILL_RUN, with_stops
+from sccache_memory_systemctl import SYSTEMCTL
 from test_buildlimits_unit_contract import ADMISSION
 
 if typ.TYPE_CHECKING:
@@ -35,160 +37,6 @@ SETTINGS = {
     "admission_sccache_memory_swap_max": "MemorySwapMax",
     "admission_sccache_oom_policy": "OOMPolicy",
 }
-_SYSTEMCTL = """\
-import json
-import os
-import sys
-from pathlib import Path
-
-FAKE = json.loads(Path(os.environ["MEMORY_TEST_FAKE"]).read_text())
-UNIT = FAKE["unit"]
-STATE = Path(FAKE["state"])
-GROUP = Path(FAKE["group"])
-FILES = {
-    "MemoryHigh": "memory.high",
-    "MemoryMax": "memory.max",
-    "MemorySwapMax": "memory.swap.max",
-}
-ARGS = sys.argv[1:]
-
-
-def control():
-    return Path(os.environ["XDG_RUNTIME_DIR"], "systemd/user.control", UNIT + ".d")
-
-
-def as_bytes(value):
-    if value == "infinity":
-        return value
-    scale = 1024 ** (" KMGT".index(value[-1])) if value[-1] in "KMGT" else 1
-    return str(int(value.rstrip("KMGT")) * scale)
-
-
-def drop_ins():
-    found = [*Path(FAKE["drop_ins"]).glob("*.conf"), *control().glob("*.conf")]
-    return sorted(found, key=lambda path: path.name)
-
-
-def on_disk():
-    properties = dict.fromkeys(FILES, "infinity") | {"OOMPolicy": "stop"}
-    for drop_in in drop_ins():
-        for line in drop_in.read_text().splitlines():
-            name, separator, value = line.partition("=")
-            if separator and name in FILES:
-                properties[name] = as_bytes(value)
-            elif separator and name == "OOMPolicy":
-                properties[name] = value
-    return properties
-
-
-def loaded():
-    return json.loads(STATE.read_text())
-
-
-def fail_once(verb):
-    '''Report failure, after the work, the first time *verb* runs.'''
-    spent = STATE.with_name("failed-once")
-    if FAKE["fails_once"] == verb and not spent.exists():
-        spent.touch()
-        sys.exit("Failed to " + verb + ": Connection timed out")
-
-
-def write_kernel(name, value):
-    if FAKE["active"] != "yes":
-        return
-    if value != "infinity":
-        value = str(int(value) // 4096 * 4096)
-    (GROUP / FILES[name]).write_text(("max" if value == "infinity" else value) + "\\n")
-
-
-with Path(FAKE["trace"]).open("a") as trace:
-    trace.write(os.environ.get("XDG_RUNTIME_DIR", "-") + " " + " ".join(ARGS) + "\\n")
-
-if FAKE["manager"] == "silent":
-    sys.exit("Failed to connect to bus: Connection refused")
-if "daemon-reload" in ARGS:
-    if FAKE["manager"] == "stuck":
-        sys.exit("Failed to reload daemon: Connection timed out")
-    STATE.write_text(json.dumps(on_disk()))
-    if FAKE["systemd"] >= 258:
-        for name in FILES:
-            write_kernel(name, loaded()[name])
-    fail_once("daemon-reload")
-elif "set-property" in ARGS:
-    control().mkdir(parents=True, exist_ok=True)
-    state = loaded()
-    for assignment in ARGS[ARGS.index(UNIT) + 1 :]:
-        name, value = assignment.split("=", 1)
-        (control() / f"50-{name}.conf").write_text(f"[Service]\\n{name}={value}\\n")
-        state[name] = as_bytes(value)
-        write_kernel(name, state[name])
-    STATE.write_text(json.dumps(state))
-    fail_once("set-property")
-elif "show" in ARGS:
-    print("ControlGroup=" + (FAKE["cgroup"] if FAKE["active"] == "yes" else ""))
-    print("NeedDaemonReload=" + ("no" if on_disk() == loaded() else "yes"))
-    print("DropInPaths=" + " ".join(map(str, drop_ins())))
-    for name, value in loaded().items():
-        print(f"{name}={value}")
-"""
-
-
-# Kills the whole `ansible-playbook` run that started it, as a lost controller
-# or an operator's `kill -9` would: no later task, rescue or handler runs.
-_KILL_RUN = """\
-import os
-import signal
-from pathlib import Path
-
-pid, found = os.getpid(), None
-while pid > 1:
-    words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\\0")[:2]
-    if any(word.endswith(b"ansible-playbook") for word in words):
-        found = pid
-    pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-if found is not None:
-    group = os.getpgid(found)
-    (os.killpg if group == found else os.kill)(found, signal.SIGKILL)
-"""
-
-
-def task_names() -> list[str]:
-    """Name every task of the memory task files, where a run can stop.
-
-    Returns
-    -------
-    list[str]
-        The names, sorted.
-    """
-    found: list[str] = []
-    for source in (ADMISSION / "tasks").glob("sccache_memory*.yml"):
-        pending = list(yaml.safe_load(source.read_text(encoding="utf-8")))
-        while pending:
-            task = pending.pop()
-            found.append(task["name"])
-            pending += [*task.get("block", []), *task.get("rescue", [])]
-    return sorted(found)
-
-
-def _with_stops(tasks: list[dict[str, object]], kill: str) -> list[dict[str, object]]:
-    """Follow each task with a point at which the run can be killed."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
-    stopped: list[dict[str, object]] = []
-    for task in tasks:
-        for key in ("block", "rescue"):
-            if key in task:
-                nested = typ.cast("list[dict[str, object]]", task[key])
-                task[key] = _with_stops(nested, kill)
-        stopped += [
-            task,
-            {
-                "name": f"Stop point after: {task['name']}",
-                "ansible.builtin.command": {"argv": [sys.executable, kill]},
-                "changed_when": False,
-                "check_mode": False,
-                "when": f"memory_test_kill_after | default('') == {task['name']!r}",
-            },
-        ]
-    return stopped
 
 
 class Host:
@@ -210,7 +58,7 @@ class Host:
         is the manager's version.
         """
         kill = tmp_path / "kill_run.py"
-        kill.write_text(_KILL_RUN, encoding="utf-8")
+        kill.write_text(KILL_RUN, encoding="utf-8")
         collections = _lay_out_collections(tmp_path, str(kill))
         self.home = tmp_path / "home"
         units = self.home / ".config/systemd/user"
@@ -250,7 +98,7 @@ class Host:
         binary = tmp_path / "bin"
         binary.mkdir()
         script = binary / "systemctl"
-        script.write_text(f"#!{sys.executable}\n{_SYSTEMCTL}", encoding="utf-8")
+        script.write_text(f"#!{sys.executable}\n{SYSTEMCTL}", encoding="utf-8")
         script.chmod(0o755)
         runner = tmp_path / "runner"
         runner.mkdir()
@@ -290,6 +138,24 @@ class Host:
             if event.get("event") == "runner_on_failed"
         )
         return "\n".join(str(item.get("res", {}).get("msg", "")) for item in data)
+
+    def warnings(self) -> str:
+        """Return the warnings of every task so far.
+
+        Returns
+        -------
+        str
+            One line per warning.
+        """
+        data = (
+            typ.cast("dict[str, typ.Any]", event.get("event_data", {}))
+            for event in self.events
+        )
+        return "\n".join(
+            str(warning)
+            for item in data
+            for warning in item.get("res", {}).get("warnings", ())
+        )
 
     def behave(self, manager: str) -> None:
         """Change how the manager behaves from the next call on."""
@@ -433,7 +299,7 @@ def _lay_out_collections(tmp_path: Path, kill: str) -> Path:
         target = "main.yml" if source.stem == "sccache_memory" else source.name
         tasks = yaml.safe_load(source.read_text(encoding="utf-8"))
         (role / "tasks" / target).write_text(
-            yaml.safe_dump(_with_stops(tasks, kill), sort_keys=False),
+            yaml.safe_dump(with_stops(tasks, kill), sort_keys=False),
             encoding="utf-8",
         )
     (role / "templates" / DROP_IN).write_bytes(

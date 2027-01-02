@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from sccache_memory_host import GIB, Host, task_names
+from sccache_memory_host import GIB, Host
+from sccache_memory_stops import task_names
 
 HELD = {None: "max", "3G": "3221225472", "4G": "4294967296", "6G": "6442450944"}
 
