@@ -30,7 +30,7 @@ UNITS = ("", "K", "M", "G", "T")
 
 def _environment() -> jinja2.Environment:
     """Return a Jinja environment with the Ansible names the checks use."""
-    environment = jinja2.Environment(autoescape=False, undefined=jinja2.StrictUndefined)
+    environment = jinja2.Environment(autoescape=True, undefined=jinja2.StrictUndefined)
     environment.filters["human_to_bytes"] = human_to_bytes
     environment.tests["match"] = match
     return environment
