@@ -1,0 +1,193 @@
+---
+# Opt-in OOM-score tiers for lody-daemon.service. They need no auth token: they
+# apply wherever the unit runs, including a hand-managed one. Nothing here
+# restarts Lody. The drop-in applies to its next start, and the one-off step
+# below lowers the already running Lody processes to the same score.
+- name: Require a supported Lody OOM tier configuration
+  ansible.builtin.assert:
+    that:
+      - agent_tools_lody_oom_score_lody | string is match('^[0-9]{1,4}$')
+      - agent_tools_lody_oom_score_agent | string is match('^[0-9]{1,4}$')
+      - agent_tools_lody_oom_score_work | string is match('^[0-9]{1,4}$')
+      - agent_tools_lody_oom_score_lody | int <= agent_tools_lody_oom_score_agent | int
+      - agent_tools_lody_oom_score_agent | int <= agent_tools_lody_oom_score_work | int
+      - agent_tools_lody_oom_score_work | int <= 1000
+      - agent_tools_lody_oom_tier_interval | string is match('^[0-9]{1,3}(\.[0-9]+)?$')
+      - agent_tools_lody_oom_tier_interval | float >= 0.5
+      - >-
+        agent_tools_lody_oom_agent_binaries is
+        match('^(~/|/)[A-Za-z0-9._/+@-]+$')
+    fail_msg: >-
+      [lody-oom-tiers-invalid] The Lody OOM scores must be integers with
+      lody <= agent <= work <= 1000, the interval at least 0.5 seconds, and the
+      agent binaries directory an absolute or ~/ path without spaces.
+    quiet: true
+  when:
+    - agent_tools_lody_oom_tiers_enabled | bool
+    - agent_tools_enable_lody | bool
+
+- name: Install the Lody OOM tiers
+  when:
+    - agent_tools_lody_oom_tiers_enabled | bool
+    - agent_tools_enable_lody | bool
+  block:
+    - name: Create the Lody OOM tier directories
+      ansible.builtin.file:
+        path: "{{ ansible_env.HOME }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - .local/libexec
+        - .config/systemd/user/lody-daemon.service.d
+      register: agent_tools_lody_oom_dirs
+
+    - name: Install the Lody OOM tier files
+      when: not (ansible_check_mode and agent_tools_lody_oom_dirs.changed)
+      block:
+        - name: Install the Lody OOM tier helper
+          ansible.builtin.copy:
+            src: lody_oom_tiers.py
+            dest: "{{ ansible_env.HOME }}/.local/libexec/lody-oom-tiers"
+            mode: '0755'
+          register: agent_tools_lody_oom_helper
+
+        - name: Install the Lody OOM score drop-in
+          ansible.builtin.copy:
+            dest: >-
+              {{ ansible_env.HOME }}/.config/systemd/user/lody-daemon.service.d/zz-agent-tools-oom.conf
+            content: |
+              # Managed by the agent_tools role. The helper,
+              # lody-oom-tiers.service, raises what Lody starts above this.
+              [Service]
+              OOMScoreAdjust={{ agent_tools_lody_oom_score_lody | int }}
+            mode: '0644'
+          register: agent_tools_lody_oom_drop_in
+
+        - name: Install the Lody OOM tier service
+          ansible.builtin.copy:
+            dest: "{{ ansible_env.HOME }}/.config/systemd/user/lody-oom-tiers.service"
+            content: |
+              # Managed by the agent_tools role.
+              [Unit]
+              Description=Rank Lody's builds below its agents and Lody for the OOM killer
+
+              [Service]
+              ExecStart=/usr/bin/python3 %h/.local/libexec/lody-oom-tiers \
+                --lody-score {{ agent_tools_lody_oom_score_lody | int }} \
+                --agent-score {{ agent_tools_lody_oom_score_agent | int }} \
+                --work-score {{ agent_tools_lody_oom_score_work | int }} \
+                --agent-binaries {{ agent_tools_lody_oom_agent_binaries }} \
+                --interval {{ agent_tools_lody_oom_tier_interval }}
+              Restart=always
+              RestartSec=5
+              OOMScoreAdjust={{ agent_tools_lody_oom_score_lody | int }}
+
+              [Install]
+              WantedBy=default.target
+            mode: '0644'
+          register: agent_tools_lody_oom_unit
+
+    - name: Apply the Lody OOM tiers to the user manager
+      when: not ansible_check_mode
+      environment: "{{ agent_tools_systemd_user_environment }}"
+      block:
+        - name: Reload the user manager for the Lody OOM tiers
+          ansible.builtin.systemd:
+            scope: user
+            daemon_reload: true
+          when: >-
+            agent_tools_lody_oom_drop_in.changed or
+            agent_tools_lody_oom_unit.changed
+
+        - name: Enable and start the Lody OOM tier service
+          ansible.builtin.systemd:
+            name: lody-oom-tiers.service
+            scope: user
+            enabled: true
+            state: started
+
+        # The helper signals nothing, so restarting it to pick up a changed
+        # script or setting disturbs no other unit. It forgets what it raised as
+        # work, and so leaves those scores as they are.
+        - name: Restart a changed Lody OOM tier service
+          ansible.builtin.systemd:
+            name: lody-oom-tiers.service
+            scope: user
+            state: restarted
+          when: >-
+            agent_tools_lody_oom_helper.changed or
+            agent_tools_lody_oom_unit.changed
+
+        - name: Move the running Lody processes to the Lody score
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ ansible_env.HOME }}/.local/libexec/lody-oom-tiers"
+              - --once
+              - --adopt-lody
+              - --lody-score={{ agent_tools_lody_oom_score_lody | int }}
+              - --agent-score={{ agent_tools_lody_oom_score_agent | int }}
+              - --work-score={{ agent_tools_lody_oom_score_work | int }}
+              - --agent-binaries={{ agent_tools_lody_oom_agent_binaries }}
+          register: agent_tools_lody_oom_adopt
+          changed_when: "'lody' in agent_tools_lody_oom_adopt.stdout"
+
+        - name: Read the effective Lody OOM score
+          ansible.builtin.command:
+            argv:
+              - systemctl
+              - --user
+              - show
+              - lody-daemon.service
+              - --property=LoadState,OOMScoreAdjust,DropInPaths
+          register: agent_tools_lody_oom_effective
+          changed_when: false
+
+        - name: Reject a conflicting Lody OOM score assignment
+          ansible.builtin.fail:
+            msg: >-
+              [lody-oom-score-conflict] Expected OOMScoreAdjust={{
+              agent_tools_lody_oom_score_lody }}, but systemd reported
+              {{ agent_tools_lody_oom_effective.stdout_lines | join(', ') }}.
+              Remove or rename the later-sorting drop-in that assigns it.
+          when:
+            - "'LoadState=loaded' in agent_tools_lody_oom_effective.stdout_lines"
+            - >-
+              ('OOMScoreAdjust=' ~ (agent_tools_lody_oom_score_lody | int))
+              not in agent_tools_lody_oom_effective.stdout_lines
+
+- name: Retire Lody OOM tiers that are no longer wanted
+  when: not (agent_tools_lody_oom_tiers_enabled | bool and agent_tools_enable_lody | bool)
+  block:
+    - name: Check for an installed Lody OOM tier service
+      ansible.builtin.stat:
+        path: "{{ ansible_env.HOME }}/.config/systemd/user/lody-oom-tiers.service"
+      register: agent_tools_lody_oom_installed
+
+    - name: Remove the Lody OOM tiers
+      when: agent_tools_lody_oom_installed.stat.exists
+      block:
+        - name: Stop and disable the Lody OOM tier service
+          ansible.builtin.systemd:
+            name: lody-oom-tiers.service
+            scope: user
+            enabled: false
+            state: stopped
+          environment: "{{ agent_tools_systemd_user_environment }}"
+          when: not ansible_check_mode
+
+        - name: Remove the Lody OOM tier files
+          ansible.builtin.file:
+            path: "{{ ansible_env.HOME }}/{{ item }}"
+            state: absent
+          loop:
+            - .config/systemd/user/lody-daemon.service.d/zz-agent-tools-oom.conf
+            - .config/systemd/user/lody-oom-tiers.service
+            - .local/libexec/lody-oom-tiers
+
+        - name: Reload the user manager after removing the Lody OOM tiers
+          ansible.builtin.systemd:
+            scope: user
+            daemon_reload: true
+          environment: "{{ agent_tools_systemd_user_environment }}"
+          when: not ansible_check_mode

@@ -1729,6 +1729,75 @@ login, restart, or start work. The existing restart behaviour remains tied to a
 changed Lody package or service unit, and an inactive service is started as
 before.
 
+### Lody OOM tiers
+
+Lody, every agent it runs and every build or test an agent starts share the
+control group of `lody-daemon.service`, and all inherit one OOM score. At the
+group's memory limit the kernel then kills the largest process, which may be
+the Lody worker, and every running turn is cut off. The opt-in tiers rank them
+so that builds and tests are the likeliest to be chosen. They apply wherever
+the unit runs under a memory limit, however that limit is set, and need
+`agent_tools_enable_lody` but no auth token.
+
+| Variable                              | Default                  | Meaning                                |
+| ------------------------------------- | ------------------------ | -------------------------------------- |
+| `agent_tools_lody_oom_tiers_enabled`  | `false`                  | Install the tiers                      |
+| `agent_tools_lody_oom_score_lody`     | `100`                    | The unit and Lody's own processes      |
+| `agent_tools_lody_oom_score_agent`    | `300`                    | Launchers and agent CLIs               |
+| `agent_tools_lody_oom_score_work`     | `800`                    | What agents run: builds, tests, shells |
+| `agent_tools_lody_oom_agent_binaries` | `~/.lody/agent-binaries` | Where the agent CLIs live              |
+| `agent_tools_lody_oom_tier_interval`  | `2`                      | Seconds between passes                 |
+
+The role writes `zz-agent-tools-oom.conf` beside the unit, which sets
+`OOMScoreAdjust` to the Lody score, and installs `lody-oom-tiers.service`,
+which reads the unit's processes every interval.
+
+The worker starts a launcher for each agent, and the launcher starts the agent
+CLI. The service places them like this:
+
+- a child of the worker is an agent, by its position;
+- a launcher's child is an agent only when its program, as `/proc/<pid>/exe`
+  names it, lies under `agent_tools_lody_oom_agent_binaries`;
+- everything else below an agent is work, including a copy of an agent CLI
+  started deeper in the tree.
+
+Command lines never place a process, so an agent cannot pose as Lody, and a
+`lody` command started below the worker is ranked by its position too. A
+process whose program cannot be read stays work.
+
+The service never signals anything, and it only raises scores, with one
+exception. A launcher's child can be seen before it execs the agent CLI, and is
+then raised as work. The service remembers which processes it raised as work,
+by PID and start time, and once one of them is classed as an agent brings it
+back to the agent score. It then stays at the work score for at most one
+interval plus the time a pass takes, and longer while the user manager does not
+answer. An agent that somebody else set to the work score stays there. The
+memory does not outlive the service: after a restart, an agent that the earlier
+instance raised is left at that score, so in doubt the service leaves it.
+
+Scores below the user manager's own, commonly 100, cannot be granted.
+`OOMScoreAdjust` only chooses the victim: set `OOMPolicy=continue` on the unit,
+in a separate drop-in, or systemd stops the whole service after the kill.
+
+Nothing restarts Lody. The role reloads the user manager, which makes the next
+start of the unit take the score, and moves the already running Lody processes
+to it once. Agents already running are raised by the next pass. Restarting
+`lody-oom-tiers.service` itself, which the role does when the helper or its
+settings change, affects no other process.
+
+Under memory pressure a build or test is now likelier to end with SIGKILL (exit
+137) than the agent or Lody. The scores bias the choice rather than fix an
+order: memory use still counts, so a far larger agent can be chosen first. See
+it with:
+
+```bash
+journalctl --user -u lody-daemon.service    # the OOM kills
+journalctl --user -u lody-oom-tiers.service # the tiering, as counts
+```
+
+Set `agent_tools_lody_oom_tiers_enabled` to false to remove what the role
+installed. Running processes keep their scores until they exit.
+
 ### Shared Lody storage
 
 The dedicated CodeGraph engine runs as a different user, so it reads the Lody

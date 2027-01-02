@@ -112,6 +112,9 @@
     - name: Verify the Lody daemon runs under Lody's own supervisor
       ansible.builtin.import_tasks: lody_supervision.yml
 
+    - name: Verify builds die before Lody at a memory ceiling
+      ansible.builtin.import_tasks: lody_oom_tiers.yml
+
     - name: Verify the Lody daemon refuses to start without its storage mount
       ansible.builtin.import_tasks: mount_guard.yml
 
