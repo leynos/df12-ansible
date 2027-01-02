@@ -161,6 +161,13 @@
 - name: Retire the outcome archive timer before a changed policy
   ansible.builtin.include_tasks: archive_timer.yml
 
+# Activation reloads the manager itself once the supervisor is verified.
+- name: Load changed outcome archive units when activation is deferred
+  ansible.builtin.include_tasks: archive_unit_reload.yml
+  vars:
+    admission_archive_reload_uid: "{{ admission_archive_timer_uid.stdout }}"
+  when: not (admission_activate | bool)
+
 - name: Configure the supervisor and its user units
   ansible.builtin.include_tasks: units.yml
 

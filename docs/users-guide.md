@@ -4516,6 +4516,40 @@ cannot reach the manager fails closed, since it cannot rule out a live unit;
 check mode reports the plan instead. Activation restarts the supervisor,
 verifies the policy, then enables the timer.
 
+A run with `admission_activate: false` still installs the archive units, and a
+timer that an earlier run enabled keeps firing the definition that the user
+manager loaded last. Such a run therefore asks the manager whether either
+archive unit is out of date, and reloads the manager if one is. The reload
+starts, stops and restarts nothing. A run with no manager, meaning neither its
+private socket nor its process, skips the question. A run fails when a manager
+that is present cannot answer. Find out why it does not, for instance with
+`systemctl --user is-system-running` and `journalctl --user`, and rerun once it
+answers. Check mode asks nothing, so it does not report a pending reload.
+
+When upgrading from a release whose archive unit set `PrivateTmp=yes`, remove
+any drop-in that sets it and run `systemctl --user daemon-reload`. The
+[migration note](migration-0.2.0-outcome-archive-privatetmp.md) gives the steps.
+
+If a run of the archive service exits `1` and reports `reason: unreadable`, a
+file or directory it needs could not be used. The report uses that reason for
+every filesystem error except a full disk or an exhausted quota, which it calls
+`no_headroom`, and a run that stops early shows `history: 0 records` whatever
+is stored, so check these causes in turn:
+
+- A sandboxing option that needs a namespace. The managed unit must not set one
+  such as `PrivateTmp=yes`: a user manager then runs it in a private user
+  namespace in which root-owned `/` and `/home` appear as uid 65534, and the
+  archiver refuses a state directory below an owner other than the user or
+  root. Look for one, or a drop-in that sets one, in
+  `systemctl --user cat buildlimits-outcome-archive.service`.
+  `RestrictNamespaces=` needs no namespace and can stay. Remove any drop-in
+  that sets a namespacing option and run `systemctl --user daemon-reload`.
+- The owner and permissions of `~/.local/state/buildlimits`, its files and the
+  directories above it.
+- Input or output errors in the system journal.
+
+Confirm that the next timer firing reports `status: ok`.
+
 Report the effective policy and retained history with:
 
 ```bash

@@ -5290,6 +5290,38 @@ checks validate the repository change; only a post-provisioning host inspection
 establishes that a host has applied the new unit, and successful reruns of
 previously affected gates establish their own results.
 
+#### Sandboxing options in user units
+
+Every unit the admission role installs runs in the owner's *user* manager.
+systemd.exec(5) documents that file-system namespacing is not available to user
+services on its own. In systemd 257, options such as `PrivateTmp=`,
+`PrivateDevices=`, `ProtectHome=`, `ProtectSystem=`, `ReadOnlyPaths=`,
+`ReadWritePaths=`, `InaccessiblePaths=`, `BindPaths=`, `BindReadOnlyPaths=`,
+`BindLogSockets=`, `TemporaryFileSystem=`, `PrivateIPC=`, `PrivateMounts=`,
+`ProtectHostname=`, `ProtectClock=` and `ProtectKernel*=` make the user manager
+enable `PrivateUsers=` implicitly. That namespace maps only the owner's uid, so
+root-owned `/` and `/home` appear as uid 65534 and any path-trust check that
+requires the user or root as owner refuses them. `PrivateTmp=yes` broke the
+outcome archive this way. Do not add any of them to a user unit; keep
+`NoNewPrivileges=`, `UMask=` and the control group (cgroup) limits.
+`RestrictNamespaces=` filters system calls and needs no namespace, so it is
+allowed. Use a system unit when a service needs real sandboxing.
+[ADR 0031](adrs/adr-0031-no-namespace-sandboxing-in-user-units.md) records the
+decision. `tests/test_buildlimits_user_unit_sandboxing.py` pins the forbidden
+set against every rendered template, and the admission Molecule scenario starts
+the archive service through the user manager (`tasks/archive_service.yml`) so
+its rendered properties are exercised, not only the command.
+
+The role writes the archive units even when `admission_activate` is false, and
+a timer that an earlier run enabled keeps firing.
+`tasks/archive_unit_reload.yml` therefore asks the user manager, through
+`NeedDaemonReload`, whether it holds an older definition of either archive
+unit, and reloads it if so. It leaves unasked only a manager with neither a
+private socket nor a process; otherwise a timeout, an error or an unreadable
+answer fails the run. It runs before the supervisor's units are written, and a
+reload restarts nothing. `tests/test_admission_archive_unit_reload.py` covers
+it.
+
 #### Bumping the buildlimits pin
 
 `admission_package_rev` in

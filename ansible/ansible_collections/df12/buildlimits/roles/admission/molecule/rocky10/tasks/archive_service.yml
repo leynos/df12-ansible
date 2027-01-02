@@ -1,0 +1,85 @@
+---
+# Input: admission_archive_service_uid, the owner's numeric user id.
+#
+# Runs the managed buildlimits-outcome-archive.service through the owner's
+# user manager, under the properties the role rendered. Calling the archive
+# command directly (as retention.yml does) never exercises those properties,
+# which is how PrivateTmp=yes shipped unnoticed: in a user manager
+# it forces a private user namespace in which root-owned `/` and `/home` appear
+# as uid 65534, and the archiver's path-trust check then reports the store as
+# `unreadable`. The container has root-owned ancestors, so the same failure
+# reproduces here wherever the kernel permits unprivileged user namespaces.
+# A start time has whole seconds, so it would admit a line that an earlier run
+# logged in the same second. A cursor admits only what is stored after it.
+- name: Read the journal position before starting the archive service
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv: [journalctl, --no-pager, --lines=0, --show-cursor]
+  register: admission_verify_archive_position
+  changed_when: false
+  failed_when: >-
+    admission_verify_archive_position.rc != 0
+    or admission_verify_archive_position.stdout is not search('(?m)^-- cursor: \S+$')
+
+- name: Run the managed outcome archive service through the user manager
+  ansible.builtin.command:
+    argv: [systemctl, --user, start, --wait, buildlimits-outcome-archive.service]
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_service_uid }}"
+  register: admission_verify_archive_service
+  changed_when: true
+  failed_when: false
+
+- name: Read the archive service's result
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-outcome-archive.service
+      - --property=Result,ExecMainStatus
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_service_uid }}"
+  register: admission_verify_archive_result
+  changed_when: false
+
+# The user manager's journal output is stored in the system journal under the
+# owner's uid, which the owner may not read without the journal group.
+# `systemctl --wait` returns when the unit stops, which does not promise that
+# journald has stored its output, so the read waits for the status line. The
+# last attempt is accepted as it is, so that the assertion below reports a run
+# that never logged one.
+- name: Read the archive service's journal output
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --no-pager
+      - --output=cat
+      - "--after-cursor={{ admission_verify_archive_position.stdout
+         | regex_search('(?m)^-- cursor: (\\S+)$', '\\1') | first }}"
+      - "_UID={{ admission_archive_service_uid }}"
+      - "_SYSTEMD_USER_UNIT=buildlimits-outcome-archive.service"
+  register: admission_verify_archive_journal
+  changed_when: false
+  until: >-
+    admission_verify_archive_journal.stdout is search('(?m)^status: ')
+    or admission_verify_archive_journal.attempts | default(1) >= 10
+  retries: 10
+  delay: 1
+
+- name: Require the archive service to exit successfully reporting status ok
+  ansible.builtin.assert:
+    that:
+      - admission_verify_archive_service.rc == 0
+      - "'Result=success' in admission_verify_archive_result.stdout"
+      - "'ExecMainStatus=0' in admission_verify_archive_result.stdout"
+      - "admission_verify_archive_journal.stdout is search('(?m)^status: ok$')"
+      - "admission_verify_archive_journal.stdout is not search('unreadable')"
+    fail_msg: >-
+      the managed archive unit did not archive under its own properties:
+      rc={{ admission_verify_archive_service.rc }};
+      {{ admission_verify_archive_result.stdout | replace('\n', ' ') }};
+      journal: {{ admission_verify_archive_journal.stdout }}

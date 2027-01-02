@@ -1,0 +1,82 @@
+---
+# A deferred run (`admission_activate: false`) still installs the archive units,
+# and a timer that an earlier run enabled keeps firing. The user manager starts
+# the definition it loaded last, so without a reload a corrected unit would stay
+# unused. The manager is asked instead of this run's template result, because an
+# earlier run may have written the unit and stopped before a reload. This runs
+# before the supervisor's own units are written. A reload starts, stops and
+# restarts nothing.
+#
+# Only a manager shown to be absent, with no private socket and no process, is
+# left unasked: it reads the files when it starts. Any other query must answer,
+# because a timeout or a bus error can hide a live timer holding the old unit.
+#
+# Input:
+#   admission_archive_reload_uid  the owner's numeric user id, which names the
+#                                 runtime directory of their user manager
+- name: Reload archive units that the owner's user manager holds in an older form
+  when: not ansible_check_mode
+  block:
+    - name: Check for the user-manager socket before reading the archive units
+      ansible.builtin.stat:
+        path: >-
+          {{ admission_manager_socket | default(
+             '/run/user/' ~ admission_archive_reload_uid ~ '/systemd/private') }}
+      register: admission_archive_reload_socket
+
+    - name: Check for the user-manager process before reading the archive units
+      ansible.builtin.command:
+        argv: [pgrep, -u, "{{ admission_archive_reload_uid }}", -x, systemd]
+      register: admission_archive_reload_process
+      changed_when: false
+      failed_when: admission_archive_reload_process.rc not in [0, 1]
+
+    - name: Read whether the owner's user manager holds older archive units
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ admission_manager_ready_timeout }}"
+          - systemctl
+          - --user
+          - show
+          - --property=NeedDaemonReload
+          - --value
+          - buildlimits-outcome-archive.service
+          - buildlimits-outcome-archive.timer
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_reload_uid }}"
+      register: admission_archive_units_need_reload
+      changed_when: false
+      # Judged by the next task, which names the units and what came back.
+      failed_when: false
+      when: >-
+        admission_archive_reload_socket.stat.exists
+        or admission_archive_reload_process.rc == 0
+
+    - name: Require an answer about the archive units
+      vars:
+        admission_archive_reload_answers: >-
+          {{ admission_archive_units_need_reload.stdout_lines
+             | reject('equalto', '') | list }}
+      ansible.builtin.assert:
+        that:
+          - admission_archive_units_need_reload.rc == 0
+          - admission_archive_reload_answers | length == 2
+          - admission_archive_reload_answers | difference(['yes', 'no']) | length == 0
+        fail_msg: >-
+          Cannot tell whether the owner's user manager holds an older
+          buildlimits-outcome-archive.service or .timer: systemctl exited
+          {{ admission_archive_units_need_reload.rc }}, answered
+          {{ admission_archive_units_need_reload.stdout_lines }} and reported
+          '{{ admission_archive_units_need_reload.stderr }}'. A live timer may
+          still run the old unit.
+        quiet: true
+      when: admission_archive_units_need_reload is not skipped
+
+    - name: Reload the owner's user manager for the changed archive units
+      ansible.builtin.command:
+        argv: [systemctl, --user, daemon-reload]
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ admission_archive_reload_uid }}"
+      changed_when: true
+      when: "'yes' in admission_archive_units_need_reload.stdout_lines | default([])"

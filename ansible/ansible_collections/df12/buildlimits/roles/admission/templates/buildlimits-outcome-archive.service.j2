@@ -25,7 +25,13 @@ ExecStart={{ admission_bin_dir }}/build-limits-outcome-archive run
 StateDirectory=buildlimits
 StateDirectoryMode=0700
 UMask=0077
-PrivateTmp=yes
+# Do not add PrivateTmp=, ProtectHome=, ProtectSystem=, PrivateDevices= or any
+# other namespacing option here. This is a user unit: the user manager can only
+# apply them inside a private user namespace that maps just the owner's uid, so
+# root-owned ancestors such as / and /home appear as uid 65534. The archiver's
+# path-trust check (owner must be the user or root) then refuses the state
+# directory and every run fails with `reason: unreadable`. A contract test pins
+# the forbidden set.
 NoNewPrivileges=yes
 Nice=19
 IOSchedulingClass=idle

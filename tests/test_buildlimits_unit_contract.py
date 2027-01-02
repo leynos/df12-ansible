@@ -49,6 +49,35 @@ def defaults() -> dict[str, object]:
     return rendered
 
 
+def parse_unit(text: str) -> Unit:
+    """Parse unit file text into sections of ordered values.
+
+    Parameters
+    ----------
+    text : str
+        The unit file's contents.
+
+    Returns
+    -------
+    dict[str, dict[str, list[str]]]
+        Each section's directives; a repeated key keeps every value.
+    """
+    unit: Unit = {}
+    section = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            unit.setdefault(section, {})
+            continue
+        # systemd ignores whitespace on both sides of the equals sign.
+        key, _, value = (part.strip() for part in line.partition("="))
+        unit.setdefault(section, {}).setdefault(key, []).append(value)
+    return unit
+
+
 def render(name: str, **overrides: object) -> Unit:
     """Render a unit template and parse it into sections of ordered values.
 
@@ -67,19 +96,7 @@ def render(name: str, **overrides: object) -> Unit:
     environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
     text = environment.from_string((TEMPLATES / name).read_text(encoding="utf-8"))
     context = {**defaults(), "ansible_managed": "managed", **overrides}
-    unit: Unit = {}
-    section = ""
-    for raw in text.render(context).splitlines():
-        line = raw.strip()
-        if not line or line.startswith(("#", ";")):
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1]
-            unit.setdefault(section, {})
-            continue
-        key, _, value = line.partition("=")
-        unit.setdefault(section, {}).setdefault(key, []).append(value)
-    return unit
+    return parse_unit(text.render(context))
 
 
 def binding_keys(unit: Unit) -> list[str]:
