@@ -346,6 +346,8 @@ OUTCOME = pathlib.Path(CONFIG["status_outcome"])
 ATTEMPTS = pathlib.Path(CONFIG["status_attempts"])
 LOG = pathlib.Path(CONFIG["status_log"])
 ARGS = sys.argv[1:]
+if ARGS == ["--help"]:  # the start probe, not a verification attempt
+    raise SystemExit(0)
 outcome = (
     OUTCOME.read_text(encoding="utf-8").strip() if OUTCOME.exists() else "healthy"
 )
