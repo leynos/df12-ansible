@@ -21,6 +21,7 @@ from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wr
     NOTDEADYET,
     RUSTDOC,
     read_value,
+    readings,
 )
 from hypothesis import given
 from hypothesis import strategies as st
@@ -52,21 +53,23 @@ def test_a_takeover_and_restore_round_trip(priors: list[str | None]) -> None:
     ]
     original = {s.address: prior for s, prior in zip(settings, priors, strict=True)}
     store = dict(original)
-    record, changes, warnings, complete = plan_takeover(settings, store, [])
+    record, changes, warnings, complete = plan_takeover(settings, readings(store), [])
     assert warnings == [], warnings
     assert complete is True, "a first takeover has no retirements"
     _apply(store, changes)
     assert all(value == ADAPTER for value in store.values()), store
-    again_record, again, warnings, complete = plan_takeover(settings, store, record)
+    again_record, again, warnings, complete = plan_takeover(
+        settings, readings(store), record
+    )
     assert again == [], "a second takeover changes nothing"
     assert again_record == record, "a second takeover keeps the first record"
     assert warnings == [], warnings
     assert complete is True, "reapplying managed settings has no retirements"
-    restore, warnings = plan_restore(record, store)
+    restore, warnings = plan_restore(record, readings(store))
     _apply(store, restore)
     assert store == original, "every setting is back to its prior value"
     assert warnings == [], warnings
-    assert plan_restore(record, store)[0] == [], "nothing remains to restore"
+    assert plan_restore(record, readings(store))[0] == [], "nothing remains to restore"
 
 
 @given(
@@ -89,14 +92,16 @@ def test_retiring_settings_restores_only_the_dropped_ones(
     ]
     original = {s.address: prior for s, prior in zip(settings, priors, strict=True)}
     store = dict(original)
-    record, changes, _, _ = plan_takeover(settings, store, [])
+    record, changes, _, _ = plan_takeover(settings, readings(store), [])
     _apply(store, changes)
     kept_settings = [
         setting
         for setting, is_retired in zip(settings, retired, strict=False)
         if not is_retired
     ]
-    pending, restores, warnings, complete = plan_takeover(kept_settings, store, record)
+    pending, restores, warnings, complete = plan_takeover(
+        kept_settings, readings(store), record
+    )
     _apply(store, restores)
     assert warnings == [], warnings
     for setting in settings:
@@ -105,7 +110,7 @@ def test_retiring_settings_restores_only_the_dropped_ones(
     assert complete is (not restores), (
         "a pending restore leaves the takeover unfinished"
     )
-    settled, again, _, done = plan_takeover(kept_settings, store, pending)
+    settled, again, _, done = plan_takeover(kept_settings, readings(store), pending)
     assert again == [], "a restored setting needs no second restore"
     assert done is True, "the finishing pass completes the retirement"
     assert {entry.address for entry in settled} == {
@@ -121,13 +126,13 @@ def test_an_unknown_wrapper_is_refused_before_anything_changes() -> None:
     custom = Setting("/b.toml", "toml", "build.rustdoc", RUSTDOC)
     current = {known.address: NOTDEADYET, custom.address: "/opt/my-rustdoc"}
     with pytest.raises(HandoverError, match="/opt/my-rustdoc"):
-        plan_takeover([known, custom], current, [])
+        plan_takeover([known, custom], readings(current), [])
 
 
 def test_a_setting_changed_after_the_takeover_is_left_alone() -> None:
     """Restoring never overwrites a value someone else set since."""
     entry = Entry("/a.toml", "toml", "build.rustc-wrapper", NOTDEADYET, ADAPTER)
-    changes, warnings = plan_restore([entry], {entry.address: "/opt/other"})
+    changes, warnings = plan_restore([entry], readings({entry.address: "/opt/other"}))
     assert changes == [], changes
     assert "/opt/other" in warnings[0], warnings
 
@@ -137,7 +142,7 @@ def test_a_moved_adapter_keeps_the_original_prior_value() -> None:
     old = Entry("/a.toml", "toml", "build.rustc-wrapper", NOTDEADYET, "/old/adapter")
     moved = Setting("/a.toml", "toml", "build.rustc-wrapper", ADAPTER)
     record, changes, warnings, complete = plan_takeover(
-        [moved], {moved.address: "/old/adapter"}, [old]
+        [moved], readings({moved.address: "/old/adapter"}), [old]
     )
     assert record[0].prior == NOTDEADYET, record
     assert record[0].managed == ADAPTER, record
@@ -151,7 +156,7 @@ def test_omitted_setting_with_present_prior_is_restored_before_retirement() -> N
     entry = Entry("/a.toml", "toml", "env.RUSTC_WRAPPER", NOTDEADYET, ADAPTER)
     current: dict[tuple[str, str], str | None] = {entry.address: ADAPTER}
 
-    pending, changes, warnings, complete = plan_takeover([], current, [entry])
+    pending, changes, warnings, complete = plan_takeover([], readings(current), [entry])
 
     assert pending == [entry], pending
     assert changes == [
@@ -161,7 +166,9 @@ def test_omitted_setting_with_present_prior_is_restored_before_retirement() -> N
     assert complete is False, "the restore edit is still pending"
 
     _apply(current, changes)
-    finished, changes, warnings, complete = plan_takeover([], current, pending)
+    finished, changes, warnings, complete = plan_takeover(
+        [], readings(current), pending
+    )
     assert finished == [], finished
     assert changes == [], changes
     assert warnings == [], warnings
@@ -173,7 +180,7 @@ def test_omitted_setting_with_absent_prior_is_removed_before_retirement() -> Non
     entry = Entry("/a.toml", "toml", "env.RUSTC_WRAPPER", None, ADAPTER)
     current = {entry.address: ADAPTER}
 
-    pending, changes, warnings, complete = plan_takeover([], current, [entry])
+    pending, changes, warnings, complete = plan_takeover([], readings(current), [entry])
 
     assert pending == [entry], pending
     assert changes == [Change(entry.path, entry.format, entry.key, "absent")], (
@@ -188,7 +195,7 @@ def test_omitted_setting_already_at_its_prior_is_dropped_without_an_edit() -> No
     entry = Entry("/a.toml", "toml", "env.RUSTC_WRAPPER", NOTDEADYET, ADAPTER)
 
     entries, changes, warnings, complete = plan_takeover(
-        [], {entry.address: NOTDEADYET}, [entry]
+        [], readings({entry.address: NOTDEADYET}), [entry]
     )
 
     assert entries == [], entries
@@ -202,7 +209,7 @@ def test_omitted_setting_changed_by_operator_is_warned_and_dropped() -> None:
     entry = Entry("/a.toml", "toml", "env.RUSTC_WRAPPER", None, ADAPTER)
 
     entries, changes, warnings, complete = plan_takeover(
-        [], {entry.address: "/opt/operator-wrapper"}, [entry]
+        [], readings({entry.address: "/opt/operator-wrapper"}), [entry]
     )
 
     assert entries == [], entries
@@ -217,7 +224,9 @@ def test_empty_settings_list_retires_every_recorded_entry() -> None:
     settled = Entry("/b.toml", "toml", "env.RUSTDOC", RUSTDOC, ADAPTER)
 
     entries, changes, warnings, complete = plan_takeover(
-        [], {pending.address: ADAPTER, settled.address: RUSTDOC}, [pending, settled]
+        [],
+        readings({pending.address: ADAPTER, settled.address: RUSTDOC}),
+        [pending, settled],
     )
 
     assert entries == [pending], entries

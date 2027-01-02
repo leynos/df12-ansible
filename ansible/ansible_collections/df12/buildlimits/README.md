@@ -123,6 +123,10 @@ and JSON modules the playbook already uses, so each file keeps a single writer:
   loop: "{{ handover.changes | selectattr('format', 'equalto', 'toml') }}"
 ```
 
+A change marked `environment_text` holds an environment value. Apply it with
+`value: "{{ item.value | string }}"` and no other expression, or Ansible can
+turn a text such as `True` into a boolean.
+
 Keys are dot-separated; escape a literal dot as `\.`. A setting that someone
 changed after the takeover is left alone on restoration, with a warning.
 

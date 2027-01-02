@@ -5034,13 +5034,14 @@ compiler tokens as a substitute for accounting for active work.
   must be inspected separately when diagnosing its process resource needs.
 - `handover` applies the `compiler_wrappers` plan through
   `df12.agent_configs.toml_file` and `json_file`, and owns its environment
-  files outright. `tasks/apply.yml` first sets apart the environment values: a
-  `present` edit with a text value under `env.` or
-  `shell_environment_policy.set.`. Those are written by their own TOML and JSON
-  tasks through a bare `| string`, because any other expression lets Ansible
-  turn `"True"` into a boolean. The remaining edits, which are the `difference`
-  of the plan and that list, keep their recorded type, so a value that was not
-  text is given back as it was.
+  files outright. `wrapper_handover.writes_as_text` decides which edits are
+  environment values: text under `env.` or `shell_environment_policy.set.`. The
+  module reports the result on each change as `environment_text`, and
+  `tasks/apply.yml` writes those through their own TOML and JSON tasks with a
+  bare `| string`, because any other expression lets Ansible turn `"True"` into
+  a boolean. The remaining edits, which are the `difference` of the plan and
+  that list, keep their recorded type, so a value that was not text is given
+  back as it was.
 - `user_manager_info` reports whether a running user manager holds a group. The
   decision is in `module_utils/user_manager.py` with an injectable account
   database: `inspect` resolves the account, group, linger state, unit state and
@@ -5154,17 +5155,19 @@ compiler tokens as a substitute for accounting for active work.
   owner. Each entry holds `path`, `format`, `key`, `prior` (`null` when the key
   was absent) and `managed`. Its planning functions in
   `module_utils/wrapper_handover.py` are pure; `wrapper_files.py` reads the
-  settings and stores the record. `wrapper_files.read_current` takes, as
-  `written`, the record's `managed` text for the setting and returns
-  `(value, is_converted)`. A stored value counts as converted only when it has
+  settings and stores the record. `wrapper_files.read_current` only reads. It
+  takes, as `written`, the record's `managed` text for the setting and returns a
+  `wrapper_handover.Reading`: `text`, which is what the file holds when that
+  is text, and `converted_from`, which is the recorded text when the file holds
+  a converted copy of it. A stored value counts as converted only when it has
   exactly the type and value, at every depth, of what `ast.literal_eval`
   followed by a JSON round trip makes of `written`; the order of a mapping's
-  keys is ignored. The value is then reported as the recorded text.
-  `compiler_wrappers._read_all` supplies the record to the reader, reading each
-  address once, in the supplied setting's format.
-  `wrapper_handover.plan_rewrites` plans writing that text back, and
-  `plan_takeover` keeps the record of an omitted setting until a run finds its
-  value repaired. `test_compiler_wrappers_stored_types.py` and
+  keys is ignored. `compiler_wrappers._read_all` supplies the record to the
+  reader, reading each address once, in the supplied setting's format.
+  `plan_takeover` and `plan_restore` each return every change, the rewrites of
+  converted values included, and an omitted setting stays recorded until a run
+  finds nothing left to restore or repair. `test_wrapper_handover_converted.py`,
+  `test_compiler_wrappers_stored_types.py` and
   `test_compiler_wrappers_stored_containers.py`, under the collection's
   `tests/unit/plugins/modules`, cover this contract.
 

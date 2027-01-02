@@ -139,6 +139,13 @@ changes:
     value:
       description: The value to set, or null.
       type: str
+    environment_text:
+      description:
+        - Whether the value is an environment value, under C(env) or
+          C(shell_environment_policy.set), that the caller must write as text.
+          Pass such a value through a bare C(string) filter, or Ansible turns a
+          text such as C(True) into a boolean.
+      type: bool
 complete:
   description:
     - Whether restoration is finished. With O(state=present), this is false
@@ -214,10 +221,22 @@ def run(module: AnsibleModule) -> dict[str, typ.Any]:
         outcome = _give_back(module, record_path, record)
     return {
         "changed": outcome.record_changed,
-        "changes": [dc.asdict(change) for change in outcome.changes],
+        "changes": [_as_result(change) for change in outcome.changes],
         "complete": outcome.complete,
         "record": [dc.asdict(entry) for entry in outcome.entries],
     }
+
+
+def _as_result(change: handover.Change) -> dict[str, typ.Any]:
+    """Return one change as the module reports it.
+
+    Returns
+    -------
+    dict[str, Any]
+        The change, marked when its value must be written as text.
+    """
+    marked = handover.writes_as_text(change.key, change.value)
+    return dc.asdict(change) | {"environment_text": marked}
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -245,28 +264,23 @@ class Outcome:
 def _read_all(
     targets: cabc.Sequence[handover.Setting | handover.Entry],
     record: cabc.Sequence[handover.Entry],
-) -> tuple[handover.Current, set[tuple[str, str]]]:
-    """Read every target's value, knowing what the record says was written.
+) -> handover.Current:
+    """Read every target, knowing what the record says was written.
 
     Returns
     -------
-    tuple[handover.Current, set[tuple[str, str]]]
-        The values by address, and the addresses holding a converted copy.
+    handover.Current
+        What each file holds, by address.
     """
     written = {entry.address: entry.managed for entry in record}
-    current: dict[tuple[str, str], str | None] = {}
-    converted = set()
+    current: dict[tuple[str, str], handover.Reading] = {}
     for target in targets:
         # The first read of an address wins: a supplied format beats a recorded one.
-        if target.address in current:
-            continue
-        value, is_converted = files.read_current(
-            target.path, target.format, target.key, written.get(target.address)
-        )
-        current[target.address] = value
-        if is_converted:
-            converted.add(target.address)
-    return current, converted
+        if target.address not in current:
+            current[target.address] = files.read_current(
+                target.path, target.format, target.key, written.get(target.address)
+            )
+    return current
 
 
 def _take_over(
@@ -280,12 +294,10 @@ def _take_over(
         The planned edits and the new record.
     """
     settings = settings_from(module.params["settings"])
-    current, converted = _read_all([*settings, *record], record)
+    current = _read_all([*settings, *record], record)
     entries, changes, warnings, complete = handover.plan_takeover(
-        settings, current, record, converted
+        settings, current, record
     )
-    # The new record, not the old one: it names each setting's format as supplied.
-    changes += handover.plan_rewrites(entries, converted, changes)
     for warning in warnings:
         module.warn(warning)
     record_changed = entries != record
@@ -304,9 +316,8 @@ def _give_back(
     Outcome
         The planned edits and what is left of the record.
     """
-    current, converted = _read_all(record, record)
+    current = _read_all(record, record)
     changes, warnings = handover.plan_restore(record, current)
-    changes += handover.plan_rewrites(record, converted, changes)
     for warning in warnings:
         module.warn(warning)
     complete = not changes

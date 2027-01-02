@@ -13,6 +13,9 @@ import tomllib
 import typing as typ
 
 import pytest
+from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
+    writes_as_text,
+)
 from handover_role_support import (
     handover_vars,
     make_harness,
@@ -319,6 +322,7 @@ def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
     toml_file, json_file = tmp_path / "config.toml", tmp_path / "settings.json"
     toml_file.write_text("", encoding="utf-8")
     json_file.write_text("{}", encoding="utf-8")
+    # Marked by the planner's own rule, as the module marks its changes.
     changes = [
         {
             "path": str(path),
@@ -326,6 +330,7 @@ def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
             "key": key,
             "state": "present",
             "value": value,
+            "environment_text": writes_as_text(key, value),
         }
         for path, form in ((toml_file, "toml"), (json_file, "json"))
         for key, value in (

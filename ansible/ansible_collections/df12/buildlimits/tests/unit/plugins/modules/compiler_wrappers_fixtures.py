@@ -22,7 +22,11 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files imp
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
     Entry,
+    Reading,
 )
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 ADAPTER = "/home/dev/.local/bin/build-limits-rustc"
 RUSTDOC = "/home/dev/.local/bin/build-limits-rustdoc"
@@ -48,7 +52,25 @@ def read_value(path: str, format_: str, key: str) -> str | None:
     str | None
         The value, or ``None`` when the file or key is absent.
     """
-    return read_current(path, format_, key)[0]
+    return read_current(path, format_, key, None).text
+
+
+def readings(
+    store: cabc.Mapping[tuple[str, str], str | None],
+) -> dict[tuple[str, str], Reading]:
+    """Present an in-memory store as the planner's readings of text values.
+
+    Parameters
+    ----------
+    store
+        Each address's text, or ``None`` when absent.
+
+    Returns
+    -------
+    dict[tuple[str, str], Reading]
+        The readings.
+    """
+    return {address: Reading(text, None) for address, text in store.items()}
 
 
 def write_change(change: dict[str, object]) -> None:

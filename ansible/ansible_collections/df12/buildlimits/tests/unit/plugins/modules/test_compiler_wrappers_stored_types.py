@@ -12,10 +12,12 @@ import typing as typ
 
 import pytest
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_files import (
+    read_current,
     save_record,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.wrapper_handover import (
     Entry,
+    Reading,
 )
 from ansible_collections.df12.buildlimits.plugins.modules import compiler_wrappers
 from ansible_collections.df12.buildlimits.tests.unit.plugins.modules.compiler_wrappers_fixtures import (
@@ -325,3 +327,35 @@ def test_an_absent_value_is_written_once_when_taken_over(
     assert planned == [("present", written)], result
     record = typ.cast("list[dict[str, object]]", result["record"])
     assert [(e["prior"], e["managed"]) for e in record] == [("mine", written)], record
+
+
+@pytest.mark.parametrize("form", FORMATS)
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [(True, Reading(None, "True")), ("True", Reading("True", None))],
+    ids=("converted", "text"),
+)
+def test_reading_a_setting_leaves_the_file_as_it_was(
+    tmp_path: Path, form: str, stored: object, expected: Reading
+) -> None:
+    """The reader says what the file holds and changes nothing.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    form : str
+        The file's format.
+    stored : object
+        The value in the file.
+    expected : Reading
+        What the reader reports, never the recorded text as the file's own.
+    """
+    path = tmp_path / f"settings.{form}"
+    store_value(path, form, stored)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+
+    reading = read_current(str(path), form, FLAG_KEY, "True")
+
+    assert reading == expected, reading
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before, "only a read"

@@ -84,13 +84,13 @@ _ABSENT: typ.Final = object()
 
 
 def read_current(
-    path: str, format_: str, key: str, written: str | None = None
-) -> tuple[str | None, bool]:
+    path: str, format_: str, key: str, written: str | None
+) -> handover.Reading:
     """Read one setting, recognizing a converted copy of the text written to it.
 
     Ansible can turn a text such as ``"True"`` into a boolean on its way into a
     file. A value that is exactly what its conversion makes of *written* is
-    reported as that text, and flagged so that it can be rewritten.
+    reported as such a copy. The file is only read.
 
     Parameters
     ----------
@@ -101,13 +101,14 @@ def read_current(
     key : str
         The key path.
     written : str or None
-        The text the handover record says was written to this key, if any.
+        The text the handover record says was written to this key, or ``None``
+        when there is no record of it.
 
     Returns
     -------
-    tuple[str | None, bool]
-        The value, or ``None`` when the file or key is absent, and whether the
-        file holds it as another type.
+    handover.Reading
+        The text the file holds, if any, and the recorded text it holds a
+        converted copy of, if it does.
 
     Raises
     ------
@@ -115,18 +116,19 @@ def read_current(
         If the file cannot be parsed or the key holds anything else that is
         not a string.
     """
+    nothing = handover.Reading(None, None)
     raw = _read_bytes(path)
     if raw is None:
-        return None, False
+        return nothing
     node = _lookup(_parse(path, format_, raw), split_key(key))
     if node is _ABSENT:
-        return None, False
+        return nothing
     if isinstance(node, str):
-        return node, False
+        return handover.Reading(node, None)
     if written is not None and _is_converted(node, written):
-        return written, True
+        return handover.Reading(None, written)
     if node is None:
-        return None, False
+        return nothing
     msg = f"{key} in {path} is not a string"
     raise handover.HandoverError(msg)
 

@@ -4,12 +4,7 @@
 # A recorded value that was not text is given back as it was.
 - name: Sort the edits into environment values and the rest
   ansible.builtin.set_fact:
-    handover_env_edits: >-
-      {{ handover_changes
-      | selectattr('state', 'equalto', 'present')
-      | selectattr('value', 'string')
-      | selectattr('key', 'match', '(env|shell_environment_policy\.set)\.')
-      | list }}
+    handover_env_edits: "{{ handover_changes | selectattr('environment_text') | list }}"
 
 - name: Apply the TOML edits
   df12.agent_configs.toml_file:

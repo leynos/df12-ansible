@@ -6,7 +6,6 @@ the value. A type that differs at any depth does.
 
 from __future__ import annotations
 
-import ast
 import typing as typ
 
 import pytest
@@ -82,9 +81,14 @@ def test_a_converted_mapping_is_ours_whatever_its_key_order(
     assert stored_env(path, form) == {"FLAG": written, "MINE": 7}, "rewritten as text"
 
 
-@pytest.mark.parametrize("error", [MemoryError, RecursionError])
+# Texts the parser gives up on, each by running out of another thing.
+@pytest.mark.parametrize(
+    "written",
+    ["-" * 100_000 + "1", "1+" * 100_000 + "1"],
+    ids=("parser-stack", "compiler-stack"),
+)
 def test_text_too_large_to_convert_is_not_a_conversion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+    tmp_path: Path, written: str
 ) -> None:
     """The value is refused like any other, not reported as a crash.
 
@@ -92,19 +96,11 @@ def test_text_too_large_to_convert_is_not_a_conversion(
     ----------
     tmp_path : Path
         Pytest's per-test directory.
-    monkeypatch : pytest.MonkeyPatch
-        Makes the conversion fail.
-    error : type[Exception]
-        How it fails.
+    written : str
+        The text the record says was written.
     """
-    path, args = recorded_arguments(tmp_path, "json", "True")
-    store_value(path, "json", value=True)
-
-    def refuse(_text: str) -> object:
-        """Fail as the conversion would."""
-        raise error
-
-    monkeypatch.setattr(ast, "literal_eval", refuse)
+    path, args = recorded_arguments(tmp_path, "json", written)
+    store_value(path, "json", value=1)
 
     failure = fail_module(compiler_wrappers, args)
 
