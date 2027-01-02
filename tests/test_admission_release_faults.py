@@ -230,6 +230,22 @@ def test_a_moved_releases_directory_counts_while_it_runs(tmp_path: Path) -> None
     assert layouts.outside(after, wanted("old")) == [], "nothing outside any more"
 
 
+def test_a_move_takes_every_link_the_release_provides(tmp_path: Path) -> None:
+    """A link the role does not require must not stay in the old directory."""
+    extra = "build-limits-metrics"
+    scripts = (*SCRIPTS, extra)
+    before = make_layout(tmp_path / "before")
+    deploy(before, wanted("old"), scripts)
+    after = layouts.Layout(tmp_path / "after", before.bin_dir, before.legacy)
+    after.releases.mkdir()
+
+    deploy(after, wanted("old"), scripts)
+    shutil.rmtree(before.releases)
+
+    assert extra not in wanted("old").required, "the case under test"
+    assert runs(after, extra) == REVS["old"], "not left dangling"
+
+
 def test_the_legacy_environment_counts_as_active_for_recording(
     tmp_path: Path,
 ) -> None:
