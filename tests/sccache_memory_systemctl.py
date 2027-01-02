@@ -1,4 +1,15 @@
-"""The fake `systemctl` that the sccache memory tests run."""
+"""The fake `systemctl` that the sccache memory role tests run.
+
+`SYSTEMCTL` is the text of a Python script. `sccache_memory_host` writes it as
+`systemctl` on the fixture role's `PATH`, with the paths of a fake unit in the
+file that `MEMORY_TEST_FAKE` names, so the tests named
+`test_buildlimits_sccache_memory*` run the real task files and modules against
+it. It answers `show` from the unit's drop-ins, reads them again at
+`daemon-reload`, writes the control group files where the emulated systemd
+version would, and leaves runtime drop-ins at `set-property`. It can also be
+told not to answer, not to reload, or to fail one verb once, and it records
+every call.
+"""
 
 SYSTEMCTL = """\
 import json

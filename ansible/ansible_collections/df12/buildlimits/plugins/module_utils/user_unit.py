@@ -11,7 +11,8 @@ the limits through that. :mod:`limit_write` does that, and records the write unt
 finished, so a later run can tell its drop-ins from another's.
 
 :func:`query` only reads, and returns a :class:`Plan`; :func:`apply` writes from
-one. The decisions are in :mod:`unit_memory`.
+one. The ``user_unit_memory`` module calls both. Text is turned into typed
+limits by :mod:`limit_values`, and the decisions are in :mod:`unit_memory`.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ from __future__ import annotations
 import dataclasses as dc
 import typing as typ
 
+from ansible_collections.df12.buildlimits.plugins.module_utils.limit_values import (
+    LIMIT_FILES,
+    misfit,
+    stale,
+    unmet,
+)
 from ansible_collections.df12.buildlimits.plugins.module_utils.limit_write import (
     drop_and_reload,
     read_optional,
@@ -33,10 +40,7 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.systemd_show impo
     parse_show,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory import (
-    LIMIT_FILES,
-    differing,
-    fit_refusal,
-    overridden,
+    LIMITS,
 )
 
 if typ.TYPE_CHECKING:
@@ -48,7 +52,7 @@ if typ.TYPE_CHECKING:
     )
 
 # The properties a caller may request, and so compare.
-SETTINGS = (*LIMIT_FILES, "OOMPolicy")
+SETTINGS = (*LIMITS, "OOMPolicy")
 
 
 class RunCommand(typ.Protocol):
@@ -251,13 +255,13 @@ def _foreign_limits(unit: UserUnit, ours: tuple[Path, ...]) -> str | None:
     )
 
 
-def _misfit(refusal: FitRefusal | None) -> str | None:
+def _misfit(refusal: FitRefusal | None, new_max: str) -> str | None:
     """Word why writing a new MemoryMax would kill inside the unit."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
     return (
         None
         if refusal is None
         else f"the unit holds {refusal.held} bytes that it cannot give back, so "
-        f"writing MemoryMax={refusal.new_max} to the kernel would kill inside it"
+        f"writing MemoryMax={new_max} to the kernel would kill inside it"
     )
 
 
@@ -293,7 +297,7 @@ def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -
         return Plan(properties, {}, unfinished=left)
     group = unit.group(properties["ControlGroup"])
     kernel = read_kernel(group)
-    changes = differing(properties, kernel, page_size)
+    changes = stale(properties, kernel, page_size)
     refusals = [_foreign_limits(unit, left or ())] if changes else []
     new_max = expected.get("MemoryMax")
     if new_max is None and "MemoryMax" in changes:
@@ -303,7 +307,7 @@ def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -
         if stat is None:
             msg = f"cannot tell whether {unit.name} fits: {group}/memory.stat is absent"
             raise QueryError(msg)
-        refusals.append(_misfit(fit_refusal(stat, new_max, page_size)))
+        refusals.append(_misfit(misfit(stat, new_max, page_size), new_max))
     return Plan(properties, kernel, changes, tuple(filter(None, refusals)), left)
 
 
@@ -314,7 +318,7 @@ def _require_in_force(
     page_size: int,
 ) -> None:
     """Fail when the manager reports something other than what was requested."""  # ruff: ignore[docstring-missing-exception] - Internal helper has a concise local contract.
-    names = overridden(expected, plan.properties, page_size)
+    names = unmet(expected, plan.properties, page_size)
     if not names:
         return
     found = ", ".join(
@@ -372,7 +376,7 @@ def apply(
     after = unit.properties()
     # A file changed meanwhile is loaded by that reload, so compare again.
     _require_in_force(unit, Plan(after, kernel), expected, page_size)
-    still = differing(after, kernel, page_size)
+    still = stale(after, kernel, page_size)
     if still:
         msg = f"the kernel still does not hold {', '.join(still)} of {unit.name}"
         raise QueryError(msg)

@@ -4,8 +4,10 @@
 """Make a running user unit's kernel memory limits match its properties.
 
 A `daemon-reload` does not write a changed memory limit to a running unit's
-control group on systemd 257. :mod:`user_unit` reads and writes; the decisions
-live in :mod:`unit_memory`.
+control group on systemd 257. :mod:`user_unit` reads and writes,
+:mod:`limit_values` translates requests into typed limits, and the decisions
+live in :mod:`unit_memory`. The admission role's ``sccache_memory`` tasks call
+the module.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from pathlib import Path
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    limit_values,
     unit_memory,
     user_unit,
 )
@@ -61,6 +64,9 @@ description:
   - Fails, writing nothing, when a requested or new C(MemoryMax) is at or below
     the anonymous and shared memory the running unit holds, or when that memory
     cannot be read.
+  - Fails, asking and writing nothing, when the requested C(MemoryHigh) is
+    above the requested C(MemoryMax). An unset or C(infinity) value limits
+    nothing and is not compared.
   - Without O(expected), a runtime limit that the control group already holds is
     left in force. With it, fails when the manager reports anything else.
     Nothing locks those drop-ins, so one set for the unit while the module runs
@@ -163,6 +169,7 @@ def gather(module: AnsibleModule) -> dict[str, object]:
         run_command=module.run_command,
     )
     expected = _requested(module.params["expected"])
+    _require_ordered(expected)
     page_size = os.sysconf("SC_PAGE_SIZE")
     try:
         plan = user_unit.query(unit, page_size=page_size, expected=expected)
@@ -200,6 +207,17 @@ def gather(module: AnsibleModule) -> dict[str, object]:
     }
 
 
+def _require_ordered(expected: dict[str, str]) -> None:
+    """Refuse, before anything is asked or written, a useless MemoryHigh."""  # ruff: ignore[docstring-missing-exception] - Internal helper has a concise local contract.
+    try:
+        unit_memory.require_throttle_within_ceiling(
+            limit_values.requested_bytes(expected.get("MemoryHigh")),
+            limit_values.requested_bytes(expected.get("MemoryMax")),
+        )
+    except unit_memory.ThrottleAboveCeilingError as error:
+        raise QueryError(str(error)) from error
+
+
 def _requested(settings: dict[str, object]) -> dict[str, str]:
     """Return the requested properties as ``systemctl show`` prints them."""  # ruff: ignore[docstring-missing-returns, docstring-missing-exception] - Internal helper has a concise local contract.
     unknown = sorted(set(settings) - set(user_unit.SETTINGS))
@@ -207,7 +225,7 @@ def _requested(settings: dict[str, object]) -> dict[str, str]:
         msg = f"expected names unsupported properties: {', '.join(unknown)}"
         raise QueryError(msg)
     return {
-        name: unit_memory.property_value(name, str(value))
+        name: limit_values.property_value(name, str(value))
         for name, value in settings.items()
     }
 

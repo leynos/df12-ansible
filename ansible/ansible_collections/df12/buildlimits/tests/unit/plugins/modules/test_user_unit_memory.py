@@ -287,6 +287,37 @@ def test_the_result_states_what_was_verified_after_the_write(
     assert effective["OOMPolicy"] == "continue", "the later reading is reported"
 
 
+def test_a_throttle_above_the_ceiling_is_refused_before_anything(
+    manager: FakeManager,
+) -> None:
+    """The kernel would reach the ceiling first and never throttle."""
+    arguments = manager.arguments(expected={"MemoryHigh": "2G", "MemoryMax": "1G"})
+
+    message = str(fail_module(user_unit_memory, arguments)["msg"])
+
+    assert "is above MemoryMax" in message, message
+    assert not manager.verbs(), "nothing is asked or written"
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        {"MemoryHigh": "4G"},
+        {"MemoryHigh": "infinity", "MemoryMax": "1G"},
+        {"MemoryHigh": "4G", "MemoryMax": "infinity"},
+        {"MemoryHigh": "1G", "MemoryMax": "1024M"},
+    ],
+    ids=["ceiling-unset", "throttle-unlimited", "ceiling-unlimited", "equal"],
+)
+def test_limits_that_can_still_throttle_are_accepted(
+    manager: FakeManager, expected: dict[str, str]
+) -> None:
+    """An unset or unlimited value limits nothing, and equal values are allowed."""
+    arguments = manager.arguments(expected=expected, plan_only=True)
+
+    run_module(user_unit_memory, arguments)
+
+
 def test_a_request_in_force_is_not_an_override(manager: FakeManager) -> None:
     """Sizes and page rounding are compared as the kernel holds them."""
     manager.limits["MemoryMax"] = str(4 * 1024**3)

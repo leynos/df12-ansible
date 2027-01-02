@@ -1,4 +1,9 @@
-"""Properties of querying and applying a unit's kernel memory limits."""
+"""Properties of querying and applying a unit's kernel memory limits.
+
+`user_unit.query` and `apply` are run against `FakeManager` for generated limits
+and kernel figures: one apply must leave the kernel holding them with no runtime
+drop-in, and a second must only read.
+"""
 
 from __future__ import annotations
 

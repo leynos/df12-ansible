@@ -7,6 +7,14 @@ they are removed. A process killed in between would leave them in force with
 nothing to say who wrote them, so the values are recorded first, in the same
 runtime directory but outside systemd's own, and both vanish together. The
 record goes only once the drop-ins are gone and the manager has reloaded.
+
+:mod:`user_unit` is the caller. Its query asks :func:`unfinished` which drop-ins
+an interrupted write left, and its apply uses :func:`drop_and_reload` to finish
+one and :func:`write_limits` to make one. :func:`read_record`,
+:func:`write_record` and :func:`remove_record` keep the record file, and
+:func:`recorded_values` and :func:`is_recorded_write` read its format and a
+drop-in's. The limits and their control group files come from
+:mod:`limit_values`.
 """
 
 from __future__ import annotations
@@ -17,11 +25,11 @@ import tempfile
 import typing as typ
 from pathlib import Path
 
+from ansible_collections.df12.buildlimits.plugins.module_utils.limit_values import (
+    LIMIT_FILES,
+)
 from ansible_collections.df12.buildlimits.plugins.module_utils.query_error import (
     QueryError,
-)
-from ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory import (
-    LIMIT_FILES,
 )
 
 if typ.TYPE_CHECKING:

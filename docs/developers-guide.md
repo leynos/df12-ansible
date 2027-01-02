@@ -5351,10 +5351,14 @@ A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
 limits to the unit's control group only from systemd 258; systemd 257 reports
 them and leaves the control group alone. `user_unit_memory` is for that case
 and is reusable for any unit of the calling user. Its decisions, including the
-one rule for whether a running unit fits a new `MemoryMax`, are in
-`module_utils/unit_memory.py` and have no I/O. `module_utils/user_unit.py` holds
-`query`, which only reads and returns a `Plan`, and `apply`, which writes from
-one. Check mode and `plan_only` call only `query`.
+rules that a running unit must fit a new `MemoryMax` and that `MemoryHigh` must
+not be above it, are in `module_utils/unit_memory.py`, which has no I/O and
+takes only numbers of bytes, with `None` for no limit.
+`module_utils/limit_values.py` translates the text of requests, `systemctl` and
+the control group into those values. The role's assert of the second rule stays
+as the early check. `module_utils/user_unit.py` holds `query`, which only reads
+and returns a `Plan`, and `apply`, which writes from one. Check mode and
+`plan_only` call only `query`.
 
 `apply` compares `memory.high`, `memory.max` and `memory.swap.max` with the
 effective properties (the kernel rounds down to a page and prints `infinity` as

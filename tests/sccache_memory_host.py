@@ -5,6 +5,10 @@ on. A `daemon-reload` reads the unit's drop-ins into the properties that `show`
 reports. Since systemd 258 it also writes them to the running unit's control
 group; systemd 257 does not. `set-property --runtime` writes both on either,
 and leaves one drop-in per property under the runtime directory.
+
+`Host` is what the `test_buildlimits_sccache_memory*` modules use: it builds the
+fixture role, with the stops of `sccache_memory_stops` and the `systemctl` of
+`sccache_memory_systemctl`, runs it and reads back what it left.
 """
 
 from __future__ import annotations

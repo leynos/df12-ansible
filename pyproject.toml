@@ -713,9 +713,6 @@ reason = "Only the import headers agree: each imports sibling modules under TYPE
 [[tool.duplication_gate.allow]]
 members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_retirement.py"]
 reason = "The match is the fully qualified collection import block. Ansible builds a module payload from each import statement, so neither file can take these names through a shared helper."
-[[tool.duplication_gate.allow]]
-members = ["ansible/ansible_collections/df12/buildlimits/plugins/module_utils/unit_memory.py", "ansible/ansible_collections/df12/buildlimits/plugins/module_utils/user_manager.py"]
-reason = "The family is the two utilities' import header: both import dataclasses, typing, the collection's QueryError and the systemctl show parser by their full collection paths, as Ansible's module_utils loader requires. There is no logic to extract; the parsing and the error they share already live in systemd_show.py and query_error.py."
 [tool.interrogate]
 fail-under = 100
 # `make interrogate` fails on any MISSED row in the detailed report, which only

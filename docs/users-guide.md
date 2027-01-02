@@ -5102,11 +5102,37 @@ grep . "/sys/fs/cgroup$group"/memory.{high,max,swap.max}
 The first command shows what the manager was told, and the second what the
 kernel holds, rounded down to a page, with `max` for `infinity`.
 
-Kills appear in `journalctl --user -u buildlimits-sccache.service` as
-`A process of this unit has been killed by the OOM killer.` No metric reports
-these kills yet
+No metric reports the server's OOM kills yet
 ([leynos/buildlimits#192](https://github.com/leynos/buildlimits/issues/192)),
-so the journal is how an operator detects them.
+so the journal is how an operator detects them:
+
+```bash
+journalctl --user -u buildlimits-sccache.service -g 'OOM killer|oom-kill'
+```
+
+Under either policy, each kill logs this line:
+
+```plaintext
+buildlimits-sccache.service: A process of this unit has been killed by the OOM killer.
+```
+
+Under `OOMPolicy=stop` the unit then fails and restarts, logging:
+
+```plaintext
+buildlimits-sccache.service: Failed with result 'oom-kill'.
+```
+
+These lines were observed on systemd 258. The control group also counts the
+kills among its own processes, in `oom_kill`:
+
+```bash
+cat "/sys/fs/cgroup$(systemctl --user show -P ControlGroup \
+  buildlimits-sccache.service)/memory.events.local"
+```
+
+A restart starts a new control group with the count at 0, so after a kill under
+`stop` only the journal has the record. Under `continue` the count stays until
+the server next restarts.
 
 ### Serialize mold links
 

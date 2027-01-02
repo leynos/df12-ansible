@@ -1,4 +1,10 @@
-"""A scripted systemd 257 user manager and control group for user_unit tests."""
+"""A scripted systemd 257 user manager and control group for user_unit tests.
+
+`FakeManager` stands in for `AnsibleModule.run_command`: it answers the
+`systemctl` calls, writes runtime drop-ins and the control group files as
+`set-property` does, and can fail a verb or raise `Killed` at a call, as a dead
+module process would. The `test_user_unit_*` modules use it.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,15 @@
-"""Points at which a run of the sccache memory tasks can be killed."""
+"""Points at which a run of the sccache memory tasks can be killed.
+
+A test names a task and the run dies right after it, as `kill -9` on
+`ansible-playbook` would, so that the following runs are seen to finish the work.
+`KILL_RUN` is the script that does the killing and leaves a marker saying it
+did. `with_stops` follows every task of a task file with a guarded call of it,
+and `task_names` lists the tasks that can be named. `sccache_memory_host` writes
+the script and builds its fixture role with these, and
+`test_buildlimits_sccache_memory_lifecycle` kills a run after each name in turn;
+`test_buildlimits_sccache_memory_kernel` and the main sccache memory tests name
+single tasks.
+"""
 
 from __future__ import annotations
 
