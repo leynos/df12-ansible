@@ -284,4 +284,6 @@ def test_the_assertion_passes_only_a_wholly_clean_run(
         and "unreadable" not in journal
     )
 
-    assert _assertion_passes(rc, result, main_status, journal) is expected
+    assert _assertion_passes(rc, result, main_status, journal) is expected, (
+        f"rc={rc} {result} {main_status} {journal!r}"
+    )
