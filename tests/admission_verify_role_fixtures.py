@@ -246,6 +246,9 @@ def _create_test_collection(
     (plugins / "module_utils").symlink_to(
         REPO_ROOT / "ansible/ansible_collections/df12/buildlimits/plugins/module_utils"
     )
+    (plugins / "modules").symlink_to(
+        REPO_ROOT / "ansible/ansible_collections/df12/buildlimits/plugins/modules"
+    )
     (plugins / "filter").symlink_to(
         REPO_ROOT / "ansible/ansible_collections/df12/buildlimits/plugins/filter"
     )

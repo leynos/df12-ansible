@@ -4995,38 +4995,38 @@ compiler tokens as a substitute for accounting for active work.
   journal line that disagrees with it, must fail. The fixture refuses service
   mutations and never touches a real host's pool.
 - `admission` installs the `buildlimits` package from
-  [leynos/buildlimits](https://github.com/leynos/buildlimits) as a uv tool at
-  the commit in `admission_package_rev`, writes `supervisor.toml` and the
+  [leynos/buildlimits](https://github.com/leynos/buildlimits) with uv at the
+  commit in `admission_package_rev`, writes `supervisor.toml` and the
   `buildlimits.slice`, `buildlimits-supervisor` and `buildlimits-sccache` user
   units, restarts the supervisor gracefully when anything it runs changed, and
   verifies that the running supervisor holds the device group, reports itself
   healthy, and has the configured soft and hard open-file limits in
-  `/proc/PID/limits`. The install decision reads uv's receipt
-  (`uv-receipt.toml` in the `buildlimits` tool environment): the requirement
-  `git = "<repository>?rev=<commit>"`, `python = "3.14"` and the console
-  scripts the selected mode uses mean the pinned package is installed. Six are
-  required in every mode; the archive command is required only when recording
-  is selected, so a deliberate downgrade to a package that predates it still
-  converges. Otherwise the role runs
-  `uv tool install --python 3.14 --reinstall --force` and notifies the restart.
-  Each console script must be a link into the `buildlimits` environment that
-  leads to an executable file. The role resolves a symlinked uv tool directory
-  on the managed host before comparing those link targets. Otherwise the role
-  reinstalls, and a host that must install needs `git` (checked first). After a
-  verified start of a supervisor with no restart pending (a marker, written by
-  any run that changes the package, configuration or a unit and removed by a
-  successful restart, so that deferred or interrupted activation is completed
-  before anything is retired), it removes the vendored package's `build-limits`
-  tool environment and `~/.local/src/build-limits` as directories, never
-  through uv's tool removal, which would delete the shared console-script
-  links. The units satisfy the contract in the package's user's guide ("Units
-  the restart relies on"), which `tests/test_buildlimits_unit_contract.py` pins
-  by rendering the templates. The site setting `build_limits_nofile_limit`
-  passes through `build_limits_user_nofile_limit` to `admission_nofile_limit`
-  (default `524288`, minimum `4096`). The role preflights the user manager's
-  hard limit and `fs.nr_open`, then renders `LimitNOFILE=soft:hard` for the
-  supervisor only. Before installing anything, `tasks/credentials.yml` waits
-  for the owner's manager bus within `admission_manager_ready_retries` and reads
+  `/proc/PID/limits`. Releases are installed side by side
+  ([ADR 0035](adrs/adr-0035-side-by-side-admission-releases.md)): the
+  `admission_release` module decides from where the public links lead and from
+  that release's `uv-receipt.toml`, uv builds into the release's own tool and
+  bin directories, and the module then renames the `current` link. Six commands
+  are required in every mode; the archive command is required only when
+  recording is selected, so a deliberate downgrade to a package that predates
+  it still converges. A host that must build needs `git` (checked first).
+  `tests/test_admission_release_compiles.py` starts compiles throughout an
+  upgrade and a rollback; its uv stand-in follows uv's own order for a forced
+  reinstall. After a verified start of a supervisor with no restart pending (a
+  marker, written by any run that changes the package, configuration or a unit
+  and removed by a successful restart, so that deferred or interrupted
+  activation is completed before anything is retired), it removes the vendored
+  package's `build-limits` tool environment and `~/.local/src/build-limits` as
+  directories, never through uv's tool removal, which would delete the shared
+  console-script links, and then the releases and the earlier `buildlimits`
+  tool environment that no link or process uses. The units satisfy the contract
+  in the package's user's guide ("Units the restart relies on"), which
+  `tests/test_buildlimits_unit_contract.py` pins by rendering the templates.
+  The site setting `build_limits_nofile_limit` passes through
+  `build_limits_user_nofile_limit` to `admission_nofile_limit` (default
+  `524288`, minimum `4096`). The role preflights the user manager's hard limit
+  and `fs.nr_open`, then renders `LimitNOFILE=soft:hard` for the supervisor
+  only. Before installing anything, `tasks/credentials.yml` waits for the
+  owner's manager bus within `admission_manager_ready_retries` and reads
   `admission_proc_root/<MainPID>/status` to refuse a manager whose credentials
   lack `admission_device_group`. The refusal names the guildmaster automatic
   recovery and the standalone manual restart. Verification reads the
@@ -5350,7 +5350,8 @@ it appears anywhere else under `ansible/`. To adopt a newer release:
 6. Run the gates, including `make test-podman`, which installs the new commit
    with the real uv and upgrades in place from an earlier commit.
 
-On a host the change reinstalls the package and restarts the supervisor through
+On a host the change installs the new release beside the old one, switches the
+links and restarts the supervisor through
 `systemctl --user restart buildlimits-supervisor.service`. From a release with
 the graceful restart that waits for running compiler groups. The first restart
 off a host that still runs an older release is the older, disruptive one; the

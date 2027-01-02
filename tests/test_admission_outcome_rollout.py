@@ -98,3 +98,27 @@ def test_recording_refuses_a_pin_bump_until_it_is_staged(
     assert not restart_marker(tmp_path).exists(), (
         "a refused opt-in must not record restart intent"
     )
+
+
+def test_recording_survives_a_moved_releases_directory(
+    tmp_path: Path, install_harness: RoleHarness
+) -> None:
+    """The release in the old directory counts while the links still run it."""
+    assert run(install_harness, install_vars(tmp_path)).is_successful(), (
+        "the recording-off first stage must install the package"
+    )
+    restart_marker(tmp_path).unlink()
+    moved = tmp_path / "home/moved-releases"
+
+    result = run(
+        install_harness,
+        install_vars(
+            tmp_path,
+            admission_cache_outcomes="record",
+            admission_releases_dir=str(moved),
+        ),
+    )
+
+    assert result.is_successful(), result
+    adapter = tmp_path / "home/.local/bin/build-limits-rustc"
+    assert adapter.resolve().is_relative_to(moved), "the links must move"

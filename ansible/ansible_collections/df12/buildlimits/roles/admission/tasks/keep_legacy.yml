@@ -1,0 +1,31 @@
+---
+# Builds the commit the legacy environment holds, beside everything else. The
+# `switched` step records it as the previous release.
+- name: Remove what is left of an incomplete build of the installed commit
+  df12.buildlimits.admission_release:
+    state: prepared
+    releases_dir: "{{ admission_releases_dir }}"
+    bin_dir: "{{ admission_bin_dir }}"
+    name: "{{ admission_release_plan.keep.release }}"
+  when: admission_release_plan.keep.build
+
+- name: Build the installed commit as a release
+  ansible.builtin.command:
+    argv:
+      - "{{ admission_uv }}"
+      - tool
+      - install
+      - --python
+      - "{{ admission_release_plan.keep.python }}"
+      - --reinstall
+      - --force
+      - --compile-bytecode
+      - "buildlimits @ git+{{ admission_release_plan.keep.repository }}@{{ admission_release_plan.keep.rev }}"
+  environment:
+    PATH: "{{ admission_bin_dir }}:{{ ansible_env.PATH }}"
+    UV_TOOL_DIR: "{{ admission_release_plan.keep.tool_dir }}"
+    UV_TOOL_BIN_DIR: "{{ admission_release_plan.keep.private_bin_dir }}"
+  register: admission_legacy_build
+  changed_when: admission_legacy_build.rc == 0
+  failed_when: false
+  when: admission_release_plan.keep.build

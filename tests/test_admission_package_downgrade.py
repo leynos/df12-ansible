@@ -15,17 +15,16 @@ import typing as typ
 from pathlib import Path
 
 from admission_package_install import (
+    active_environment,
     install_vars,
     restart_marker,
     run,
-    tools_root,
     uv_calls,
 )
 
 if typ.TYPE_CHECKING:
     from role_harness import RoleHarness
 
-ENTRY_POINTS = "buildlimits-1.0.dist-info/entry_points.txt"
 ARCHIVE = "build-limits-outcome-archive"
 
 
@@ -35,12 +34,11 @@ def _remove_pre_archive_package(tmp_path: Path) -> None:
     target = link.resolve()
     link.unlink()
     target.unlink()
-    entry_points = next((tools_root(tmp_path) / "buildlimits/lib").rglob(ENTRY_POINTS))
-    lines = entry_points.read_text(encoding="utf-8").splitlines()
-    entry_points.write_text(
-        "\n".join(line for line in lines if not line.startswith(f"{ARCHIVE} =")) + "\n",
-        encoding="utf-8",
-    )
+    receipt = active_environment(tmp_path) / "uv-receipt.toml"
+    text = receipt.read_text(encoding="utf-8")
+    declared = f'{{ name = "{ARCHIVE}" }}, '
+    assert declared in text, "the stand-in receipt must have declared the script"
+    receipt.write_text(text.replace(declared, ""), encoding="utf-8")
 
 
 def test_a_package_without_the_archive_script_converges_when_recording_is_off(
@@ -81,9 +79,7 @@ def test_a_damaged_archive_link_is_repaired_while_recording_is_off(
 
     assert result.is_successful(), result
     assert link.is_symlink(), "the staging pass must restore the archive link"
-    assert len(uv_calls(tmp_path)) == 2, (
-        "a damaged link into a package that provides it must reinstall"
-    )
+    assert len(uv_calls(tmp_path)) == 1, "a lost link is relinked, not rebuilt"
 
 
 def test_a_missing_archive_executable_is_repaired_while_recording_is_off(
@@ -94,7 +90,7 @@ def test_a_missing_archive_executable_is_repaired_while_recording_is_off(
     first = run(install_harness, variables)
     assert first.is_successful(), first
 
-    executable = tools_root(tmp_path) / "buildlimits/bin/build-limits-outcome-archive"
+    executable = active_environment(tmp_path) / "bin/build-limits-outcome-archive"
     executable.unlink()
 
     result = run(install_harness, variables)
@@ -124,7 +120,7 @@ def test_recording_mode_repairs_a_damaged_archive_link_on_the_adopted_pin(
 
     assert result.is_successful(), result
     assert link.is_symlink(), "recording mode must repair the adopted pin's link"
-    assert len(uv_calls(tmp_path)) == 2, "a damaged link must reinstall the package"
+    assert len(uv_calls(tmp_path)) == 1, "a lost link is relinked, not rebuilt"
 
 
 def test_recording_mode_refuses_a_pin_that_was_not_staged(

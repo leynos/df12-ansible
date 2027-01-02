@@ -33,6 +33,7 @@ INSTALL_ARGV = [
     "{{ admission_python }}",
     "--reinstall",
     "--force",
+    "--compile-bytecode",
     "buildlimits @ git+{{ admission_package_repository }}@{{ admission_package_rev }}",
 ]
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -120,11 +121,19 @@ def test_the_install_is_one_forced_interpreter_pinned_uv_tool_install() -> None:
     assert argv_of(task) == INSTALL_ARGV, (
         "the install must be the one forced, interpreter-pinned uv tool install"
     )
-    assert task["notify"] == "Restart the admission supervisor", (
-        "a changed install must restart the supervisor"
+    assert task["when"] == "admission_release_plan.build", (
+        "uv runs only when a release has to be built"
     )
-    assert "not admission_install_is_current" in str(task["when"]), (
-        "the install must be skipped only when the receipt already matches"
+    environment = typ.cast("dict[str, str]", task["environment"])
+    assert environment["UV_TOOL_BIN_DIR"] != "{{ admission_bin_dir }}", (
+        "uv given the public bin directory would delete the links before building"
+    )
+    switch = task_named(INSTALL_TASKS, "Switch the public links to the release")
+    assert switch["notify"] == "Restart the admission supervisor", (
+        "a changed release must restart the supervisor"
+    )
+    assert "not admission_install_is_current" in str(switch["when"]), (
+        "only a current install is left alone"
     )
 
 

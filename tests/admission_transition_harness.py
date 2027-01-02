@@ -211,12 +211,20 @@ class _TransitionExample:
             "admission_status_retries": 1,
             "admission_status_delay": 0,
             "ansible_env": {"HOME": str(self.fakes.home), "PATH": path},
+            "admission_releases_dir": str(
+                self.fakes.home / ".local/share/buildlimits-releases"
+            ),
             "ansible_async_dir": str(self.root / "async"),
         }
 
     def _write_roles(self) -> None:
         """Write the disposable transition and canary roles."""
         role = self._collections / "admission_transitions/contracts/roles/transition"
+        # The install tasks call this repository's own modules by full name.
+        package = self._collections / "df12/buildlimits"
+        if not package.is_symlink():
+            package.parent.mkdir(parents=True, exist_ok=True)
+            package.symlink_to(ADMISSION_ROLE.parents[1])
         if self._mutation is None:
             (role / "tasks").mkdir(parents=True)
             (role / "handlers").symlink_to(ADMISSION_ROLE / "handlers")

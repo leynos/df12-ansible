@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from admission_uv_stub import UV_STUB
 from conftest import REPO_ROOT
 from role_harness import RoleHarness, RoleHarnessConfig
 
@@ -32,6 +33,7 @@ ADMISSION_ROLE = (
 )
 INSTALL_TASKS = ADMISSION_ROLE / "tasks/install.yml"
 RETIRE_TASKS = ADMISSION_ROLE / "tasks/retire_legacy.yml"
+RELEASE_RETIRE_TASKS = ADMISSION_ROLE / "tasks/release_retire.yml"
 ADOPTION_TASKS = ADMISSION_ROLE / "tasks/supervisor_adoption.yml"
 UNITS_TASKS = ADMISSION_ROLE / "tasks/units.yml"
 DEFAULTS = ADMISSION_ROLE / "defaults/main.yml"
@@ -44,64 +46,6 @@ EXECUTABLES = (
     "build-limits-status",
     "build-limits-supervisor",
 )
-
-# A stand-in for the installed `uv` binary. Every invocation is logged beside
-# the stub, because the role's task environment carries no test-specific
-# variables. `tool install` mimics what matters to the role: it writes the
-# receipt, creates the tool environment's executables and links them into
-# `UV_TOOL_BIN_DIR`, and, like the real tool, refuses to replace an executable
-# that already exists unless `--force` is given.
-UV_STUB = """#!/usr/bin/env python3
-import os
-import sys
-from pathlib import Path
-
-here = Path(sys.argv[0]).resolve().parent
-with (here / "uv.log").open("a", encoding="utf-8") as log:
-    log.write(" ".join(sys.argv[1:]) + "\\n")
-
-tools = here.parent / "share/uv/tools"
-arguments = sys.argv[1:]
-if arguments[:2] == ["tool", "dir"]:
-    alias = tools.parent / "tools-alias"
-    print(alias if alias.is_symlink() else tools)
-elif arguments[:2] == ["tool", "install"]:
-    if (here / "fail-install").exists():
-        sys.exit("error: interrupted before the install completed")
-    force = "--force" in arguments
-    python = arguments[arguments.index("--python") + 1]
-    requirement = arguments[-1]
-    name, _, source = requirement.partition(" @ ")
-    url, _, revision = source.removeprefix("git+").rpartition("@")
-    environment = tools / name
-    (environment / "bin").mkdir(parents=True, exist_ok=True)
-    (environment / "uv-receipt.toml").write_text(
-        "[tool]\\n"
-        f'requirements = [{{ name = "{name}", git = "{url}?rev={revision}" }}]\\n'
-        f'python = "{python}"\\n',
-        encoding="utf-8",
-    )
-    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    entry_points = environment / "lib/python3.14/site-packages"
-    entry_points.mkdir(parents=True, exist_ok=True)
-    (entry_points / "buildlimits-1.0.dist-info").mkdir(exist_ok=True)
-    declared = ["[console_scripts]"]
-    for executable in %(executables)r:
-        target = environment / "bin" / executable
-        target.write_text("#!/bin/sh\\n", encoding="utf-8")
-        target.chmod(0o755)
-        declared.append(f"{executable} = buildlimits.cli:main")
-        link = bin_dir / executable
-        if link.is_symlink() or link.exists():
-            if not force:
-                sys.exit(f"error: executable already exists: {executable}")
-            link.unlink()
-        link.symlink_to(target)
-    (entry_points / "buildlimits-1.0.dist-info/entry_points.txt").write_text(
-        "\\n".join(declared) + "\\n", encoding="utf-8"
-    )
-"""
 
 
 def role_tasks(path: Path) -> list[dict[str, object]]:
@@ -160,6 +104,9 @@ def _disposable_collection(
     role = collections / f"install_tests/contracts/roles/{role_name}"
     (role / "tasks").mkdir(parents=True)
     (role / "handlers").mkdir()
+    # The install tasks call this repository's own modules by their full names.
+    (collections / "df12").mkdir()
+    (collections / "df12/buildlimits").symlink_to(ADMISSION_ROLE.parents[1])
     # Tasks that render templates resolve them against the including role.
     (role / "templates").symlink_to(ADMISSION_ROLE / "templates")
     (role / "tasks/main.yml").write_text(
@@ -233,11 +180,23 @@ _RESTART_TOPICS = [
 # Retirement follows activation in the role; the install role models a
 # supervisor that has already been restarted.
 install_harness = pytest.fixture(
-    _harness_fixture("install", (INSTALL_TASKS, RETIRE_TASKS), _RESTART_TOPICS),
+    _harness_fixture(
+        "install",
+        (INSTALL_TASKS, RETIRE_TASKS, RELEASE_RETIRE_TASKS),
+        _RESTART_TOPICS,
+    ),
     name="install_harness",
 )
 units_harness = pytest.fixture(
     _harness_fixture("units", (UNITS_TASKS,), _RESTART_TOPICS), name="units_harness"
+)
+pool_harness = pytest.fixture(
+    _harness_fixture(
+        "pool",
+        (ADMISSION_ROLE / "molecule/rocky10/tasks/release_pool.yml",),
+        _RESTART_TOPICS[:1],
+    ),
+    name="pool_harness",
 )
 
 
@@ -335,6 +294,7 @@ def install_vars(tmp_path: Path, **overrides: object) -> dict[str, object]:
     variables: dict[str, object] = {
         "admission_home": str(home),
         "admission_bin_dir": str(home / ".local/bin"),
+        "admission_releases_dir": str(releases_root(tmp_path)),
         "admission_uv": str(uv),
         "admission_package_repository": defaults["admission_package_repository"],
         "admission_package_rev": defaults["admission_package_rev"],
@@ -354,6 +314,28 @@ def restart_marker(tmp_path: Path) -> Path:
         The marker's path under the disposable home.
     """
     return tmp_path / "home/.local/state/buildlimits/restart-pending"
+
+
+def releases_root(tmp_path: Path) -> Path:
+    """Return the directory that holds the side-by-side releases.
+
+    Returns
+    -------
+    Path
+        The releases directory under the disposable home.
+    """
+    return tmp_path / "home/.local/share/buildlimits-releases"
+
+
+def active_environment(tmp_path: Path) -> Path:
+    """Return the package's tool environment in the release in use.
+
+    Returns
+    -------
+    Path
+        The environment reached through the `current` link.
+    """
+    return releases_root(tmp_path) / "current/tools/buildlimits"
 
 
 def tools_root(tmp_path: Path) -> Path:

@@ -1,0 +1,23 @@
+---
+# Starts and ends on the pinned release with one admission slot. The candidate
+# is a later buildlimits commit; the first move to it builds it beside the pin
+# while compiles keep starting, and every later move is a switch between two
+# installed releases.
+- name: Move from the pin to a candidate and back under load
+  vars:
+    admission_verify_candidate_rev: 292b3fae62effcefd90e58b033d06eab57f399d4
+    # What every release in this scenario is configured with, and must report.
+    admission_verify_slots: 1
+    admission_verify_fifo: /run/guild-upgrade-fifo
+  ansible.builtin.include_tasks: release_move.yml
+  loop:
+    - {label: upgrade-under-compiles, rev: "{{ admission_verify_candidate_rev }}", load: compile_loop,
+       names_backend: true}
+    - {label: rollback-with-builds, rev: "{{ admission_verify_pin }}", load: graceful_upgrade,
+       names_backend: false}
+    - {label: upgrade-with-builds, rev: "{{ admission_verify_candidate_rev }}", load: graceful_upgrade,
+       names_backend: true}
+    - {label: rollback-under-compiles, rev: "{{ admission_verify_pin }}", load: compile_loop,
+       names_backend: false}
+  loop_control:
+    loop_var: admission_verify_move

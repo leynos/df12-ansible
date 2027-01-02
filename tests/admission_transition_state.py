@@ -209,6 +209,18 @@ def _process_exists(pid: int) -> bool:
     return True
 
 
+def active_tools(fakes: FakeCommands) -> pathlib.Path:
+    """Return the tool directory of the release the role switched to.
+
+    Returns
+    -------
+    pathlib.Path
+        The `current` release's tool directory, under the role's default
+        releases directory.
+    """
+    return fakes.home / ".local/share/buildlimits-releases/current/tools"
+
+
 def _installed_revision(fakes: FakeCommands) -> str | None:
     """Read the installed receipt's revision.
 
@@ -217,7 +229,7 @@ def _installed_revision(fakes: FakeCommands) -> str | None:
     str | None
         The revision, or ``None`` when no receipt names one.
     """
-    receipt = fakes.tools / "buildlimits/uv-receipt.toml"
+    receipt = active_tools(fakes) / "buildlimits/uv-receipt.toml"
     if not receipt.exists():
         return None
     matched = _RECEIPT_REVISION.search(receipt.read_text(encoding="utf-8"))
@@ -233,7 +245,7 @@ def _links_valid(fakes: FakeCommands) -> bool:
         ``True`` only when all six links resolve into the tool environment and
         their targets are executable regular files.
     """
-    environment = fakes.tools / "buildlimits/bin"
+    environment = active_tools(fakes) / "buildlimits/bin"
     environment_root = environment.resolve()
     for executable in EXECUTABLES:
         link = fakes.bin_dir / executable

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from admission_package_install import (
     EXECUTABLES,
+    active_environment,
     install_vars,
     restart_marker,
     role_defaults,
@@ -42,7 +43,7 @@ def expected_install(revision: str, python: str = "3.14") -> str:
     """
     repository = role_defaults()["admission_package_repository"]
     return (
-        f"tool install --python {python} --reinstall --force "
+        f"tool install --python {python} --reinstall --force --compile-bytecode "
         f"buildlimits @ git+{repository}@{revision}"
     )
 
@@ -103,8 +104,11 @@ def test_a_receipt_read_error_fails_before_install_or_restart_intent(
     tmp_path: Path, install_harness: RoleHarness, read_failure: str
 ) -> None:
     """An unreadable receipt is an error, not evidence of an outdated install."""
-    receipt = tools_root(tmp_path) / "buildlimits/uv-receipt.toml"
-    receipt.parent.mkdir(parents=True)
+    first = run(install_harness, install_vars(tmp_path))
+    assert first.is_successful(), first
+    restart_marker(tmp_path).unlink()
+    receipt = active_environment(tmp_path) / "uv-receipt.toml"
+    receipt.unlink()
     if read_failure == "directory":
         receipt.mkdir()
     else:
@@ -115,7 +119,7 @@ def test_a_receipt_read_error_fails_before_install_or_restart_intent(
     result = run(install_harness, install_vars(tmp_path))
 
     assert isinstance(result, FailedRoleResult), result
-    assert uv_calls(tmp_path) == [], "a read error must not reinstall the package"
+    assert len(uv_calls(tmp_path)) == 1, "a read error must not reinstall"
     assert not restart_marker(tmp_path).exists(), (
         "a read error must not record a restart for an unchanged package"
     )
@@ -183,7 +187,7 @@ def test_a_new_revision_reinstalls_the_package(
     assert uv_calls(tmp_path)[-1] == expected_install(OTHER_REV), (
         "the new pin must be the requirement that uv receives"
     )
-    assert len(uv_calls(tmp_path)) == 2, "damage must reinstall despite the receipt"
+    assert len(uv_calls(tmp_path)) == 2, "a new pin is built once"
 
 
 def test_a_different_interpreter_reinstalls_the_package(
@@ -205,10 +209,14 @@ def test_a_different_interpreter_reinstalls_the_package(
 @pytest.mark.parametrize(
     "damage", ["missing", "dangling", "not_executable", "foreign_link"]
 )
-def test_a_damaged_executable_reinstalls_without_a_version_change(
+def test_a_damaged_executable_is_repaired_without_a_version_change(
     tmp_path: Path, install_harness: RoleHarness, damage: str
 ) -> None:
-    """A removed, broken, unrunnable or misdirected console script is repaired."""
+    """A removed, broken, unrunnable or misdirected console script is repaired.
+
+    A link is only relinked. A damaged script means the release in use is
+    damaged, so it is built again beside it, never in place.
+    """
     variables = install_vars(tmp_path)
     first = run(install_harness, variables)
     assert first.is_successful(), first
@@ -238,7 +246,8 @@ def test_a_damaged_executable_reinstalls_without_a_version_change(
         "the console script must belong to the buildlimits environment"
     )
     assert link.resolve().stat().st_mode & 0o100, "the script must be executable"
-    assert len(uv_calls(tmp_path)) == 2, "damage must reinstall despite the receipt"
+    builds = 2 if damage in {"dangling", "not_executable"} else 1
+    assert len(uv_calls(tmp_path)) == builds, "only a damaged release is rebuilt"
 
 
 def break_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

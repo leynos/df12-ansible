@@ -77,6 +77,7 @@ def _run_uv(
     """Run the `uv` substitute with one argument vector."""
     environment = os.environ | {
         "UV_TOOL_BIN_DIR": str(fakes.bin_dir),
+        "UV_TOOL_DIR": str(fakes.tools),
         "PATH": f"{fakes.bin_dir}:/usr/bin:/bin",
     }
     return subprocess.run(
@@ -95,6 +96,7 @@ INSTALL_ARGUMENTS = (
     "3.14",
     "--reinstall",
     "--force",
+    "--compile-bytecode",
     "buildlimits @ git+https://github.com/leynos/buildlimits@" + "a" * 40,
 )
 

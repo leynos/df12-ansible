@@ -107,7 +107,8 @@ BUILD_LIMITS_COLLECTION_PY = ansible/ansible_collections/df12/buildlimits/plugin
 	ansible/ansible_collections/df12/buildlimits/tests \
 	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/graceful_upgrade.py \
 	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/outcome_retention_fixtures.py \
-	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/adapter_checks.py
+	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/adapter_checks.py \
+	ansible/ansible_collections/df12/buildlimits/roles/admission/molecule/rocky10/files/compile_loop.py
 # ``$(sort ...)`` pins byte order so the lint argument list is identical on
 # every host: a bare ``$(wildcard ...)`` follows the locale's collation and puts
 # ``coderabbit_install_archive.py`` before ``coderabbit_install.py`` under

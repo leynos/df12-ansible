@@ -15,6 +15,7 @@ from admission_transition_fakes import FakeCommands, install_fakes
 from admission_transition_state import (
     EXECUTABLES,
     IsolationPreflightError,
+    active_tools,
     read_host_state,
 )
 
@@ -27,7 +28,7 @@ def fakes(tmp_path: Path) -> FakeCommands:
 
 def _write_environment(fakes: FakeCommands, name: str, executable: str) -> Path:
     """Write an executable in one tool environment and return its path."""
-    target = fakes.tools / name / "bin" / executable
+    target = active_tools(fakes) / name / "bin" / executable
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     target.chmod(0o755)
@@ -71,9 +72,9 @@ def test_a_symlinked_installed_target_is_not_current(fakes: FakeCommands) -> Non
     for name in EXECUTABLES:
         target = _write_environment(fakes, "buildlimits", name)
         (fakes.bin_dir / name).symlink_to(target)
-    target = fakes.tools / "buildlimits/bin" / executable
+    target = active_tools(fakes) / "buildlimits/bin" / executable
     target.unlink()
-    target.symlink_to(fakes.tools / "buildlimits/bin" / EXECUTABLES[1])
+    target.symlink_to(active_tools(fakes) / "buildlimits/bin" / EXECUTABLES[1])
 
     assert not read_host_state(fakes).links_valid, (
         "an installed symlink must not count as the expected executable"
@@ -84,7 +85,7 @@ def test_a_receipt_with_a_longer_revision_is_not_current(
     fakes: FakeCommands,
 ) -> None:
     """A revision with trailing hex characters is not the requested pin."""
-    receipt = fakes.tools / "buildlimits/uv-receipt.toml"
+    receipt = active_tools(fakes) / "buildlimits/uv-receipt.toml"
     receipt.parent.mkdir(parents=True, exist_ok=True)
     receipt.write_text(
         "[tool]\n"

@@ -146,3 +146,6 @@
 
 - name: Retire the vendored package's tool environment
   ansible.builtin.include_tasks: retire_legacy.yml
+
+- name: Retire the releases nothing uses
+  ansible.builtin.include_tasks: release_retire.yml

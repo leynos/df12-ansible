@@ -1,0 +1,16 @@
+---
+# The expected values are the scenario's own configuration, not what the release
+# before the move reported: a field that both lack would compare equal.
+- name: Require the configured pool, capacity and commit after the move
+  vars:
+    after: "{{ admission_verify_move_after.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - admission_verify_move_receipt.content | b64decode is search('[?]rev=' ~ admission_verify_move.rev ~ '"')
+      - "'capacity' in after and after.capacity == admission_verify_slots | int"
+      - "'device' in after and after.device == admission_verify_fifo"
+      # Only releases with a choice of backend name the one they use.
+      - >-
+        (('pool_backend' in after and after.pool_backend == 'guildmaster')
+        if admission_verify_move.names_backend else ('pool_backend' not in after))
+    fail_msg: "{{ admission_verify_move.label }}: after the move {{ after }}"
