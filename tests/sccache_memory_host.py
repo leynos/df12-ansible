@@ -113,6 +113,8 @@ class Host:
                 extra_envvars={
                     "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                     "MEMORY_TEST_FAKE": str(self.fake),
+                    # As ansible/ansible.cfg has real runs.
+                    "ANSIBLE_JINJA2_NATIVE": "True",
                 },
             ),
         )
