@@ -51,11 +51,11 @@ def require_throttle_within_ceiling(high: int | None, maximum: int | None) -> No
     --------
     >>> require_throttle_within_ceiling(4096, 4096)
     >>> require_throttle_within_ceiling(8192, None)
-    >>> require_throttle_within_ceiling(8192, 4096)
+    >>> require_throttle_within_ceiling(8192, 4096)  # doctest: +IGNORE_EXCEPTION_DETAIL
     Traceback (most recent call last):
     ...
-    ansible_collections.df12.buildlimits.plugins.module_utils.unit_memory.ThrottleAboveCeilingError: MemoryHigh (8192 bytes) is above MemoryMax (4096 bytes), so the kernel would reach the ceiling first and never throttle
-    """  # ruff: ignore[line-too-long] - the doctest states the whole message.
+    ThrottleAboveCeilingError: MemoryHigh (8192 bytes) is above MemoryMax
+    """
     if high is None or maximum is None:
         return
     if high > maximum:

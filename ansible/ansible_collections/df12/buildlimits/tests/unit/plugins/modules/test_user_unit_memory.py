@@ -295,7 +295,10 @@ def test_a_throttle_above_the_ceiling_is_refused_before_anything(
 
     message = str(fail_module(user_unit_memory, arguments)["msg"])
 
-    assert "is above MemoryMax" in message, message
+    assert message == (
+        "MemoryHigh (2147483648 bytes) is above MemoryMax (1073741824 bytes), so "
+        "the kernel would reach the ceiling first and never throttle"
+    ), message
     assert not manager.verbs(), "nothing is asked or written"
 
 
