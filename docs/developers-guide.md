@@ -9610,7 +9610,9 @@ The implementation lives in `tests/role_harness/`. Its public API is the
 `role_harness.runner_inputs`, and `role_harness.runner_support` are private
 adapter infrastructure internal to the test suite, not part of that API.
 `runner_inputs` renders the isolated inventory, wrapper playbook, extravars,
-and environment the harness hands to ansible-runner. `runner_streams` is the
+and environment the harness hands to ansible-runner. The private `ansible.cfg`
+is a copy of `ansible/ansible.cfg`, so a role runs under test with the settings
+a host runs it with, native Jinja types among them. `runner_streams` is the
 only module that starts ansible-runner and reads its output files. Its
 `run_playbook` is the default `runner_run`. A wrapper that observes events calls
 `run_playbook` as well. Its `read_windows` reads the end of each stream after

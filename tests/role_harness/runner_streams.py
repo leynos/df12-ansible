@@ -44,6 +44,12 @@ class StreamSource(typ.Protocol):
         ...
 
 
+class _ModalRunner(typ.Protocol):
+    """The attribute that chooses how a runner starts its process."""
+
+    runner_mode: str
+
+
 class _ByteStream(typ.Protocol):
     """What reading the end of a stream takes."""
 
@@ -59,9 +65,8 @@ class _ByteStream(typ.Protocol):
 def run_playbook(**arguments: object) -> _RunnerLike:
     """Run a playbook as ``interface.run`` does, in ``subprocess`` mode.
 
-    ansible-runner takes no argument for the mode of a playbook run: its
-    configuration sets ``pexpect``. The mode is therefore set on the runner
-    before it starts, and a test with a real process holds that to its effect.
+    The runner is prepared first, so that the mode can be set before it
+    starts.
 
     Parameters
     ----------
@@ -74,9 +79,34 @@ def run_playbook(**arguments: object) -> _RunnerLike:
         The finished runner.
     """
     runner = interface.init_runner(**arguments)
-    runner.runner_mode = "subprocess"
+    _use_subprocess_mode(runner)
     runner.run()
     return typ.cast("_RunnerLike", runner)
+
+
+def _use_subprocess_mode(runner: _ModalRunner) -> None:
+    """Have a prepared runner start its process in ``subprocess`` mode.
+
+    ansible-runner takes no argument for the mode of a playbook run: its
+    configuration sets ``pexpect``. ``Runner.runner_mode`` is not documented;
+    it was checked against the locked ansible-runner 2.4.3, and a test with a
+    real process holds it to its effect. ``config.subprocess_timeout``, which
+    only this mode's configuration defines, is left unset: the runner reads it
+    only when it exists.
+
+    Raises
+    ------
+    RuntimeError
+        If the runner has no ``runner_mode``, as after an upgrade that renamed
+        it, where setting it would do nothing.
+    """
+    if not hasattr(runner, "runner_mode"):
+        msg = (
+            "ansible-runner's Runner has no runner_mode attribute, so the harness "
+            "cannot select subprocess mode; see role_harness/runner_streams.py"
+        )
+        raise RuntimeError(msg)
+    runner.runner_mode = "subprocess"
 
 
 def window_of(stream: _ByteStream, window: int = TAIL_WINDOW_BYTES) -> StreamWindow:

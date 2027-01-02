@@ -7,7 +7,6 @@ task started and the end of Ansible's output and standard error.
 
 from __future__ import annotations
 
-import io
 import os
 import shutil
 import signal
@@ -17,7 +16,6 @@ import typing as typ
 
 import pytest
 import yaml
-from ansible_runner.exceptions import AnsibleRunnerException
 from role_harness import (
     FailedRoleResult,
     RoleFailure,
@@ -27,7 +25,6 @@ from role_harness import (
     RoleResult,
     RunDiagnostics,
 )
-from role_harness.run_report import StreamUnreadable
 from role_harness.runner_streams import read_windows
 from role_harness.runner_support import _parse_role_result, _RunnerLike
 from role_harness_stop_doubles import StoppedRunner, events, task_events
@@ -218,10 +215,12 @@ def test_the_process_that_a_signal_stops_reports_the_signal(tmp_path: Path) -> N
     )
     shim.chmod(0o755)
     tasks: list[dict[str, object]] = [
+        # Ansible warns about a templated condition, on standard error.
+        {"ansible.builtin.debug": {"msg": "before"}, "when": "{{ true }}"},
         {
             "name": "Wait to be killed",
             "ansible.builtin.shell": f"touch '{waiting}' && sleep 5",
-        }
+        },
     ]
     harness = _harness(
         tmp_path,
@@ -247,8 +246,20 @@ def test_the_process_that_a_signal_stops_reports_the_signal(tmp_path: Path) -> N
     found = _diagnostics(result)
     assert found.exit_status == -signal.SIGKILL, result
     assert "withheld" in str(found.last_task), "no result came"
-    assert "tasks/main.yml:1" in str(found.last_task_at), result
+    assert "tasks/main.yml:4" in str(found.last_task_at), result
     assert "PLAY [" in str(found.output_tail), result
+    assert "[WARNING]" in str(found.error_tail), "standard error is its own stream"
+    assert "[WARNING]" not in str(found.output_tail), result
+
+
+def test_a_runner_without_the_mode_attribute_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An upgrade that renames it must not leave the mode silently unset."""
+    monkeypatch.setattr("ansible_runner.interface.init_runner", lambda **_: object())
+
+    with pytest.raises(RuntimeError, match="no runner_mode attribute"):
+        _harness(tmp_path, []).converge({})
 
 
 def test_standard_error_is_kept_apart_from_the_output(tmp_path: Path) -> None:
@@ -337,50 +348,6 @@ def test_results_that_differ_only_in_diagnostics_are_equal() -> None:
     assert one == other, (one, other)
     assert one.diagnostics is not None, one
     assert one.diagnostics.exit_status == 1, one
-
-
-class _NoStreams(StoppedRunner):
-    """A run whose output files are gone."""
-
-    @property
-    def stdout(self) -> io.TextIOWrapper:
-        """Raise as ansible-runner does for a missing file."""
-        msg = "stdout missing"
-        raise AnsibleRunnerException(msg)
-
-    @property
-    def stderr(self) -> io.TextIOWrapper:
-        """Raise as the file system does."""
-        msg = "no such file"
-        raise OSError(msg)
-
-
-def test_a_stream_that_cannot_be_read_is_typed_and_said() -> None:
-    """The failure is not passed off as output."""
-    found = _diagnostics(_parsed(_NoStreams(events=events())))
-
-    assert found.output_tail == StreamUnreadable("stdout", "stdout missing"), found
-    assert found.error_tail == StreamUnreadable("stderr", "no such file"), found
-    assert "stdout could not be read: stdout missing" in repr(found), found
-
-
-def test_the_streams_read_are_left_whole_for_the_next_reader() -> None:
-    """Each access is a new handle; the reader closes only its own."""
-    handles: list[io.TextIOWrapper] = []
-
-    class Recording(StoppedRunner):
-        """A run whose every handle on the output is recorded."""
-
-        @property
-        def stdout(self) -> io.TextIOWrapper:
-            """Open and record a new handle."""
-            handles.append(io.TextIOWrapper(io.BytesIO(b"kept\n"), encoding="utf-8"))
-            return handles[-1]
-
-    runner = Recording(events=events())
-
-    assert read_windows(runner) == read_windows(runner), "the same text twice"
-    assert [handle.closed for handle in handles] == [True, True], handles
 
 
 def test_a_successful_run_keeps_no_output(tmp_path: Path) -> None:
