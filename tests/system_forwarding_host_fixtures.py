@@ -254,6 +254,9 @@ def make_host(tmp_path: Path, *registers: str) -> Host:
         config=RoleHarnessConfig(
             collections_path=collections,
             repo_root=tmp_path,
+            # As ansible/ansible.cfg sets it on every host. Without it an empty
+            # expression stays text, and a fault of that kind goes unseen.
+            extra_envvars={"ANSIBLE_JINJA2_NATIVE": "True"},
             # A register named here must be set by every run of the host.
             result_registers=registers,
         ),

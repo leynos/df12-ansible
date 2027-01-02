@@ -12,7 +12,7 @@
   ansible.builtin.assert:
     that: >-
       not system_ipv4_forwarding_nft_file.stat.exists
-      or system_ipv4_forwarding_tables_fault | length == 0
+      or system_ipv4_forwarding_tables_fault == 'none'
     fail_msg: >-
       Whether the nftables table inet df12_forward_guard is loaded could not be
       checked: {{ system_ipv4_forwarding_tables_fault }}

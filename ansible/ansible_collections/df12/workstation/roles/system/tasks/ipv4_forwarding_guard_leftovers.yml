@@ -9,7 +9,7 @@
 
 - name: Refuse to remove left-over files when the table state is unknown
   ansible.builtin.assert:
-    that: system_ipv4_forwarding_tables_fault | length == 0
+    that: system_ipv4_forwarding_tables_fault == 'none'
     fail_msg: >-
       Whether the nftables table inet df12_forward_guard is loaded could not be
       checked: {{ system_ipv4_forwarding_tables_fault }}
