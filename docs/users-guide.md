@@ -4536,13 +4536,14 @@ every filesystem error except a full disk or an exhausted quota, which it calls
 `no_headroom`, and a run that stops early shows `history: 0 records` whatever
 is stored, so check these causes in turn:
 
-- A sandboxing option in the unit. The managed unit must not set one such as
-  `PrivateTmp=yes`: a user manager then runs it in a private user namespace in
-  which root-owned `/` and `/home` appear as uid 65534, and the archiver
-  refuses a state directory below an owner other than the user or root. Look
-  for one, or a drop-in that sets one, in
-  `systemctl --user cat buildlimits-outcome-archive.service`. Remove any such
-  drop-in and run `systemctl --user daemon-reload`.
+- A sandboxing option that needs a namespace. The managed unit must not set one
+  such as `PrivateTmp=yes`: a user manager then runs it in a private user
+  namespace in which root-owned `/` and `/home` appear as uid 65534, and the
+  archiver refuses a state directory below an owner other than the user or
+  root. Look for one, or a drop-in that sets one, in
+  `systemctl --user cat buildlimits-outcome-archive.service`.
+  `RestrictNamespaces=` needs no namespace and can stay. Remove any drop-in
+  that sets a namespacing option and run `systemctl --user daemon-reload`.
 - The owner and permissions of `~/.local/state/buildlimits`, its files and the
   directories above it.
 - Input or output errors in the system journal.

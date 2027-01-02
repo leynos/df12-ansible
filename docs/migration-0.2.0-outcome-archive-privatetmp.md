@@ -13,13 +13,14 @@ Check mode does not ask.
 
 ## Migration steps
 
-1. Look for a drop-in of your own that sets a sandboxing option:
+1. Look for a drop-in on the host that sets a sandboxing option:
 
    ```bash
    systemctl --user cat buildlimits-outcome-archive.service
    ```
 
-2. Remove any such drop-in, and reload the manager:
+2. Remove any such drop-in that needs a namespace, and reload the manager.
+   `RestrictNamespaces=` needs none and can stay:
 
    ```bash
    systemctl --user daemon-reload
