@@ -36,7 +36,7 @@ def test_a_repository_only_change_reinstalls_and_notifies(
 
     assert second.is_successful(), second
     assert uv_calls(tmp_path) == [
-        f"tool install --python {python} --reinstall --force "
+        f"tool install --python {python} --reinstall --force --compile-bytecode "
         f"buildlimits @ git+{repository}@{revision}"
         for repository in (repository_a, repository_b)
     ], "a repository-only change must install the same pin from the new source"

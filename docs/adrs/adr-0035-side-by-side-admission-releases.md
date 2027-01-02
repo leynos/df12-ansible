@@ -18,14 +18,31 @@ upgrade or rollback (issue 157).
 
 ## Decision
 
-Each build is installed in its own directory, named for the commit and the
-Python version, under `admission_releases_dir` (by default
+Each build is installed in its own directory, named for the first 12 digits of
+the commit and the Python version, under `admission_releases_dir` (by default
 `buildlimits-releases` in the XDG data directory). uv is given a tool directory
 and a private bin directory inside it, so it never touches the public links.
 
 Those links go through one `current` link. Moving to another release is a
 single rename. A console script's first line names its own release's
 interpreter, so a running process stays on the release it started from.
+
+The name is short for that interpreter line. uv 0.11.21 writes it directly only
+while it is at most 127 characters, with no space (`format_shebang` in
+`crates/uv-install-wheel/src/wheel.rs`); otherwise each script is a `/bin/sh`
+wrapper and every compile starts a shell first. The role warns when that
+happens. The receipt records the full commit, so two commits with one prefix
+take different directories.
+
+A release is switched to only after its `build-limits-status --help` has run.
+It is built with `--compile-bytecode`: measured on the pinned package, a first
+start of the compiler adapter took 104 ms against 141 ms without, for 7 MB more
+per release.
+
+A removal deletes the uv receipt first, so one that is stopped part way never
+leaves a release that looks whole. The role removes nothing outside
+`admission_releases_dir`, apart from the environment an earlier version of the
+role made in uv's tool directory.
 
 The release that the links lead to is the active one; a release that is merely
 present says nothing. A release is never rebuilt while a link leads into it or

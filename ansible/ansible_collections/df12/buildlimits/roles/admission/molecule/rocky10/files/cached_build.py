@@ -320,7 +320,6 @@ def detach_waiting(adapter: str, work: Path, builds: int) -> None:
             raise RecoveryError(msg)
         stop(process)
 
-
 def await_detached(builds: int) -> dict[str, object]:
     """Wait for the killed builds to hold every token without visible work.
 

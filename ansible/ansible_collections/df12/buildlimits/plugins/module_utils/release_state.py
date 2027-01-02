@@ -23,7 +23,11 @@ PACKAGE = "buildlimits"
 CURRENT = "current"
 PREVIOUS = "previous"
 # Only directories with these names are ever removed by this module.
-RELEASE_NAME = re.compile(r"^[0-9a-f]{40}-py\d+\.\d+(\.\d+)?(\+\d+)?$")
+# The directory name takes this much of the commit, so that the interpreter
+# line stays short enough for uv to write it directly. The receipt proves the
+# rest, and two commits with one prefix take different directories.
+REV_LENGTH = 12
+RELEASE_NAME = re.compile(r"[0-9a-f]{12}-py\d+\.\d+(\.\d+)?(\+\d+)?")
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -54,9 +58,9 @@ class Wanted:
         Returns
         -------
         str
-            Commit and Python version.
+            Commit prefix and Python version.
         """
-        return f"{self.rev}-py{self.python}"
+        return f"{self.rev[:REV_LENGTH]}-py{self.python}"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -130,7 +134,7 @@ class Layout:
         """
         resolved = Path(os.path.realpath(path))
         root = Path(os.path.realpath(self.releases))
-        if not resolved.is_relative_to(root):
+        if resolved == root or not resolved.is_relative_to(root):
             return None
         return resolved.relative_to(root).parts[0]
 
@@ -147,13 +151,13 @@ class Layout:
         resolved = Path(os.path.realpath(path))
         return resolved.is_relative_to(os.path.realpath(self.legacy))
 
-    def public_links(self) -> dict[str, Path]:
-        """Return the links in the bin directory that this layout owns.
+    def all_links(self) -> dict[str, Path]:
+        """Return every symlink in the bin directory, whoever made it.
 
         Returns
         -------
         dict[str, Path]
-            Each script name and its link.
+            Each link's name and path.
         """
         if not self.bin_dir.is_dir():
             return {}
@@ -161,23 +165,84 @@ class Layout:
             link.name: link
             for link in sorted(self.bin_dir.iterdir())
             if link.is_symlink()
+        }
+
+    def public_links(self) -> dict[str, Path]:
+        """Return the links in the bin directory that this layout owns.
+
+        Such a link is named for what it points at and leads into a release or
+        the legacy environment. Any other is somebody's alias.
+
+        Returns
+        -------
+        dict[str, Path]
+            Each script name and its link.
+        """
+        return {
+            name: link
+            for name, link in self.all_links().items()
+            if link.readlink().name == name
             and (self.release_of(link) is not None or self.is_legacy(link))
         }
 
+    def legacy_environment(self) -> Path | None:
+        """Return the legacy environment with its links resolved.
+
+        Returns
+        -------
+        Path | None
+            None when the layout has none.
+        """
+        if self.legacy is None:
+            return None
+        return Path(os.path.realpath(self.legacy))
+
+    def environments(self, required: cabc.Iterable[str] = ()) -> set[Path | None]:
+        """Return the tool environments that the role's links run.
+
+        Parameters
+        ----------
+        required : Iterable[str]
+            Scripts whose link counts wherever it leads.
+
+        Returns
+        -------
+        set[Path | None]
+            None stands for a link that runs no environment of the package.
+        """
+        links = self.all_links()
+        names = set(self.public_links()) | (set(required) & set(links))
+        return {environment_of(links[name]) for name in names}
+
     def led_into(self) -> set[str]:
-        """Return the releases that `current` or a public link leads into.
+        """Return the releases that `current` or a link in `bin` leads into.
 
         Returns
         -------
         set[str]
             Their directory names.
         """
-        paths = [*self.public_links().values(), self.releases / CURRENT]
+        paths = [*self.all_links().values(), self.releases / CURRENT]
         return {
             name
             for path in paths
             if path.is_symlink() and (name := self.release_of(path)) is not None
         }
+
+
+def environment_of(link: Path) -> Path | None:
+    """Return the package's tool environment whose script *link* leads to.
+
+    Returns
+    -------
+    Path | None
+        None when it leads elsewhere.
+    """
+    resolved = Path(os.path.realpath(link))
+    environment = resolved.parent.parent
+    if resolved.parent.name != "bin" or environment.name != PACKAGE:
+        return None
+    return environment
 
 
 def read_receipt(environment: Path) -> dict[str, typ.Any] | None:

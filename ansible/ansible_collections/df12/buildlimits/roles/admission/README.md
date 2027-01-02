@@ -79,6 +79,14 @@ one `current` link there, so an upgrade or a rollback is a single rename and a
 compile that starts at any moment finds its adapter. The current and previous
 releases are kept.
 
+Keep the directory's path short and without spaces. Past uv's 127-character
+interpreter line every compile starts a shell first, and the role warns.
+
+If `admission_releases_dir` changes, the next run builds a release in the new
+directory and moves the links to it. The old directory is reported and left in
+place; remove it yourself once nothing runs from it. Recording stays allowed
+across the move when the old release's receipt names the pinned build.
+
 The package is not a uv tool of the user: `uv tool list` and `uv tool dir` do
 not show it, and `uv tool install` or `uv tool uninstall` of `buildlimits`
 would take over or delete the role's links. A host provisioned before this

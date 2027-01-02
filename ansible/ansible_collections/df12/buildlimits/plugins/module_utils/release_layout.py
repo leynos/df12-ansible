@@ -15,11 +15,14 @@ merely exists, such as one kept after a rollback, is not active.
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - starts a release's own command.
 import typing as typ
 
 from ansible_collections.df12.buildlimits.plugins.module_utils.release_state import (
     CURRENT,
+    PACKAGE,
     PREVIOUS,
     RELEASE_NAME,
     Layout,
@@ -35,6 +38,15 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.release_state imp
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+
+# uv writes `#!<interpreter>` only while that line, with its newline, is this
+# long at most and holds no space: `format_shebang` in
+# crates/uv-install-wheel/src/wheel.rs of uv 0.11.21. Otherwise the script is a
+# `/bin/sh` wrapper, and every compile starts a shell first.
+SHEBANG_LIMIT = 127
+# A command that imports the package and exits without asking the supervisor.
+PROBE = ("build-limits-status", "--help")
 
 
 class ReleaseError(Exception):
@@ -53,35 +65,22 @@ def active_release(layout: Layout) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
-def _runs_legacy(layout: Layout) -> bool:
-    """Report whether every public link runs the older tool environment.
-
-    Returns
-    -------
-    bool
-        True when there are links and all of them lead into it.
-    """
-    links = layout.public_links().values()
-    return bool(links) and all(map(layout.is_legacy, links))
-
-
 def active_matches(layout: Layout, wanted: Wanted) -> bool:
     """Report whether the install that the links run is the wanted build.
 
     The recording opt-in depends on this: a release that is merely present,
     such as a newer one left behind by a rollback, says nothing about what the
-    supervisor will run.
+    supervisor will run. The install may be a release, the legacy environment,
+    or one in a releases directory configured earlier.
 
     Returns
     -------
     bool
-        True when the one active release, or the older tool environment that
-        every link still runs, names the wanted build.
+        True when every link runs one environment whose receipt names the build.
     """
-    if _runs_legacy(layout):
-        return names_build(read_receipt(typ.cast("Path", layout.legacy)), wanted)
-    name = active_release(layout)
-    return name is not None and names_build(receipt(layout, name), wanted)
+    found = layout.environments(wanted.required)
+    environment = found.pop() if len(found) == 1 else None
+    return environment is not None and names_build(read_receipt(environment), wanted)
 
 
 def is_current(layout: Layout, wanted: Wanted) -> bool:
@@ -131,7 +130,14 @@ def choose(
 
 
 def remove(path: Path) -> None:
-    """Remove one install directory, without following links out of it."""
+    """Remove one install directory, without following links out of it.
+
+    The receipt goes first. A removal stopped part way through the tree then
+    leaves something that is visibly incomplete, never a release that looks
+    whole and cannot import its package.
+    """
+    for environment in (path / "tools" / PACKAGE, path):
+        (environment / "uv-receipt.toml").unlink(missing_ok=True)
     shutil.rmtree(path)
 
 
@@ -146,7 +152,7 @@ def discard(layout: Layout, name: str) -> bool:
     path = layout.releases / name
     if not path.exists():
         return False
-    shutil.rmtree(path)
+    remove(path)
     return True
 
 
@@ -168,10 +174,12 @@ def switch(layout: Layout, wanted: Wanted, name: str) -> None:
     Raises
     ------
     ReleaseError
-        If the release is not intact and matching.
+        If the release is not intact and matching, or does not start.
     """
-    if not usable(layout, name, wanted):
-        fault = damage(layout, name, wanted.required) or "it is another build"
+    fault = damage(layout, name, wanted.required)
+    if fault is None and not names_build(receipt(layout, name), wanted):
+        fault = "it is another build"
+    if fault := fault or start_fault(layout, name):
         msg = f"cannot switch to {name}: {fault}"
         raise ReleaseError(msg)
     old = layout.pointed_release(CURRENT)
@@ -227,7 +235,7 @@ def _is_unused_release(
     bool
         True when it may be removed.
     """
-    if path.is_symlink() or not RELEASE_NAME.match(path.name):
+    if path.is_symlink() or not RELEASE_NAME.fullmatch(path.name):
         return False
     return path.name not in keep and not in_use(path)
 
@@ -244,5 +252,72 @@ def _is_unused_legacy(
     """
     if not legacy.is_dir():
         return False
-    links = layout.public_links().values()
+    links = layout.all_links().values()
     return not (any(map(layout.is_legacy, links)) or in_use(legacy))
+
+
+def start_fault(layout: Layout, name: str) -> str | None:
+    """Start one harmless command of a release.
+
+    Returns
+    -------
+    str | None
+        Why it does not start, or None when it does.
+    """
+    command = [str(layout.scripts_dir(name) / PROBE[0]), *PROBE[1:]]
+    try:
+        done = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - the release's own script.
+            command, check=False, capture_output=True, text=True, timeout=60
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"{' '.join(PROBE)} did not run: {error}"
+    if done.returncode == 0:
+        return None
+    said = done.stderr.strip()[-500:]
+    return f"{' '.join(PROBE)} exited with {done.returncode}: {said}"
+
+
+def shebang_warning(layout: Layout, name: str) -> str | None:
+    """Say when the compiler adapter does not start its interpreter directly.
+
+    Returns
+    -------
+    str | None
+        The warning, or None when the script names the release's interpreter.
+    """
+    folder = layout.scripts_dir(name)
+    script = folder / "build-limits-rustc"
+    with script.open("rb") as stream:
+        first = stream.readline().rstrip(b"\n")
+    spellings = (str(folder), os.path.realpath(folder))
+    direct = tuple(os.fsencode(f"#!{spelling}/python") for spelling in spellings)
+    if first.startswith(direct):
+        return None
+    length = len(os.fsencode(f"#!{folder}/python\n"))
+    return (
+        f"{script} starts with {os.fsdecode(first)!r}, not the release's "
+        f"interpreter, so every compile starts a shell first. uv writes the "
+        f"interpreter line directly only up to {SHEBANG_LIMIT} characters and "
+        f"without spaces; this one needs {length}. Set admission_releases_dir "
+        "to a shorter path without spaces."
+    )
+
+
+def outside(layout: Layout, wanted: Wanted) -> list[Path]:
+    """List the environments links run that this layout does not own.
+
+    One is left behind when `admission_releases_dir` moves. It is reported and
+    never removed.
+
+    Returns
+    -------
+    list[Path]
+        The environments, apart from releases and the legacy one.
+    """
+    return sorted(
+        environment
+        for environment in layout.environments(wanted.required)
+        if environment is not None
+        and environment != layout.legacy_environment()
+        and layout.release_of(environment) is None
+    )

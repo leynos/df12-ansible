@@ -47,6 +47,9 @@ def main(argv: list[str]) -> int:
                 failures.append(f"exit {done.returncode}")
         compiles += 1
         (work / "ready.json").touch()
+    # A load that ended by itself says nothing about what happened afterwards.
+    if not (work / "stop").exists():
+        failures.insert(0, f"reached the limit of {LIMIT} compiles before the stop")
     print(json.dumps({"compiles": compiles, "failures": failures[:20]}))
     return 0 if compiles and not failures else 1
 

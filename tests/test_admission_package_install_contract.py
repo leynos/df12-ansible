@@ -33,6 +33,7 @@ INSTALL_ARGV = [
     "{{ admission_python }}",
     "--reinstall",
     "--force",
+    "--compile-bytecode",
     "buildlimits @ git+{{ admission_package_repository }}@{{ admission_package_rev }}",
 ]
 COMMIT = re.compile(r"^[0-9a-f]{40}$")

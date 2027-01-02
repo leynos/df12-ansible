@@ -43,7 +43,7 @@ def expected_install(revision: str, python: str = "3.14") -> str:
     """
     repository = role_defaults()["admission_package_repository"]
     return (
-        f"tool install --python {python} --reinstall --force "
+        f"tool install --python {python} --reinstall --force --compile-bytecode "
         f"buildlimits @ git+{repository}@{revision}"
     )
 

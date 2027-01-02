@@ -115,7 +115,26 @@ removed:
 """
 
 
-def planned(layout: layouts.Layout, wanted: layouts.Wanted) -> dict[str, typ.Any]:
+def report_outside(
+    module: AnsibleModule, layout: layouts.Layout, wanted: layouts.Wanted
+) -> None:
+    """Warn of an install the links run that this role will never remove."""
+    for environment in layouts.outside(layout, wanted):
+        module.warn(
+            f"the links lead into {environment}, outside admission_releases_dir; "
+            "it is left in place for the operator to remove"
+        )
+
+
+def require_release_name(module: AnsibleModule, name: str) -> None:
+    """Fail unless *name* is a name this module gives to a release."""
+    if not layouts.RELEASE_NAME.fullmatch(name):
+        module.fail_json(msg=f"{name!r} is not the name of a release")
+
+
+def planned(
+    module: AnsibleModule, layout: layouts.Layout, wanted: layouts.Wanted
+) -> dict[str, typ.Any]:
     """Report the active install and the release to move to.
 
     Returns
@@ -123,6 +142,7 @@ def planned(layout: layouts.Layout, wanted: layouts.Wanted) -> dict[str, typ.Any
     dict[str, Any]
         The module result; nothing is changed.
     """
+    report_outside(module, layout, wanted)
     current = layouts.is_current(layout, wanted)
     active = layouts.active_release(layout)
     if current:
@@ -150,6 +170,7 @@ def prepared(
     dict[str, Any]
         The module result.
     """
+    require_release_name(module, name)
     path = layout.releases / name
     if name in layout.led_into() or processes.scanner()(path):
         module.fail_json(msg=f"refusing to rebuild {path}: it is in use")
@@ -168,10 +189,14 @@ def switched(
     dict[str, Any]
         The module result.
     """
+    require_release_name(module, name)
     if layouts.is_current(layout, wanted):
         return {"changed": False}
     if not module.check_mode:
+        report_outside(module, layout, wanted)
         layouts.switch(layout, wanted, name)
+        if warning := layouts.shebang_warning(layout, name):
+            module.warn(warning)
     return {"changed": True}
 
 
@@ -217,7 +242,7 @@ def run(module: AnsibleModule) -> dict[str, typ.Any]:
         tuple(params["required"]),
     )
     if state == "planned":
-        return planned(layout, wanted)
+        return planned(module, layout, wanted)
     return switched(module, layout, wanted, params["name"])
 
 

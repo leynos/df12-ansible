@@ -176,6 +176,9 @@
       - "{{ admission_python }}"
       - --reinstall
       - --force
+      # Compiled here, beside the release in use, so the first compiles after
+      # a switch do not all write bytecode at once.
+      - --compile-bytecode
       - "buildlimits @ git+{{ admission_package_repository }}@{{ admission_package_rev }}"
   environment:
     PATH: "{{ admission_bin_dir }}:{{ ansible_env.PATH }}"
