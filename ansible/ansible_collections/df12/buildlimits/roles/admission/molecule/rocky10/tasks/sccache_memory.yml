@@ -1,0 +1,355 @@
+---
+# The bound is opt-in and the role runs above leave it off, so apply one here
+# and require the running unit to carry it with the same main process.
+- name: Read the sccache server before it is bounded
+  ansible.builtin.command: &admission_verify_read_unit
+    argv:
+      - systemctl
+      - --user
+      - show
+      - buildlimits-sccache.service
+      - --property=MainPID,ControlGroup,MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound_before
+  changed_when: false
+
+- name: Read the kernel's limits before the bound
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_bound_before.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+    - memory.swap.max
+  register: admission_verify_kernel_before
+
+- name: Bound the sccache server
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Read the bounded unit
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound
+  changed_when: false
+
+- name: Require the bound on the same server process
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_verify_bound.stdout_lines | select('match', 'MainPID=[1-9]') | list
+        == admission_verify_bound_before.stdout_lines | select('match', 'MainPID=') | list
+      - "'MemoryHigh=1073741824' in admission_verify_bound.stdout_lines"
+      - "'MemoryMax=2147483648' in admission_verify_bound.stdout_lines"
+      - "'MemorySwapMax=0' in admission_verify_bound.stdout_lines"
+      - "'OOMPolicy=continue' in admission_verify_bound.stdout_lines"
+    fail_msg: "{{ admission_verify_bound.stdout }}"
+
+# The properties say what the manager was told; these say what the kernel holds.
+- name: Read the kernel's limits for the bounded server
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_bound.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+    - memory.swap.max
+  register: admission_verify_bound_kernel
+
+- name: Require the kernel to hold the bound
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_verify_bound_kernel.results | map(attribute='content')
+        | map('b64decode') | map('trim') | list == ['1073741824', '2147483648', '0']
+    fail_msg: >-
+      memory.high, memory.max and memory.swap.max hold
+      {{ admission_verify_bound_kernel.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }}
+
+# The role left the kernel nothing to do, and a second run writes nothing.
+- name: Ask whether the kernel still needs the bound written
+  df12.buildlimits.user_unit_memory:
+    name: buildlimits-sccache.service
+    runtime_dir: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_again
+
+- name: Read the drop-in before the second run
+  ansible.builtin.stat: &admission_verify_drop_in
+    path: >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf
+  register: admission_verify_drop_in_first
+
+- name: Apply the same bound again
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Read the drop-in after the second run
+  ansible.builtin.stat: *admission_verify_drop_in
+  register: admission_verify_drop_in_second
+
+- name: Read the unit after the second run
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_bound_again
+  changed_when: false
+
+- name: Require the second run to have changed nothing
+  ansible.builtin.assert:
+    that:
+      - admission_verify_again is not changed
+      - admission_verify_drop_in_first.stat.mtime == admission_verify_drop_in_second.stat.mtime
+      - admission_verify_bound_again.stdout == admission_verify_bound.stdout
+    fail_msg: >-
+      {{ admission_verify_again.limits }} {{ admission_verify_bound_again.stdout }}
+
+# A module killed after `set-property` and before its clean-up leaves runtime
+# drop-ins that nothing differs from. Here a `systemctl` on the module's PATH
+# runs the real command and then kills the module that called it, so real
+# systemd writes the files that the next run must recognize as the module's.
+- name: Create a directory for a systemctl that kills its caller
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: .admission-verify
+  register: admission_verify_shim
+
+- name: Write the systemctl that kills its caller
+  ansible.builtin.copy:
+    dest: "{{ admission_verify_shim.path }}/systemctl"
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      /usr/bin/systemctl "$@"
+      status=$?
+      case " $* " in
+        *" set-property "*) kill -KILL "$PPID" ;;
+      esac
+      exit "$status"
+
+- name: Raise the ceiling in the role's drop-in without running the role
+  ansible.builtin.lineinfile:
+    path: >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf
+    regexp: '^MemoryMax='
+    line: MemoryMax=3G
+
+- name: Load the raised ceiling
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Kill the module after it has written the raised ceiling
+  df12.buildlimits.user_unit_memory: &admission_verify_module
+    name: buildlimits-sccache.service
+    runtime_dir: "/run/user/{{ admission_verify_uid.stdout }}"
+  environment:
+    PATH: "{{ admission_verify_shim.path }}:/usr/local/bin:/usr/bin:/bin"
+  register: admission_verify_killed
+  ignore_errors: true
+
+- name: Read what the killed module left
+  ansible.builtin.find: &admission_verify_leftovers
+    paths:
+      - "/run/user/{{ admission_verify_uid.stdout }}/systemd/user.control/buildlimits-sccache.service.d"
+      - "/run/user/{{ admission_verify_uid.stdout }}/df12-buildlimits"
+    patterns:
+      - 50-Memory*.conf
+      - '*.set-property.json'
+  register: admission_verify_left
+
+- name: Require the kill to have left three drop-ins and a private record
+  ansible.builtin.assert:
+    that:
+      - admission_verify_killed is failed
+      - admission_verify_left.matched == 4
+      - >-
+        admission_verify_left.files | selectattr('path', 'search', 'set-property')
+        | map(attribute='mode') | list == ['0600']
+    fail_msg: >-
+      {{ admission_verify_killed.msg | default('the module was not killed') }}:
+      {{ admission_verify_left.files | map(attribute='path') | list }}
+
+- name: Finish the killed write
+  df12.buildlimits.user_unit_memory: *admission_verify_module
+  register: admission_verify_recovered
+
+- name: Read what is left after the write is finished
+  ansible.builtin.find: *admission_verify_leftovers
+  register: admission_verify_cleared
+
+- name: Read the unit after the write is finished
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_finished
+  changed_when: false
+
+- name: Read the kernel's ceiling after the write is finished
+  ansible.builtin.slurp:
+    src: >-
+      /sys/fs/cgroup{{ admission_verify_finished.stdout_lines
+      | select('match', 'ControlGroup=') | first
+      | regex_replace('^ControlGroup=', '') }}/memory.max
+  register: admission_verify_finished_ceiling
+
+- name: Require the killed write to be finished
+  ansible.builtin.assert:
+    that:
+      - admission_verify_recovered is changed
+      - admission_verify_cleared.matched == 0
+      - "'MemoryMax=3221225472' in admission_verify_finished.stdout_lines"
+      - admission_verify_finished_ceiling.content | b64decode | trim == '3221225472'
+    fail_msg: >-
+      {{ admission_verify_cleared.files | map(attribute='path') | list }}:
+      {{ admission_verify_finished.stdout }}
+
+- name: Restore the bound
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+  vars:
+    admission_sccache_memory_high: 1G
+    admission_sccache_memory_max: 2G
+    admission_sccache_memory_swap_max: '0'
+    admission_sccache_oom_policy: continue
+
+- name: Remove the systemctl that kills its caller
+  ansible.builtin.file:
+    path: "{{ admission_verify_shim.path }}"
+    state: absent
+
+- name: Withdraw the bound
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+
+- name: Read the unit after the bound is withdrawn
+  ansible.builtin.command: *admission_verify_read_unit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+  register: admission_verify_unbounded
+  changed_when: false
+
+- name: Read the kernel's limits after the bound is withdrawn
+  vars:
+    admission_verify_bound_group: >-
+      {{ admission_verify_unbounded.stdout_lines | select('match', 'ControlGroup=')
+         | first | regex_replace('^ControlGroup=', '') }}
+  ansible.builtin.slurp:
+    src: "/sys/fs/cgroup{{ admission_verify_bound_group }}/{{ item }}"
+  loop:
+    - memory.high
+    - memory.max
+    - memory.swap.max
+  register: admission_verify_kernel_after
+
+- name: Require the kernel's limits to be as they were before the bound
+  ansible.builtin.assert:
+    that:
+      - >-
+        admission_verify_kernel_after.results | map(attribute='content') | list
+        == admission_verify_kernel_before.results | map(attribute='content') | list
+    fail_msg: >-
+      memory.high, memory.max and memory.swap.max held
+      {{ admission_verify_kernel_before.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }} before the bound and hold
+      {{ admission_verify_kernel_after.results | map(attribute='content')
+         | map('b64decode') | map('trim') | list }} after it
+
+- name: Require the server to be as it was before the bound
+  ansible.builtin.assert:
+    that:
+      - "'MemoryHigh=infinity' in admission_verify_unbounded.stdout_lines"
+      - "'MemoryMax=infinity' in admission_verify_unbounded.stdout_lines"
+      - "'MemorySwapMax=infinity' in admission_verify_unbounded.stdout_lines"
+      - admission_verify_unbounded.stdout == admission_verify_bound_before.stdout
+    fail_msg: "{{ admission_verify_unbounded.stdout }}"
+
+# set-property's drop-ins sort after the role's and would override it.
+- name: Look for runtime memory drop-ins
+  ansible.builtin.find:
+    paths: "/run/user/{{ admission_verify_uid.stdout }}/systemd/user.control/buildlimits-sccache.service.d"
+    patterns: 50-Memory*.conf
+  register: admission_verify_runtime_drop_ins
+
+- name: Require no runtime memory drop-in to remain
+  ansible.builtin.assert:
+    that:
+      - admission_verify_runtime_drop_ins.matched == 0
+    fail_msg: "{{ admission_verify_runtime_drop_ins.files | map(attribute='path') | list }}"
+
+# With no setting and no drop-in of its own, the role manages nothing: an
+# owner's limit that the kernel does not hold yet must stay as it is.
+- name: Give the sccache server a limit of its owner's
+  ansible.builtin.copy:
+    dest: &admission_verify_owner_drop_in >-
+      {{ ansible_env.HOME }}/.config/systemd/user/buildlimits-sccache.service.d/50-owner.conf
+    content: |
+      [Service]
+      MemoryMax=8G
+    mode: '0644'
+
+- name: Load the owner's limit
+  ansible.builtin.systemd_service: &admission_verify_reload
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"
+
+- name: Read the kernel's ceiling before the role runs with nothing set
+  ansible.builtin.slurp: &admission_verify_ceiling
+    src: >-
+      /sys/fs/cgroup{{ admission_verify_unbounded.stdout_lines
+      | select('match', 'ControlGroup=') | first
+      | regex_replace('^ControlGroup=', '') }}/memory.max
+  register: admission_verify_owner_before
+
+- name: Run the role with nothing set
+  ansible.builtin.include_role:
+    name: df12.buildlimits.admission
+    tasks_from: sccache_memory
+
+- name: Read the kernel's ceiling after the role ran with nothing set
+  ansible.builtin.slurp: *admission_verify_ceiling
+  register: admission_verify_owner_after
+
+- name: Require the owner's limit to be left as it was
+  ansible.builtin.assert:
+    that:
+      - admission_verify_owner_after.content == admission_verify_owner_before.content
+    fail_msg: >-
+      memory.max held {{ admission_verify_owner_before.content | b64decode | trim }}
+      and holds {{ admission_verify_owner_after.content | b64decode | trim }}
+
+- name: Remove the owner's limit
+  ansible.builtin.file:
+    path: *admission_verify_owner_drop_in
+    state: absent
+
+- name: Forget the owner's limit
+  ansible.builtin.systemd_service: *admission_verify_reload
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ admission_verify_uid.stdout }}"

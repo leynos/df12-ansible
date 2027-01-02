@@ -1,0 +1,19 @@
+---
+# The managed server compiles cache misses inside its own unit, so its memory is
+# mostly compiler memory. The bound is opt-in and lives in a drop-in: a change to
+# the unit file would owe the supervisor a graceful restart. A manager reload
+# applies OOMPolicy to the running unit. It also reports new MemoryHigh,
+# MemoryMax and MemorySwapMax values, but only systemd 258 and later write them
+# to the running unit's control group; on systemd 257 the role writes them
+# afterwards. Nothing is restarted. Unset, the role withdraws the drop-in it
+# wrote, and with no setting and no such drop-in it does nothing at all.
+- name: Check the sccache server memory values
+  ansible.builtin.import_tasks: sccache_memory_values.yml
+
+# main.yml also runs these before the role's first reload; they are repeated
+# here because the server may have grown since.
+- name: Check that the sccache server memory settings may go ahead
+  ansible.builtin.import_tasks: sccache_memory_preflight.yml
+
+- name: Apply the sccache server memory settings
+  ansible.builtin.import_tasks: sccache_memory_apply.yml

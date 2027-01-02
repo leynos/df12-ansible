@@ -1,0 +1,54 @@
+---
+# Applies the drop-in's life and then the kernel's limits, and rolls back what
+# could not be applied.
+
+# A drop-in written or emptied now would take effect at whichever reload came
+# next, without a check and on a server that may have grown. So only an
+# activating run does either, and it reloads at once.
+- name: Say that the sccache server memory settings wait for activation
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'The sccache server memory settings are not written while
+          admission_activate is false; the next activating run writes them.'
+         if admission_sccache_memory_directives | length > 0
+         else 'The sccache server memory drop-in stays while admission_activate
+               is false; the next activating run removes it.' }}
+  when:
+    - not admission_activate | bool
+    - admission_sccache_memory_managed | bool
+
+- name: Write or withdraw the sccache server memory bound
+  when:
+    - admission_activate | bool
+    - admission_sccache_memory_managed | bool
+  block:
+    # With nothing set, the drop-in keeps only its heading. It records an
+    # unfinished withdrawal until the running server has let the bound go.
+    - name: Bring the sccache server memory drop-in up to date
+      ansible.builtin.import_tasks: sccache_memory_drop_in.yml
+
+    # systemd 257 does not write a reload's values to a running unit.
+    - name: Make the kernel hold the sccache server's memory limits
+      df12.buildlimits.user_unit_memory:
+        name: buildlimits-sccache.service
+        runtime_dir: "{{ admission_sccache_runtime_dir }}"
+        cgroup_root: "{{ admission_cgroup_root }}"
+        expected: "{{ admission_sccache_memory_directives | items2dict }}"
+      register: admission_sccache_memory_kernel
+
+    - name: Remove the sccache server memory drop-in that is no longer wanted
+      ansible.builtin.import_tasks: sccache_memory_remove.yml
+      when: admission_sccache_memory_directives | length == 0
+
+    - name: State the sccache server memory limits in force
+      ansible.builtin.debug:
+        msg: >-
+          buildlimits-sccache.service is configured with
+          {{ admission_sccache_memory_kernel.effective }};
+          {{ 'its control group holds ' ~ admission_sccache_memory_kernel.limits
+             if admission_sccache_memory_kernel.running
+             else 'it is not running, so no control group holds them yet' }}.
+      when: not ansible_check_mode
+  rescue:
+    - name: Take back the sccache server memory bound that was not applied
+      ansible.builtin.import_tasks: sccache_memory_rollback.yml

@@ -5047,6 +5047,8 @@ compiler tokens as a substitute for accounting for active work.
   `Groups:` and accepts the filesystem GID or a supplementary group, which are
   the identifiers a Linux file access check uses. The `process_has_group`
   filter exposes the same predicate to templates.
+- `user_unit_memory` makes a running user unit's kernel memory limits match its
+  properties; see "Memory bound of the sccache server".
 - `guildmaster_info` reads the unit's state, the capacity its current
   invocation logged and the device's holders from `/proc`, and never opens the
   device. It queries the capacity with `journalctl --system`, because without
@@ -5322,6 +5324,72 @@ private socket nor a process; otherwise a timeout, an error or an unreadable
 answer fails the run. It runs before the supervisor's units are written, and a
 reload restarts nothing. `tests/test_admission_archive_unit_reload.py` covers
 it.
+
+#### Memory bound of the sccache server
+
+The decisions behind this design are recorded in
+[ADR 012's addendum on the memory bound](adrs/adr-0012-compile-admission-collection.md#addendum-bounding-the-sccache-servers-memory-2027-01-01).
+
+`tasks/sccache_memory.yml` validates the `admission_sccache_memory_*` and
+`admission_sccache_oom_policy` variables through `sccache_memory_values.yml`,
+which `tasks/main.yml` also imports before the role changes anything, then runs
+`sccache_memory_preflight.yml` and `sccache_memory_apply.yml`. The preflight
+reads the owner's user id, names the runtime directory once and imports
+`sccache_memory_checks.yml`, which decides whether the role manages the bound
+at all (a variable is set, or its own drop-in exists), checks a drop-in that
+still waits for a reload and, when activating, makes the plan query. It writes
+nothing, and `main.yml` also includes it before the role's first reload of the
+owner's user manager. `sccache_memory_apply.yml` imports
+`sccache_memory_drop_in.yml`, which renders the drop-in and reloads the
+manager, then reconciles the kernel and, when nothing is set, imports
+`sccache_memory_remove.yml`; on a failure it imports
+`sccache_memory_rollback.yml`, which withdraws in the same order. A drop-in
+that holds only the role's heading is an unfinished withdrawal. The bound is
+not in the unit template because `units.yml` dry-runs the template, and a
+change there queues the graceful supervisor restart.
+
+A `daemon-reload` applies `OOMPolicy` to a running unit. It writes the memory
+limits to the unit's control group only from systemd 258; systemd 257 reports
+them and leaves the control group alone. `user_unit_memory` is for that case
+and is reusable for any unit of the calling user. Its decisions, including the
+rules that a running unit must fit a new `MemoryMax` and that `MemoryHigh` must
+not be above it, are in `module_utils/unit_memory.py`, which has no I/O and
+takes only numbers of bytes, with `None` for no limit.
+`module_utils/limit_values.py` translates the text of requests, `systemctl` and
+the control group into those values. The role's assert of the second rule stays
+as the early check. `module_utils/user_unit.py` holds `query`, which only reads
+and returns a `Plan`, and `apply`, which writes from one. Check mode and
+`plan_only` call only `query`.
+
+`apply` compares `memory.high`, `memory.max` and `memory.swap.max` with the
+effective properties (the kernel rounds down to a page and prints `infinity` as
+`max`), and only on a difference runs
+`systemctl --user set-property --runtime`. It then removes the three
+`user.control` drop-ins that call wrote, reloads and reads the control group
+again. Those drop-ins sort after `20-memory.conf`, so one left behind would
+hide every later change. When there is something to write and one of them
+exists already, the module refuses; when the kernel already holds the values,
+an existing one is left in force unless it overrides an `expected` value.
+Nothing locks those files: a `set-property` for the same unit made while the
+module runs can be removed with its own.
+
+A module process killed between the write and the removal would leave those
+drop-ins in force with nothing differing, so `limit_write` records the values
+first, atomically and with mode 0600, in `df12-buildlimits/` under the runtime
+directory. The record goes only after the drop-ins are gone and the reload has
+succeeded. `query` looks for it on every run; a drop-in is the module's only if
+the record exists and the file assigns exactly the recorded value
+(`limit_write.is_recorded_write`). `apply` removes those, reloads, drops the
+record and queries again before going on, and the module warns of how many it
+removes. An owner who sets the same value with `set-property` after the kill
+writes an identical file, which is removed too; this limit is accepted and
+pinned by a test. Check mode and `plan_only` report the unfinished write and
+change nothing.
+
+`tests/test_buildlimits_sccache_memory*.py` run the task files against the
+`systemctl` and control group double in `tests/sccache_memory_host.py`, which
+models both systemd behaviours. The module's own tests are in the collection's
+`tests/unit`.
 
 #### Bumping the buildlimits pin
 
@@ -8248,8 +8316,10 @@ scenario introduced a third image.
 
 No tool is built from source in CI. The install and smoke-step assertions live
 in `tests/makeutil_contract.py`, called from
-`tests/test_makeutil_ci_contract.py`; bump the pinned action reference there
-and in the workflows together. Makeutil was the one exception until it
+`tests/test_makeutil_ci_contract.py`. The contract requires `install-makeutil`
+to be pinned to a full 40-hex commit SHA, with no `run` or `with` key, and
+accepts any such pin, so an update changes only the reference in
+`.github/workflows/lint-test.yml`. Makeutil was the one exception until it
 published prebuilt release binaries; the workflow now installs it with the
 shared `install-makeutil` action, pinned by commit, and follows it with a
 `Verify makeutil` step that requires the binary's version to equal the version

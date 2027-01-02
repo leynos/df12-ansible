@@ -1,0 +1,89 @@
+---
+# What this run manages, and whether it may go ahead.
+- name: Gather the sccache server memory directives
+  ansible.builtin.set_fact:
+    admission_sccache_memory_directives: >-
+      {{ {'MemoryHigh': admission_sccache_memory_high,
+          'MemoryMax': admission_sccache_memory_max,
+          'MemorySwapMax': admission_sccache_memory_swap_max,
+          'OOMPolicy': admission_sccache_oom_policy}
+         | dict2items | rejectattr('value', 'none') | list }}
+
+# A 20-memory.conf without the template's heading is the owner's, and stays.
+- name: Find the sccache server memory drop-in that the role wrote
+  ansible.builtin.find:
+    paths: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d"
+    patterns: 20-memory.conf
+    contains: '^# Bounds the managed sccache server'
+  register: admission_sccache_memory_written
+
+# With no setting and no drop-in of its own, the role has nothing to do here:
+# it neither asks the manager anything nor touches the unit or its limits.
+- name: Decide whether the role manages the sccache server's memory
+  ansible.builtin.set_fact:
+    admission_sccache_memory_managed: >-
+      {{ admission_sccache_memory_directives | length > 0
+         or admission_sccache_memory_written.files | length > 0 }}
+
+# A drop-in of the role's that the manager has not loaded was left by a run that
+# stopped part way. Any reload applies it, so the server must still fit it,
+# whatever this run asks for. A deferred run may reload too, but needs no
+# manager, so it only reads.
+- name: Check a sccache server memory limit that waits for a reload
+  when: admission_sccache_memory_written.files | length > 0
+  block:
+    - name: Ask whether the sccache unit awaits a manager reload
+      df12.buildlimits.user_unit_memory: &admission_sccache_query
+        name: buildlimits-sccache.service
+        runtime_dir: "{{ admission_sccache_runtime_dir }}"
+        cgroup_root: "{{ admission_cgroup_root }}"
+        plan_only: true
+      register: admission_sccache_memory_waiting
+      changed_when: false
+      check_mode: "{{ ansible_check_mode or not admission_activate | bool }}"
+
+    - name: Read the sccache server memory drop-in that waits
+      ansible.builtin.slurp:
+        src: "{{ admission_sccache_memory_written.files[0].path }}"
+      register: admission_sccache_memory_file
+      when: admission_sccache_memory_waiting.reload_needed
+
+    - name: Require the sccache server to fit the limit that waits
+      vars:
+        admission_sccache_memory_waiting_max: >-
+          {{ admission_sccache_memory_file.content | default('') | b64decode
+             | regex_findall('^MemoryMax=(.+)$', multiline=True) }}
+      df12.buildlimits.user_unit_memory:
+        <<: *admission_sccache_query
+        expected:
+          MemoryMax: "{{ admission_sccache_memory_waiting_max | first }}"
+      changed_when: false
+      check_mode: "{{ ansible_check_mode or not admission_activate | bool }}"
+      when:
+        - admission_sccache_memory_waiting.reload_needed
+        - admission_sccache_memory_waiting_max | length > 0
+  rescue:
+    - name: Report a sccache server memory limit that must not be loaded
+      ansible.builtin.fail:
+        msg: >-
+          {{ admission_sccache_memory_written.files[0].path }} waits for a
+          manager reload, which the running server may not survive:
+          {{ ansible_failed_result.msg | default('no detail') }}
+          Remove that file, then run again.
+
+# A reload applies a new MemoryMax at once, and the kernel kills inside a group
+# that cannot reclaim down to it. The module holds the rule for what fits. A
+# manager that does not answer stops an activating run; check mode writes
+# nothing, and may run before the manager exists.
+- name: Plan the sccache server memory change
+  df12.buildlimits.user_unit_memory:
+    name: buildlimits-sccache.service
+    runtime_dir: "{{ admission_sccache_runtime_dir }}"
+    cgroup_root: "{{ admission_cgroup_root }}"
+    expected: "{{ admission_sccache_memory_directives | items2dict }}"
+    plan_only: true
+  register: admission_sccache_memory_plan
+  changed_when: false
+  when:
+    - admission_activate | bool
+    - admission_sccache_memory_managed | bool

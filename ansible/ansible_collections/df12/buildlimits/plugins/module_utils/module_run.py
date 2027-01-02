@@ -1,10 +1,9 @@
 # Copyright: (c) 2026, Leynos
 # ISC License (see LICENSE in the collection root)
-"""Run a collection module's read-only gather step and report its outcome.
+"""Run a collection module's gather step and report its outcome.
 
-Every module in this collection answers a query: it collects a report and
-never changes anything. They also share one failure contract, a single
-``QueryError`` turned into ``fail_json`` with the message the query produced.
+The collection's modules share one failure contract, a single ``QueryError``
+turned into ``fail_json`` with the message the failed step produced.
 This helper keeps that contract in one place so a new module cannot report an
 unreadable source differently from its neighbours.
 """

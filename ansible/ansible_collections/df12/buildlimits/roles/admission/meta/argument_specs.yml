@@ -61,6 +61,33 @@ argument_specs:
         description:
           - Supervisor soft and hard open-file limit; an integer of at least
             4096, within the user manager's hard limit and the kernel ceiling.
+      admission_sccache_memory_high:
+        type: str
+        description:
+          - MemoryHigh of the managed sccache server, set by a drop-in and
+            applied to the running unit without a restart. systemd 258 and
+            later write it to the unit's control group at the manager reload;
+            on systemd 257 the role writes it afterwards with
+            user_unit_memory. Unset, no directive is written.
+      admission_sccache_memory_max:
+        type: str
+        description:
+          - MemoryMax of the managed sccache server, not below
+            C(admission_sccache_memory_high). The role refuses a limit at or
+            below the memory the running server cannot give back, and fails
+            when another setting of the unit overrides a requested value.
+      admission_sccache_memory_swap_max:
+        type: str
+        description:
+          - MemorySwapMax of the managed sccache server.
+      admission_sccache_oom_policy:
+        type: str
+        description:
+          - OOMPolicy of the managed sccache server, C(continue) or C(stop).
+            Unset, the role writes no directive. The values are not declared as
+            choices, which would refuse the unset value.
+            C(continue) leaves the server running when a compile inside it is
+            killed.
       admission_drain_timeout_seconds:
         type: int
         default: 120
@@ -211,6 +238,19 @@ argument_specs:
           - The proc filesystem holding the manager's and supervisor's
             process credentials.
           - A container or fixture can mount it elsewhere.
+      admission_cgroup_root:
+        type: path
+        default: /sys/fs/cgroup
+        description:
+          - The control group filesystem, read for the sccache server's memory
+            and limits. A fixture can point it at its own tree.
+      admission_runtime_root:
+        type: path
+        default: /run/user
+        description:
+          - The directory holding one runtime directory per account, used to
+            reach the owner's user manager for the sccache server's memory
+            bound. A fixture can point it at its own tree.
       admission_supervisor_status_path:
         type: path
         description:

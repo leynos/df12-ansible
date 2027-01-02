@@ -30,6 +30,10 @@
       admission_priority_max_bypass must be an integer from 1 to 1000.
     quiet: true
 
+# systemd ignores a size it cannot read, so refuse one before changing the host.
+- name: Require supported sccache server memory values
+  ansible.builtin.import_tasks: sccache_memory_values.yml
+
 # The package validates the same policy before it mutates retained history, so
 # this guard stops a deployment at the role boundary with the setting named.
 # Bounds and units are the ones the package documents; the byte budget is
@@ -143,6 +147,11 @@
 - name: Install the buildlimits package
   ansible.builtin.include_tasks: install.yml
 
+# Nothing here writes. It precedes every reload of the owner's user manager,
+# which would load a memory limit that an interrupted run left unread.
+- name: Check the sccache server's memory before anything reloads
+  ansible.builtin.include_tasks: sccache_memory_preflight.yml
+
 # The archive units are installed and the supervisor inputs are checked before
 # the policy is written, so a timer can be stopped before any process reads the
 # new bound. Both steps run independently of admission_activate.
@@ -170,6 +179,11 @@
 
 - name: Configure the supervisor and its user units
   ansible.builtin.include_tasks: units.yml
+
+# The bound is a drop-in, not part of the unit file, so it queues no restart.
+# It is written before activation so that a first start already carries it.
+- name: Bound the managed sccache server's memory
+  ansible.builtin.include_tasks: sccache_memory.yml
 
 - name: Start and verify the supervisor
   ansible.builtin.include_tasks: activate.yml

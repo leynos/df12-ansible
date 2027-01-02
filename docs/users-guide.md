@@ -4949,6 +4949,191 @@ starting `buildlimits-sccache.service` explicitly:
 `systemctl --user start buildlimits-sccache.service`. Do not start it while a
 drain is unknown or retained, or while the supervisor is unhealthy.
 
+### Bound the sccache server's memory
+
+Cache-miss compiles run inside `buildlimits-sccache.service`, so most of its
+memory is compiler memory. By default neither it nor its slice has a limit.
+Three variables of the admission role limit that memory, and a fourth sets what
+an out-of-memory kill takes with it; the policy alone limits nothing. Each is
+unset by default and writes one directive into the drop-in
+`~/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf`:
+
+| Variable                            | Directive       |
+| ----------------------------------- | --------------- |
+| `admission_sccache_memory_high`     | `MemoryHigh`    |
+| `admission_sccache_memory_max`      | `MemoryMax`     |
+| `admission_sccache_memory_swap_max` | `MemorySwapMax` |
+| `admission_sccache_oom_policy`      | `OOMPolicy`     |
+
+With all four unset, the role removes only a `20-memory.conf` that it wrote,
+which it knows by the comment at its head; a handwritten file of that name is
+left in place. Setting any of the four replaces it.
+
+A slot admits one compiler with every process it starts, such as its linker, so
+size the limit for `admission_slots` times the largest combined peak of one
+such group, plus the server.
+
+Hosts that upgrade need no action: see the
+[build-host memory policy migration note](migration-0.2.0-build-host-memory-policy.md).
+
+#### Throttle or kill
+
+`MemoryHigh` throttles: once the unit's memory passes it, every cache-miss
+compile the server holds slows down, keeps its tokens longer and can starve
+queued builds, while the unit looks healthy. `MemoryMax` kills, and `OOMPolicy`
+decides what else goes with the victim. The following was observed with sccache
+0.14.0 and admitted compiles: rustc, through the buildlimits adapter and
+supervisor, into a server capped at 512 MiB, with one compile that could not
+fit the cap and one harmless compile in flight.
+
+- With `OOMPolicy=stop`, systemd's usual default, the unit failed with
+  `oom-kill` and restarted. In five runs out of five, both compiles fell back
+  to compiling in the client's own control group and exited 0, printing
+  `The server looks like it shut down unexpectedly, compiling locally instead`
+  (the harmless one did not print it in one run). The oversized compile
+  therefore ran again outside the server's bound. In two further runs with a
+  larger one, it was still compiling there after more than three minutes, using
+  gigabytes.
+- With `OOMPolicy=continue`, the server kept its process in ten runs out of
+  ten. In eight, only the oversized build failed (exit status 254). In the
+  other two, the kernel killed the harmless compiler too, and both builds
+  failed.
+
+These are trial counts on one host, not rates.
+
+The kernel chooses the victims among the processes in the unit, usually the
+ones using the most memory, which need not include the one whose allocation
+failed. It can be another compile, or the server itself. If the server is
+killed, its unit stops and restarts; clients in flight should then fall back as
+they did under `stop`, but that case was not observed. A ceiling with
+`continue` therefore does not guarantee that only one build is lost.
+
+#### How a change applies
+
+The role reloads the user manager and restarts nothing. What the reload does to
+a running server depends on the systemd version:
+
+- systemd 258 and later write all the directives to the running unit at the
+  reload.
+- systemd 257, as shipped by Rocky Linux 10, applies `OOMPolicy` and reports
+  the new `MemoryHigh`, `MemoryMax` and `MemorySwapMax`, but leaves the unit's
+  control group unchanged until a restart.
+
+So on every activating run that manages the bound, the role also compares the
+control group with the unit's properties, using
+`df12.buildlimits.user_unit_memory`. Where they differ, it writes the limits
+with `systemctl --user set-property --runtime`, removes the drop-ins that
+command creates under the runtime directory, and reloads; the kernel keeps the
+limits. This also corrects a host where an earlier reload was not enough, and
+it lifts the limits when the run withdraws them.
+
+Before that write, the module records the values in
+`df12-buildlimits/buildlimits-sccache.service.set-property.json` under the
+owner's runtime directory, and removes the record once the drop-ins are gone.
+If the run is killed in between, the next one finds the record, removes the
+runtime drop-ins that hold exactly the recorded values, warns of how many, and
+goes on. A runtime drop-in with any other value is left in place, and is
+refused like any other. One case cannot be told apart: if the owner sets the
+*same* value with `set-property` after the interrupted run, the file is
+identical to the role's, and the next run removes it. Set the value again after
+that run, or better, set it in an owner-managed persistent drop-in, such as
+`~/.config/systemd/user/buildlimits-sccache.service.d/50-owner.conf`, which the
+role never removes. A record that cannot be read or understood fails the run,
+which names it.
+
+The role manages the bound only while a variable is set or a drop-in of its own
+exists. Otherwise it asks the manager nothing, reloads nothing and leaves the
+unit's limits as they are, including an owner's limit that the kernel does not
+hold yet.
+
+A run that stops part way, whether it fails or is killed, is finished by the
+next activating run. To withdraw the bound, the role first empties its drop-in,
+leaving only its heading, then reloads, makes the kernel follow and only then
+removes the file, so the file records the work until it is done. A run that
+stops between writing a limit and reloading leaves the limit waiting for the
+next reload, by whoever makes it. Before its own first reload of the owner's
+user manager, the role checks that the running server fits a waiting
+`MemoryMax`, and stops if it does not, naming the file. A reload made by
+someone else before then cannot be prevented: systemd applies the waiting
+limit, and on systemd 258 the kernel kills inside a server that does not fit it.
+
+The role reads the user manager about the bound in two cases. An activating run
+that manages the bound asks it. A run with `admission_activate: false` asks
+only when the role's own drop-in exists, because such a run can still reload
+the manager to retire the archive timer; it only reads, and an absent manager
+is a warning, not a failure. Without a drop-in, it does not ask the manager
+about the bound at all.
+
+The requested values must be the ones in force. After the reload the role
+compares each one with what the manager reports, and fails, naming the
+property, both values and the unit's drop-ins, when another setting overrides
+it, for example a later drop-in or `set-property --runtime MemoryMax=infinity`.
+It does not remove the owner's setting, and it withdraws its own drop-in. A
+runtime limit that somebody else set for a property the role does not set stays
+in force; where the role would have to write over such a file, it fails instead
+and names the file.
+
+Because a new `MemoryMax` applies at once, the role refuses a limit at or below
+the anonymous and shared memory the running server holds, and stops if that
+memory cannot be read or the user manager does not answer. Kernel memory
+charged to the unit, such as page tables and stacks, is not counted, so leave
+room above what the server holds. If the bound cannot be applied, the role
+withdraws it in the order above, takes the limits from the running server where
+it can, and fails, so that no later reload applies them unchecked. An
+activating run prints the settings in force and what the control group holds.
+
+It also refuses a size that systemd would ignore: a zero `MemoryHigh` or
+`MemoryMax`, or 8 EiB and above. A zero `MemorySwapMax` is allowed and forbids
+swap. A finite `MemoryHigh` above a finite `MemoryMax` is refused, because the
+kernel would reach the ceiling first and never throttle. With
+`admission_activate: false` the role neither writes nor removes the drop-in,
+and says so, because any later reload would apply the change to a server that
+may have grown; the next activating run does it and reloads.
+
+Check the applied bound with:
+
+```bash
+systemctl --user show buildlimits-sccache.service \
+  --property=MemoryHigh,MemoryMax,MemorySwapMax,OOMPolicy
+group=$(systemctl --user show -P ControlGroup buildlimits-sccache.service)
+grep . "/sys/fs/cgroup$group"/memory.{high,max,swap.max}
+```
+
+The first command shows what the manager was told, and the second what the
+kernel holds, rounded down to a page, with `max` for `infinity`.
+
+No metric reports the server's OOM kills yet
+([leynos/buildlimits#192](https://github.com/leynos/buildlimits/issues/192)),
+so the journal is how an operator detects them:
+
+```bash
+journalctl --user -u buildlimits-sccache.service -g 'OOM killer|oom-kill'
+```
+
+Under either policy, each kill logs this line:
+
+```plaintext
+buildlimits-sccache.service: A process of this unit has been killed by the OOM killer.
+```
+
+Under `OOMPolicy=stop` the unit then fails and restarts, logging:
+
+```plaintext
+buildlimits-sccache.service: Failed with result 'oom-kill'.
+```
+
+These lines were observed on systemd 258. The control group also counts the
+kills among its own processes, in `oom_kill`:
+
+```bash
+cat "/sys/fs/cgroup$(systemctl --user show -P ControlGroup \
+  buildlimits-sccache.service)/memory.events.local"
+```
+
+A restart starts a new control group with the count at 0, so after a kill under
+`stop` only the journal has the record. Under `continue` the count stays until
+the server next restarts.
+
 ### Serialize mold links
 
 While admission is enabled, `build_limits_serialize_mold_links`, `true` by
