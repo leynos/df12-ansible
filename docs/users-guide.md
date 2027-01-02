@@ -4309,8 +4309,9 @@ releases stored `RUSTC_HEARTBEAT_SECS` as a number; the next run rewrites it,
 which is one change for this key, and reports any other pending changes as
 well. A value that an earlier hand-over stored with another type, such as
 `true` where its record says it wrote `"True"`, is rewritten as that text. Any
-other number, boolean, array or table under a managed key is still refused; a
-JSON `null` counts as absent, as before.
+other number, boolean, array or table under a managed key is still refused. A
+JSON `null` counts as absent, unless the record holds text that converts to
+`null`, namely `"None"`; then it is rewritten as that text too.
 
 Claude also receives a scoped `PATH` value in `~/.claude/settings.json` so
 stop-hook commands can find user-installed tools without changing Codex or the
