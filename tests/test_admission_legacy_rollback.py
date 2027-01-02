@@ -11,13 +11,30 @@ import subprocess
 import typing as typ
 
 from admission_package_install import (
+    INSTALL_TASKS,
     active_environment,
     install_vars,
     releases_root,
     run,
+    task_named,
     tools_root,
     uv_calls,
 )
+from admission_release_support import (
+    install_legacy,
+    make_layout,
+    wanted,
+    write_environment,
+)
+from ansible.parsing.dataloader import DataLoader
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    release_layout as layouts,
+)
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    release_legacy as legacies,
+)
+
+from ansible import template as templating
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -170,3 +187,44 @@ def test_a_run_stopped_between_the_two_builds_finishes_on_the_next(
     assert finished.is_successful(), finished
     assert len(uv_calls(tmp_path)) == builds + 1, "only the new build is repeated"
     assert receipt_names(previous_environment(tmp_path), OLD_REV), "the old is kept"
+
+
+def test_the_module_is_never_given_credentials_from_a_failed_build() -> None:
+    """Ansible logs module arguments on the host, so they are hidden first."""
+    task = task_named(INSTALL_TASKS, "Switch the public links to the release")
+    argument = typ.cast("dict[str, str]", task["df12.buildlimits.admission_release"])
+    said = (
+        "error: Git operation failed: https://user:s3cr3t@example.invalid/repo and "
+        "ssh://t0ken@example.invalid/repo"
+    )
+    templar = templating.Templar(
+        loader=DataLoader(), variables={"admission_legacy_build": {"stderr": said}}
+    )
+    # ansible-core 2.19 templates only strings marked as trusted.
+    trust = getattr(templating, "trust_as_template", str)
+
+    given = templar.template(trust(argument["keep_failure"]))
+
+    assert "s3cr3t" not in given, given
+    assert "t0ken" not in given, given
+    assert "https://***@example.invalid/repo" in given, "still readable"
+
+
+def test_a_kept_commit_that_does_not_start_is_reported_as_that(
+    tmp_path: Path,
+) -> None:
+    """A build that succeeded is not called a failed one."""
+    layout = make_layout(tmp_path)
+    install_legacy(layout, wanted("old"))
+    kept = wanted("old")
+    environment = layout.tool_dir(kept.key) / layouts.PACKAGE
+    write_environment(environment, kept)
+    status = environment / "bin/build-limits-status"
+    status.write_text("#!/bin/sh\necho 'no module' >&2\nexit 3\n", encoding="utf-8")
+
+    warning = legacies.record(layout, wanted("new"), "")
+
+    assert warning is not None, "the old environment is held on to"
+    assert "was built but does not start" in warning, warning
+    assert "exited with 3: no module" in warning, warning
+    assert "could not be built" not in warning, warning

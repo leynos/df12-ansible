@@ -179,10 +179,12 @@ def _leave_legacy_as_one(layout: Layout) -> None:
 
     With the old commit kept as `previous`, the links first go through
     `current` to that release. The move to the new one is then the usual single
-    rename, and no stop part way leaves commands on different builds.
+    rename, and no stop part way leaves commands on different builds. A run
+    stopped among these links leaves `current` at the kept release, so the next
+    one finishes them before `current` moves again.
     """
     kept = layout.pointed_release(PREVIOUS)
-    if kept is None or layout.pointed_release(CURRENT) is not None:
+    if kept is None or layout.pointed_release(CURRENT) not in {None, kept}:
         return
     links = layout.public_links()
     if not any(map(layout.is_legacy, links.values())) or damage(layout, kept):

@@ -22,6 +22,7 @@ from admission_release_support import (
     make_layout,
     runs,
     wanted,
+    write_environment,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
     release_layout as layouts,
@@ -115,6 +116,58 @@ def test_an_interrupted_switch_never_loses_a_command(
         assert layouts.is_current(layout, wanted(target)), "a rerun finishes"
         for script in SCRIPTS:
             assert runs(layout, script) == wanted(target).rev, script
+
+
+def _commits_run(layout: layouts.Layout) -> set[str]:
+    """Return the commits that the public links run between them.
+
+    Returns
+    -------
+    set[str]
+        One commit when every command is from the same build.
+    """
+    return {runs(layout, script) for script in SCRIPTS}
+
+
+def _stopped(layout: layouts.Layout, steps: int) -> bool:
+    """Move to the new build, stopping after *steps* changes.
+
+    Returns
+    -------
+    bool
+        True when the move was stopped before it finished.
+    """
+    try:
+        with stopping_after(steps):
+            deploy(layout, wanted("new"))
+    except InterruptedRunError:
+        return True
+    return False
+
+
+def test_a_twice_stopped_first_move_runs_one_build_at_every_point() -> None:
+    """With the old commit kept, no stop or rerun leaves commands on two builds."""
+    first, stopped_first = 0, True
+    while stopped_first:
+        second, stopped_second = 0, True
+        while stopped_second:
+            with tempfile.TemporaryDirectory() as root:
+                layout = make_layout(Path(root))
+                install_legacy(layout, wanted("old"))
+                kept = wanted("old")
+                write_environment(layout.tool_dir(kept.key) / layouts.PACKAGE, kept)
+                layouts.point(layout.releases / layouts.PREVIOUS, kept.key)
+                where = f"stopped after {first}, then after {second}"
+
+                stopped_first = _stopped(layout, first)
+                assert len(_commits_run(layout)) == 1, where
+                stopped_second = _stopped(layout, second)
+                assert len(_commits_run(layout)) == 1, where
+                deploy(layout, wanted("new"))
+                assert _commits_run(layout) == {wanted("new").rev}, where
+            second += 1
+        first += 1
+    assert first > len(SCRIPTS), "the stops reach into the relinking"
 
 
 @settings(max_examples=15, deadline=None)
