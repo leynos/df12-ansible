@@ -10,7 +10,10 @@ from __future__ import annotations
 import typing as typ
 
 import pytest
+import yaml
+from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
 from sccache_memory_host import GIB, Host
+from test_buildlimits_unit_contract import ADMISSION
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -184,3 +187,44 @@ def test_a_deferred_run_without_a_role_drop_in_leaves_the_manager_alone(
     assert host.converge(admission_activate=False, **settings), "it succeeds"
 
     assert not host.calls(), "the manager is not asked anything"
+
+
+@pytest.mark.parametrize("emptied", [True, False])
+def test_the_report_claims_an_emptied_drop_in_only_when_it_was(
+    tmp_path: Path, *, emptied: bool
+) -> None:
+    """A drop-in that could not be emptied may still hold the bound."""
+    host = Host(tmp_path, anonymous=GIB, manager="stuck")
+    if not emptied:
+        # Only the withdrawal loses its template, so emptying fails there.
+        (rollback,) = tmp_path.rglob("sccache_memory_rollback.yml")
+        text = rollback.read_text(encoding="utf-8")
+        rollback.write_text(
+            text.replace("buildlimits-sccache-memory.conf.j2", "absent.j2"),
+            encoding="utf-8",
+        )
+
+    assert not host.converge(**BOUND), "a failed reload must fail the run"
+
+    report = host.failures()
+    assert ("leaves none of them in its drop-in" in report) is emptied, report
+    assert (f"{host.drop_in} may still contain the bound" in report) is not emptied, (
+        report
+    )
+    assert bool(host.directives()) is not emptied, "as the report says"
+
+
+@pytest.mark.parametrize("policy", [None, "continue", "stop"])
+def test_the_argument_specs_take_an_unset_or_supported_oom_policy(
+    policy: str | None,
+) -> None:
+    """Role validation passes the unset value on, which means not managed."""
+    specs = yaml.safe_load(
+        (ADMISSION / "meta/argument_specs.yml").read_text(encoding="utf-8")
+    )
+    name = "admission_sccache_oom_policy"
+    option = specs["argument_specs"]["main"]["options"][name]
+
+    result = ArgumentSpecValidator({name: option}).validate({name: policy})
+
+    assert not result.error_messages, result.error_messages

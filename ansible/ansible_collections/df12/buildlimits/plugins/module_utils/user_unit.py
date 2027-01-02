@@ -28,6 +28,7 @@ from ansible_collections.df12.buildlimits.plugins.module_utils.limit_values impo
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils.limit_write import (
     drop_and_reload,
+    drop_in_present,
     read_optional,
     unfinished,
     write_limits,
@@ -244,7 +245,7 @@ def _foreign_limits(unit: UserUnit, ours: tuple[Path, ...]) -> str | None:
     present = [
         str(path)
         for path in unit.runtime_drop_ins()
-        if path.exists() and path not in ours
+        if path not in ours and drop_in_present(path)
     ]
     if not present:
         return None

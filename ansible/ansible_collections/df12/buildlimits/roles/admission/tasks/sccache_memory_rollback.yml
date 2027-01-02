@@ -6,6 +6,7 @@
     admission_sccache_memory_fault: "{{ ansible_failed_result.msg | default('no detail') }}"
     admission_sccache_memory_residue: ''
     admission_sccache_memory_directives: []
+    admission_sccache_memory_emptied: false
 
 - name: Look for a sccache server memory drop-in to withdraw
   ansible.builtin.find:
@@ -25,6 +26,10 @@
         src: buildlimits-sccache-memory.conf.j2
         dest: "{{ admission_home }}/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf"
         mode: '0644'
+
+    - name: Record that the drop-in holds none of the settings
+      ansible.builtin.set_fact:
+        admission_sccache_memory_emptied: true
 
     - name: Reload the owner's user manager without the memory bound
       ansible.builtin.systemd_service:
@@ -52,6 +57,11 @@
 - name: Report the sccache server memory bound that was not applied
   ansible.builtin.fail:
     msg: >-
-      The sccache server's memory settings could not be applied, and the role
-      leaves none of them in its drop-in: {{ admission_sccache_memory_fault }}
+      The sccache server's memory settings could not be applied, and
+      {{ 'the role leaves none of them in its drop-in'
+      if admission_sccache_memory_left.files | length == 0
+      or admission_sccache_memory_emptied
+      else admission_home ~ '/.config/systemd/user/buildlimits-sccache.service.d/20-memory.conf'
+      ~ ' may still contain the bound' }}:
+      {{ admission_sccache_memory_fault }}
       {{ admission_sccache_memory_residue }}

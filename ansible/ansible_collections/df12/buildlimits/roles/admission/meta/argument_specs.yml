@@ -84,6 +84,8 @@ argument_specs:
         type: str
         description:
           - OOMPolicy of the managed sccache server, C(continue) or C(stop).
+            Unset, the role writes no directive. The values are not declared as
+            choices, which would refuse the unset value.
             C(continue) leaves the server running when a compile inside it is
             killed.
       admission_drain_timeout_seconds:

@@ -139,6 +139,7 @@ _ROLLBACK = {
     "Look for a sccache server memory drop-in to withdraw",
     "Take the withdrawn bound from the running server",
     "Empty the sccache server memory drop-in",
+    "Record that the drop-in holds none of the settings",
     "Reload the owner's user manager without the memory bound",
     "Make the kernel let the withdrawn bound go",
     "Remove the withdrawn sccache server memory drop-in",

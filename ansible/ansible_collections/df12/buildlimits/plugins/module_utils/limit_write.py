@@ -40,6 +40,26 @@ if typ.TYPE_CHECKING:
     )
 
 
+def drop_in_present(path: Path) -> bool:
+    """Say whether a runtime drop-in is there.
+
+    Returns
+    -------
+    bool
+        Whether the file exists.
+
+    Raises
+    ------
+    QueryError
+        If that cannot be found out.
+    """
+    try:
+        return path.exists()
+    except OSError as error:
+        msg = f"cannot look for {path}: {error}"
+        raise QueryError(msg) from error
+
+
 def record_path(runtime_dir: Path, unit: str) -> Path:
     """Return where the record for *unit* is kept.
 
@@ -241,10 +261,16 @@ def drop_and_reload(unit: UserUnit, drop_ins: tuple[Path, ...]) -> None:
     Raises
     ------
     QueryError
-        If the manager does not reload or the record cannot be removed.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the helpers.
+        If a drop-in or the record cannot be removed, or the manager does not
+        reload.
+    """
     for path in drop_ins:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            # The record stays, so the next run finishes the removal.
+            msg = f"cannot remove {path}: {error}"
+            raise QueryError(msg) from error
     unit.systemctl("daemon-reload")
     remove_record(record_path(unit.runtime_dir, unit.name))
 

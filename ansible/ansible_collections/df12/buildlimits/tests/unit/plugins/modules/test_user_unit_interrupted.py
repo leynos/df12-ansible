@@ -9,6 +9,7 @@ drop-in parsers of `limit_write` are tested here too.
 from __future__ import annotations
 
 import json
+import pathlib
 import stat
 import typing as typ
 
@@ -260,3 +261,27 @@ def test_a_well_formed_record_is_read() -> None:
     text = json.dumps({"unit": UNIT, "values": values})
 
     assert recorded_values(text, UNIT) == values, "read back"
+
+
+@pytest.mark.parametrize("operation", ["unlink", "exists"])
+def test_a_drop_in_that_cannot_be_handled_is_named(
+    manager: FakeManager, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """The failure is the module's own, and the record waits for the next run."""
+    original = getattr(pathlib.Path, operation)
+
+    def _denied(path: pathlib.Path, *args: object, **kwargs: object) -> object:
+        """Refuse the operation on a memory drop-in, and no other."""
+        if path.name.startswith("50-Memory"):
+            msg = "Permission denied"
+            raise PermissionError(msg)
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pathlib.Path, operation, _denied)
+        message = str(fail_module(user_unit_memory, manager.arguments())["msg"])
+
+    assert "50-MemoryHigh.conf: Permission denied" in message, message
+    records = list(manager.runtime.glob("df12-buildlimits/*.json"))
+    # Only the removal happens after the write has been recorded.
+    assert len(records) == (operation == "unlink"), records
