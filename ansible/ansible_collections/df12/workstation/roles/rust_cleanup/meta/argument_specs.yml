@@ -20,7 +20,7 @@ argument_specs:
         description: The Git repository that the package is installed from.
       rust_cleanup_package_rev:
         type: str
-        default: 0000000000000000000000000000000000000000
+        default: feedfeedfeedfeedfeedfeedfeedfeedfeedfeed
         description:
           - The full 40-digit lower-case commit to install; the role's one pin.
             The schema repeats the default because the role contract requires

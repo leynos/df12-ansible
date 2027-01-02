@@ -30,7 +30,7 @@ from test_yaml_task_utils import (
     task_module,
 )
 
-PINNED_REVISION = "0000000000000000000000000000000000000000"
+PINNED_REVISION = "feedfeedfeedfeedfeedfeedfeedfeedfeedfeed"
 REPOSITORY = "https://github.com/leynos/rust-cleanup"
 TOOL_DIRECTORY = "/home/test/.local/share/uv/tools"
 ENTRYPOINT = "/home/test/.local/bin/rust-cleanup"

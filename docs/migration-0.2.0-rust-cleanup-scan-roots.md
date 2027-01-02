@@ -24,7 +24,7 @@ roots = ["~/.lody/repos", "~/Projects"]
 
 The role's pinned `rust-cleanup` package moves from commit
 `7f6a52076ac5e9f31eeca40f63b44789e7afa0f6` to commit
-`0000000000000000000000000000000000000000`. The default of
+`feedfeedfeedfeedfeedfeedfeedfeedfeedfeed`. The default of
 `rust_cleanup_scan_roots` grows from two entries to five:
 
 | Entry           | Before | After |
@@ -63,7 +63,7 @@ deletes nothing:
 
 ```bash
 uvx --python 3.14 --from \
-  git+https://github.com/leynos/rust-cleanup@0000000000000000000000000000000000000000 \
+  git+https://github.com/leynos/rust-cleanup@feedfeedfeedfeedfeedfeedfeedfeedfeedfeed \
   rust-cleanup --dry-run --verbose
 ```
 
@@ -165,5 +165,5 @@ the pinned commit.
 The [upstream users' guide][guide] at the pinned commit describes each
 behaviour.
 
-[guide]: https://github.com/leynos/rust-cleanup/blob/0000000000000000000000000000000000000000/docs/users-guide.md
-[mapping]: https://github.com/leynos/rust-cleanup/blob/0000000000000000000000000000000000000000/examples/statsd_exporter/mapping.yml
+[guide]: https://github.com/leynos/rust-cleanup/blob/feedfeedfeedfeedfeedfeedfeedfeedfeedfeed/docs/users-guide.md
+[mapping]: https://github.com/leynos/rust-cleanup/blob/feedfeedfeedfeedfeedfeedfeedfeedfeedfeed/examples/statsd_exporter/mapping.yml
