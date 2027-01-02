@@ -79,6 +79,10 @@ one `current` link there, so an upgrade or a rollback is a single rename and a
 compile that starts at any moment finds its adapter. The current and previous
 releases are kept.
 
+On the first run after a uv tool install, a changed pin also builds the old
+commit, so that it is there as the previous release. If it cannot be built, the
+old environment is left in place and the role warns.
+
 Keep the directory's path short and without spaces. Past uv's 127-character
 interpreter line every compile starts a shell first, and the role warns.
 

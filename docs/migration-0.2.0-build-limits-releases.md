@@ -17,6 +17,24 @@ still runs from it, it stays until a later run.
 
 Check mode reports the change without making it.
 
+### When the first run also moves the pin
+
+The old environment is the only install of the old commit, so the role first
+builds that commit as a release beside the new one and records it as the
+previous release. That is one extra build, once. Rolling back is then a rename.
+
+If the old commit cannot be read from the environment's receipt, or cannot be
+built, the upgrade still goes ahead. The role warns, leaves the environment in
+uv's tool directory and never retires it; remove it, and the `keep-legacy` file
+in the releases directory, once it is no longer wanted.
+
+## Hosts that record cache outcomes
+
+With `admission_cache_outcomes: record`, every pin move still needs the
+recording-off pass first, in both directions: upgrading and rolling back. The
+role refuses otherwise. A first run that keeps the pin needs one pass only. See
+[Pinning and bumping the package](../ansible/ansible_collections/df12/buildlimits/roles/admission/README.md#pinning-and-bumping-the-package).
+
 ## What to change
 
 - `uv tool list` and `uv tool dir` no longer show `buildlimits`. Anything that

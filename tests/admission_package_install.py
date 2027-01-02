@@ -190,6 +190,14 @@ install_harness = pytest.fixture(
 units_harness = pytest.fixture(
     _harness_fixture("units", (UNITS_TASKS,), _RESTART_TOPICS), name="units_harness"
 )
+pool_harness = pytest.fixture(
+    _harness_fixture(
+        "pool",
+        (ADMISSION_ROLE / "molecule/rocky10/tasks/release_pool.yml",),
+        _RESTART_TOPICS[:1],
+    ),
+    name="pool_harness",
+)
 
 
 @pytest.fixture

@@ -13,6 +13,9 @@ from ansible_collections.df12.buildlimits.plugins.module_utils import (
     release_layout as layouts,
 )
 from ansible_collections.df12.buildlimits.plugins.module_utils import (
+    release_legacy as legacies,
+)
+from ansible_collections.df12.buildlimits.plugins.module_utils import (
     release_processes as processes,
 )
 
@@ -66,6 +69,10 @@ options:
   name:
     description: The release to prepare or switch to, as returned by C(planned).
     type: str
+  keep_failure:
+    description:
+      - What building the legacy environment's commit reported, if it failed.
+    type: str
 author:
   - Leynos
 """
@@ -107,6 +114,12 @@ active_matches:
   description: Whether the one active install's receipt names the wanted build.
   returned: when O(state=planned)
   type: bool
+keep:
+  description:
+    - The release to build so that the commit of the legacy environment stays
+      available for a rollback, or null.
+  returned: when O(state=planned)
+  type: dict
 removed:
   description: The directories removed, or that would be in check mode.
   returned: when O(state=retired)
@@ -157,6 +170,7 @@ def planned(
         "tool_dir": str(layout.tool_dir(name)),
         "private_bin_dir": str(layout.releases / name / "bin"),
         "active_matches": layouts.active_matches(layout, wanted),
+        "keep": legacies.plan(layout, wanted, name, processes.scanner()),
     }
 
 
@@ -194,6 +208,9 @@ def switched(
         return {"changed": False}
     if not module.check_mode:
         report_outside(module, layout, wanted)
+        failure = module.params.get("keep_failure") or ""
+        if warning := legacies.record(layout, wanted, failure):
+            module.warn(warning)
         layouts.switch(layout, wanted, name)
         if warning := layouts.shebang_warning(layout, name):
             module.warn(warning)
@@ -264,6 +281,7 @@ def main() -> None:
             "python": {"type": "str"},
             "required": {"type": "list", "elements": "str", "default": []},
             "name": {"type": "str"},
+            "keep_failure": {"type": "str"},
         },
         required_if=[
             ("state", "planned", build),

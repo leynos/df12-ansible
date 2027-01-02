@@ -42,6 +42,9 @@ if arguments[:2] == ["tool", "dir"]:
 elif arguments[:2] == ["tool", "install"]:
     if (here / "fail-install").exists():
         sys.exit("error: interrupted before the install completed")
+    refused = here / "fail-rev"
+    if refused.exists() and refused.read_text() in arguments[-1]:
+        sys.exit("error: this revision does not build")
     force = "--force" in arguments
     python = arguments[arguments.index("--python") + 1]
     requirement = arguments[-1]

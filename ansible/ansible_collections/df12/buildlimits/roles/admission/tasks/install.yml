@@ -118,7 +118,7 @@
   check_mode: false
   changed_when: false
   failed_when: false
-  when: admission_release_plan.build
+  when: admission_release_plan.build or admission_release_plan.keep is mapping
 
 - name: Require a Git client to install the package
   ansible.builtin.assert:
@@ -129,7 +129,7 @@
       git could not be run. Install git on the managed host
       (dnf install git), then rerun provisioning.
     quiet: true
-  when: admission_release_plan.build
+  when: admission_release_plan.build or admission_release_plan.keep is mapping
 
 # `command` skips check mode without `creates` or `removes`; those guards do
 # not describe a receipt-based identity. Report the install decision without
@@ -140,6 +140,8 @@
       Would {{ 'install' if admission_release_plan.build else 'switch to' }}
       buildlimits from {{ admission_package_repository }}
       at {{ admission_package_rev }} with Python {{ admission_python }}.
+      {%- if admission_release_plan.keep is mapping %} Would first build the installed
+      commit {{ admission_release_plan.keep.rev }} to keep for a rollback.{% endif %}
   changed_when: true
   when:
     - ansible_check_mode
@@ -151,6 +153,15 @@
 - name: Record that the supervisor must be restarted
   ansible.builtin.include_tasks: restart_pending.yml
   when: not admission_install_is_current
+
+# A first move that also changes the pin would retire the only install of the
+# old commit. Build that commit as a release before anything moves; failing to
+# do so keeps the old environment instead, and does not stop the upgrade.
+- name: Keep the installed commit as a release for a rollback
+  ansible.builtin.include_tasks: keep_legacy.yml
+  when:
+    - not ansible_check_mode
+    - admission_release_plan.keep is mapping
 
 - name: Remove what is left of an incomplete build
   df12.buildlimits.admission_release:
@@ -198,6 +209,7 @@
     python: "{{ admission_python }}"
     required: "{{ admission_required_scripts }}"
     name: "{{ admission_release_plan.release }}"
+    keep_failure: "{{ admission_legacy_build.stderr | default('') }}"
   when:
     - not ansible_check_mode
     - not admission_install_is_current

@@ -44,6 +44,11 @@ leaves a release that looks whole. The role removes nothing outside
 `admission_releases_dir`, apart from the environment an earlier version of the
 role made in uv's tool directory.
 
+A first run that moves off uv's tool directory and changes the pin would retire
+the only install of the old commit. The role builds that commit as a release
+first and records it as previous; where it cannot, it keeps the old environment
+and says so.
+
 The release that the links lead to is the active one; a release that is merely
 present says nothing. A release is never rebuilt while a link leads into it or
 a process runs from it. After the restarted supervisor has been verified, the

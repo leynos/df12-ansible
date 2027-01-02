@@ -49,6 +49,9 @@ SHEBANG_LIMIT = 127
 PROBE = ("build-limits-status", "--help")
 
 
+KEEP_LEGACY = "keep-legacy"
+
+
 class ReleaseError(Exception):
     """The release cannot be switched to as it stands."""
 
@@ -220,6 +223,9 @@ def retirable(layout: Layout, in_use: cabc.Callable[[Path], bool]) -> list[Path]
         if _is_unused_release(path, keep, in_use)
     ]
     legacy = layout.legacy
+    # `release_legacy` marks the environment that alone holds its commit.
+    if (layout.releases / KEEP_LEGACY).exists():
+        legacy = None
     if legacy is not None and _is_unused_legacy(layout, legacy, in_use):
         found.append(legacy)
     return found
