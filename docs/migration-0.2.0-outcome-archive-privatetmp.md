@@ -26,8 +26,9 @@ Check mode does not ask.
    systemctl --user daemon-reload
    ```
 
-3. Run the playbook. No running unit is restarted, and the next timer firing
-   uses the new unit.
+3. Run the playbook. This change reloads the user manager and restarts nothing,
+   and the next timer firing uses the new unit. The role can still restart the
+   supervisor in the same run when other changes to its service are pending.
 
 4. Confirm that a run reports `status: ok`, either after the next firing or at
    once:
