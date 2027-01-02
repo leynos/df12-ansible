@@ -1003,7 +1003,8 @@ two are the same. This extends the 2026-10-27 rule for recorded settings.
 - **Known limit.** A takeover writes the record before the caller applies the
   edits. If it changes a managed value and that write fails, the record holds
   the new text while the file keeps the old one, and the next run refuses the
-  old value unless it is listed as replaceable.
+  old value. Only an old value that is text can be listed as replaceable; a
+  converted one, such as a number, is refused before that list is read.
 
 ## References
 
