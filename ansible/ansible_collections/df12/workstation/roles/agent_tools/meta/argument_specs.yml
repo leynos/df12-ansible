@@ -208,6 +208,24 @@ argument_specs:
           - How many bytes of a project's C(AGENTS.md) files Codex reads before
             it cuts them off, written as C(project_doc_max_bytes). Zero leaves
             that setting alone; Codex's own limit is 32768.
+      agent_tools_configure_rust_analyzer:
+        type: bool
+        default: false
+        description:
+          - Whether to manage the keys in C(agent_tools_rust_analyzer_settings)
+            in the owner's user-level C(rust-analyzer.toml).
+      agent_tools_rust_analyzer_config_dir:
+        type: str
+        description:
+          - Directory holding the user-level C(rust-analyzer.toml). Defaults to
+            C(rust-analyzer) under C(XDG_CONFIG_HOME), or under C(~/.config).
+            This only moves where the role writes. rust-analyzer reads the file
+            under its own C(XDG_CONFIG_HOME), so the two must agree.
+      agent_tools_rust_analyzer_settings:
+        type: dict
+        description:
+          - Dot-separated keys and their values. A supplied value replaces the
+            whole default mapping. Keys that are not named are left alone.
       agent_tools_configure_factory_droid_runtime:
         type: bool
         default: true

@@ -403,6 +403,9 @@
 - name: Keep the Codex config file private
   ansible.builtin.import_tasks: codex_config_private.yml
 
+- name: Configure rust-analyzer's user-level settings
+  ansible.builtin.import_tasks: rust_analyzer_config.yml
+
 - name: Ensure Codex agents directory exists
   ansible.builtin.file:
     path: "{{ ansible_env.HOME }}/.codex/agents"

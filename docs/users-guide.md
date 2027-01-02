@@ -610,6 +610,9 @@ user-systemd environment.
   alone; Codex's own limit is 32768. Set a larger number, such as `65536`, when
   Codex reports that it loaded only part of a project's instructions. See the
   [migration note](migration-0.2.0-codex-project-doc-budget.md).
+- `agent_tools_configure_rust_analyzer` defaults to `false`. See
+  [Memory-lean rust-analyzer](#memory-lean-rust-analyzer) and the
+  [migration note](migration-0.2.0-rust-analyzer-config.md).
 - `agent_tools_configure_factory_droid_runtime` is an additional Factory Droid
   setup gate alongside the site-level request flags. Subagents, hooks, MCP
   servers, and DeepSeek custom models also require
@@ -623,6 +626,36 @@ gates only its clone. Old skill clones under `~/git` remain on disk but are no
 longer updated. `agent_tools_repos` overrides now apply only to `agent_helper`;
 use an agent catalogue's `skill_repositories` override to change repository
 sources.
+
+### Memory-lean rust-analyzer
+
+Each rust-analyzer instance holds its own index, which adds up where many
+agents or editors run at once. With
+`agent_tools_configure_rust_analyzer: true`, and
+`agent_tools_run_runtime_config` left on, the `agent_tools` role manages these
+keys in `rust-analyzer/rust-analyzer.toml` under `XDG_CONFIG_HOME`, or under
+`~/.config` when that is unset. `agent_tools_rust_analyzer_config_dir` only
+moves where the role writes: rust-analyzer reads
+`rust-analyzer/rust-analyzer.toml` under the `XDG_CONFIG_HOME` it is started
+with, so the two must agree.
+
+| Key                       | Default | Effect                                          |
+| ------------------------- | ------- | ----------------------------------------------- |
+| `cachePriming.enable`     | `false` | Do not index the whole workspace at start-up    |
+| `cachePriming.numThreads` | `1`     | Bound the threads that priming uses if it is on |
+| `numThreads`              | `2`     | Bound the worker threads                        |
+| `lru.capacity`            | `64`    | Keep fewer syntax trees in memory               |
+
+Set `agent_tools_rust_analyzer_settings` to choose other keys or values. It
+replaces the whole mapping, and keys it does not name are left as they are.
+Build scripts and procedural macros stay enabled, and check-on-save is not
+changed; add `checkOnSave: false` to the mapping to turn it off. Compiler
+errors are then no longer reported, and on a small workspace the memory saved
+at start-up was lost again at the first edit.
+
+With rust-analyzer 1.101.0, a project's `rust-analyzer.toml` setting
+`cachePriming.enable = true` did not turn priming back on, so change these
+values for the host or in the editor's own settings, not per project.
 
 ### Repository skill modules
 

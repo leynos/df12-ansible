@@ -176,7 +176,7 @@ def load_document(
     content = read_text(path)
     if content is None:
         return tomlkit.document(), False
-    content, removed_legacy_block = _toml_read.strip_legacy_sccache_env_block(content)
+    content, removed_legacy_block = _toml_read.clean_codex_config(path, content)
     try:
         return tomlkit.parse(content), removed_legacy_block
     except parse_error as exc:

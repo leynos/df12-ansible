@@ -168,6 +168,26 @@
                 raise SystemExit(f"project_doc_max_bytes is {budget!r}, not 65536")
       changed_when: false
 
+    - name: Check the memory-lean rust-analyzer settings
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import pathlib
+            import tomllib
+
+            config = pathlib.Path.home() / ".config/rust-analyzer/rust-analyzer.toml"
+            found = tomllib.loads(config.read_text())
+            expected = {
+                "cachePriming": {"enable": False, "numThreads": 1},
+                "numThreads": 2,
+                "lru": {"capacity": 64},
+            }
+            if found != expected:
+                raise SystemExit(f"rust-analyzer.toml holds {found!r}")
+      changed_when: false
+
     - name: Inspect the Codex config directory and file
       ansible.builtin.stat:
         path: "{{ item }}"

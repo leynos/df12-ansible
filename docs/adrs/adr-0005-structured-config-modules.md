@@ -185,15 +185,16 @@ compatibility cleanup. Earlier revisions wrote sccache variables with
 `blockinfile`; on a host that already had a top-level Codex `[env]` table, that
 block produced invalid TOML the structured modules could not parse. `toml_file`
 now owns those keys, so on load it strips the exact legacy managed block via
-`strip_legacy_sccache_env_block`. Because `changed_value` is seeded from
-whether that strip fired, a run that finds the legacy block rewrites the file —
-and removes the block — even when the requested key operation is itself a
-no-op, including a `state=absent` for a key that does not exist. The same
-cleanup runs on the registry path, which writes back when either the entry
-changed or the legacy block was stripped. This is intentional: the rewrite
-repairs a file the modules would otherwise fail to parse, and it touches only
-that one obsolete block, not operator-authored content elsewhere in the
-document.
+`strip_legacy_sccache_env_block`. This applies to a file named
+`.codex/config.toml` only, the one that ever held the block; the same text in
+any other TOML file is kept. Because `changed_value` is seeded from whether
+that strip fired, a run that finds the legacy block rewrites the file — and
+removes the block — even when the requested key operation is itself a no-op,
+including a `state=absent` for a key that does not exist. The same cleanup runs
+on the registry path, which writes back when either the entry changed or the
+legacy block was stripped. This is intentional: the rewrite repairs a file the
+modules would otherwise fail to parse, and it touches only that one obsolete
+block, not operator-authored content elsewhere in the document.
 
 `tomlkit` is a target-host runtime dependency, installed as `python3-tomlkit`
 on managed hosts, so the helpers import it lazily and fail with a clear,

@@ -1,0 +1,16 @@
+---
+# Every agent that starts rust-analyzer pays for it in memory. These keys are
+# read from the user-level file by each new instance; running ones keep theirs.
+# Each is merged on its own, so a hand-made file with the same values is left
+# exactly as it is, and other keys survive.
+- name: Configure a memory-lean rust-analyzer
+  df12.agent_configs.toml_file:
+    path: "{{ agent_tools_rust_analyzer_config_dir }}/rust-analyzer.toml"
+    key: "{{ item.key }}"
+    value: "{{ item.value }}"
+  loop: "{{ agent_tools_rust_analyzer_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - agent_tools_run_runtime_config | bool
+    - agent_tools_configure_rust_analyzer | bool
