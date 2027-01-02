@@ -148,7 +148,9 @@ systemd 257 reports a drop-in's new values after a `daemon-reload` without
 writing them to the running unit's control group. The role reconciles this with
 `systemctl --user set-property --runtime`, removes the runtime drop-ins that
 command writes, and reloads. The kernel keeps the limits, and nothing is left
-to override later changes.
+to override later changes. The values are recorded in the same runtime
+directory before they are written, so that a process killed in between does not
+leave limits in force that no run can recognize as the module's own.
 
 `buildlimits.slice` is not bounded. It also holds the supervisor, and the
 kernel could choose the supervisor as the victim of a limit on the slice.

@@ -72,6 +72,8 @@ class Host:
         self.runtime_root = tmp_path / "run"
         self.runtime_dir = self.runtime_root / str(os.getuid())
         self.control = self.runtime_dir / f"systemd/user.control/{UNIT}.d"
+        # It always exists where a manager answers.
+        self.runtime_dir.mkdir(parents=True)
         self.trace = tmp_path / "trace"
         self.state = tmp_path / "manager.json"
         self.state.write_text(

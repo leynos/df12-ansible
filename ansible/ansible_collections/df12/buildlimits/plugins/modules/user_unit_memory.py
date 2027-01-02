@@ -45,6 +45,15 @@ description:
     Nothing is restarted.
   - Where there is something to write, fails, changing nothing, when a runtime
     drop-in for one of the three properties already exists.
+  - Before writing, records the values in
+    C(df12-buildlimits/UNIT.set-property.json) under O(runtime_dir), mode 0600,
+    and removes the record once the drop-ins are gone and the manager has
+    reloaded. A run that finds the record, whether or not anything differs,
+    first removes each of the three drop-ins that assigns exactly the recorded
+    value, then reloads and compares again. Any other runtime drop-in is left
+    as it is. A record that cannot be read or understood fails the run, naming
+    it. With O(plan_only) or in check mode the unfinished write is reported as
+    a change, with a warning, and nothing is written.
   - Fails, writing nothing, when a requested or new C(MemoryMax) is at or below
     the anonymous and shared memory the running unit holds, or when that memory
     cannot be read.
@@ -168,10 +177,16 @@ def gather(module: AnsibleModule) -> dict[str, object]:
     if module.check_mode or module.params["plan_only"]:
         plan.refuse()
         after = plan
+        if plan.unfinished is not None:
+            module.warn(
+                f"an earlier write of the limits of {unit.name} is unfinished; "
+                f"a run that may write removes {len(plan.unfinished)} runtime "
+                "drop-in(s) of it, reloads and compares again"
+            )
     else:
         after = user_unit.apply(unit, plan, page_size=page_size, expected=expected)
     return {
-        "changed": bool(plan.changes),
+        "changed": bool(plan.changes) or plan.unfinished is not None,
         "running": plan.running,
         "limits": dict(after.kernel),
         "effective": {name: after.properties[name] for name in user_unit.SETTINGS},

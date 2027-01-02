@@ -52,7 +52,9 @@ sccache server as systemd user services. Run the role as the owner, after
    server in all five runs, and both compiles ran again locally, outside the
    bound. `continue` kept the server in all ten runs, but in two of them the
    harmless compile was killed along with the oversized one. See the users'
-   guide, "Bound the sccache server's memory".
+   guide, "Bound the sccache server's memory". A server OOM kill shows in
+   `journalctl --user -u buildlimits-sccache.service`; no metric reports it yet
+   ([leynos/buildlimits#192](https://github.com/leynos/buildlimits/issues/192)).
 3. When activating, enables the managed sccache unit in `sccache` mode and
    starts the notifying supervisor. The supervisor accounts for any previous
    cache work before opening its pool and listener; systemd starts sccache only

@@ -5027,6 +5027,15 @@ command creates under the runtime directory, and reloads; the kernel keeps the
 limits. This also corrects a host where an earlier reload was not enough, and
 it lifts the limits when the run withdraws them.
 
+Before that write, the module records the values in
+`df12-buildlimits/buildlimits-sccache.service.set-property.json` under the
+owner's runtime directory, and removes the record once the drop-ins are gone.
+If the run is killed in between, the next one finds the record, removes the
+runtime drop-ins that hold exactly the recorded values and goes on. A runtime
+value that somebody else has set since is left in place, and is refused like
+any other. A record that cannot be read or understood fails the run, which
+names it.
+
 The role manages the bound only while a variable is set or a drop-in of its own
 exists. Otherwise it asks the manager nothing, reloads nothing and leaves the
 unit's limits as they are, including an owner's limit that the kernel does not
@@ -5089,7 +5098,10 @@ The first command shows what the manager was told, and the second what the
 kernel holds, rounded down to a page, with `max` for `infinity`.
 
 Kills appear in `journalctl --user -u buildlimits-sccache.service` as
-`A process of this unit has been killed by the OOM killer.`
+`A process of this unit has been killed by the OOM killer.` No metric reports
+these kills yet
+([leynos/buildlimits#192](https://github.com/leynos/buildlimits/issues/192)),
+so the journal is how an operator detects them.
 
 ### Serialize mold links
 

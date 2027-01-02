@@ -7,7 +7,8 @@ leaves a running unit's control group as it was. ``set-property`` does write the
 control group, at the price of drop-ins under the runtime directory that would
 override every later change. So the limits are written with ``set-property``,
 those drop-ins are removed again and the manager is reloaded: the kernel keeps
-the limits through that.
+the limits through that. :mod:`limit_write` does that, and records the write until it is
+finished, so a later run can tell its drop-ins from another's.
 
 :func:`query` only reads, and returns a :class:`Plan`; :func:`apply` writes from
 one. The decisions are in :mod:`unit_memory`.
@@ -18,6 +19,12 @@ from __future__ import annotations
 import dataclasses as dc
 import typing as typ
 
+from ansible_collections.df12.buildlimits.plugins.module_utils.limit_write import (
+    drop_and_reload,
+    read_optional,
+    unfinished,
+    write_limits,
+)
 from ansible_collections.df12.buildlimits.plugins.module_utils.query_error import (
     ManagerUnavailableError,
     QueryError,
@@ -176,21 +183,10 @@ def read_kernel(group: Path) -> dict[str, str]:
     """  # ruff: ignore[docstring-extraneous-exception] - raised by the helper.
     limits = dict.fromkeys(LIMIT_FILES, "max")
     for name, file_name in LIMIT_FILES.items():
-        text = _read_optional(group / file_name)
+        text = read_optional(group / file_name)
         if text is not None:
             limits[name] = text.strip()
     return limits
-
-
-def _read_optional(path: Path) -> str | None:
-    """Return a file's text, or ``None`` when there is no such file."""  # ruff: ignore[docstring-missing-returns, docstring-missing-exception] - Internal helper has a concise local contract.
-    try:
-        return path.read_text()
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        msg = f"cannot read {path}: {error}"
-        raise QueryError(msg) from error
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -207,12 +203,16 @@ class Plan:
         The limits the kernel does not hold.
     refusals : tuple[str, ...]
         Why writing them, or the requested MemoryMax, would be unsafe.
+    unfinished : tuple[Path, ...] or None
+        The drop-ins an interrupted write of ours left, as
+        :func:`limit_write.unfinished` returns them.
     """
 
     properties: cabc.Mapping[str, str]
     kernel: cabc.Mapping[str, str]
     changes: tuple[str, ...] = ()
     refusals: tuple[str, ...] = ()
+    unfinished: tuple[Path, ...] | None = None
 
     @property
     def running(self) -> bool:
@@ -231,9 +231,13 @@ class Plan:
             raise QueryError(" ".join(self.refusals))
 
 
-def _foreign_limits(unit: UserUnit) -> str | None:
+def _foreign_limits(unit: UserUnit, ours: tuple[Path, ...]) -> str | None:
     """Say that somebody else set a runtime limit, if one did."""  # ruff: ignore[docstring-missing-returns] - Internal helper has a concise local contract.
-    present = [str(path) for path in unit.runtime_drop_ins() if path.exists()]
+    present = [
+        str(path)
+        for path in unit.runtime_drop_ins()
+        if path.exists() and path not in ours
+    ]
     if not present:
         return None
     return (
@@ -268,22 +272,25 @@ def query(unit: UserUnit, *, page_size: int, expected: cabc.Mapping[str, str]) -
         answer raises the subclass ``ManagerUnavailableError``.
     """
     properties = unit.properties()
+    # Looked for whether or not anything differs: once the manager and the
+    # kernel agree on an interrupted write, nothing else would notice it.
+    left = unfinished(unit)
     if not properties["ControlGroup"]:
-        return Plan(properties, {})
+        return Plan(properties, {}, unfinished=left)
     group = unit.group(properties["ControlGroup"])
     kernel = read_kernel(group)
     changes = differing(properties, kernel, page_size)
-    refusals = [_foreign_limits(unit)] if changes else []
+    refusals = [_foreign_limits(unit, left or ())] if changes else []
     new_max = expected.get("MemoryMax")
     if new_max is None and "MemoryMax" in changes:
         new_max = properties["MemoryMax"]
     if new_max not in {None, "infinity"}:
-        stat = _read_optional(group / "memory.stat")
+        stat = read_optional(group / "memory.stat")
         if stat is None:
             msg = f"cannot tell whether {unit.name} fits: {group}/memory.stat is absent"
             raise QueryError(msg)
         refusals.append(fit_refusal(stat, new_max, page_size))
-    return Plan(properties, kernel, changes, tuple(filter(None, refusals)))
+    return Plan(properties, kernel, changes, tuple(filter(None, refusals)), left)
 
 
 def _require_in_force(
@@ -306,33 +313,6 @@ def _require_in_force(
         f"Drop-ins the manager lists: {listed}"
     )
     raise QueryError(msg)
-
-
-def _drop_and_reload(unit: UserUnit) -> None:
-    """Remove the runtime drop-ins of ``set-property`` and reload."""
-    # Absent before the call, so whatever is there now was written by it.
-    for path in unit.runtime_drop_ins():
-        path.unlink(missing_ok=True)
-    unit.systemctl("daemon-reload")
-
-
-def _write_limits(unit: UserUnit, properties: cabc.Mapping[str, str]) -> None:
-    """Write the limits to the kernel and leave no runtime drop-in behind."""  # ruff: ignore[docstring-missing-exception] - Internal helper has a concise local contract.
-    try:
-        unit.systemctl(
-            "set-property",
-            "--runtime",
-            unit.name,
-            *(f"{name}={properties[name]}" for name in LIMIT_FILES),
-        )
-    except QueryError as write_error:
-        try:
-            _drop_and_reload(unit)
-        except QueryError as reload_error:
-            msg = f"{write_error}; and then {reload_error}"
-            raise QueryError(msg) from reload_error
-        raise
-    _drop_and_reload(unit)
 
 
 def apply(
@@ -366,11 +346,14 @@ def apply(
         If another setting overrides a request, writing would be unsafe or
         fails, or the kernel still differs afterwards.
     """
+    if plan.unfinished is not None:
+        drop_and_reload(unit, plan.unfinished)
+        plan = query(unit, page_size=page_size, expected=expected)
     _require_in_force(unit, plan, expected, page_size)
     plan.refuse()
     if not plan.changes:
         return plan
-    _write_limits(unit, plan.properties)
+    write_limits(unit, plan.properties)
     kernel = read_kernel(unit.group(plan.properties["ControlGroup"]))
     after = unit.properties()
     # A file changed meanwhile is loaded by that reload, so compare again.

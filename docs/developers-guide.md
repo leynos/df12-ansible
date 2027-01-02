@@ -5366,9 +5366,17 @@ hide every later change. When there is something to write and one of them
 exists already, the module refuses; when the kernel already holds the values,
 an existing one is left in force unless it overrides an `expected` value.
 Nothing locks those files: a `set-property` for the same unit made while the
-module runs can be removed with its own. A module process killed between the
-write and the removal can leave them; the next run that finds a difference
-names them.
+module runs can be removed with its own.
+
+A module process killed between the write and the removal would leave those
+drop-ins in force with nothing differing, so `limit_write` records the values
+first, atomically and with mode 0600, in `df12-buildlimits/` under the runtime
+directory. The record goes only after the drop-ins are gone and the reload has
+succeeded. `query` looks for it on every run; a drop-in is the module's only if
+the record exists and the file assigns exactly the recorded value
+(`unit_memory.is_recorded_write`). `apply` removes those, reloads, drops the
+record and queries again before going on. Check mode and `plan_only` report the
+unfinished write and change nothing.
 
 `tests/test_buildlimits_sccache_memory*.py` run the task files against the
 `systemctl` and control group double in `tests/sccache_memory_host.py`, which
