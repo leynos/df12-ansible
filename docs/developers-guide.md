@@ -5334,7 +5334,8 @@ and queues the graceful supervisor restart, which this setting must not cost.
 against a controlled `systemctl` and `/proc` tree.
 `tests/test_buildlimits_oom_ranking_sequences.py` checks short sequences of
 set, unset and deferred runs against a model of the drop-ins, reloads and live
-scores.
+scores. `tests/test_buildlimits_oom_score_rule.py` evaluates the assert's own
+expressions over generated scores.
 
 A drop-in applies to later starts after a `daemon-reload`, which updates the
 unit's property but not a running process. The task therefore also writes the
