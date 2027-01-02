@@ -54,7 +54,7 @@ _VALUES = st.one_of(
     st.none(),
     st.booleans(),
     _NUMBERS,
-    st.builds("{}{}{}".format, _PADDING, _NUMBERS, _PADDING),
+    st.tuples(_PADDING, _NUMBERS.map(str), _PADDING).map("".join),
     st.text(string.ascii_letters + string.punctuation + " ", max_size=8),
 )
 
