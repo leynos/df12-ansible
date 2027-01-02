@@ -5167,10 +5167,32 @@ compiler tokens as a substitute for accounting for active work.
   reader, reading each address once, in the supplied setting's format.
   `plan_takeover` and `plan_restore` each return every change, the rewrites of
   converted values included, and an omitted setting stays recorded until a run
-  finds nothing left to restore or repair. `test_wrapper_handover_converted.py`,
+  finds nothing left to restore or repair. Neither function takes a separate
+  argument for converted values: each `Reading` carries that fact, and neither
+  of its fields has a default, so every caller states both.
+  `test_wrapper_handover_converted.py`,
   `test_compiler_wrappers_stored_types.py` and
   `test_compiler_wrappers_stored_containers.py`, under the collection's
   `tests/unit/plugins/modules`, cover this contract.
+
+The planner and module tests share
+`tests/unit/plugins/modules/compiler_wrappers_fixtures.py` in the collection.
+It holds the wrapper paths; `module_args`, arguments for a Cargo file and a
+Claude settings file; `read_value`, which reads one setting with no record of
+what was written; `readings`, which presents an in-memory store of texts as the
+planner's `Reading` values; `write_change`, `planned_changes` and
+`apply_planned`, which stand in for the structured-file modules; `store_value`
+and `stored_env`, which write and read an `env` table; `recorded_arguments`,
+which prepares a record of a written text and the matching module arguments; and
+`converted_value`, which evaluates a text as a Python literal to stand for
+Ansible's conversion.
+
+The handover role tests share `tests/handover_role_support.py`. Its
+`make_harness` takes `tasks_from`, to run one of the role's task files alone,
+and sets `ANSIBLE_JINJA2_NATIVE` through `extra_envvars`, as
+`ansible/ansible.cfg` does for every deployment. The harness does not otherwise
+get that setting, so a templated value would stay text and the typed writes
+would go untested.
 
 The `guildmaster` scenario runs in a rootless systemd container and checks
 installation, idempotence, and the refusals without CUSE and on a checksum
