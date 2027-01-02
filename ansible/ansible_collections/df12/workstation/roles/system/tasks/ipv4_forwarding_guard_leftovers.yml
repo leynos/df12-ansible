@@ -2,7 +2,8 @@
 # A first install that stopped before the unit was written: nothing of ours has
 # run, so only its files go, and the forwarding value is left as it is. A loaded
 # table says otherwise, that somebody removed the unit by hand, and then the
-# run changes nothing.
+# run changes nothing. A table whose state cannot be read counts as neither
+# loaded nor absent, and then the run changes nothing either.
 - name: Look for nft before removing left-over guard files
   ansible.builtin.stat:
     path: "{{ system_ipv4_forwarding_nft }}"
@@ -13,14 +14,41 @@
     argv: ["{{ system_ipv4_forwarding_nft }}", list, tables]
   register: system_ipv4_forwarding_leftover_tables
   changed_when: false
+  failed_when: false
   check_mode: false
   when: system_ipv4_forwarding_leftover_nft.stat.exists
+
+# A skipped or failed listing has no lines, which must not read as no tables.
+- name: Refuse to remove left-over files when the table state is unknown
+  ansible.builtin.assert:
+    that:
+      - system_ipv4_forwarding_leftover_nft.stat.exists
+      - system_ipv4_forwarding_leftover_tables.rc == 0
+      - >-
+        system_ipv4_forwarding_leftover_tables.stdout_lines
+        | reject('match', '^table \S+ \S+') | list | length == 0
+    fail_msg: >-
+      Whether the nftables table inet df12_forward_guard is loaded could not be
+      checked:
+      {% if not system_ipv4_forwarding_leftover_nft.stat.exists %}
+      {{ system_ipv4_forwarding_nft }} is missing.
+      {% elif system_ipv4_forwarding_leftover_tables.rc != 0 %}
+      {{ system_ipv4_forwarding_nft }} list tables failed:
+      {{ system_ipv4_forwarding_leftover_tables.stderr | default('') }}
+      {% else %}
+      {{ system_ipv4_forwarding_nft }} list tables printed something unreadable.
+      {% endif %}
+      Nothing has been changed and these files remain:
+      {{ system_ipv4_forwarding_leftovers | join(', ') }}. Install or repair
+      nftables and run the role again.
+    quiet: true
 
 - name: Refuse to remove the files of a guard that is still loaded
   ansible.builtin.assert:
     that: >-
-      'table inet df12_forward_guard'
-      not in system_ipv4_forwarding_leftover_tables.stdout_lines | default([])
+      system_ipv4_forwarding_leftover_tables.stdout_lines
+      | select('match', '^table inet df12_forward_guard(\s|$)') | list
+      | length == 0
     fail_msg: >-
       The nftables table inet df12_forward_guard is loaded, but the unit
       {{ system_ipv4_forwarding_guard_unit }} is missing from

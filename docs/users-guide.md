@@ -2200,7 +2200,10 @@ and run the role again. With no unit installed, it removes the files left
 behind and does not change the forwarding value. If the guard table is loaded
 although the unit file is missing, the run fails without changing anything: run
 once with `system_ipv4_forwarding: true` to install the unit again, then turn
-it off.
+it off. The run also fails, and keeps every file, when it cannot tell whether
+the table is loaded, for instance because `nft` is missing or reports an error:
+install or repair nftables and run again. With apply false it checks nothing
+and says so.
 
 The [0.2.0 migration note](migration-0.2.0-rootless-kind-prerequisites.md)
 summarizes what an upgrade changes, and

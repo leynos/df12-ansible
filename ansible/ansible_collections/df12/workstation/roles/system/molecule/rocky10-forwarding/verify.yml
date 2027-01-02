@@ -176,3 +176,105 @@
         ! nft list table inet df12_forward_guard || exit 1
         ! test -e /etc/df12-forward-guard.nft || exit 1
       changed_when: false
+
+    # A first install that stopped before writing the unit, and a value that
+    # something else set.
+    - name: Leave the files of a partial install
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mkdir -p /usr/local/libexec/df12-forward-guard
+        for name in /usr/local/libexec/df12-forward-guard/restart-pending \
+          /usr/local/libexec/df12-forward-guard/forward_guard.py \
+          /etc/df12-forward-guard.nft; do
+          echo 'left over' > "$name"
+        done
+        echo 1 > /proc/sys/net/ipv4/ip_forward
+      changed_when: true
+
+    - name: Switch off after the partial install
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: false
+
+    - name: Expect the files gone and the value as it was
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ! test -e /usr/local/libexec/df12-forward-guard/restart-pending || exit 1
+        ! test -e /usr/local/libexec/df12-forward-guard/forward_guard.py || exit 1
+        ! test -e /etc/df12-forward-guard.nft || exit 1
+        [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
+      changed_when: false
+
+    - name: Record the guest before a repeat run
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cat /proc/sys/net/ipv4/ip_forward
+        nft list ruleset
+        find /etc/df12-forward-guard.nft /usr/local/libexec/df12-forward-guard \
+          /etc/systemd/system/df12-forward-guard.service 2>/dev/null | sort || true
+      register: system_forwarding_before_repeat
+      changed_when: false
+
+    - name: Switch off again
+      ansible.builtin.include_role:
+        name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: ipv4_forwarding.yml
+      vars:
+        system_ipv4_forwarding: false
+
+    - name: Record the guest after the repeat run
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cat /proc/sys/net/ipv4/ip_forward
+        nft list ruleset
+        find /etc/df12-forward-guard.nft /usr/local/libexec/df12-forward-guard \
+          /etc/systemd/system/df12-forward-guard.service 2>/dev/null | sort || true
+      register: system_forwarding_after_repeat
+      changed_when: false
+
+    - name: Require that the repeat run changed nothing
+      ansible.builtin.assert:
+        that: >-
+          system_forwarding_after_repeat.stdout
+          == system_forwarding_before_repeat.stdout
+
+    - name: Leave the files again, with the guard table loaded
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mkdir -p /usr/local/libexec/df12-forward-guard
+        for name in /usr/local/libexec/df12-forward-guard/restart-pending \
+          /usr/local/libexec/df12-forward-guard/forward_guard.py \
+          /etc/df12-forward-guard.nft; do
+          echo 'left over' > "$name"
+        done
+        nft add table inet df12_forward_guard
+      changed_when: true
+
+    - name: Run the role against a loaded table and no unit
+      block:
+        - name: Switch off with the table loaded
+          ansible.builtin.include_role:
+            name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: ipv4_forwarding.yml
+          vars:
+            system_ipv4_forwarding: false
+
+        - name: Reject a run that removed a live guard's files
+          ansible.builtin.set_fact:
+            system_forwarding_live_guard_removed: true
+      rescue:
+        - name: Expect the table, the files and the value untouched
+          ansible.builtin.shell: |
+            set -euo pipefail
+            nft list table inet df12_forward_guard
+            test -e /usr/local/libexec/df12-forward-guard/restart-pending
+            test -e /usr/local/libexec/df12-forward-guard/forward_guard.py
+            test -e /etc/df12-forward-guard.nft
+            [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]
+          changed_when: false
+
+    - name: Require that the run with a loaded table failed
+      ansible.builtin.assert:
+        that: not system_forwarding_live_guard_removed | default(false)

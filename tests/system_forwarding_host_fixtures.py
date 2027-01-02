@@ -88,6 +88,8 @@ case "$1" in
     cp "{root}/loads" "{root}/table" ;;
   list)
     if [ "$2" = tables ]; then
+      [ -e "{root}/nft-fails" ] && {{ echo "no netlink" >&2; exit 1; }}
+      [ -e "{root}/nft-garbled" ] && {{ echo "?? not a listing"; exit 0; }}
       [ -e "{root}/table" ] && echo "table inet df12_forward_guard"; exit 0; fi
     if [ -e "{root}/table" ]; then cat "{root}/table"; else cat "{root}/empty"; fi ;;
   *) rm -f "{root}/table" ;;

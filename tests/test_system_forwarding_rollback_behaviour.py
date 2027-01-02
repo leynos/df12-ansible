@@ -122,6 +122,37 @@ def test_a_loaded_guard_without_its_unit_is_not_removed(host: Host) -> None:
     assert (host.forwarding, (host.root / "table").exists()) == ("0", False), "off"
 
 
+# Ways for the state of the guard table to be unknown.
+UNKNOWN = {
+    "nft-missing": lambda host: (host.root / "bin/nft").unlink(),
+    "nft-fails": lambda host: (host.root / "nft-fails").touch(),
+    "unreadable": lambda host: (host.root / "nft-garbled").touch(),
+}
+
+
+@pytest.mark.parametrize("fault", list(UNKNOWN))
+def test_an_unknown_table_state_keeps_every_file(
+    make_forwarding_host: cabc.Callable[..., Host], fault: str
+) -> None:
+    """Unknown is not absent: the run fails and changes nothing."""
+    host = make_forwarding_host("system_ipv4_forwarding_left_in_place")
+    _stop_after(host, STOPS["rules"][0])
+    (host.root / "ip_forward").write_text("1\n", encoding="ascii")
+    UNKNOWN[fault](host)
+
+    host.converge(succeeds=False, **OFF)
+
+    assert _present(host) == STOPS["rules"][1], "every file must stay"
+    assert host.forwarding == "1", "forwarding is untouched"
+    assert not host.harness.check(host.variables(**OFF)).is_successful(), (
+        "a dry run must not predict a removal"
+    )
+    host.converge(system_ipv4_forwarding_apply=False, **OFF)
+    assert _present(host) == STOPS["rules"][1], "the files must stay"
+    report = str(host.harness.read_outcomes())
+    assert "has not been checked" in report, report
+
+
 def test_without_apply_the_left_over_files_are_reported_and_kept(
     make_forwarding_host: cabc.Callable[..., Host],
 ) -> None:

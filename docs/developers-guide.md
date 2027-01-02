@@ -10022,7 +10022,10 @@ and apply true, a present unit selects `ipv4_forwarding_guard_remove.yml`.
 Without a unit, any of the other three files selects
 `ipv4_forwarding_guard_leftovers.yml`, which removes them and leaves the
 forwarding value alone. It fails before changing anything when the guard table
-is loaded.
+is loaded, and when the table's state cannot be established: `nft` is missing
+or fails, or `nft list tables` prints a line that is not a table. A skipped or
+failed query is never read as an empty listing. With apply false no query is
+made, and the report says that the table has not been checked.
 
 `files/forward_guard.py` is the only writer of `net.ipv4.ip_forward`, and never
 writes an IPv6 setting. The unit `templates/df12-forward-guard.service.j2` runs

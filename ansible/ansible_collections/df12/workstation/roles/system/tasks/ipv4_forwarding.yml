@@ -60,8 +60,15 @@
     msg: >-
       system_ipv4_forwarding is false, but so is system_ipv4_forwarding_apply:
       forwarding has not been changed, and the guard and its files are left in
-      place. Run the role again with
-      system_ipv4_forwarding_apply true to turn forwarding off and remove them.
+      place.
+      {% if system_ipv4_forwarding_managed.stat.exists %}
+      Run the role again with system_ipv4_forwarding_apply true to turn
+      forwarding off and remove them.
+      {% else %}
+      No unit is installed, and whether the guard table is loaded has not been
+      checked. A run with system_ipv4_forwarding_apply true checks it, and
+      removes the files only when it can see that the table is not loaded.
+      {% endif %}
   register: system_ipv4_forwarding_left_in_place
   when:
     - not system_ipv4_forwarding | bool
