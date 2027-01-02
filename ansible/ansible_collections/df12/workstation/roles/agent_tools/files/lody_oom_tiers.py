@@ -20,7 +20,8 @@ brings such a process back to the agent score once it is classed as an agent.
 After a restart that memory is gone and the score is left.
 
 `--once --adopt-lody` is the role's one-off step that moves an already running
-Lody to the unit's new score, up or down, so that no restart is needed.
+Lody to the unit's new score, up or down, so that no restart is needed, and
+moves nothing else.
 
 Examples
 --------
@@ -268,6 +269,10 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
             and start is not None
             and result.raised.get(pid) == start
         )
+        # Once the process is an agent the raise is spent: a work score it gets
+        # later is somebody else's.
+        if tier == "agent" and not correcting:
+            result.raised.pop(pid, None)
         if not (adopting or raising or correcting):
             return
         path.write_text(f"{target}\n", encoding="ascii")
@@ -278,6 +283,8 @@ def set_score(options: Options, pid: int, tier: str, result: Pass) -> None:
         return
     if tier == "work" and start is not None:
         result.raised[pid] = start
+    elif correcting:
+        del result.raised[pid]
     result.changed[tier] = result.changed.get(tier, 0) + 1
 
 
@@ -306,7 +313,9 @@ def run_pass(options: Options, raised: dict[int, str]) -> Pass:
         runs_agent_binary=lambda pid: runs_from(options.proc_root, pid, binaries),
     )
     for pid, tier in tiers.items():
-        set_score(options, pid, tier, result)
+        # The one-off step ends with its memory, so it must raise nothing.
+        if tier == "lody" or not options.adopt_lody:
+            set_score(options, pid, tier, result)
     return result
 
 

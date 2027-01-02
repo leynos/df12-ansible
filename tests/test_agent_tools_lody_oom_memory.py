@@ -125,3 +125,39 @@ def test_an_unreadable_start_time_leaves_the_score(tree: _Tree) -> None:
     tiers.set_score(options, 13, "agent", tiers.Pass())
 
     assert tree.scores()[13] == 800, "left alone"
+
+
+def _set_score(tree: _Tree, score: int) -> None:
+    """Give the agent a score from outside the service."""
+    (tree.proc / "13/oom_score_adj").write_text(f"{score}\n")
+
+
+@pytest.mark.parametrize("meanwhile", [None, 300], ids=["corrected", "already-low"])
+def test_a_raise_is_forgotten_once_the_process_is_an_agent(
+    tree: _Tree, monkeypatch: pytest.MonkeyPatch, meanwhile: int | None
+) -> None:
+    """A later work score on the agent is somebody else's, and stays."""
+
+    def become_agent() -> None:
+        """Exec the agent CLI, and perhaps lower its score from outside."""
+        _exec_agent(tree)
+        if meanwhile is not None:
+            _set_score(tree, meanwhile)
+
+    _serve(tree, monkeypatch, become_agent, lambda: _set_score(tree, 800))
+
+    assert tree.scores()[13] == 800, "left alone"
+
+
+# Lody at its configured score; the launcher and its child where they were.
+ADOPTED = {10: 100, 11: 100, 12: 200, 13: 200}
+
+
+def test_adoption_moves_only_lody(tree: _Tree) -> None:
+    """A one-off pass forgets what it raised, so it raises nothing."""
+    for pid in (10, 11, 12, 13):
+        (tree.proc / str(pid) / "oom_score_adj").write_text("200\n")
+
+    assert tree.run("--adopt-lody") == 0, "adoption succeeds"
+
+    assert tree.scores() == ADOPTED, "Lody only"
