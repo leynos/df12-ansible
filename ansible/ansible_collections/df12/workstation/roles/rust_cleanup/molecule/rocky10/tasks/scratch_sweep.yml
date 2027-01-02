@@ -1,0 +1,155 @@
+---
+# The uv prune timer runs for root, the owner of this scenario. The scratch
+# sweep refuses root, so the role's tasks are applied to a second, lingering
+# account and the sweep is run through that account's own timer and service.
+- name: Read the state of the prune timer
+  ansible.builtin.command:
+    argv: [systemctl, --user, "{{ item }}", uv-cache-prune.timer]
+  environment:
+    XDG_RUNTIME_DIR: "{{ rust_cleanup_fx_user_runtime }}"
+  loop: [is-enabled, is-active]
+  changed_when: false
+
+# A home with a space, so the unit's quoting is checked by the manager.
+- name: Create the fixture account
+  ansible.builtin.user:
+    name: sweeper
+    home: "/var/tmp/sweep home"
+  register: rust_cleanup_fx_sweeper
+
+- name: Keep the fixture account's user manager running
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, sweeper]
+  changed_when: true
+
+- name: Wait for the fixture account's user manager
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ rust_cleanup_fx_sweeper.uid }}/systemd/private"
+    timeout: 60
+
+- name: Name the fixture paths
+  ansible.builtin.set_fact:
+    rust_cleanup_fx_home: "/var/tmp/sweep home"
+    rust_cleanup_fx_scratch: /var/tmp/rust-cleanup-scratch
+    rust_cleanup_fx_environment:
+      XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_fx_sweeper.uid }}"
+
+- name: Apply the sweep to the fixture account
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: scratch_sweep
+    apply:
+      become: true
+      become_method: ansible.builtin.su
+      become_user: sweeper
+  vars:
+    rust_cleanup_home: "{{ rust_cleanup_fx_home }}"
+    rust_cleanup_user_id:
+      stdout: "{{ rust_cleanup_fx_sweeper.uid }}"
+    rust_cleanup_scratch_sweep_enabled: true
+    rust_cleanup_scratch_sweep_globs:
+      - path: "{{ rust_cleanup_fx_scratch }}/*"
+        days: 0.0001
+
+- name: Require the timer enabled and the unit accepted
+  ansible.builtin.command:
+    argv: [systemctl, --user, "{{ item }}", stale-scratch-sweep.timer]
+  environment: "{{ rust_cleanup_fx_environment }}"
+  loop: [is-enabled, is-active]
+  changed_when: false
+  become: true
+  become_method: ansible.builtin.su
+  become_user: sweeper
+
+- name: Plant an idle tree and a tree holding a repository
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      base="{{ rust_cleanup_fx_scratch }}"
+      # A repeated verify must not find the last run's fixtures, aged.
+      rm -rf -- "$base/idle" "$base/repository" "$base/fresh"
+      mkdir -p "$base/idle/a" "$base/repository/.git"
+      echo data > "$base/idle/a/file"
+      # Change times cannot be set back, so the fixtures age by waiting.
+      sleep 20
+      mkdir -p "$base/fresh"
+  become: true
+  become_method: ansible.builtin.su
+  become_user: sweeper
+  changed_when: true
+
+- name: Run the sweep through the account's service
+  ansible.builtin.systemd_service:
+    name: stale-scratch-sweep.service
+    state: started
+    scope: user
+  environment: "{{ rust_cleanup_fx_environment }}"
+  become: true
+  become_method: ansible.builtin.su
+  become_user: sweeper
+
+- name: Require only the idle tree to be gone
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      base="{{ rust_cleanup_fx_scratch }}"
+      test ! -e "$base/idle"
+      test -d "$base/repository"
+      test -d "$base/fresh"
+  changed_when: false
+
+# A unit installed by hand under the prune's name must survive the switch-off.
+- name: Switch the sweep off for the fixture account
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: scratch_sweep_removal
+    apply:
+      become: true
+      become_method: ansible.builtin.su
+      become_user: sweeper
+  vars:
+    rust_cleanup_home: "{{ rust_cleanup_fx_home }}"
+    rust_cleanup_user_id:
+      stdout: "{{ rust_cleanup_fx_sweeper.uid }}"
+
+- name: Plant a hand-installed prune unit
+  ansible.builtin.copy:
+    dest: "{{ rust_cleanup_fx_home }}/.config/systemd/user/uv-cache-prune.service"
+    content: |
+      [Service]
+      ExecStart=/bin/true
+    owner: sweeper
+    mode: '0644'
+
+- name: Switch the prune off for the fixture account
+  ansible.builtin.include_role:
+    name: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    tasks_from: user_timer_removal
+    apply:
+      become: true
+      become_method: ansible.builtin.su
+      become_user: sweeper
+  vars:
+    rust_cleanup_home: "{{ rust_cleanup_fx_home }}"
+    rust_cleanup_user_id:
+      stdout: "{{ rust_cleanup_fx_sweeper.uid }}"
+    rust_cleanup_unit: uv-cache-prune
+
+- name: Read what is left
+  ansible.builtin.stat:
+    path: "{{ rust_cleanup_fx_home }}/{{ item }}"
+  loop:
+    - .config/systemd/user/stale-scratch-sweep.timer
+    - .config/systemd/user/stale-scratch-sweep.service
+    - .local/bin/stale-scratch-sweep
+    - .local/lib/stale-scratch-sweep
+    - .config/systemd/user/uv-cache-prune.service
+  register: rust_cleanup_fx_left
+
+- name: Require the role's files gone and the hand-installed unit kept
+  ansible.builtin.assert:
+    that:
+      - >-
+        rust_cleanup_fx_left.results | map(attribute='stat.exists') | list
+        == [false, false, false, false, true]
+    quiet: true

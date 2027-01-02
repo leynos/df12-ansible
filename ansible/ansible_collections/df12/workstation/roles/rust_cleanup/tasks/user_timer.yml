@@ -1,0 +1,33 @@
+---
+# Installs `<rust_cleanup_unit>.service` and `.timer` for the owner and leaves
+# the timer enabled and running on its current definition. The names match
+# units installed by hand, so those are replaced rather than duplicated.
+- name: Install the units of {{ rust_cleanup_unit }}
+  ansible.builtin.template:
+    src: "{{ rust_cleanup_unit }}.{{ item }}.j2"
+    dest: "{{ rust_cleanup_home }}/.config/systemd/user/{{ rust_cleanup_unit }}.{{ item }}"
+    mode: '0644'
+  loop:
+    - service
+    - timer
+  register: rust_cleanup_unit_files
+
+- name: Activate the timer of {{ rust_cleanup_unit }}
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  when: not ansible_check_mode
+  block:
+    - name: Enable and start the timer of {{ rust_cleanup_unit }}
+      ansible.builtin.systemd_service:
+        name: "{{ rust_cleanup_unit }}.timer"
+        daemon_reload: "{{ rust_cleanup_unit_files.changed }}"
+        enabled: true
+        state: started
+        scope: user
+
+    - name: Restart the changed timer of {{ rust_cleanup_unit }}
+      ansible.builtin.systemd_service:
+        name: "{{ rust_cleanup_unit }}.timer"
+        state: restarted
+        scope: user
+      when: rust_cleanup_unit_files.changed

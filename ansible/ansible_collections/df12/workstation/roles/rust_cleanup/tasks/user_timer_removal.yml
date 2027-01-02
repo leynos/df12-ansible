@@ -1,0 +1,45 @@
+---
+# Stops and removes `<rust_cleanup_unit>.timer` and `.service` where the role
+# wrote them. Files without its marker, such as units installed by hand, are
+# left as they are.
+- name: Find the managed units of {{ rust_cleanup_unit }}
+  ansible.builtin.find:
+    paths: "{{ rust_cleanup_home }}/.config/systemd/user"
+    patterns:
+      - "{{ rust_cleanup_unit }}.service"
+      - "{{ rust_cleanup_unit }}.timer"
+    file_type: file
+    contains: '^# Managed by the rust_cleanup Ansible role\.$'
+  register: rust_cleanup_managed_units
+
+- name: Stop and disable the managed timer and service of {{ rust_cleanup_unit }}
+  ansible.builtin.systemd_service:
+    name: "{{ item.path | basename }}"
+    state: stopped
+    enabled: "{{ false if item.path.endswith('.timer') else omit }}"
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  loop: "{{ rust_cleanup_managed_units.files | sort(attribute='path', reverse=true) }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: not ansible_check_mode
+
+- name: Remove the managed units of {{ rust_cleanup_unit }}
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ rust_cleanup_managed_units.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: rust_cleanup_removed_units
+
+- name: Reload user systemd after removing {{ rust_cleanup_unit }}
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rust_cleanup_user_id.stdout }}"
+  when:
+    - not ansible_check_mode
+    - rust_cleanup_removed_units.changed

@@ -1,0 +1,5 @@
+{#- One quoted systemd argument. A backslash is escaped first, so the escapes
+    added after it survive; `%` and `$` would otherwise be expanded. #}
+{%- macro systemd_arg(value) -%}
+"{{ value | string | replace('\\', '\\\\') | replace('"', '\\"') | replace('%', '%%') | replace('$', '$$') }}"
+{%- endmacro -%}

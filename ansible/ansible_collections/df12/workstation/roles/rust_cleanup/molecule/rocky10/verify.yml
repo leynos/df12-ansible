@@ -338,6 +338,9 @@
     - name: Check that managed scan roots reach the configuration file
       ansible.builtin.include_tasks: tasks/scan_roots.yml
 
+    - name: Check the scratch sweep and its timers
+      ansible.builtin.include_tasks: tasks/scratch_sweep.yml
+
     # -- Cargo under the build-tree lease -------------------------------------
     #
     # rustup is a stand-in: invoked as `cargo` it reports its arguments and the

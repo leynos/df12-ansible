@@ -115,3 +115,60 @@ argument_specs:
         description: >-
           Directory holding the role's private link named C(cargo) that points
           at rustup, through which the shim reaches the real proxy.
+      rust_cleanup_scratch_sweep_enabled:
+        type: bool
+        default: false
+        description:
+          - Install the C(stale-scratch-sweep) command, its glob list and a user
+            timer that runs it. When false the role stops and removes what it
+            wrote for the sweep (the timer, the service, the command, its
+            package and its glob list), recognized by its marker line. Files
+            installed by hand and the state directory are left alone.
+      rust_cleanup_scratch_sweep_globs:
+        type: list
+        elements: dict
+        default: []
+        description:
+          - Directories to remove once nothing in them has been written, moved
+            in or altered for the given number of days.
+        options:
+          path:
+            type: str
+            required: true
+            description:
+              - An absolute or C(~/) glob without spaces, at least two
+                components deep. The command refuses the root, the home
+                directory and its parents.
+          days:
+            type: float
+            required: true
+            description: Idle age in days; must be positive.
+      rust_cleanup_scratch_sweep_schedule:
+        type: str
+        default: "*-*-* 00/6:20:00"
+        description: The timer's C(OnCalendar) expression.
+      rust_cleanup_scratch_sweep_dry_run:
+        type: bool
+        default: false
+        description:
+          - Run the timer with C(--dry-run), so it lists what it would remove
+            in the journal and removes nothing.
+      rust_cleanup_scratch_sweep_remove_git:
+        type: bool
+        default: false
+        description:
+          - Also remove idle directories that hold C(.git). They may hold
+            unpushed work. A worktree locked with C(git worktree lock) is kept.
+      rust_cleanup_uv_cache_prune_enabled:
+        type: bool
+        default: false
+        description:
+          - Install a user service and timer that run C(uv cache prune). The
+            run waits up to an hour for the cache lock and never forces it. When
+            false the role removes the timer and service it wrote.
+      rust_cleanup_uv_cache_prune_schedule:
+        type: str
+        default: "*-*-* 04:00:00"
+        description: >-
+          The timer's C(OnCalendar) expression; a random delay of up to thirty
+          minutes is added.

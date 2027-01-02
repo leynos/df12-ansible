@@ -1,0 +1,4 @@
+---
+# What the scenario keeps managed. Every play that applies the role loads this:
+# one that did not would remove what converge installed.
+rust_cleanup_uv_cache_prune_enabled: true

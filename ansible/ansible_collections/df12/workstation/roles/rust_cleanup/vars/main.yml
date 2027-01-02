@@ -29,3 +29,22 @@ rust_cleanup_shim_repair_lock: "{{ rust_cleanup_lease_libexec }}/repair.lock"
 # the name it was invoked as, so the shim can still reach the real proxy after
 # it has taken over ``~/.cargo/bin/cargo``.
 rust_cleanup_cargo_proxy: "{{ rust_cleanup_cargo_proxy_dir }}/cargo"
+
+# The scratch sweep runs on the system interpreter from these files.
+rust_cleanup_scratch_sweep_library: "{{ rust_cleanup_home }}/.local/lib/stale-scratch-sweep"
+rust_cleanup_scratch_sweep_command: "{{ rust_cleanup_home }}/.local/bin/stale-scratch-sweep"
+rust_cleanup_scratch_sweep_files:
+  - __main__.py
+  - scratch_sweep/__init__.py
+  - scratch_sweep/activity.py
+  - scratch_sweep/cli.py
+  - scratch_sweep/config.py
+  - scratch_sweep/directory.py
+  - scratch_sweep/judging.py
+  - scratch_sweep/measure.py
+  - scratch_sweep/quarantine.py
+  - scratch_sweep/recovery.py
+  - scratch_sweep/sweep.py
+  - scratch_sweep/tree.py
+  - scratch_sweep/verdicts.py
+  - scratch_sweep/worktree.py

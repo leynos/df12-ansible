@@ -12,5 +12,8 @@
     rust_cleanup_package_rev: main
     rust_cleanup_timer_interval: 1min
 
+  vars_files:
+    - managed-vars.yml
+
   roles:
     - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

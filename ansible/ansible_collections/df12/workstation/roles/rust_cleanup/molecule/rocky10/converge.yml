@@ -1,12 +1,17 @@
 ---
 # Applies the role at its default pin. Prepare plants the earlier copied-source
 # install, so this first run is also the upgrade; verify reruns this playbook
-# for the fresh-install case.
+# for the fresh-install case. managed-vars.yml turns the uv prune on, so
+# idempotence covers its tasks. The scratch sweep is off here: the role refuses it for root, so verify
+# applies it to an unprivileged account.
 - name: Converge rust_cleanup
   hosts: all
   gather_facts: true
   gather_subset:
     - env
+
+  vars_files:
+    - managed-vars.yml
 
   roles:
     - role: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}"

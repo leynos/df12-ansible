@@ -434,6 +434,128 @@ a service unit.
 A directory that only `--config` or a Cargo alias redirects cannot be named, so
 the launcher neither locks it nor waits for a cleaner that holds it.
 
+### Sweeping scratch directories
+
+`rust-cleanup` removes only Cargo target directories. Two further user timers
+of the same role, both off by default, deal with other scratch:
+`stale-scratch-sweep`, and a nightly `uv cache prune` that waits up to an hour
+for the cache lock and never forces it. The
+[migration note](migration-0.2.0-rust-cleanup-scratch-sweep.md) says who needs
+to act.
+
+The sweep runs only as an unprivileged account: the role refuses
+`rust_cleanup_scratch_sweep_enabled` for root before it changes anything. The
+prune needs uv 0.9.4 or newer, the first release that honours
+`UV_LOCK_TIMEOUT`; the role checks the version of `rust_cleanup_uv` and fails
+if it is older.
+
+The sweep reads `~/.config/stale-scratch-sweep.conf`, which the role writes from
+`rust_cleanup_scratch_sweep_globs`, one `<glob> <days>` line each. To add a
+glob, add an entry to that variable and run the role. Each matching real
+directory is judged, and removed, as a whole. It is removed only when nothing
+in it has been written, moved in or altered for the given days: each entry's
+modification time and change time must both be that old, at any depth. Reading
+a tree does not keep it. The change time is included because `tar`, `cp -a` and
+`rsync -a` keep old modification times, so that a tree unpacked a minute ago
+would otherwise look idle.
+
+A glob must be absolute or start with `~/`, hold no spaces, `..`, `.` or `**`,
+and be at least two components deep. The command refuses the root, the home
+directory and the home directory's parents, and an age must be a positive
+number. One refused line stops the whole run with an error in the journal.
+
+A tree is also kept when:
+
+- it holds a Git repository at any depth: an entry named `.git`, or a
+  directory with `HEAD`, `objects` and `refs`, as a bare repository has. Setting
+  `rust_cleanup_scratch_sweep_remove_git` releases both; a worktree locked with
+  `git worktree lock` is kept even then. Each report counts the directories
+  kept for this and the bytes they hold. A named glob is no exception: naming a
+  directory does not make a repository in it disposable. A linked worktree
+  whose main repository cannot be reached, being gone, unmounted or unreadable,
+  is also kept, because its lock cannot be looked for;
+- a process has a file open or mapped in it, works in it, or names a path in it
+  on its command line or in its environment (these are compared in memory and
+  never logged);
+- a file in it is locked or leased, as a running Cargo build's is;
+- it holds an entry owned by someone else, a socket, FIFO or device, an
+  unreadable directory or a mount point;
+- its name is reserved (`systemd-private-*`, the X11 and ICE socket
+  directories, `tmux-*`, `ssh-*`), or it is very large or deep (more than
+  1,000,000 entries or 100 levels).
+
+Symbolic links are removed as entries and never followed. Read-only directories
+in a tree that is being removed are made writable first.
+
+**Limits.** The sweep is unprivileged, and cannot see everything that uses a
+tree. **A process that it cannot inspect does not protect one**: an idle tree
+that only such a process holds is removed. That means another account's
+processes and the owner's non-dumpable ones (the user service manager,
+`ssh-agent`, or a program that changed its credentials). The tree stays only if
+the process names it on a readable command line, holds a lock in it, or writes
+to it. The same is true of a descriptor being passed over a Unix socket at the
+moment of the scan, a file registered with `io_uring`, and a handle passed to a
+process started while the scan was running by one that has since exited.
+
+Each report gives the number of processes it could not inspect completely,
+whoever owns them. **On an ordinary host it is never zero**: it counts every
+other account's processes, and a few of the owner's. It says how much of the
+host the sweep cannot see, not that anything went wrong.
+
+No check covers the moment after it. A write that arrives between a file's last
+check and its removal, a matter of microseconds, is lost; so is a change to the
+top directory's metadata between its last check and its rename; and a process
+that looks for the quarantine name beside a tree can open it after the last
+scan. **To keep a tree for certain, hold a lock on a file in it** (`flock`, as
+a Cargo build does) for as long as it is needed. A process that only needs a
+tree to outlast the idle age can instead go on modifying it.
+[ADR 0033](adrs/adr-0033-remove-idle-scratch-directories.md) records the design.
+
+On a new host, set `rust_cleanup_scratch_sweep_dry_run: true` first: the timer
+then lists in the journal what it would remove, and removes nothing.
+
+To see what a run would remove (a dry run removes and moves nothing; it may
+create its own state directory and lock file):
+
+```bash
+stale-scratch-sweep --dry-run --verbose
+```
+
+`--verbose` also lists each kept directory with its reason. The timer's
+results, with counts and estimated bytes, are in the journal:
+
+```bash
+systemctl --user list-timers
+journalctl --user -u stale-scratch-sweep.service
+```
+
+#### While a tree is being removed
+
+The sweep checks a tree, then renames it to `.sweeping-<random>` beside its old
+name, checks it again, and only then deletes it. During that second check, a
+process that opens the old path is told it does not exist, and one that creates
+the name anew gets a new, empty directory. A process that already had a file or
+directory of the tree open keeps it, is noticed, and causes the tree to be
+given its name back. If the name has been taken meanwhile, both are kept and
+the report says where the older one is. The sweep never renames over anything.
+
+A run that is killed leaves a record under
+`${XDG_STATE_HOME:-~/.local/state}/stale-scratch-sweep/`. The next run gives
+the tree, or what is left of it, its name back; it never carries on an
+interrupted deletion. The directories that the deletion touched are then
+recent, so the remains stay for one more idle period and are judged again from
+scratch. A dry run reports such trees and leaves them where they are. Do not
+delete the state directory while a `.sweeping-*` directory exists.
+
+Switching either variable off and running the role stops and removes what the
+role installed: the timer, the service and, for the sweep, the command, its
+package and its glob list. Files are recognized by the line
+`# Managed by the rust_cleanup Ansible role.`, so a unit installed by hand is
+left alone. The state directory stays.
+
+Enabling a sweep replaces units of the same names that were installed by hand,
+so only one timer of each remains.
+
 ## Playbook Output
 
 The site playbook uses Ansible's default stdout callback with YAML result

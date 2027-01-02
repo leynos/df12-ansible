@@ -1,8 +1,4 @@
-{#- One quoted systemd argument. A backslash is escaped first, so the escapes
-    added after it survive; `%` and `$` would otherwise be expanded. #}
-{%- macro systemd_arg(value) -%}
-"{{ value | string | replace('\\', '\\\\') | replace('"', '\\"') | replace('%', '%%') | replace('$', '$$') }}"
-{%- endmacro -%}
+{%- from "_systemd_arg.j2" import systemd_arg -%}
 [Unit]
 Description=Clean stale Rust target directories across configured scan roots
 

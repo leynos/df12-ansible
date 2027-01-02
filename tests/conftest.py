@@ -292,3 +292,14 @@ def rust_lsp_plugins() -> ModuleType:
         The imported helper.
     """
     return load_helper()
+
+
+@pytest.fixture
+def aged_by_mtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a scratch-sweep fixture be old by its modification times alone.
+
+    The sweep also reads the change time, which no test can set in the past.
+    """
+    from scratch_sweep import tree
+
+    monkeypatch.setattr(tree, "last_changed", lambda status: status.st_mtime)

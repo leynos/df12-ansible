@@ -1,0 +1,11 @@
+# Managed by the rust_cleanup Ansible role.
+[Unit]
+Description=Prune the uv cache nightly
+
+[Timer]
+OnCalendar={{ rust_cleanup_uv_cache_prune_schedule }}
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

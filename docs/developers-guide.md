@@ -4322,13 +4322,82 @@ upgrade, and Molecule's idempotence stage is the second run. Verify then:
   and removes the repair;
 - replaces the stand-in with rustup itself, installed by the `rustup` role's
   pinned `rustup-init`, and checks that a real toolchain install leaves the
-  shim, and that the sweep restores it after a real `rustup self update`.
+  shim, and that the sweep restores it after a real `rustup self update`;
+- checks the prune timer, then creates a `sweeper` account with lingering
+  enabled, applies the scratch sweep to it, runs the service through that
+  account's user manager, and switches it off beside a unit installed by hand.
 
 The scenario installs from GitHub, so it needs network access, and it runs as
-root with root's user manager. It does not exercise a host whose owner is not
-root, a pin bump between two real releases, or an active tree held by a live
-Cargo process: the tool's own repository tests those, and the scenario's active
-tree is protected by recent activity alone.
+root with root's user manager. Only the scratch sweep is exercised for an owner
+who is not root. It does not exercise a pin bump between two real releases, or
+an active tree held by a live Cargo process: the tool's own repository tests
+those, and the scenario's active tree is protected by recent activity alone.
+
+### The stale scratch sweep
+
+`roles/rust_cleanup/files/stale_scratch_sweep` is a standard-library package
+that must run on the managed host's `/usr/bin/python3` (3.12 or newer). It is
+the one place this repository removes directories by age; extend it rather than
+writing another walker. It deletes user data, so each protection has a test in
+`tests/test_scratch_sweep_*.py` that fails when the protection is removed. Keep
+it so: a new guard needs a test that a planted fault trips. Every test builds
+its fixtures below `tmp_path`; never point the sweep at a real temporary or
+home directory from a test.
+
+An entry is idle only if its modification and change times are both old. No
+test can set a change time in the past, so the `aged_by_mtime` fixture replaces
+`tree.last_changed` for tests of anything else; the tests of the age rule
+itself run without it, and move `Policy.clock` or wait.
+
+- `tree.py` judges one tree through directory descriptors. Any doubt raises
+  `Kept`. The walk reads each entry into a `Facts` value, and `protects`
+  decides from that value, the `Rules` and whether the entry is in use; a new
+  reason about an entry belongs in `protects`, with a test on values in
+  `tests/test_scratch_sweep_policy.py`. The walk keeps the reading, the
+  counting and the bounds.
+- `judging.py` judges a candidate and renames it. The second walk cannot see a
+  change to the top directory's own metadata, because the rename moves its
+  change time, so `moved_aside` compares that time once more before renaming.
+- `activity.py` reads processes, locks and mounts from `/proc` in one pass.
+  Only `ENOENT` and `ESRCH` mean that a process has gone; any other failure to
+  read a part of it counts it as not inspected. Failing to list the processes
+  fails the scan. Text from command lines and environments must never leave it.
+- `sweep.py` handles candidates in batches of 64, so that `/proc` is scanned
+  three times per batch rather than per tree. The renames come before the last
+  scan, which is why no scan per tree is needed; see
+  [ADR 0033](adrs/adr-0033-remove-idle-scratch-directories.md).
+- `quarantine.py` and `recovery.py` rename, delete and recover. The journal
+  record is written before the rename. Recovery only gives names back. Renames
+  use `renameat2(RENAME_NOREPLACE)`, because `rename` replaces an empty
+  directory.
+
+A new module must also be listed in `rust_cleanup_scratch_sweep_files`.
+`judging.Policy` carries the clock and account that trees are judged against,
+so that a test can set the time.
+
+Besides the example tests, `tests/test_scratch_sweep_properties.py` states with
+Hypothesis that a tree with a changed entry is never wholly removed and that
+recovery after any interruption deletes nothing,
+`tests/test_scratch_sweep_age_properties.py` states the rules of the glob list
+and of the age, and `tests/features/stale_scratch_sweep.feature` states what an
+operator sees.
+
+The package is in the `Makefile`'s `STALE_SCRATCH_SWEEP_PY`, which adds it to
+the lint, type-check and test lanes. Tests import it from the role's `files`
+directory, through `pythonpath` in `pytest.ini` and
+`[tool.ty.environment] extra-paths` in `pyproject.toml`. The Ruff exemptions for
+`tests/scratch_sweep_support.py` allow its fixtures to assert their own
+preconditions and to start interpreter processes that hold files open.
+
+### The uv cache prune timer
+
+`templates/uv-cache-prune.service.j2` runs `uv cache prune` without `--force`,
+with `UV_LOCK_TIMEOUT=3600` so that it waits for running installs, and
+`TimeoutStartSec=75min` to bound a run that has stalled.
+`tasks/sweep_preflight.yml` refuses a uv older than 0.9.4, the first release
+that honours that variable. The variables are
+`rust_cleanup_uv_cache_prune_enabled` and
+`rust_cleanup_uv_cache_prune_schedule`.
 
 ## Rust Glancer role
 
@@ -7369,8 +7438,10 @@ the intentional change is missing its `--snapshot-update` snapshot commit. See
 the [Test Utilities](#test-utilities) section for the repository's module-test
 helpers.
 
-`pytest.ini` configures `pythonpath = ansible` for repository-level pytest
-runs. Keep that setting in place so focused commands such as
+`pytest.ini` configures `pythonpath` with `ansible` and the scratch sweep's
+package directory, `roles/rust_cleanup/files/stale_scratch_sweep`, so that its
+tests import `scratch_sweep` as the installed command does. `ansible` is there
+for repository-level pytest runs. Keep it in place so focused commands such as
 `pytest tests/test_codex_cli_subagent_snapshots.py` can import the local
 `ansible_collections.df12` package without a caller-provided
 `PYTHONPATH=ansible` workaround. The Makefile still passes `PYTHONPATH=ansible`

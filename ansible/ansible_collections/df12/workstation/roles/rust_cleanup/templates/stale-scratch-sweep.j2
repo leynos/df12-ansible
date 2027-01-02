@@ -1,0 +1,3 @@
+#!/bin/sh
+# Managed by the rust_cleanup Ansible role.
+exec /usr/bin/python3 -I -B {{ rust_cleanup_scratch_sweep_library | quote }} --config {{ (rust_cleanup_home ~ '/.config/stale-scratch-sweep.conf') | quote }}{% if rust_cleanup_scratch_sweep_remove_git | bool %} --remove-git{% endif %} "$@"

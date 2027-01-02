@@ -101,6 +101,15 @@ extend-ignore = [
 "ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
 "ansible/ansible_collections/df12/agent_configs/tests/unit/plugins/modules/skill_layout_test_support.py" = ["S101"]
 "ansible/ansible_collections/df12/packaging/tests/unit/plugins/modules/module_test_utils.py" = ["DOC502", "S101"]
+# Fixtures for the scratch sweep tests: they assert their own preconditions and
+# start fixed interpreter processes to hold fixture files open.
+"tests/scratch_sweep_support.py" = [
+    "DOC201",
+    "DOC402",
+    "S101",
+    "S404",
+    "SIM115",
+]
 # The Rust Glancer qualification suites are pytest modules that is deliberately
 # not named ``test_*.py`` (see tests/conftest.py), so it carries the same
 # exemptions as a test module.
@@ -713,6 +722,14 @@ reason = "Only the import headers agree: each imports sibling modules under TYPE
 [[tool.duplication_gate.allow]]
 members = ["ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_pack_publish.py", "ansible/ansible_collections/df12/agent_configs/plugins/module_utils/skill_retirement.py"]
 reason = "The match is the fully qualified collection import block. Ansible builds a module payload from each import statement, so neither file can take these names through a shared helper."
+
+# The scratch sweep is a package the rust_cleanup role installs from its
+# ``files`` directory, so its tests import it from there.
+[tool.ty.environment]
+extra-paths = [
+    "ansible/ansible_collections/df12/workstation/roles/rust_cleanup/files/stale_scratch_sweep",
+]
+
 [tool.interrogate]
 fail-under = 100
 # `make interrogate` fails on any MISSED row in the detailed report, which only

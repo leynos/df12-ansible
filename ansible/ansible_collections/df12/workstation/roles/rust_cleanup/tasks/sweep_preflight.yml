@@ -1,0 +1,42 @@
+---
+# Refuses, before the role writes anything, what would leave a timer that can
+# only fail or a prune that cannot wait.
+- name: Read the account the scratch sweep would run as
+  ansible.builtin.command:
+    argv: [id]
+  register: rust_cleanup_account
+  changed_when: false
+  check_mode: false
+  when: rust_cleanup_scratch_sweep_enabled | bool
+
+- name: Refuse a sweep as root
+  ansible.builtin.assert:
+    that:
+      - not rust_cleanup_account.stdout.startswith('uid=0(')
+    fail_msg: >-
+      rust_cleanup_scratch_sweep_enabled is true, but the managed account is
+      {{ rust_cleanup_account.stdout.split() | first }} and the sweep refuses
+      to run as root. Apply the role as the user whose scratch is to be swept,
+      or set the variable to false.
+    quiet: true
+  when: rust_cleanup_scratch_sweep_enabled | bool
+
+- name: Read the version of the uv the prune would run
+  ansible.builtin.command:
+    argv: ["{{ rust_cleanup_uv }}", --version]
+  register: rust_cleanup_uv_version
+  changed_when: false
+  check_mode: false
+  when: rust_cleanup_uv_cache_prune_enabled | bool
+
+# UV_LOCK_TIMEOUT, which the unit sets, first appeared in 0.9.4.
+- name: Require a uv that waits for the lock
+  ansible.builtin.assert:
+    that:
+      - rust_cleanup_uv_version.stdout.split()[1] is version('0.9.4', '>=')
+    fail_msg: >-
+      rust_cleanup_uv_cache_prune_enabled is true, but {{ rust_cleanup_uv }} is
+      {{ rust_cleanup_uv_version.stdout }}. The prune needs uv 0.9.4 or newer
+      to wait for the cache lock; upgrade it, or set the variable to false.
+    quiet: true
+  when: rust_cleanup_uv_cache_prune_enabled | bool
