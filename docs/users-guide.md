@@ -3186,9 +3186,9 @@ reason has a stable `RoleFailureKind` of `incomplete_result`, `execution`, or
 `task_failures`, plus a domain-level diagnostic message. It also carries
 `diagnostics`, a `RunDiagnostics` for a person to read, which the assertion
 message prints: `exit_status`, `state`, `last_task`, `last_task_at`,
-`output_tail` and `error_tail`. It takes no part in equality. Task names appear
-in the output tail even for `no_log` tasks, so never template a secret into a
-name.
+`output_tail` and `error_tail`. It takes no part in equality. The name of a
+task that may be `no_log` is replaced in it, but Ansible still prints such
+names elsewhere, so never template a secret into a name.
 
 `is_successful()` returns `True` only for a `SuccessfulRoleResult`, and
 `has_failures()` returns `True` only for a `FailedRoleResult`. Use these

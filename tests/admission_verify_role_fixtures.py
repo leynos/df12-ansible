@@ -31,8 +31,8 @@ from admission_verify_role_process import (
     _start_supervisor_process,
     _write_fake_getent,
 )
-from ansible_runner import interface
 from role_harness import RoleHarness, RoleHarnessConfig, RoleResult
+from role_harness.runner_streams import run_playbook
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -170,7 +170,7 @@ def verification_case(
             return True
 
         arguments["event_handler"] = record_event
-        return interface.run(**arguments)
+        return run_playbook(**arguments)
 
     harness = RoleHarness(
         tmp_path / "runner",

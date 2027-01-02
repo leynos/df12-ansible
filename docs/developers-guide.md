@@ -9610,7 +9610,13 @@ The implementation lives in `tests/role_harness/`. Its public API is the
 `role_harness.runner_inputs`, and `role_harness.runner_support` are private
 adapter infrastructure internal to the test suite, not part of that API.
 `runner_inputs` renders the isolated inventory, wrapper playbook, extravars,
-and environment the harness hands to ansible-runner. The supported methods are:
+and environment the harness hands to ansible-runner. `runner_streams` is the
+only module that starts ansible-runner and reads its output files:
+`run_playbook` is the default `runner_run`, a wrapper that observes events
+calls it too, and `read_windows` reads the end of each stream.
+`runner_diagnostics` turns those plain values and the events into a report and
+reads nothing. `run_report` holds the report's types and its layout. All are
+private. The supported methods are:
 
 - `RoleHarness.converge(role_vars)` runs the role normally.
 - `RoleHarness.check(role_vars)` runs the role with `--check`.
@@ -9638,22 +9644,29 @@ failure results without depending on ansible-runner process metadata or raw
 event dictionaries. The harness retains that infrastructure data privately.
 
 A failed result also carries `diagnostics`, a `RunDiagnostics` that the
-assertion message prints: the exit status, the runner's state, the last task
-started with its action, file and line, and at most 30 lines and 4,000
-characters from the end of each of Ansible's output and standard error. It is
-there for a person to read, takes no part in equality, and tests do not branch
-on it. The tails are read from the last 64 KiB of each stream.
+assertion message prints: the exit status (negative for the signal that stopped
+the process), the runner's state, the last task started with its action, file
+and line, and at most 30 lines and 4,000 characters from the end of each of
+Ansible's standard output and standard error. It is there for a person to read,
+takes no part in equality, and tests do not branch on it. The tails are read
+from the last 64 KiB of each stream, and a stream that cannot be read is
+reported as such.
 
 Never template a secret into a task name: `no_log` does not hide names. Ansible
 censors the results of a `no_log` task but prints its name, in the task banner
-and in retry messages, so the name is in the output tail. The report's last
-task field is stricter: it gives the name only when a result of that task shows
-it is not censored, and otherwise says that the name is withheld, which
-includes a run that stopped before the task produced a result. The tails are
-not redacted, because a name cannot be found there reliably. A value that an
-unmarked task prints appears there too, so mark a task that handles a secret.
-`docs/adrs/adr-0009-role-harness-result-boundary.md` records that boundary
-decision.
+and in retry messages. The report gives a task's name only when a result of
+that task shows it is not censored, which excludes a run that stopped before
+the task produced a result. It replaces any other started task's name, as the
+last task and wherever the rendered name appears in either tail. That is a
+replacement of the name only: a value printed by anything else, such as another
+task's output or a warning that quotes part of a task, is not removed, nor is a
+name Ansible printed in another form (escaped in JSON, or wrapped over lines),
+so mark a task that handles a secret.
+
+The harness runs ansible-runner in `subprocess` mode, which keeps the two
+streams apart and preserves the signal. Events arrive when the process ends,
+not while it runs. `docs/adrs/adr-0009-role-harness-result-boundary.md` records
+that boundary decision.
 
 `is_successful()` returns `True` only for a `SuccessfulRoleResult`, and
 `has_failures()` returns `True` only for a `FailedRoleResult`. These methods
@@ -9694,9 +9707,9 @@ outcomes = harness.read_outcomes()
 copy that the same-named module could otherwise resolve from.
 
 Import `RoleHarness`, `RoleHarnessConfig`, the result types (`RoleResult`,
-`SuccessfulRoleResult`, and `FailedRoleResult`), the failure types
-(`RoleFailure`, `RoleFailureKind`), the argument-error types (`ArgumentError`,
-`ArgumentErrorKind`), and the fixture-collections path
+`SuccessfulRoleResult`, and `FailedRoleResult`), `RunDiagnostics`, the failure
+types (`RoleFailure`, `RoleFailureKind`), the argument-error types
+(`ArgumentError`, `ArgumentErrorKind`), and the fixture-collections path
 (`DEFAULT_COLLECTIONS_PATH`) from the `role_harness` package root rather than
 reaching into the private `role_harness.runner` and
 `role_harness.runner_support` modules.

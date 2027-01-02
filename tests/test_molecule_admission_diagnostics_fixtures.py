@@ -12,8 +12,8 @@ import typing as typ
 from pathlib import Path
 
 import yaml
-from ansible_runner import interface
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCENARIO = (
@@ -293,7 +293,7 @@ def make_admission_case(
     }
     events: list[dict[str, object]] = []
     observer = functools.partial(
-        interface.run, event_handler=functools.partial(_observe, events)
+        run_playbook, event_handler=functools.partial(_observe, events)
     )
     config = RoleHarnessConfig(
         collections_path=collections, repo_root=tmp_path, runner_run=observer

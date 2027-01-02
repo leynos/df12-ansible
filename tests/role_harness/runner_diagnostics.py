@@ -1,63 +1,145 @@
-"""Collect what a failed run was doing, without letting the report grow.
+"""Describe what a failed run was doing, from plain values alone.
 
 Ansible censors the results of ``no_log`` tasks but prints every task's name.
-The name is therefore reported as the last task only when a result of that task
-shows it is not censored. The tails are Ansible's display output as it stands,
-names included.
+A name is therefore shown only when a result of that task shows it is not
+censored. Otherwise it is withheld, both as the last task and wherever the
+rendered name appears in the tails. Nothing here reads a stream:
+``runner_streams`` does that.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import typing as typ
 
-from ansible_runner.exceptions import AnsibleRunnerException
-
-from .run_report import RunDiagnostics
+from .run_report import RunDiagnostics, RunWindows, StreamUnreadable, StreamWindow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 TAIL_LINES: typ.Final = 30
 TAIL_CHARACTERS: typ.Final = 4000
-# Far more than the tail needs, even when terminal codes fill much of it.
-TAIL_WINDOW_BYTES: typ.Final = 65536
 # Longer than any terminal code or character, so a cut through one is dropped.
-CODE_SLACK_BYTES: typ.Final = 32
+CODE_SLACK: typ.Final = 32
 NAME_CHARACTERS: typ.Final = 200
 PLACE_CHARACTERS: typ.Final = 300
 NAME_WITHHELD: typ.Final = "(name withheld: no result shows the task is not no_log)"
 TERMINAL_CODES = re.compile(r"\x1b\[[0-9;]*m")
+TASK_STARTS: typ.Final = (
+    "playbook_on_task_start",
+    "playbook_on_handler_task_start",
+)
 
 type _Events = cabc.Sequence[cabc.Mapping[str, object]]
 
 
-def collect(runner: object, events: _Events) -> RunDiagnostics:
+def describe(
+    exit_status: int | None, state: str, events: _Events, windows: RunWindows
+) -> RunDiagnostics:
     """Describe a finished run from its status, events and output.
 
     Parameters
     ----------
-    runner
-        The runner object; ``rc``, ``status``, ``stdout`` and ``stderr`` are
-        read from it.
+    exit_status
+        Exit status of the Ansible process.
+    state
+        The runner's word for how the run ended.
     events
         The run's events, in order.
+    windows
+        The end of each output stream.
 
     Returns
     -------
     RunDiagnostics
         The bounded description of the run.
     """
-    name, place = _last_task(events)
+    starts = [_data(event) for event in events if event.get("event") in TASK_STARTS]
+    shown = _tasks_with_a_loggable_result(events)
+    hidden = _names_to_withhold(starts, shown)
+    name, place = None, None
+    if starts:
+        last = starts[-1]
+        name = NAME_WITHHELD
+        if last.get("task_uuid") in shown:
+            name = str(last.get("task", ""))[:NAME_CHARACTERS]
+        place = _place(last)
     return RunDiagnostics(
-        exit_status=getattr(runner, "rc", None),
-        state=str(getattr(runner, "status", "unknown")),
+        exit_status=exit_status,
+        state=state,
         last_task=name,
         last_task_at=place,
-        output_tail=_tail(runner, "stdout"),
-        error_tail=_tail(runner, "stderr"),
+        output_tail=_stream_tail(windows.output, hidden),
+        error_tail=_stream_tail(windows.errors, hidden),
     )
+
+
+def tail_of(window: StreamWindow, hidden: cabc.Sequence[str] = ()) -> str:
+    r"""Return the bounded end of a window of one stream.
+
+    Parameters
+    ----------
+    window
+        The end of the stream.
+    hidden
+        Task names to replace wherever they appear.
+
+    Returns
+    -------
+    str
+        At most ``TAIL_LINES`` lines and ``TAIL_CHARACTERS`` characters,
+        without terminal codes and hidden names.
+
+    Examples
+    --------
+    >>> tail_of(StreamWindow("TASK [secret]\nok\n"), ["secret"]).split("\n")[1]
+    'ok'
+    """
+    text = window.text.replace("\r\n", "\n")
+    if window.cut:
+        text = _drop_the_cut_edge(text)
+    text = TERMINAL_CODES.sub("", text).rstrip()
+    # Longest first, so that one name inside another leaves nothing behind.
+    # Replaced before the bound, which could otherwise leave part of a name.
+    for name in sorted(hidden, key=len, reverse=True):
+        text = text.replace(name, NAME_WITHHELD)
+    return "\n".join(text.split("\n")[-TAIL_LINES:])[-TAIL_CHARACTERS:]
+
+
+def _drop_the_cut_edge(text: str) -> str:
+    """Drop what a cut may have broken, before any terminal code is removed.
+
+    The slack goes first, with the rest of any code it ends inside, and then
+    the rest of the line, so that no part of a name is left.
+
+    Returns
+    -------
+    str
+        The text from there; a single long line keeps all after the slack.
+    """
+    edge = CODE_SLACK
+    for code in TERMINAL_CODES.finditer(text):
+        if code.start() >= edge:
+            break
+        edge = max(edge, code.end())
+    rest = text[edge:]
+    _, newline, whole_lines = rest.partition("\n")
+    return whole_lines if newline and whole_lines.strip() else rest
+
+
+def _stream_tail(
+    window: StreamWindow | StreamUnreadable, hidden: cabc.Sequence[str]
+) -> str | StreamUnreadable:
+    """Return the tail of a stream that was read, or why it was not.
+
+    Returns
+    -------
+    str | StreamUnreadable
+        The bounded text, or the read's own account.
+    """
+    if isinstance(window, StreamUnreadable):
+        return window
+    return tail_of(window, hidden)
 
 
 def _data(event: cabc.Mapping[str, object]) -> cabc.Mapping[str, object]:
@@ -85,77 +167,54 @@ def _is_censored(result: object) -> bool:
     )
 
 
-def _last_task(events: _Events) -> tuple[str | None, str | None]:
-    """Return the name, if it may be shown, and place of the last task started.
+def _tasks_with_a_loggable_result(events: _Events) -> frozenset[object]:
+    """Return the tasks that have results, none of them censored.
 
     Returns
     -------
-    tuple[str | None, str | None]
-        Both ``None`` when no task started.
+    frozenset[object]
+        Their task identifiers.
     """
-    for event in reversed(events):
-        if event.get("event") != "playbook_on_task_start":
+    reported: set[object] = set()
+    censored: set[object] = set()
+    for data in map(_data, events):
+        if "res" not in data:
             continue
-        task = _data(event)
-        results = [
-            data["res"]
-            for data in map(_data, events)
-            if "res" in data and data.get("task_uuid") == task.get("task_uuid")
-        ]
-        shown = bool(results) and not any(map(_is_censored, results))
-        name = str(task.get("task", ""))[:NAME_CHARACTERS]
-        place = f"{task.get('task_action')} in {task.get('task_path')}"
-        return (name if shown else NAME_WITHHELD), place[-PLACE_CHARACTERS:]
-    return None, None
+        reported.add(data.get("task_uuid"))
+        if _is_censored(data["res"]):
+            censored.add(data.get("task_uuid"))
+    return frozenset(reported - censored)
 
 
-def tail_of(stream: typ.BinaryIO, window: int = TAIL_WINDOW_BYTES) -> str:
-    r"""Return the end of a stream, reading no more than the window and slack.
+def _names_to_withhold(
+    starts: cabc.Sequence[cabc.Mapping[str, object]], shown: frozenset[object]
+) -> tuple[str, ...]:
+    """Return the names of the started tasks that may not be shown.
 
-    Parameters
-    ----------
-    stream
-        Seekable stream of UTF-8 bytes.
-    window
-        Bytes from the end to consider.
+    An unnamed task is called after its action, which carries no secret and is
+    an ordinary word of the output, so it is left alone.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The rendered names.
+    """
+    return tuple(
+        name
+        for task in starts
+        if task.get("task_uuid") not in shown
+        and (name := str(task.get("task", "")))
+        and name != task.get("task_action")
+    )
+
+
+def _place(task: cabc.Mapping[str, object]) -> str:
+    """Return the task's action, file and line.
 
     Returns
     -------
     str
-        At most ``TAIL_LINES`` lines and ``TAIL_CHARACTERS`` characters,
-        without terminal codes.
-
-    Examples
-    --------
-    >>> import io
-    >>> tail_of(io.BytesIO(b"one\ntwo\n"))
-    'one\ntwo'
+        The end of it, within the bound.
     """
-    size = stream.seek(0, os.SEEK_END)
-    start = max(0, size - window - CODE_SLACK_BYTES)
-    stream.seek(start)
-    data = stream.read(window + CODE_SLACK_BYTES)
-    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
-    text = TERMINAL_CODES.sub("", text).rstrip()
-    if start:
-        # The window may open inside a character or a terminal code.
-        text = text[CODE_SLACK_BYTES:]
-    return "\n".join(text.split("\n")[-TAIL_LINES:])[-TAIL_CHARACTERS:]
-
-
-def _tail(runner: object, name: str) -> str:
-    """Return the end of one of the runner's output streams.
-
-    Returns
-    -------
-    str
-        The bounded tail; empty when the runner kept no such stream.
-    """
-    try:
-        stream = getattr(runner, name, None)
-        if stream is None:
-            return ""
-        with stream:
-            return tail_of(stream.buffer)
-    except (AnsibleRunnerException, OSError) as error:
-        return f"({name} could not be read: {error})"
+    place = f"{task.get('task_action')} in {task.get('task_path')}"
+    return place[-PLACE_CHARACTERS:]

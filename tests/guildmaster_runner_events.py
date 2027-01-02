@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from ansible_runner import interface
+from role_harness.runner_streams import run_playbook
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,7 +52,7 @@ def recording_runner(
         object
             The real runner's result.
         """
-        return interface.run(event_handler=record, **arguments)
+        return run_playbook(event_handler=record, **arguments)
 
     return run
 

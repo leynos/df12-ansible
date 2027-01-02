@@ -5,7 +5,12 @@ from __future__ import annotations
 import typing as typ
 
 from pytest_bdd import given, parsers, scenarios, then, when
-from role_harness import RoleHarness, RoleHarnessConfig, RoleResult
+from role_harness import (
+    FailedRoleResult,
+    RoleHarness,
+    RoleHarnessConfig,
+    RoleResult,
+)
 from role_harness.conftest import EXAMPLE_MARKER_ROLE
 from role_harness_stop_doubles import StoppedRunner, events
 
@@ -93,5 +98,11 @@ def ends_with_the_streams(result: RoleResult) -> None:
     result
         The failed result.
     """
-    message = str(result)
-    assert message.index("ok: [localhost]") < message.index("something broke"), message
+    assert isinstance(result, FailedRoleResult), result
+    assert str(result.diagnostics).endswith(
+        "--- output (end) ---\n"
+        "TASK [(name withheld: no result shows the task is not no_log)]\n"
+        "ok: [localhost]\n"
+        "--- standard error (end) ---\n"
+        "something broke"
+    ), result

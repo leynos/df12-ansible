@@ -1,4 +1,4 @@
-"""The tail of a stream is a bounded suffix, read without reading it all."""
+"""The tail of a stream is its bounded end, read without reading it all."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ import io
 from hypothesis import example, given
 from hypothesis import strategies as st
 from role_harness.runner_diagnostics import (
-    CODE_SLACK_BYTES,
-    TAIL_WINDOW_BYTES,
+    TAIL_CHARACTERS,
+    TAIL_LINES,
     TERMINAL_CODES,
     tail_of,
 )
+from role_harness.runner_streams import TAIL_WINDOW_BYTES, window_of
 
 CHUNKS = st.sampled_from([
     "a",
@@ -26,32 +27,56 @@ CHUNKS = st.sampled_from([
 ])
 
 
-def _clean(text: str) -> str:
-    """Return the text as the report shows it, before any bound."""
-    return TERMINAL_CODES.sub("", text.replace("\r\n", "\n")).rstrip()
+def _bounded(text: str) -> str:
+    """Return what the report should show of a stream read whole."""
+    clean = TERMINAL_CODES.sub("", text.replace("\r\n", "\n")).rstrip()
+    return "\n".join(clean.split("\n")[-TAIL_LINES:])[-TAIL_CHARACTERS:]
+
+
+def _tail(text: str, window: int = TAIL_WINDOW_BYTES) -> str:
+    """Read and bound a stream of the text."""
+    return tail_of(window_of(io.BytesIO(text.encode()), window))
+
+
+@given(chunks=st.lists(CHUNKS, max_size=100))
+# More lines than are kept.
+@example(chunks=["a\n"] * 100)
+# One line longer than is kept, with no newline.
+@example(chunks=["x" * 500] * 20)
+def test_a_stream_read_whole_gives_exactly_its_end(chunks: list[str]) -> None:
+    """The last thirty lines or four thousand characters, neither more nor less."""
+    text = "".join(chunks)
+
+    assert _tail(text) == _bounded(text), text
 
 
 @given(
     chunks=st.lists(CHUNKS, max_size=300),
-    window=st.integers(min_value=0, max_value=6000),
+    window=st.integers(min_value=200, max_value=6000),
 )
-# More lines than are kept.
-@example(chunks=["a\n"] * 100, window=TAIL_WINDOW_BYTES)
-# One line longer than is kept, with no newline.
-@example(chunks=["x" * 500] * 20, window=TAIL_WINDOW_BYTES)
 # The window opens in the middle of a two-byte character.
-@example(chunks=["é"] * 100, window=33)
-# The window opens in the middle of a terminal code.
-@example(chunks=["a" * 500, "\x1b[31m", "é" * 20], window=10)
-def test_the_tail_is_a_bounded_suffix(chunks: list[str], window: int) -> None:
-    """At most thirty lines and four thousand characters of the end."""
-    text = "".join(chunks)
+@example(chunks=["é"] * 300, window=233)
+# The window is almost all terminal codes.
+@example(chunks=["\x1b[31m"] * 300, window=200)
+def test_a_cut_stream_still_ends_with_its_last_line(
+    chunks: list[str], window: int
+) -> None:
+    """Whatever the cut opens on, the final text survives and is the end."""
+    text = "".join(chunks) + "\nthe final error"
 
-    tail = tail_of(io.BytesIO(text.encode()), window)
+    tail = _tail(text, window)
 
-    assert tail.count("\n") < 30, tail
-    assert len(tail) <= 4000, len(tail)
-    assert _clean(text).endswith(tail), tail
+    assert tail.endswith("the final error"), tail
+    assert tail.count("\n") < TAIL_LINES, tail
+    assert len(tail) <= TAIL_CHARACTERS, len(tail)
+    assert _bounded(text).endswith(tail), tail
+
+
+def test_a_window_of_codes_keeps_the_error_after_them() -> None:
+    """Removing the codes first would leave less than the slack."""
+    text = "\x1b[31m" * 100 + "the final error"
+
+    assert _tail(text, 100) == "the final error", _tail(text, 100)
 
 
 class _CountingStream(io.BytesIO):
@@ -73,10 +98,10 @@ class _CountingStream(io.BytesIO):
 
 
 def test_one_huge_line_is_not_read_whole() -> None:
-    """Only the window and its slack are ever read."""
+    """Only the window is ever read."""
     stream = _CountingStream(b"x" * 20_000_000 + b"the end")
 
-    tail = tail_of(stream)
+    tail = tail_of(window_of(stream))
 
     assert tail.endswith("the end"), tail[-20:]
-    assert stream.handed_out <= TAIL_WINDOW_BYTES + CODE_SLACK_BYTES, stream.handed_out
+    assert stream.handed_out <= TAIL_WINDOW_BYTES, stream.handed_out

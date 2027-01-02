@@ -11,6 +11,7 @@ import resource
 import typing as typ
 
 from . import runner_diagnostics
+from .run_report import RunWindows
 from .runner_models import (
     ArgumentError,
     FailedRoleResult,
@@ -19,9 +20,11 @@ from .runner_models import (
     RoleResult,
     SuccessfulRoleResult,
 )
+from .runner_streams import StreamSource
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
 
 MISSING_ARGUMENTS_RE = re.compile(r"missing required arguments: (?P<variables>.+)")
 TYPE_ARGUMENT_RE = re.compile(r"argument '(?P<variable>[^']+)' is of type ")
@@ -38,8 +41,12 @@ RUNNER_DESCRIPTOR_SOFT_LIMIT: typ.Final = 4096
 type _RunnerEvent = dict[str, object]
 
 
-class _RunnerLike(typ.Protocol):
-    """Subset of ansible-runner output consumed by the harness parser."""
+class _RunnerLike(StreamSource, typ.Protocol):
+    """Subset of ansible-runner output consumed by the harness.
+
+    The parser reads the four attributes here; the harness reads the two
+    streams before it calls the parser.
+    """
 
     rc: int
     status: str
@@ -181,25 +188,34 @@ def _failure_reasons(
     return tuple(reasons)
 
 
-def _parse_role_result(runner: _RunnerLike) -> RoleResult:
+def _parse_role_result(
+    runner: _RunnerLike, windows: RunWindows | None = None
+) -> RoleResult:
     """Parse runner output into a structured domain result.
+
+    Parameters
+    ----------
+    runner
+        Process metadata, statistics and events of the run.
+    windows
+        The end of the run's output streams, already read, for the report of a
+        failed run; none when omitted.
 
     Returns
     -------
     RoleResult
         Successful or failed domain result with task counts and reasons.
     """
+    windows = windows or RunWindows()
     events = tuple(_iter_events(runner.events))
     stats = runner.stats or {}
-    status = runner.status
-    rc = runner.rc
     has_stats_event = any(event.get("event") == "playbook_on_stats" for event in events)
     argument_errors = tuple(_collect_argument_errors(events))
     LOGGER.debug(
         "parsed role harness runner result",
         extra={
-            "rc": rc,
-            "status": status,
+            "rc": runner.rc,
+            "status": runner.status,
             "event_count": len(events),
             "has_stats_event": has_stats_event,
         },
@@ -209,8 +225,8 @@ def _parse_role_result(runner: _RunnerLike) -> RoleResult:
         LOGGER.warning(
             "runner result is missing stats or playbook_on_stats event",
             extra={
-                "rc": rc,
-                "status": status,
+                "rc": runner.rc,
+                "status": runner.status,
                 "event_count": len(events),
                 "has_stats": bool(stats),
                 "has_stats_event": has_stats_event,
@@ -227,15 +243,17 @@ def _parse_role_result(runner: _RunnerLike) -> RoleResult:
                     "role execution did not produce complete task statistics",
                 ),
             ),
-            diagnostics=runner_diagnostics.collect(runner, events),
+            diagnostics=runner_diagnostics.describe(
+                runner.rc, runner.status, events, windows
+            ),
         )
 
     changed_count = _sum_stat(stats, "changed")
     ok_count = _sum_stat(stats, "ok")
     failed_count = _sum_stat(stats, "failures")
     failure_reasons = _failure_reasons(
-        rc=rc,
-        status=status,
+        rc=runner.rc,
+        status=runner.status,
         failed_count=failed_count,
     )
     if failure_reasons:
@@ -245,7 +263,9 @@ def _parse_role_result(runner: _RunnerLike) -> RoleResult:
             failed_count=failed_count,
             argument_errors=argument_errors,
             failure_reasons=failure_reasons,
-            diagnostics=runner_diagnostics.collect(runner, events),
+            diagnostics=runner_diagnostics.describe(
+                runner.rc, runner.status, events, windows
+            ),
         )
     return SuccessfulRoleResult(
         changed_count=changed_count,

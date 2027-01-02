@@ -8,14 +8,43 @@ different modules exercise the same runner-shaped inputs.
 from __future__ import annotations
 
 import dataclasses
+import io
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+class QuietStreams:
+    """Give a runner double the two streams of a run that wrote nothing."""
+
+    __slots__ = ()
+
+    @property
+    def stdout(self) -> io.TextIOWrapper:
+        """A new handle on an empty standard output.
+
+        Returns
+        -------
+        io.TextIOWrapper
+            The empty stream.
+        """
+        return io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+
+    @property
+    def stderr(self) -> io.TextIOWrapper:
+        """A new handle on an empty standard error.
+
+        Returns
+        -------
+        io.TextIOWrapper
+            The empty stream.
+        """
+        return io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+
+
 @dataclasses.dataclass(slots=True)
-class DegenerateRunner:
+class DegenerateRunner(QuietStreams):
     """Runner double with completed process metadata but no usable stats.
 
     Parameters

@@ -22,7 +22,6 @@ import pathlib
 import typing as typ
 
 import pytest
-from ansible_runner import interface
 from packages_verify_helpers import (
     OBSERVATION_RESULT,
     OMIT,
@@ -34,6 +33,7 @@ from packages_verify_helpers import (
     event_text,
 )
 from role_harness import RoleHarness, RoleHarnessConfig, RoleResult
+from role_harness.runner_streams import run_playbook
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ASSERTIONS = REPO_ROOT / (
@@ -177,7 +177,7 @@ def packages_verification(tmp_path: pathlib.Path) -> PackagesVerificationCase:
             return True
 
         arguments["event_handler"] = record_event
-        return interface.run(**arguments)
+        return run_playbook(**arguments)
 
     harness = RoleHarness(
         tmp_path / "runner",

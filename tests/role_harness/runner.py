@@ -16,9 +16,8 @@ import pathlib
 import typing as typ
 
 import yaml
-from ansible_runner import interface
 
-from . import runner_inputs, runner_support
+from . import runner_inputs, runner_streams, runner_support
 
 if typ.TYPE_CHECKING:
     from .runner_models import ArgumentError, ArgumentErrorKind, RoleResult
@@ -60,7 +59,7 @@ class RoleHarnessConfig:
 
     collections_path: pathlib.Path | None = None
     repo_root: pathlib.Path | None = None
-    runner_run: _RunnerRun = interface.run
+    runner_run: _RunnerRun = runner_streams.run_playbook
     extra_envvars: dict[str, str] | None = None
     roles_path: pathlib.Path | None = None
     tasks_from: str | None = None
@@ -233,7 +232,9 @@ class RoleHarness:
                 },
             )
             raise
-        return runner_support._parse_role_result(runner)
+        return runner_support._parse_role_result(
+            runner, runner_streams.read_windows(runner)
+        )
 
     def check(self, role_vars: dict[str, object]) -> RoleResult:
         """Run a role in Ansible check mode.

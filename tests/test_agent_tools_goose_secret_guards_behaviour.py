@@ -16,14 +16,12 @@ import typing as typ
 from pathlib import Path
 
 import yaml
-from ansible_runner import interface
 from conftest import REPO_ROOT
 from role_harness import RoleHarness, RoleHarnessConfig
+from role_harness.runner_streams import run_playbook
 from test_yaml_task_utils import load_yaml_mapping
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from role_harness.runner_support import _RunnerLike
 
 AGENT_TOOLS_DEFAULTS = (
@@ -78,9 +76,9 @@ def _run_guards(
 
     def recording_runner(**kwargs: object) -> _RunnerLike:
         """Run ansible-runner and retain its events for the leak check."""
-        runner = interface.run(**kwargs)
-        captured.extend(typ.cast("cabc.Iterable[object]", runner.events))
-        return typ.cast("_RunnerLike", runner)
+        runner = run_playbook(**kwargs)
+        captured.extend(runner.events)
+        return runner
 
     harness = RoleHarness(
         tmp_path,
