@@ -301,3 +301,41 @@ def test_an_optional_setting_is_retired_while_admission_stays(
     settled = harness.idempotence(handover_vars(home))
     assert settled.is_successful(), settled
     assert settled.changed_count == 0, settled
+
+
+def test_an_edit_outside_the_environment_keeps_its_type(tmp_path: Path) -> None:
+    """Only environment values are written as text, in TOML and in JSON.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory, which holds the files and the runner's.
+    """
+    toml_file, json_file = tmp_path / "config.toml", tmp_path / "settings.json"
+    toml_file.write_text("", encoding="utf-8")
+    json_file.write_text("{}", encoding="utf-8")
+    changes = [
+        {
+            "path": str(path),
+            "format": form,
+            "key": key,
+            "state": "present",
+            "value": value,
+        }
+        for path, form in ((toml_file, "toml"), (json_file, "json"))
+        for key, value in (("limits.jobs", 4), ("env.TEXT", "45"))
+    ]
+
+    result = make_harness(tmp_path, tasks_from="apply").converge({
+        "handover_changes": changes
+    })
+
+    assert result.is_successful(), result
+    written = (
+        tomllib.loads(toml_file.read_text(encoding="utf-8")),
+        json.loads(json_file.read_text(encoding="utf-8")),
+    )
+    for document in written:
+        jobs = document["limits"]["jobs"]
+        assert (type(jobs), jobs) == (int, 4), document
+        assert document["env"]["TEXT"] == "45", document

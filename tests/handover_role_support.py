@@ -21,8 +21,8 @@ ROLE = "df12.buildlimits.handover"
 NOTDEADYET = "/home/dev/.local/bin/notdeadyet"
 
 
-def make_harness(tmp_path: Path) -> RoleHarness:
-    """Run the handover role from the repository's collections.
+def make_harness(tmp_path: Path, tasks_from: str | None = None) -> RoleHarness:
+    """Run the handover role, or one of its task files, from the collections.
 
     Returns
     -------
@@ -30,7 +30,11 @@ def make_harness(tmp_path: Path) -> RoleHarness:
         A harness rooted in the test's temporary directory.
     """
     config = RoleHarnessConfig(
-        collections_path=REPO_ROOT / "ansible/ansible_collections"
+        collections_path=REPO_ROOT / "ansible/ansible_collections",
+        # As ``ansible/ansible.cfg`` sets it for every deployment. Without it
+        # a templated value stays text and the typed writes go untested.
+        extra_envvars={"ANSIBLE_JINJA2_NATIVE": "True"},
+        tasks_from=tasks_from,
     )
     return RoleHarness(tmp_path / "runner", ROLE, config=config)
 

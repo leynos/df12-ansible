@@ -7,6 +7,7 @@ ours to rewrite; any other value that is not text stays refused.
 
 from __future__ import annotations
 
+import json
 import typing as typ
 
 import pytest
@@ -247,3 +248,80 @@ def test_the_supplied_format_wins_over_the_recorded_one(tmp_path: Path) -> None:
     result = run_module(compiler_wrappers, args)
 
     assert [c["format"] for c in planned_changes(result)] == ["json"], result
+
+
+# What the file holds under the key, against what the record says was written.
+# A null is absent unless it is what conversion makes of the recorded text,
+# and a key that is not there is never a conversion of anything.
+_NOTHING_THERE: typ.Final = pytest.mark.parametrize(
+    ("written", "stored"),
+    [("True", "null"), ("True", "missing"), ("None", "missing")],
+)
+
+
+def _arrange_nothing_there(
+    directory: Path, written: str, stored: str, state: str
+) -> tuple[Path, dict[str, object]]:
+    """Record a prior value for a key that holds ``null`` or is not there."""
+    path, args = recorded_arguments(directory, "json", written, state)
+    save_record(
+        str(args["record"]), [Entry(str(path), "json", FLAG_KEY, "mine", written)]
+    )
+    table = {"MINE": 7} | ({"FLAG": None} if stored == "null" else {})
+    path.write_text(json.dumps({"env": table}), encoding="utf-8")
+    return path, args
+
+
+@_NOTHING_THERE
+@pytest.mark.parametrize("state", ["absent", "present"], ids=("disabled", "omitted"))
+def test_an_absent_value_is_left_alone_when_given_back(
+    tmp_path: Path, written: str, stored: str, state: str
+) -> None:
+    """Nothing is restored over a value the user removed.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    written : str
+        The recorded text.
+    stored : str
+        Whether the key holds ``null`` or is missing.
+    state : str
+        ``absent``, or ``present`` with the setting omitted.
+    """
+    path, args = _arrange_nothing_there(tmp_path, written, stored, state)
+    args["settings"] = []
+    before = path.read_bytes()
+
+    result = run_module(compiler_wrappers, args)
+
+    assert result["changes"] == [], result
+    assert result["record"] == [], result
+    assert result["complete"] is True, result
+    assert path.read_bytes() == before, "planning writes nothing to the file"
+
+
+@_NOTHING_THERE
+def test_an_absent_value_is_written_once_when_taken_over(
+    tmp_path: Path, written: str, stored: str
+) -> None:
+    """The managed text is installed, and the earlier value stays recorded.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    written : str
+        The recorded and supplied text.
+    stored : str
+        Whether the key holds ``null`` or is missing.
+    """
+    _path, args = _arrange_nothing_there(tmp_path, written, stored, "present")
+
+    result = run_module(compiler_wrappers, args)
+    planned = [(c["state"], c["value"]) for c in planned_changes(result)]
+
+    assert planned == [("present", written)], result
+    record = typ.cast("list[dict[str, object]]", result["record"])
+    assert [(e["prior"], e["managed"]) for e in record] == [("mine", written)], record

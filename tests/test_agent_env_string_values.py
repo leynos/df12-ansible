@@ -64,19 +64,14 @@ def test_sccache_user_writes_every_claude_env_value_as_text(
     assert all(type(value) is str for value in env.values()), env
 
 
-def test_the_handover_keeps_every_agent_value_as_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_handover_keeps_every_agent_value_as_text(tmp_path: Path) -> None:
     """Numeric and boolean text reaches Claude's and Codex's files as text.
 
     Parameters
     ----------
     tmp_path : Path
         Pytest's per-test directory, which holds the home and runner files.
-    monkeypatch : pytest.MonkeyPatch
-        Pytest's fixture, used to turn native Jinja types on.
     """
-    monkeypatch.setenv("ANSIBLE_JINJA2_NATIVE", "True")
     home = seed_home(tmp_path)
     (home / ".codex").mkdir()
     (home / ".codex/config.toml").write_text("", encoding="utf-8")
@@ -164,6 +159,9 @@ _SCALARS: typ.Final = st.one_of(
 _VALUES: typ.Final = st.lists(_SCALARS, min_size=4, max_size=8)
 
 
+# Each example converges both roles, which took 28 to 37 s at a load average of
+# about 19 (98 s for three), so three is what the suite can afford. The tests
+# above cover named values.
 @settings(max_examples=3, deadline=None)
 @given(values=_VALUES)
 def test_every_managed_env_value_is_stored_as_its_text(

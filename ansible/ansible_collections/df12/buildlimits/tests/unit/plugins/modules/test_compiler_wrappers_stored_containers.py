@@ -231,3 +231,40 @@ def test_an_interrupted_repair_of_a_dropped_setting_can_finish(
     assert finished["changes"] == [], finished
     assert finished["complete"] is True, finished
     assert finished["record"] == [], finished
+
+
+@pytest.mark.parametrize("form", FORMATS)
+@pytest.mark.parametrize(
+    ("written", "stored"),
+    [
+        ("[1]", [2]),
+        ("[1]", [1, 1]),
+        ("{'k': 'x'}", {"k": "y"}),
+        ("{'k': [True, {'n': 1.5}]}", {"k": [True, {"n": 2.5}]}),
+    ],
+    ids=("list-item", "list-length", "mapping-value", "value-at-depth"),
+)
+def test_a_container_of_other_values_is_refused_and_untouched(
+    tmp_path: Path, form: str, written: str, stored: object
+) -> None:
+    """The same shape and types with another value may be the user's.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest's per-test directory.
+    form : str
+        The file's format.
+    written : str
+        The text the record says was written.
+    stored : object
+        The value in the file.
+    """
+    path, args = recorded_arguments(tmp_path, form, written)
+    store_value(path, form, stored)
+    before = path.read_bytes()
+
+    failure = fail_module(compiler_wrappers, args)
+
+    assert "is not a string" in str(failure["msg"]), failure
+    assert path.read_bytes() == before, "the file must not change"
