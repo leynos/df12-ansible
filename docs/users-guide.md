@@ -106,8 +106,10 @@ At the pinned commit, a sweep can also delete partially cleaned Cargo output in
 a directory that Git ignores. The
 [partial-output migration note](migration-0.2.0-rust-cleanup-partial-output.md)
 gives the conditions, how to change the retention ages, and the new settings
-and state files. Deleting a build tree descends into a filesystem mounted
-inside it, so mount nothing inside a build output directory.
+and state files. A tree with something mounted inside it is kept, but the check
+is not a lock, so mount nothing inside a build output directory while a sweep
+runs. The [pin migration note](migration-0.2.0-rust-cleanup-scan-roots.md)
+lists what changed since the previous pin.
 
 The timer's first deadline and recurring interval both use
 `rust_cleanup_timer_interval`, which defaults to `5min`: the unit sets
