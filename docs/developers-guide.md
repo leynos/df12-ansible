@@ -1210,11 +1210,12 @@ match the receipt, so every run would reinstall. The role argument spec repeats
 the default and `tests/test_lody_diagnostics_sysdoctor_install.py` holds the
 two equal.
 
-To adopt a newer release, change both defaults to the new commit, run
-`make test`, and run the role. uv rebuilds the tool from that commit and the
-next invocation runs the new code. The tool needs Python 3.14 or newer, so the
-role pins the interpreter of its tool environment
-(`lody_diagnostics_sysdoctor_python`) rather than leaving the choice to uv.
+To adopt a newer release, change both defaults and that test's
+`PINNED_REVISION` to the new commit, run `make test`, and run the role. uv
+rebuilds the tool from that commit and the next invocation runs the new code.
+The tool needs Python 3.14 or newer, so the role pins the interpreter of its
+tool environment (`lody_diagnostics_sysdoctor_python`) rather than leaving the
+choice to uv.
 
 The role decides whether to install from uv's receipt, read with the read-only
 `df12.packaging.uv_tool_receipt_info` module: the receipt must name the pinned
