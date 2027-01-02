@@ -395,4 +395,5 @@ def test_the_check_precedes_the_roles_first_reload() -> None:
     assert "when" not in task, "no condition may skip the check"
     assert checked < _position("archive_units.yml")[0], "checked first"
     assert checked < _position("archive_timer.yml")[0], "checked before a reload"
+    assert checked < _position("archive_unit_reload.yml")[0], "and before this one"
     assert checked < _position("activate.yml")[0], "checked before activation"
