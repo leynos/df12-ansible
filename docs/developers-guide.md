@@ -5034,7 +5034,13 @@ compiler tokens as a substitute for accounting for active work.
   must be inspected separately when diagnosing its process resource needs.
 - `handover` applies the `compiler_wrappers` plan through
   `df12.agent_configs.toml_file` and `json_file`, and owns its environment
-  files outright.
+  files outright. `tasks/apply.yml` first sets apart the environment values: a
+  `present` edit with a text value under `env.` or
+  `shell_environment_policy.set.`. Those are written by their own TOML and JSON
+  tasks through a bare `| string`, because any other expression lets Ansible
+  turn `"True"` into a boolean. The remaining edits, which are the `difference`
+  of the plan and that list, keep their recorded type, so a value that was not
+  text is given back as it was.
 - `user_manager_info` reports whether a running user manager holds a group. The
   decision is in `module_utils/user_manager.py` with an injectable account
   database: `inspect` resolves the account, group, linger state, unit state and
@@ -5148,7 +5154,19 @@ compiler tokens as a substitute for accounting for active work.
   owner. Each entry holds `path`, `format`, `key`, `prior` (`null` when the key
   was absent) and `managed`. Its planning functions in
   `module_utils/wrapper_handover.py` are pure; `wrapper_files.py` reads the
-  settings and stores the record.
+  settings and stores the record. `wrapper_files.read_current` takes, as
+  `written`, the record's `managed` text for the setting and returns
+  `(value, is_converted)`. A stored value counts as converted only when it has
+  exactly the type and value, at every depth, of what `ast.literal_eval`
+  followed by a JSON round trip makes of `written`; the order of a mapping's
+  keys is ignored. The value is then reported as the recorded text.
+  `compiler_wrappers._read_all` supplies the record to the reader, reading each
+  address once, in the supplied setting's format.
+  `wrapper_handover.plan_rewrites` plans writing that text back, and
+  `plan_takeover` keeps the record of an omitted setting until a run finds its
+  value repaired. `test_compiler_wrappers_stored_types.py` and
+  `test_compiler_wrappers_stored_containers.py`, under the collection's
+  `tests/unit/plugins/modules`, cover this contract.
 
 The `guildmaster` scenario runs in a rootless systemd container and checks
 installation, idempotence, and the refusals without CUSE and on a checksum
@@ -5370,8 +5388,14 @@ each with `| string`, which stops native types turning `"45"` into `45`.
 `sccache_user` also removes the top-level `[env]` table that earlier releases
 wrote; see its [migration note](migration-0.2.0-codex-sccache-environment.md)
 and the 2026-12-17 addendum to
-[ADR-005](adrs/adr-0005-structured-config-modules.md). The instruction limit
-has its own [migration note](migration-0.2.0-codex-project-doc-budget.md).
+[ADR-005](adrs/adr-0005-structured-config-modules.md). Claude reads every value
+in the `env` block of `~/.claude/settings.json` as text too, so `sccache_user`
+and the `handover` role write each managed `env` value with `| string`.
+`tests/test_agent_env_string_values.py` runs both roles over real settings
+files and checks the stored type of every value that they write, that an entry
+added by hand is untouched, and that a second run changes nothing. The
+instruction limit has its own
+[migration note](migration-0.2.0-codex-project-doc-budget.md).
 `tests/test_codex_config_settings.py` reads the written file back as Codex
 would. The `toml_file` tasks that write `~/.codex/config.toml` pass
 `mode: '0600'`: the goals feature and the instruction limit in `agent_tools`,
