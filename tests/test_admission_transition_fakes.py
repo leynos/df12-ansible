@@ -96,6 +96,7 @@ INSTALL_ARGUMENTS = (
     "3.14",
     "--reinstall",
     "--force",
+    "--compile-bytecode",
     "buildlimits @ git+https://github.com/leynos/buildlimits@" + "a" * 40,
 )
 

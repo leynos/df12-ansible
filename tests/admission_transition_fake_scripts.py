@@ -64,12 +64,10 @@ def _write_status_target(target):
 
 def _valid_install():
     return (
-        len(ARGV) == 7
-        and ARGV[2] == "--python"
-        and ARGV[3] == "3.14"
-        and ARGV[4] == "--reinstall"
-        and ARGV[5] == "--force"
-        and " @ git+" in ARGV[6]
+        len(ARGV) == 8
+        and ARGV[2:4] == ["--python", "3.14"]
+        and ARGV[4:7] == ["--reinstall", "--force", "--compile-bytecode"]
+        and " @ git+" in ARGV[7]
     )
 
 
