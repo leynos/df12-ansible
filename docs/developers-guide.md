@@ -5040,8 +5040,9 @@ compiler tokens as a substitute for accounting for active work.
   `tasks/apply.yml` writes those through their own TOML and JSON tasks with a
   bare `| string`, because any other expression lets Ansible turn `"True"` into
   a boolean. The remaining edits, which are the `difference` of the plan and
-  that list, keep their recorded type, so a value that was not text is given
-  back as it was.
+  that list, are templated as they stand. A value that was not text is given
+  back as it was, but text that looks like another type, such as `"45"`, is
+  stored as that type when native Jinja types are on.
 - `user_manager_info` reports whether a running user manager holds a group. The
   decision is in `module_utils/user_manager.py` with an injectable account
   database: `inspect` resolves the account, group, linger state, unit state and
